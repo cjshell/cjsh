@@ -144,7 +144,9 @@ constexpr std::array<ShellOptionDescriptor, static_cast<size_t>(ShellOption::Cou
          {ShellOption::LoginShell, 0, "login_shell", true, true},
          {ShellOption::VarredirClose, 0, "varredir_close", true, true},
          {ShellOption::Hostcomplete, 0, "hostcomplete", true, true},
-         {ShellOption::Checkhash, 0, "checkhash", true, true}}};
+         {ShellOption::Checkhash, 0, "checkhash", true, true},
+         {ShellOption::LocalvarInherit, 0, "localvar_inherit", true, true},
+         {ShellOption::LocalvarUnset, 0, "localvar_unset", true, true}}};
 
 struct ErrexitSeverityDescriptor {
     ErrorSeverity severity;

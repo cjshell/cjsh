@@ -55,7 +55,8 @@ int local_command(const std::vector<std::string>& args, Shell* shell) {
                              "            -i integer, -l lowercase, -u uppercase,",
                              "            -r readonly, -x exported.",
                              "-I inherits the value and attributes from the previous scope.",
-                             "-p prints local variables."})) {
+                             "-p prints local variables.",
+                             "In Bash mode, local - restores set options when the function returns."})) {
         return 0;
     }
 

@@ -109,6 +109,20 @@ void VariableManager::push_scope() {
     (void)saved_env_stack.emplace_back();
 }
 
+void VariableManager::save_local_options() {
+    const size_t depth = function_scope_depth();
+    if (!local_options_.empty() && local_options_.back().depth == depth) {
+        return;
+    }
+    LocalOptions saved{depth, {}};
+    for (const auto& option : get_shell_option_descriptors()) {
+        if (!option.shopt) {
+            saved.values.push_back(shell->get_shell_option(option.option));
+        }
+    }
+    local_options_.push_back(std::move(saved));
+}
+
 void VariableManager::pop_scope() {
     if (!saved_env_stack.empty()) {
         for (const auto& [var_name, old_value] : saved_env_stack.back()) {
@@ -149,6 +163,21 @@ void VariableManager::pop_scope() {
             readonly_manager_clear(name);
         }
         local_readonly_stack.pop_back();
+    }
+    if (!local_options_.empty() && local_options_.back().depth > function_scope_depth()) {
+        // The local builtin can save options only outside POSIX mode.
+        config::set_posix_mode(false);
+        const auto& saved = local_options_.back().values;
+        size_t i = 0;
+        for (const auto& option : get_shell_option_descriptors()) {
+            if (!option.shopt) {
+                const bool value = saved[i++];
+                if (shell->get_shell_option(option.option) != value) {
+                    shell->set_shell_option(option.option, value);
+                }
+            }
+        }
+        local_options_.pop_back();
     }
     while (!saved_getopts_pos_stack_.empty() &&
            saved_getopts_pos_stack_.back().first > local_variable_stack.size()) {
@@ -1376,6 +1405,9 @@ std::vector<std::string> VariableManager::get_current_local_names() const {
 }
 
 void VariableManager::declare_local(const std::string& name, bool inherit) {
+    if (config::is_bash_mode() && shell && shell->get_shell_option(ShellOption::LocalvarInherit)) {
+        inherit = true;
+    }
     if (!inherit || local_variable_stack.empty()) {
         declare_local_unset(name);
         return;
@@ -1414,7 +1446,8 @@ bool VariableManager::unset_local_variable(const std::string& name) {
         return false;
     }
 
-    if (frame == local_variable_stack.size() - 1) {
+    if (frame == local_variable_stack.size() - 1 ||
+        (config::is_bash_mode() && shell && shell->get_shell_option(ShellOption::LocalvarUnset))) {
         local_variable_stack[frame][name] = std::nullopt;
     } else {
         (void)local_variable_stack[frame].erase(name);

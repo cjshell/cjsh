@@ -112,6 +112,8 @@ enum class ShellOption : std::uint8_t {
     VarredirClose,
     Hostcomplete,
     Checkhash,
+    LocalvarInherit,
+    LocalvarUnset,
     Count
 };
 

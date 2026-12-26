@@ -88,6 +88,7 @@ class VariableManager {
     void enter_subshell();
     void push_scope();
     void pop_scope();
+    void save_local_options();
     // Apply the effect of the local variable NAME now, and the outer one at the end of the scope.
     void apply_local_effect(const std::string& name);
 
@@ -245,6 +246,11 @@ class VariableManager {
     VariableMap recycled_local_scalars_;
     // The scope depth and name of each local variable that has an effect on the shell.
     std::vector<std::pair<size_t, std::string>> effective_locals_;
+    struct LocalOptions {
+        size_t depth;
+        std::vector<bool> values;
+    };
+    std::vector<LocalOptions> local_options_;
     std::vector<std::pair<size_t, std::string>> saved_getopts_pos_stack_;
     ArrayStack local_array_stack;
     ArrayMap global_array_variables;

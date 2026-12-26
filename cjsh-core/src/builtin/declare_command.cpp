@@ -606,6 +606,10 @@ int declare_command(const std::vector<std::string>& args, Shell* shell) {
     auto& variable_manager = interpreter->get_variable_manager();
 
     for (size_t i = operand_start; i < args.size(); ++i) {
+        if (command_name == "local" && args[i] == "-" && config::is_bash_mode()) {
+            variable_manager.save_local_options();
+            continue;
+        }
         AssignmentOperand operand;
         (void)parse_assignment_operand(args[i], operand, false);
 
