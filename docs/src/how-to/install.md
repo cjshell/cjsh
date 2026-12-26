@@ -72,6 +72,48 @@ brew install cjsh
 
 If you use `CadenFinley/tap`, see the [Homebrew migration guide](https://github.com/cjshell/homebrew-tap/blob/main/MIGRATION.md).
 
+### Debian and Ubuntu
+
+The project publishes packages for x86-64 and ARM64 in signed repositories on [Gemfury](https://gemfury.com).
+The fingerprint of the signing key is `94A1 9A12 86AF D119 4270 7B81 B88C 4822 DD21 768B`.
+
+```bash
+sudo install -d -m 0755 /etc/apt/keyrings
+curl -fsSL https://apt.fury.io/cjshell/gpg.key | sudo tee /etc/apt/keyrings/cjshell.asc >/dev/null
+echo "deb [signed-by=/etc/apt/keyrings/cjshell.asc] https://apt.fury.io/cjshell/ /" |
+  sudo tee /etc/apt/sources.list.d/cjshell.list
+sudo apt-get update
+sudo apt-get install cjsh
+```
+
+### Fedora
+
+The Fedora repository uses the same key. It signs the package list, which contains the checksum
+of each package.
+
+```bash
+sudo tee /etc/yum.repos.d/cjshell.repo >/dev/null <<'EOF'
+[cjshell]
+name=cjsh
+baseurl=https://yum.fury.io/cjshell/
+enabled=1
+gpgcheck=0
+repo_gpgcheck=1
+gpgkey=https://yum.fury.io/cjshell/gpg.key
+EOF
+sudo dnf install cjsh
+```
+
+### Alpine Linux
+
+Run these commands as root. The package manager accepts the repository only if it has the key.
+
+```bash
+wget -P /etc/apk/keys https://alpine.fury.io/cjshell/cjshell@fury.io-d6a9beb3.rsa.pub
+echo https://alpine.fury.io/cjshell/ >> /etc/apk/repositories
+apk add cjsh
+```
+
 ### Arch Linux (AUR)
 
 Install one of the two AUR packages. Both provide the `cjsh` command.
