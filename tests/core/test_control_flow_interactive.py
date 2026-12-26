@@ -404,7 +404,8 @@ class ControlFlowInteractiveTests(unittest.TestCase):
                 start = session.run_command(b"sleep 0.2 &")
                 # The process ID ends the line. The cjsh dialect adds the command name.
                 self.assertRegex(self.output_since(session, start), rb"\[1\] \d+\r?\n")
-                start = session.run_command(b"sleep 0.6")
+                # On a slow computer, the notice can come before the next command.
+                session.run_command(b"sleep 0.6")
                 session.run_command(b":")
                 self.assertRegex(self.output_since(session, start), done)
                 start = len(session.output)
