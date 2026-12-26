@@ -42,8 +42,8 @@ cjsh combines POSIX shell scripting with fuzzy completion, syntax highlighting, 
 
 ## Why cjsh?
 
-- **Three dialects.** Run native cjsh scripts, select POSIX mode with `--posix`, or try experimental Bash 5.3 support with `--dialect bash`.
-- **Conformance.** The badges compare each dialect with its reference shell across 2,469 Oils cases. POSIX mode also passed **99.8%** of 11,071 yash tests.
+- **Script dialects.** Run native cjsh scripts or select POSIX mode with `--posix`. Use `--dialect` to try `bash`, `dash`, `ksh93`, or `zsh`.
+- **Conformance.** The badges compare native, POSIX, and Bash modes with their reference shells across 2,469 Oils cases. POSIX mode also passed **99.8%** of 11,071 yash tests.
 - **Performance.** cjsh shows completions while it loads descriptions. In native mode, `text=$(<file)` reads a file without starting a subshell or running `cat`.
 
 [Try cjsh in your browser](https://cjshell.github.io/cjsh/playground/) · [Quick start](https://cjshell.github.io/cjsh/how-to/quick-start/) · [Test results](https://cjshell.github.io/cjsh/reference/language-compatibility/#conformance-tests)
