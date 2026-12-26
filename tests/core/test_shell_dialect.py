@@ -353,7 +353,12 @@ def main():
         native(dialect + " readonly array", 'readonly a=safe; set -A a lost 2>/dev/null; echo "$?:$a"', "1:safe\n", flags=flags)
         native(dialect + " decimal arithmetic", 'echo "$((1.5 + 2))"', "3.5\n", flags=flags)
     for dialect in ("cjsh", "bash", "posix", "dash"):
-        native(dialect + " excludes other dialect builtins", "command -v print whence setopt unsetopt", "", 1, ("--dialect", dialect))
+        # Some systems install an external print command.
+        native(dialect + " excludes other dialect builtins",
+               'PATH="$PWD/nested"; command -v print whence setopt unsetopt', "", 1, ("--dialect", dialect))
+        native(dialect + " can still find an external print",
+               ': > print; chmod +x print; PATH="$PWD"; test "$(command -v print)" = "$PWD/print"',
+               "", flags=("--dialect", dialect))
     ksh = ("--dialect", "ksh93")
     zsh = ("--dialect", "zsh")
     for expr in ("x++", "++x", "x--", "--x"):
