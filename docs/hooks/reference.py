@@ -100,6 +100,10 @@ def builtin_help(builtins):
 
 
 def on_page_markdown(markdown, page, **kwargs):
+    if page.file.src_uri == "reference/language-compatibility.md":
+        report = ROOT / "docs/src/metrics/report.txt"
+        if report.exists():
+            return markdown.replace("<!-- README measurements -->", report.read_text())
     if page.file.src_uri != "reference/builtins.md":
         return markdown
     source = (BUILTINS / "builtin.cpp").read_text()

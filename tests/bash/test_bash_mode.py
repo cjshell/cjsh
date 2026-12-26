@@ -335,6 +335,7 @@ def main():
     cjsh = str(Path(args.cjsh).resolve())
     failures = 0
     total = 0
+    matches = 0
 
     def check(name, actual, expected):
         nonlocal failures, total
@@ -348,12 +349,14 @@ def main():
         for source in ("command", "file", "stdin", "eval", "source"):
             reference = run(bash, ["--noprofile", "--norc"], case.script, source)
             actual = run(cjsh, ["--no-config", "--dialect", "bash"], case.script, source)
+            matches += actual[:2] == reference[:2]
             if case.diagnostic:
                 check(case.name + "/" + source,
                       (actual[0], actual[1], case.diagnostic in actual[2], actual[3]),
                       (reference[0], reference[1], case.diagnostic in reference[2], reference[3]))
             else:
                 check(case.name + "/" + source, actual, reference)
+    print(f"BASH_MATCH passed={matches} failed={total - matches} skipped=0")
     print(f"CJSH_TEST_COUNTS passed={total - failures} failed={failures} skipped=0")
     return bool(failures)
 

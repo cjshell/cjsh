@@ -506,3 +506,11 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           RELEASE_TAG: ${{ needs.prepare.outputs.tag }}
         run: gh release edit "$RELEASE_TAG" --draft=false --prerelease=false --latest
+
+  measurements:
+    needs: [prepare, publish]
+    permissions:
+      contents: write
+    uses: ./.github/workflows/deploy-docs.yml
+    with:
+      source_ref: ${{ needs.prepare.outputs.source_ref }}
