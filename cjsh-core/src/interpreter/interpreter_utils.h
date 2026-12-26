@@ -40,7 +40,6 @@
 namespace shell_script_interpreter::detail {
 
 std::string trim(const std::string& s);
-std::string strip_inline_comment(const std::string& s);
 
 void run_err_trap(int exit_code);
 int pending_signal_exit_code(const SignalProcessingResult& result);

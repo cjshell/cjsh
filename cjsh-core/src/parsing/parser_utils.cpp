@@ -27,7 +27,6 @@
 */
 
 #include "parser_utils.h"
-#include "interpreter_utils.h"
 #include "quote_state.h"
 #include "shell_dialect.h"
 #include "string_utils.h"
@@ -256,7 +255,9 @@ size_t find_token_end_with_quotes(const std::string& text, size_t start, size_t 
     return i;
 }
 
-bool is_char_escaped(const char* str, size_t pos) {
+}  // namespace
+
+bool is_char_escaped(const std::string& str, size_t pos) {
     if (pos == 0) {
         return false;
     }
@@ -276,10 +277,76 @@ bool is_char_escaped(const char* str, size_t pos) {
     return (backslash_count % 2) == 1;
 }
 
+namespace {
+
+size_t find_inline_comment_start(const std::string& s, size_t start, size_t end) {
+    if (start >= s.size()) {
+        return std::string::npos;
+    }
+    end = std::min(end, s.size());
+
+    bool in_quotes = false;
+    bool in_brace_expansion = false;
+    char quote = '\0';
+
+    for (size_t i = start; i < end; ++i) {
+        char c = s[i];
+
+        if (!in_quotes && c == '$' && i + 1 < end && s[i + 1] == '{') {
+            in_brace_expansion = true;
+        } else if (in_brace_expansion && c == '}') {
+            in_brace_expansion = false;
+        }
+
+        if (!in_quotes && !in_brace_expansion && c == '$' && i + 1 < end) {
+            char next = s[i + 1];
+            if (next == '#' || next == '?' || next == '$' || next == '*' || next == '@' ||
+                next == '!' || (std::isdigit(static_cast<unsigned char>(next)) != 0)) {
+                ++i;
+                continue;
+            }
+        }
+
+        if (c == '"' || c == '\'') {
+            if (!is_char_escaped(s, i)) {
+                if (!in_quotes) {
+                    in_quotes = true;
+                    quote = c;
+                } else if (quote == c) {
+                    in_quotes = false;
+                    quote = '\0';
+                }
+            }
+        } else if (!in_quotes && !in_brace_expansion && c == '#' && !is_char_escaped(s, i) &&
+                   (i == start ||
+                    (!is_char_escaped(s, i - 1) &&
+                     (std::isspace(static_cast<unsigned char>(s[i - 1])) ||
+                      std::string_view(";&|()<>").find(s[i - 1]) != std::string_view::npos)))) {
+            return i;
+        }
+    }
+    return std::string::npos;
+}
+
 }  // namespace
 
-bool is_char_escaped(const std::string& str, size_t pos) {
-    return is_char_escaped(str.c_str(), pos);
+std::string strip_inline_comment(const std::string& s) {
+    if (s.find('#') == std::string::npos) {
+        return s;
+    }
+    std::string result = s;
+    size_t comment_start = find_inline_comment_start(result, 0, std::string::npos);
+    while (comment_start != std::string::npos) {
+        const size_t newline = result.find('\n', comment_start);
+        if (newline == std::string::npos) {
+            result.erase(comment_start);
+            break;
+        }
+        // Keep offsets and later lines intact when the input contains a whole group.
+        result.replace(comment_start, newline - comment_start, newline - comment_start, ' ');
+        comment_start = find_inline_comment_start(result, newline + 1, std::string::npos);
+    }
+    return result;
 }
 
 bool parser_starts_with_keyword_token(std::string_view text, std::string_view keyword,
@@ -368,10 +435,9 @@ size_t parser_find_keyword_token(const std::string& text, const std::string& key
     }
 
     std::string stripped_storage;
-    const std::string& source =
-        text.find('#') == std::string::npos
-            ? text
-            : (stripped_storage = shell_script_interpreter::detail::strip_inline_comment(text));
+    const std::string& source = text.find('#') == std::string::npos
+                                    ? text
+                                    : (stripped_storage = strip_inline_comment(text));
     utils::QuoteState state;
     bool command_start = true;
     for (size_t i = 0; i < source.size(); ++i) {
@@ -778,10 +844,9 @@ size_t find_matching_delimiter(const std::string& text, size_t start_pos, char o
     }
 
     std::string stripped_storage;
-    const std::string& source =
-        text.find('#') == std::string::npos
-            ? text
-            : (stripped_storage = shell_script_interpreter::detail::strip_inline_comment(text));
+    const std::string& source = text.find('#') == std::string::npos
+                                    ? text
+                                    : (stripped_storage = strip_inline_comment(text));
     utils::QuoteState state;
     int depth = 0;
     // a case pattern ends with an unbalanced ')' and can start with '('. one entry for each
