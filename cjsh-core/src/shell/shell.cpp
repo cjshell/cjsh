@@ -146,7 +146,10 @@ constexpr std::array<ShellOptionDescriptor, static_cast<size_t>(ShellOption::Cou
          {ShellOption::Hostcomplete, 0, "hostcomplete", true, true},
          {ShellOption::Checkhash, 0, "checkhash", true, true},
          {ShellOption::LocalvarInherit, 0, "localvar_inherit", true, true},
-         {ShellOption::LocalvarUnset, 0, "localvar_unset", true, true}}};
+         {ShellOption::LocalvarUnset, 0, "localvar_unset", true, true},
+         {ShellOption::ShWordSplit, 0, "shwordsplit", true, false, true},
+         {ShellOption::GlobSubst, 0, "globsubst", true, false, true},
+         {ShellOption::KshArrays, 0, "ksharrays", true, false, true}}};
 
 struct ErrexitSeverityDescriptor {
     ErrorSeverity severity;
@@ -1125,6 +1128,10 @@ bool Shell::get_dynamic_shell_option(ShellOption option) const {
     }
     if (!explicit_shell_options[to_index(option)]) {
         switch (option) {
+            case ShellOption::Lastpipe:
+                return config::is_ksh_mode() || config::is_zsh_mode();
+            case ShellOption::Failglob:
+                return config::is_zsh_mode();
             case ShellOption::Emacs:
             case ShellOption::History:
                 return config::interactive_mode;

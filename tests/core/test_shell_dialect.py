@@ -30,6 +30,7 @@
 
 import os
 from pathlib import Path
+import shlex
 import signal
 import subprocess
 import sys
@@ -50,6 +51,8 @@ def run(shell, prefix, script, source="command", extra=(), argv0=None):
         data = None
         if source == "command":
             argv += ["-c", script]
+        elif source == "eval":
+            argv += ["-c", "eval " + shlex.quote(script)]
         elif source == "stdin":
             data = script
         else:
@@ -57,6 +60,8 @@ def run(shell, prefix, script, source="command", extra=(), argv0=None):
             (root / name).write_text(script)
             if source == "file":
                 argv += [name]
+            elif source == "dot":
+                argv += ["-c", ". ./script"]
             elif source == "source":
                 argv += ["-c", ". ./script; cjshopt dialect status"]
             else:
@@ -75,9 +80,86 @@ def run(shell, prefix, script, source="command", extra=(), argv0=None):
         return proc.returncode, stdout, stderr
 
 
+# dash 0.5.13.6, ksh 93u+m/1.0.10, and Zsh 5.9.
+SHARED_CASES = [
+    ('echo "$((08)) $((010)) $((0x10)) $((2#11))"', "8 10 16 3\n"),
+    ('x=.25; [[ $x -gt 0 ]] && echo yes; [[ .99 -lt 1 ]] && echo yes', "yes\nyes\n"),
+    ('typeset -F x; x+=2.5; echo "$x"; ((x=3)); echo "$x"', "2.5000000000\n3.0000000000\n"),
+    ('x=1.75; y=x; echo "$((y+.5))"', "2.25\n"),
+    ('typeset -F x=1.5; x+=2.25; echo "$x"; x=2; echo "$x"', "3.7500000000\n2.0000000000\n"),
+    ('((.25)) && echo true; ((0.0)) || echo false', "true\nfalse\n"),
+    ('x=before; echo after | read x; echo "$x"', "after\n"),
+    (r'print -nr -- "a\tb"; print "c\td"', "a\\tbc\td\n"),
+    ('whence print; whence -v print', "print\nprint is a shell builtin\n"),
+    ('set -A a one "two words"; printf "<%s>" "${a[@]}"', "<one><two words>"),
+    ('x=1.5; n=$((x*2 + .125)); echo "$n:$((1.5e1 / 4))"', "3.125:3.75\n"),
+    ('echo "$((.5 < 1 && 0.25 != 0.0)) $((1 ? -2.75 : 1.0/0))"', "1 -2.75\n"),
+]
+SCRIPT_CASES = {
+    "dash": [
+        ('x=2; echo "$((++x)):$x/$((--x)):$x"', "2:2/2:2\n"),
+        ('set -euaCf; case $- in *uaC*fe*) echo ok;; esac', "ok\n"),
+        ('case $- in *h*) echo unexpected;; *) echo ok;; esac', "ok\n"),
+        ('x=outer; f() { local x; echo "$x"; x=inner; }; f; echo "$x"', "outer\nouter\n"),
+        ('f() { local -; set -u; }; f; echo "${x-unset}"', "unset\n"),
+        ('f() { local -; set -o pipefail; false | true; echo "$?"; }; f; false | true; echo "$?"', "1\n0\n"),
+        ('x=before; echo after | read x; echo "$x"', "before\n"),
+        (r'echo -n -n "a\tb"; echo -e x; echo "$(echo -e y)"', "-n a\tb-e x\n-e y\n"),
+        ('echo "${POSIXLY_CORRECT-unset}"', "unset\n"),
+    ],
+    "ksh93": SHARED_CASES + [
+        (r'print "line\cend" next; print stuff', "line stuff\n"),
+        ('echo "$((3.5%2)) $((1.0/0)) $((0.0/0))"', "1 inf nan\n"),
+        ('n=2.5; a=(one two three); echo "${a[n]}"', "three\n"),
+        ('x=outer; function f { typeset x=inner; g; echo "$x"; }; function g { echo "$x"; }; f; echo "$x"',
+         "outer\ninner\nouter\n"),
+        ('x=outer; f() { typeset x=inner; }; f; echo "$x"', "inner\n"),
+        ('typeset -i n=2+3; set -A a -- first second; echo "$n:${a[0]}:${a[1]}"', "5:first:second\n"),
+        ('f() { return 4; }; f; echo "$?"', "4\n"),
+        ('((n=1.25)); ((n+=.75)); echo "$n:$((n * 2.5))"', "2:5\n"),
+    ],
+    "zsh": SHARED_CASES + [
+        ('x=1.25; ((x++)); echo "$x"; ((y=.75)); ((y=2)); echo "$y"', "2.25\n2.0000000000\n"),
+        ('x=1.25; echo "$((x++)) $((++x)) $((x--)) $((--x))"', "1.25 3.25 3.25 1.25\n"),
+        ('a=(one two); a[4]=four; echo "$#a:$a"; unset "a[1]"; echo "$#a:$a"', "4:one two  four\n4: two  four\n"),
+        ('a=(one two); echo "$a[0]:$a[-3]"', ":\n"),
+        ('a=(foo/a.ext dir/b.txt); echo "${a:t:r}"; printf "<%s>" ${a:t:r}', "b\n<a><b>"),
+        ('x=hello; x[1]=H; echo "$x"; x[-1]=O; echo "$x"', "Hello\nHellO\n"),
+        ('false | true; echo "$pipestatus[1]:$pipestatus[2]:$pipestatus"', "1:0:1 0\n"),
+        (r'echo "\E"; print "\E"', "\\E\n\x1b\n"),
+        ('a=(one two three); setopt KSH_ARRAYS; echo "${a[1]}|$a[1]"', "two|one[1]\n"),
+        ('a=(one "two words" three); printf "<%s>" "${(@)a}" $a[2,-1]', "<one><two words><three><two words><three>"),
+        ('x=abcdef; n=2; echo "${x[$n,-2]}|${x[0]}|${#x[2,4]}"', "bcde||3\n"),
+        ('x=abc; echo "${x:s/b/B/:u}"; p=a///b//; echo "${p:h}|${p:t}"', "ABC\na|b\n"),
+        ('echo "$((3.5&2)) $((~.5))"', "2 -1\n"),
+        ('echo "$((3.5%2)) $((1.0/0)) $((0.0/0))"', "1.5 Inf NaN\n"),
+        ('a=(one two three); n=2.5; echo "${a[n]}"', "two\n"),
+        ('a=(one "two words"); printf "<%s>" "$a[@]"', "<one><two words>"),
+        ('p=/a/b/; echo "${p:t}|${p:h}"', "b|/a\n"),
+        ('n="a b"; printf "<%s>" ${=n}', "<a><b>"),
+        ('a=(one two three); echo "${(j:,:)a}"; print -l -- ${(@)a}', "one,two,three\none\ntwo\nthree\n"),
+        ('x=abc; echo "$x[1]:${x[-1]}"; a=(one two three); echo "$a[1,2]"', "a:c\none two\n"),
+        ('x=one; echo "${x:s/o/O/}"', "One\n"),
+        ('s="a b"; set -- $s; echo "$#"; set -- x${s}y; echo "$#:$1"', "1\n1:xa by\n"),
+        ('a=(one "two words"); printf "<%s>" $a; echo ":${a[1]}:${a[2]}:${a[-1]}"', "<one><two words>:one:two words:two words\n"),
+        ('a=(one two); a[2]=new; echo "$a[1] $a[2] $#a ${a[0]-none}"', "one new 2 none\n"),
+        ('a=(one two); n=2; echo "$a[$n] ${a[$n]} $a[n-1]"', "two two one\n"),
+        ('s="a b"; setopt SH_WORD_SPLIT; set -- $s; echo "$#"; unsetopt shwordsplit; set -- $s; echo "$#"', "2\n1\n"),
+        ('a=(one two); setopt KSH_ARRAYS; echo "${a[0]}:${a[1]}"; unsetopt KSH_ARRAYS; echo "$a[1]"', "one:two\none\n"),
+        ('p="n*"; setopt GLOB_SUBST; echo $p; unsetopt GLOB_SUBST; echo $p', "nested\nn*\n"),
+        ('setopt NULL_GLOB; [[ -o nullglob ]] && echo yes; echo missing*.zz; unsetopt NULL_GLOB NOMATCH; echo missing*.zz', "yes\n\nmissing*.zz\n"),
+        ('p=/a/b/File.TAR.gz; echo "${p:t}|${p:h}|${p:r}|${p:e}|${p:u}|${p:l}|${p:t:r}"',
+         "File.TAR.gz|/a/b|/a/b/File.TAR|gz|/A/B/FILE.TAR.GZ|/a/b/file.tar.gz|File.TAR\n"),
+        (': > a; : > b; chmod +x b; print -l -- [ab](.) *(/) [ab](*)', "a\nb\nnested\nb\n"),
+        ('((n=1.25)); ((n+=.75)); echo "$n:$((n * 2.5))"', "2.0000000000:5.\n"),
+    ],
+}
+
+
 def main():
     cjsh = str(Path(sys.argv[1]).resolve())
-    dialects = {"cjsh": "cjsh", "posix": "posix", "sh": "posix", "bash": "bash"}
+    dialects = {"cjsh": "cjsh", "posix": "posix", "sh": "posix", "bash": "bash",
+                "dash": "dash", "ksh93": "ksh93", "zsh": "zsh"}
     failures = total = 0
 
     def check(name, actual, expected):
@@ -177,7 +259,7 @@ def main():
         status, out, err = run(cjsh, [*flags, "-Z"], "", "stdin")
         check(f"{flags} native diagnostic", (status, out, "Usage: cjsh" in err), (1, "", True))
 
-    for name in ("sh", "bash"):
+    for name in ("sh", "bash", "dash", "ksh93", "zsh"):
         result = run(cjsh, ["--no-config"], "cjshopt dialect status", argv0=name)
         check("invocation " + name, result[:2], (0, dialects[name] + "\n"))
         result = run(cjsh, ["--no-config", "--dialect=cjsh"], "cjshopt dialect status", argv0=name)
@@ -227,9 +309,71 @@ def main():
         native("next command accepts " + op, "cjshopt dialect cjsh\ntrue " + op, "", flags=bash)
         native("quoted " + op, "echo '" + op + "'", op + "\n", flags=bash)
 
+    # The recorded results also run on machines without the reference shells.
+    for dialect, cases in SCRIPT_CASES.items():
+        reference = os.environ.get(f"CJSH_{dialect.upper()}_REFERENCE")
+        for script, output in cases:
+            for source in ("command", "file", "stdin", "eval", "dot"):
+                name = f"{dialect}/{source} {script}"
+                expected = (0, output, "")
+                if reference:
+                    prefix = ["-f"] if dialect == "zsh" else []
+                    check("reference " + name, run(reference, prefix, script, source), expected)
+                check(name, run(cjsh, ["--no-config", "--dialect", dialect], script, source), expected)
+
+    dash = ("--dialect", "dash")
+    for script in ("set -h", "set -o hashall", 'echo "$((1,2))"', 'echo "$((2**3))"',
+                   'echo "$((n++))"', 'echo "$((2#101))"'):
+        native("dash rejects " + script, script + "; echo bad", "", 2, dash)
+    native("dash local syntax", 'f() { local -; set -u; }', "", flags=(*dash, "-n"))
+    native("dash rejects arrays", "a=(one two)", "", 2, dash)
+    native("dash local outside function", "local x; echo bad", "", 2, dash)
+    native("dash and POSIX environment", 'export POSIXLY_CORRECT=old; cjshopt dialect posix\n'
+           'cjshopt dialect dash\necho "$POSIXLY_CORRECT"; cjshopt dialect posix\n'
+           'echo "$POSIXLY_CORRECT"; cjshopt dialect cjsh\necho "$POSIXLY_CORRECT"', "old\n1\nold\n")
+    for dialect in ("dash", "ksh93", "zsh"):
+        flags = ("--dialect", dialect)
+        native(dialect + " POSIX return", "set -o posix; set +o posix; cjshopt dialect status",
+               dialect + "\n", flags=flags)
+        native(dialect + " isolation", '(cjshopt dialect bash; cjshopt dialect status); '
+               'v=$(cjshopt dialect cjsh; cjshopt dialect status); echo "$v"; cjshopt dialect status',
+               "bash\ncjsh\n" + dialect + "\n", flags=flags)
+        native(dialect + " help as data", "echo --help", "--help\n", flags=flags)
+    for dialect in ("ksh93", "zsh"):
+        flags = ("--dialect", dialect)
+        native(dialect + " raw print", r'print -r -- "\n" "two words"', "\\n two words\n", flags=flags)
+        native(dialect + " command lookup", "whence print; whence -v print; whence missing_cjsh_tool", "print\nprint is a shell builtin\n", 1, flags)
+        native(dialect + " print flags", r'print -n "a\tb"; print -r -- -n', "a\tb-n\n", flags=flags)
+        native(dialect + " readonly array", 'readonly a=safe; set -A a lost 2>/dev/null; echo "$?:$a"', "1:safe\n", flags=flags)
+        native(dialect + " decimal arithmetic", 'echo "$((1.5 + 2))"', "3.5\n", flags=flags)
+    for dialect in ("cjsh", "bash", "posix", "dash"):
+        native(dialect + " excludes other dialect builtins", "command -v print whence setopt unsetopt", "", 1, ("--dialect", dialect))
+    ksh = ("--dialect", "ksh93")
+    zsh = ("--dialect", "zsh")
+    for expr in ("x++", "++x", "x--", "--x"):
+        native("KornShell floating increment " + expr, 'x=1.25; echo "$((' + expr + '))"', "", 1, ksh)
+    native("Zsh invalid escape option", "print -e abc", "", 1, zsh)
+    native("Zsh sparse array length", 'a=(one); a[10000002]=x; echo "$#a:${#a[@]}"; echo "$a"',
+           "10000002:10000002\n", 1, zsh)
+    native("Zsh qualifier syntax", 'print -l -- *(.) *(/) *(@)', "", flags=(*zsh, "-n"))
+    native("Zsh qualifier filters", ': > a; : > .b; ln -s a sym; print -l -- *(.D) *(@) absent*(N)', ".b\na\nsym\n", flags=zsh)
+    native("Zsh option isolation", 'setopt shwordsplit; (unsetopt shwordsplit); [[ -o shwordsplit ]] && echo yes', "yes\n", flags=zsh)
+    native("Zsh bad option", 'setopt invalid_cjsh_option', "", 1, zsh)
+    native("KornShell nested function scope", 'x=g; f() { echo "$x"; }; function h { typeset x=l; f; }; h; f', "l\ng\n", flags=ksh)
+    for dialect in ("ksh93", "zsh"):
+        flags = ("--dialect", dialect)
+        native(dialect + " arithmetic precedence", 'x=$((2*1.5 + 3.25/2 - .5)); echo "$x"; '
+               'echo "$((.5 ? 1.5 : 2.5)) $((0 && 1.0/0)) $((1 || 0.0))"', "4.125\n1.5 0 1\n", flags=flags)
+        native(dialect + " arithmetic comparisons", 'echo "$((.5 < 1)) $((1.1 <= 1.1)) $((1.2 > 1)) '
+               '$((2 >= 2.0)) $((3.5 != 3)) $((2.0 == 2)) $((!.5))"', "1 1 1 1 1 1 0\n", flags=flags)
+        native(dialect + " invalid number", 'echo "$((1.3e+))"', "", 1, flags)
+        native(dialect + " invalid print option", "print -Q", "", 1 if dialect == "zsh" else 2, flags)
+        native(dialect + " invalid array name", "set -A 2bad value", "", 2, flags)
+    native("Zsh literal variable glob", 's="*"; printf "<%s>" $s', "<*>", flags=zsh)
+    native("Zsh glob qualifiers", ': > a; : > b; chmod +x b; print -l -- *(.) *(/) *(*)', "a\nb\nnested\nb\n", flags=zsh)
     for target, canonical in dialects.items():
         probe = 'cjshopt dialect status; echo "${POSIXLY_CORRECT-unset}"'
-        if canonical != "posix":
+        if canonical not in ("posix", "dash"):
             probe += "; cjshopt smart-cd status; shopt -p autocd extglob expand_aliases huponexit; :"
         direct = run(cjsh, ["--no-config", "--dialect", target], probe)
         check(target + " direct status", direct[1].splitlines()[:2],

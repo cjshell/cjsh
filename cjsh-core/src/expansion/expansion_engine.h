@@ -37,6 +37,7 @@ class Shell;
 
 class ExpansionEngine {
    public:
+    static constexpr size_t MAX_EXPANSION_SIZE = 10000000;
     explicit ExpansionEngine(Shell* shell = nullptr);
 
     std::vector<std::string> expand_braces(const std::string& pattern);
@@ -44,7 +45,6 @@ class ExpansionEngine {
 
    private:
     Shell* shell;
-    static constexpr size_t MAX_EXPANSION_SIZE = 10000000;
 
     template <typename T>
     void expand_range(T start, T end, const std::string& prefix,

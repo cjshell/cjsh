@@ -52,11 +52,14 @@
 #include "builtin.h"
 #include "cjsh_filesystem.h"
 #include "error_out.h"
+#include "exec.h"
+#include "expansion_engine.h"
 #include "flags.h"
 #include "interpreter.h"
 #include "numeric_utils.h"
 #include "parameter_utils.h"
 #include "parser_utils.h"
+#include "pipeline_status_utils.h"
 #include "readonly_command.h"
 #include "shell.h"
 #include "shell_dialect.h"
@@ -97,7 +100,10 @@ void reset_getopts_pos_if_optind(const std::string& name, std::string_view value
 
 }  // namespace
 
-void VariableManager::push_scope() {
+void VariableManager::push_scope(bool isolated) {
+    if (isolated) {
+        scope_boundaries_.push_back(function_scope_depth());
+    }
     local_variable_stack.push_back(std::move(recycled_local_scalars_));
     recycled_local_scalars_.clear();
     (void)local_array_stack.emplace_back();
@@ -145,6 +151,9 @@ void VariableManager::pop_scope() {
             recycled_local_scalars_ = std::move(local_variable_stack.back());
         }
         local_variable_stack.pop_back();
+        if (!scope_boundaries_.empty() && first_visible_scope() == function_scope_depth()) {
+            scope_boundaries_.pop_back();
+        }
     }
     if (!local_array_stack.empty()) {
         local_array_stack.pop_back();
@@ -375,6 +384,12 @@ void VariableManager::set_variable_attribute(const std::string& name, std::uint8
     }
     std::uint8_t& bits = (*attrs_map)[name];
     if (enable) {
+        if ((mask & AttrInteger) != 0) {
+            bits = static_cast<std::uint8_t>(bits & ~AttrFloat);
+        }
+        if ((mask & AttrFloat) != 0) {
+            bits = static_cast<std::uint8_t>(bits & ~AttrInteger);
+        }
         if ((mask & AttrLowercase) != 0) {
             bits = static_cast<std::uint8_t>(bits & ~(AttrUppercase | AttrCapitalize));
         }
@@ -431,7 +446,17 @@ std::string VariableManager::transform_assigned_value(const std::string& name, s
         return append ? (current + value) : value;
     }
     std::string out;
-    if ((attrs & AttrInteger) != 0 && shell != nullptr && shell->get_interpreter() != nullptr) {
+    if ((attrs & AttrFloat) != 0 && shell && shell->get_interpreter()) {
+        const auto number = [](const std::string& text) {
+            std::optional<double> real;
+            const auto integer =
+                shell->get_interpreter()->evaluate_arithmetic_expression(text, &real);
+            return real.value_or(static_cast<double>(integer));
+        };
+        const double rhs = number(value);
+        out = ShellScriptInterpreter::format_decimal(append ? number(current) + rhs : rhs, true);
+    } else if ((attrs & AttrInteger) != 0 && shell != nullptr &&
+               shell->get_interpreter() != nullptr) {
         const auto evaluate = [](const std::string& text) -> long long {
             if (text.empty()) {
                 return 0;
@@ -474,7 +499,7 @@ std::string VariableManager::appended_value(const std::string& name,
 }
 
 bool VariableManager::is_global_indexed_array(const std::string& name) const {
-    return global_array_variables.count(name) != 0 || is_dynamic_bash_array(name);
+    return global_array_variables.count(name) != 0 || is_dynamic_array(name);
 }
 
 bool VariableManager::is_global_associative_array(const std::string& name) const {
@@ -541,7 +566,10 @@ bool VariableManager::is_dynamic_bash_scalar(std::string_view name) const {
            name == "SHELLOPTS" || name == "BASHOPTS" || name == "HISTCMD";
 }
 
-bool VariableManager::is_dynamic_bash_array(std::string_view name) const {
+bool VariableManager::is_dynamic_array(std::string_view name) const {
+    if (name == "pipestatus") {
+        return config::is_zsh_mode();
+    }
     if (config::is_posix_mode()) {
         return false;
     }
@@ -622,9 +650,21 @@ std::optional<std::string> VariableManager::read_dynamic_bash_scalar(std::string
     return std::nullopt;
 }
 
-std::vector<std::string> VariableManager::read_dynamic_bash_array(std::string_view name) const {
-    if (!is_dynamic_bash_array(name)) {
+std::vector<std::string> VariableManager::read_dynamic_array(std::string_view name) const {
+    if (!is_dynamic_array(name)) {
         return {};
+    }
+    if (name == "pipestatus") {
+        std::vector<std::string> result;
+        if (shell && shell->executor) {
+            for (const int status : shell->executor->get_last_pipeline_statuses()) {
+                result.push_back(std::to_string(status));
+            }
+        }
+        if (result.empty()) {
+            result.push_back(std::to_string(pipeline_status_utils::last_status()));
+        }
+        return result;
     }
     if (name == "BASH_VERSINFO") {
         std::string machtype = lookup_global_scalar("MACHTYPE", true).value;
@@ -1257,11 +1297,11 @@ bool VariableManager::unset_nameref(const std::string& name) {
 }
 
 bool VariableManager::is_indexed_array(const std::string& name) const {
-    if (is_dynamic_bash_array(name)) {
+    if (is_dynamic_array(name)) {
         if (name == "BASH_VERSINFO" || name == "DIRSTACK") {
             return true;
         }
-        return !read_dynamic_bash_array(name).empty();
+        return !read_dynamic_array(name).empty();
     }
     const std::string resolved = resolve_nameref_reference(name);
     const size_t frame = find_local_frame(resolved);
@@ -1292,8 +1332,8 @@ std::vector<std::pair<std::string, std::string>> VariableManager::get_array_entr
     std::string resolved = resolve_nameref_reference(name);
     const std::string& array_name = resolved.empty() ? name : resolved;
 
-    if (is_dynamic_bash_array(array_name)) {
-        const auto dyn = read_dynamic_bash_array(array_name);
+    if (is_dynamic_array(array_name)) {
+        const auto dyn = read_dynamic_array(array_name);
         std::vector<std::pair<std::string, std::string>> entries;
         entries.reserve(dyn.size());
         for (size_t i = 0; i < dyn.size(); ++i) {
@@ -1308,7 +1348,16 @@ std::vector<std::pair<std::string, std::string>> VariableManager::get_array_entr
         local_scope ? get_local_array(array_name) : get_global_array(array_name);
     if (indexed != nullptr) {
         entries.reserve(indexed->size());
+        const bool dense = config::is_zsh_mode();
         for (const auto& [index, value] : *indexed) {
+            if (dense) {
+                if (index >= static_cast<long long>(ExpansionEngine::MAX_EXPANSION_SIZE)) {
+                    throw SubscriptError(array_name + ": array expansion exceeds the size limit");
+                }
+                while (static_cast<long long>(entries.size()) < index) {
+                    entries.emplace_back(std::to_string(entries.size()), "");
+                }
+            }
             entries.emplace_back(std::to_string(index), value);
         }
         return entries;
@@ -1326,7 +1375,7 @@ std::optional<std::vector<std::string>> VariableManager::get_indexed_array_slice
     const std::string& name, long long start, long long count) const {
     std::string resolved = resolve_nameref_reference(name);
     const std::string& array_name = resolved.empty() ? name : resolved;
-    if (is_dynamic_bash_array(array_name)) {
+    if (is_dynamic_array(array_name)) {
         return std::nullopt;
     }
     const IndexedArray* indexed =
@@ -1525,6 +1574,12 @@ bool VariableManager::unset_variable(const std::string& target, bool* invalid_su
             }
             return false;
         }
+        if (config::is_zsh_mode() && array && index) {
+            if (auto it = array->find(*index); it != array->end()) {
+                it->second.clear();
+            }
+            return true;
+        }
         return array != nullptr && index && array->erase(*index) > 0;
     }
 
@@ -1626,11 +1681,11 @@ bool VariableManager::in_function_scope() const {
 
 VariableManager::ScalarLookupView VariableManager::find_plain_scalar_ptr(
     const std::string& name) const {
-    if (is_line_number(name) || is_dynamic_bash_scalar(name) || is_dynamic_bash_array(name) ||
+    if (is_line_number(name) || is_dynamic_bash_scalar(name) || is_dynamic_array(name) ||
         has_any_nameref()) {
         return {};
     }
-    for (size_t depth = local_variable_stack.size(); depth > 0; --depth) {
+    for (size_t depth = local_variable_stack.size(); depth > first_visible_scope(); --depth) {
         const size_t frame = depth - 1;
         const auto& scalars = local_variable_stack[frame];
         if (!scalars.empty()) {
@@ -1680,6 +1735,10 @@ VariableManager::ScalarLookupView VariableManager::find_plain_scalar_ptr(
 }
 
 bool VariableManager::assign_numeric_variable(const std::string& name, long long value) {
+    if ((config::is_ksh_mode() || config::is_zsh_mode()) &&
+        (get_variable_attributes(name) & AttrFloat) != 0) {
+        return assign_variable(name, std::to_string(value));
+    }
     char buffer[32];
     const auto [ptr, ec] = std::to_chars(buffer, buffer + sizeof(buffer), value);
     const size_t length =
@@ -1790,8 +1849,8 @@ VariableManager::VariableLookup VariableManager::lookup_variable(const std::stri
     if (is_dynamic_bash_scalar(name)) {
         return {include_value ? *read_dynamic_bash_scalar(name) : std::string{}, true};
     }
-    if (!has_any_nameref() && is_valid_identifier(name) && !is_dynamic_bash_array(name)) {
-        for (size_t depth = local_variable_stack.size(); depth > 0; --depth) {
+    if (!has_any_nameref() && is_valid_identifier(name) && !is_dynamic_array(name)) {
+        for (size_t depth = local_variable_stack.size(); depth > first_visible_scope(); --depth) {
             const size_t frame = depth - 1;
             const auto& scalars = local_variable_stack[frame];
             if (!scalars.empty()) {
@@ -1881,7 +1940,8 @@ VariableManager::VariableLookup VariableManager::lookup_variable(const std::stri
             indexed ? evaluate_array_index_expression(parsed_index, &array, &out_of_bounds)
                     : std::optional<long long>{0};
         if (!index) {
-            if (out_of_bounds && include_value && !config::is_posix_mode()) {
+            if (out_of_bounds && include_value && !config::is_posix_mode() &&
+                !config::is_zsh_mode()) {
                 print_error({ErrorType::RUNTIME_ERROR, key, "bad array subscript", {}});
             }
             return {};
@@ -1924,8 +1984,8 @@ VariableManager::VariableLookup VariableManager::lookup_variable(const std::stri
             binding == scalars.end() || !binding->second ? nullptr : &*binding->second);
         return indexed ? scalar_element(std::move(result)) : result;
     }
-    if (is_dynamic_bash_array(key)) {
-        const auto dyn = read_dynamic_bash_array(key);
+    if (is_dynamic_array(key)) {
+        const auto dyn = read_dynamic_array(key);
         IndexedArray tmp;
         for (size_t i = 0; i < dyn.size(); ++i) {
             tmp.emplace(static_cast<long long>(i), dyn[i]);
@@ -2049,11 +2109,14 @@ VariableManager::ArrayLookup VariableManager::lookup_array_join(
 std::optional<size_t> VariableManager::get_array_length(const std::string& var_name) const {
     ParsedArrayReference parsed;
     if (parse_array_reference(var_name, parsed) && parsed.has_index &&
-        is_array_join_index(parsed.index) && is_dynamic_bash_array(parsed.name)) {
-        return read_dynamic_bash_array(parsed.name).size();
+        is_array_join_index(parsed.index) && is_dynamic_array(parsed.name)) {
+        return read_dynamic_array(parsed.name).size();
     }
     const ArrayLookup array = lookup_array_join(var_name);
     if (array.indexed != nullptr) {
+        if (config::is_zsh_mode() && !array.indexed->empty()) {
+            return static_cast<size_t>(array.indexed->rbegin()->first) + 1;
+        }
         return array.indexed->size();
     }
     if (array.associative != nullptr) {
@@ -2068,8 +2131,8 @@ std::optional<size_t> VariableManager::get_array_length(const std::string& var_n
 std::string VariableManager::get_array_keys(const std::string& var_name) const {
     ParsedArrayReference parsed;
     if (parse_array_reference(var_name, parsed) && parsed.has_index &&
-        is_array_join_index(parsed.index) && is_dynamic_bash_array(parsed.name)) {
-        const auto dyn = read_dynamic_bash_array(parsed.name);
+        is_array_join_index(parsed.index) && is_dynamic_array(parsed.name)) {
+        const auto dyn = read_dynamic_array(parsed.name);
         std::string keys;
         for (size_t i = 0; i < dyn.size(); ++i) {
             if (i > 0) {
@@ -2201,6 +2264,12 @@ bool VariableManager::parse_array_reference(const std::string& target,
 std::optional<long long> VariableManager::evaluate_array_index_expression(
     std::string_view expr, const IndexedArray* array, bool* out_of_bounds) const {
     const std::string_view trimmed = trim_ascii_view(expr);
+    const auto positive_index = [](long long value) -> std::optional<long long> {
+        if (config::is_zsh_mode() && !shell->get_shell_option(ShellOption::KshArrays)) {
+            return value == 0 ? std::nullopt : std::optional<long long>{value - 1};
+        }
+        return value;
+    };
     if (trimmed.empty()) {
         return 0;
     }
@@ -2214,7 +2283,7 @@ std::optional<long long> VariableManager::evaluate_array_index_expression(
         const char* end = begin + trimmed.size();
         const auto parsed = std::from_chars(begin, end, value);
         if (parsed.ec == std::errc{} && parsed.ptr == end && value >= 0) {
-            return value;
+            return positive_index(value);
         }
     }
 
@@ -2233,7 +2302,10 @@ std::optional<long long> VariableManager::evaluate_array_index_expression(
             const auto parsed = std::from_chars(begin, end, value);
             if (parsed.ec == std::errc{} && parsed.ptr == end &&
                 (raw[0] != '0' || raw.size() == 1)) {
-                if (value < 0 && array != nullptr && !array->empty()) {
+                if (value >= 0) {
+                    return positive_index(value);
+                }
+                if (array != nullptr && !array->empty()) {
                     value = array->rbegin()->first + (value + 1);
                 }
                 if (value < 0) {
@@ -2251,7 +2323,10 @@ std::optional<long long> VariableManager::evaluate_array_index_expression(
     if (auto* interpreter = shell ? shell->get_interpreter() : nullptr; interpreter != nullptr) {
         result = interpreter->evaluate_value_subscript(trimmed);
     }
-    if (result < 0 && array != nullptr && !array->empty()) {
+    if (result >= 0) {
+        return positive_index(result);
+    }
+    if (array != nullptr && !array->empty()) {
         result = array->rbegin()->first + (result + 1);
     }
     if (result < 0) {
@@ -2327,7 +2402,7 @@ size_t VariableManager::find_local_frame(const std::string& name) const {
 
 // Search the frames below LIMIT.
 size_t VariableManager::find_local_frame(const std::string& name, size_t limit) const {
-    for (size_t depth = limit; depth > 0; --depth) {
+    for (size_t depth = limit; depth > first_visible_scope(); --depth) {
         const size_t frame = depth - 1;
         if ((!local_variable_stack[frame].empty() &&
              local_variable_stack[frame].count(name) != 0) ||
@@ -2557,9 +2632,9 @@ bool VariableManager::assign_array_element_value(const std::string& name,
     const auto bad_subscript = [&] {
         return std::runtime_error(name + "[" + index_expr + "]: bad array subscript");
     };
-    if (name == "DIRSTACK" && is_dynamic_bash_array(name)) {
+    if (name == "DIRSTACK" && is_dynamic_array(name)) {
         // An assignment changes an existing entry. Only cd changes entry 0.
-        const auto entries = read_dynamic_bash_array(name);
+        const auto entries = read_dynamic_array(name);
         const auto index = evaluate_array_index_expression(index_expr);
         if (index && *index > 0 && *index < static_cast<long long>(entries.size())) {
             auto& stack = shell->get_directory_stack();
@@ -2582,6 +2657,23 @@ bool VariableManager::assign_array_element_value(const std::string& name,
     }
 
     IndexedArray* array = local_scope ? get_local_array(name) : get_global_array(name);
+    if (!array && config::is_zsh_mode() && !is_dynamic_array(name)) {
+        if (auto scalar = get_variable_if_set(name)) {
+            const auto offsets = string_utils::character_offsets(*scalar);
+            const auto size = static_cast<long long>(offsets.size() - 1);
+            const auto raw = shell->get_interpreter()->evaluate_value_subscript(index_expr);
+            const auto index =
+                raw < 0 ? size + raw
+                        : raw - (shell->get_shell_option(ShellOption::KshArrays) ? 0 : 1);
+            if (index < 0) {
+                throw bad_subscript();
+            }
+            const size_t pos = static_cast<size_t>(std::min(index, size));
+            const size_t end = index < size ? offsets[pos + 1] : scalar->size();
+            scalar->replace(append ? end : offsets[pos], append ? 0 : end - offsets[pos], value);
+            return assign_scalar_in_frame(name, *scalar, false, frame);
+        }
+    }
     auto index = evaluate_array_index_expression(index_expr, array);
     if (!index.has_value()) {
         throw bad_subscript();

@@ -58,6 +58,7 @@ struct FunctionDefinition {
     // the source text that its spans index. tree_line counts the lines before it.
     std::shared_ptr<const std::string> tree_source;
     std::shared_ptr<const syntax::List> tree_list;
+    bool function_keyword = false;
     size_t tree_line = 0;
     std::string defined_source;
 };

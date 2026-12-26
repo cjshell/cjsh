@@ -112,7 +112,7 @@ bool completions_enabled = true;
 bool completion_learning_enabled = true;
 std::optional<bool> smart_cd_override;
 bool smart_cd_enabled() {
-    return !is_posix_mode() && smart_cd_override.value_or(!is_bash_mode());
+    return !is_posix_mode() && smart_cd_override.value_or(shell_dialect() == ShellDialect::Cjsh);
 }
 bool extglob_enabled = false;
 bool syntax_highlighting_enabled = true;
@@ -1094,7 +1094,7 @@ std::vector<std::pair<std::string, std::string>> setup_user_system_vars(
         cjsh_env::env_vars().insert_or_assign("CJSH_VERSION", version_str);
     }
 
-    if (config::is_posix_mode()) {
+    if (config::shell_dialect() == config::ShellDialect::Posix) {
         if (getenv("POSIXLY_CORRECT") != nullptr) {
             (void)env_vars.emplace_back("POSIXLY_CORRECT", "1");
         } else {

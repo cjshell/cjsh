@@ -89,6 +89,7 @@ GrammarRules with_runtime_extensions(GrammarRules rules);
 
 // The rules for the current dialect and extglob option.
 GrammarRules current_grammar_rules();
+bool is_zsh_glob_qualifier(std::string_view suffix);
 
 // The reserved words of the grammar. Use this list for parsing, alias expansion, and type.
 // The operators of a [[ ]] command.

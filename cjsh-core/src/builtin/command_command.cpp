@@ -47,7 +47,15 @@
 #include "shell_env.h"
 
 int command_command(const std::vector<std::string>& args, Shell* shell) {
-    if (builtin_handle_help(args, {"Usage: command [-pVv] COMMAND [ARG ...]",
+    const bool whence = !args.empty() && args.front() == "whence";
+    if (whence &&
+        builtin_handle_help(
+            args, {"Usage: whence [-vp] NAME ...", "Show how the shell resolves each name.",
+                   "Use -v for descriptions. Use -p to search PATH only."})) {
+        return 0;
+    }
+    if (!whence &&
+        builtin_handle_help(args, {"Usage: command [-pVv] COMMAND [ARG ...]",
                                    "Execute COMMAND with arguments, bypassing shell functions.", "",
                                    "Options:", "  -p    Use a default PATH value",
                                    "  -v    Print a description of COMMAND (similar to type)",
@@ -56,12 +64,23 @@ int command_command(const std::vector<std::string>& args, Shell* shell) {
     }
 
     bool use_default_path = false;
-    bool describe_command = false;
+    bool describe_command = whence;
+    bool path_only = false;
     bool verbose_description = false;
     size_t start_index = 1;
 
-    const bool options_ok =
-        builtin_parse_short_options(args, start_index, "command", [&](char option) {
+    const bool options_ok = builtin_parse_short_options(
+        args, start_index, whence ? "whence" : "command", [&](char option) {
+            if (whence) {
+                if (option == 'p') {
+                    path_only = true;
+                } else if (option == 'v') {
+                    verbose_description = true;
+                } else {
+                    return false;
+                }
+                return true;
+            }
             switch (option) {
                 case 'p':
                     use_default_path = true;
@@ -103,14 +122,14 @@ int command_command(const std::vector<std::string>& args, Shell* shell) {
             } else if (resolution.is_keyword) {
                 kind = "shell keyword";
             }
-            if (kind != nullptr) {
+            if (kind != nullptr && !path_only) {
                 if (verbose_description) {
                     if (resolution.has_alias) {
                         std::cout << command_name << " is aliased to `" << resolution.alias_value
                                   << "'\n";
                     } else {
                         std::cout << command_name << " is a " << kind << '\n';
-                        if (resolution.has_function && !config::is_posix_mode()) {
+                        if (!whence && resolution.has_function && !config::is_posix_mode()) {
                             std::cout << shell->get_interpreter()
                                              ->get_function_definition_text(command_name)
                                              .value_or("")
@@ -139,7 +158,7 @@ int command_command(const std::vector<std::string>& args, Shell* shell) {
                 if (verbose_description) {
                     print_error({ErrorType::UNKNOWN_ERROR,
                                  ErrorSeverity::ERROR,
-                                 "command",
+                                 whence ? "whence" : "command",
                                  command_name + ": not found",
                                  {}});
                 }

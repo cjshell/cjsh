@@ -114,6 +114,9 @@ enum class ShellOption : std::uint8_t {
     Checkhash,
     LocalvarInherit,
     LocalvarUnset,
+    ShWordSplit,
+    GlobSubst,
+    KshArrays,
     Count
 };
 
@@ -123,6 +126,7 @@ struct ShellOptionDescriptor {
     const char* name;
     bool shopt = false;
     bool bash_only = false;
+    bool zsh_only = false;
 };
 
 const std::array<ShellOptionDescriptor, static_cast<size_t>(ShellOption::Count)>&
