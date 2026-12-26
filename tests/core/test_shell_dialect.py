@@ -108,6 +108,8 @@ SCRIPT_CASES = {
         ('echo "${POSIXLY_CORRECT-unset}"', "unset\n"),
     ],
     "ksh93": SHARED_CASES + [
+        ("alias say='print hi'; whence -v if say; whence say", "if is a keyword\nsay is an alias for 'print hi'\n'print hi'\n"),
+        ('PATH=/bin; whence -v sh :; whence -vp sh', "sh is a tracked alias for /bin/sh\n: is a special shell builtin\n/bin/sh\n"),
         (r'print "line\cend" next; print stuff', "line stuff\n"),
         ('echo "$((3.5%2)) $((1.0/0)) $((0.0/0))"', "1 inf nan\n"),
         ('n=2.5; a=(one two three); echo "${a[n]}"', "three\n"),
@@ -119,6 +121,10 @@ SCRIPT_CASES = {
         ('((n=1.25)); ((n+=.75)); echo "$n:$((n * 2.5))"', "2:5\n"),
     ],
     "zsh": SHARED_CASES + [
+        ("alias say='print hi'; whence -v if say; whence say", "if is a reserved word\nsay is an alias for print hi\nprint hi\n"),
+        ('whence -v missing_cjsh_tool; echo "$?"', "missing_cjsh_tool not found\n1\n"),
+        ('typeset -A a; a[foo]=bar; echo "${(k)a}:${(v)a}:$a[foo]"', "foo:bar:bar\n"),
+        ('setopt pipefail; false | true; echo "$?:${pipestatus[1]}:${pipestatus[2]}"', "1:1:0\n"),
         ('x=1.25; ((x++)); echo "$x"; ((y=.75)); ((y=2)); echo "$y"', "2.25\n2.0000000000\n"),
         ('x=1.25; echo "$((x++)) $((++x)) $((x--)) $((--x))"', "1.25 3.25 3.25 1.25\n"),
         ('a=(one two); a[4]=four; echo "$#a:$a"; unset "a[1]"; echo "$#a:$a"', "4:one two  four\n4: two  four\n"),
@@ -355,6 +361,9 @@ def main():
     native("Zsh invalid escape option", "print -e abc", "", 1, zsh)
     native("Zsh sparse array length", 'a=(one); a[10000002]=x; echo "$#a:${#a[@]}"; echo "$a"',
            "10000002:10000002\n", 1, zsh)
+    native("Zsh function description", "f() { :; }; whence -v f", "f is a shell function from zsh\n", flags=zsh)
+    native("Zsh missing name", "whence", "", 1, zsh)
+    native("KornShell missing name", "whence", "", 2, ksh)
     native("Zsh qualifier syntax", 'print -l -- *(.) *(/) *(@)', "", flags=(*zsh, "-n"))
     native("Zsh qualifier filters", ': > a; : > .b; ln -s a sym; print -l -- *(.D) *(@) absent*(N)', ".b\na\nsym\n", flags=zsh)
     native("Zsh option isolation", 'setopt shwordsplit; (unsetopt shwordsplit); [[ -o shwordsplit ]] && echo yes', "yes\n", flags=zsh)

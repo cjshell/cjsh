@@ -4181,7 +4181,7 @@ std::string ShellScriptInterpreter::expand_tree_parameter(
                 check_parameter_set(name);
                 return string_utils::join_strings(
                     array_values(variable_manager, {name, false, false, {}, false}),
-                    std::string(expr.substr(3, end - 3)));
+                    expr.substr(3, end - 3));
             }
         }
         const auto colon = expr.find(':');

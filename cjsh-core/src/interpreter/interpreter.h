@@ -153,6 +153,7 @@ class ShellScriptInterpreter {
     bool has_function(const std::string& name) const;
     // The first line of a function and the file that defined it.
     std::string function_location(const std::string& name) const;
+    std::string function_source(const std::string& name) const;
     bool resolves_to_function(const std::string& name) const;
     bool unset_function(const std::string& name);
     std::vector<std::string> get_function_names() const;

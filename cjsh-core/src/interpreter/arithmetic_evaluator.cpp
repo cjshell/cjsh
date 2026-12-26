@@ -662,7 +662,7 @@ long long ArithmeticEvaluator::apply(Op op, long long a, long long b) {
 }
 
 long long ArithmeticEvaluator::integer(double value) {
-    if (!(value >= -0x1p63 && value < 0x1p63)) {
+    if (!std::isfinite(value) || value < -0x1p63 || value >= 0x1p63) {
         throw ArithmeticError("number outside the integer range");
     }
     return static_cast<long long>(value);

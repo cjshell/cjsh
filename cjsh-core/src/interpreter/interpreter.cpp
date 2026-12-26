@@ -1193,6 +1193,11 @@ std::string ShellScriptInterpreter::function_location(const std::string& name) c
                : std::to_string(it->second->tree_line + 1) + ' ' + it->second->defined_source;
 }
 
+std::string ShellScriptInterpreter::function_source(const std::string& name) const {
+    const auto it = functions.find(name);
+    return it == functions.end() ? std::string{} : it->second->defined_source;
+}
+
 bool ShellScriptInterpreter::has_function(const std::string& name) const {
     return function_evaluator::has_function(functions, name);
 }
