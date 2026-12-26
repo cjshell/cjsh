@@ -33,22 +33,27 @@
 #include <cstdint>
 #include <deque>
 #include <functional>
-#include <stdexcept>
 #include <string>
 #include <string_view>
 
+#include "interpreter_error.h"
+
 // An invalid arithmetic expression. It ends the command that expands the expression, but
 // not the shell.
-class ArithmeticError : public std::runtime_error {
+class ArithmeticError : public InterpreterError {
    public:
-    using std::runtime_error::runtime_error;
+    explicit ArithmeticError(const std::string& message)
+        : InterpreterError(message, Kind::Arithmetic) {
+    }
 };
 
 // An invalid expression in an array subscript. Unlike ArithmeticError, it also ends the
 // line in (( )), let, and [[ ]], as in Bash.
-class SubscriptError : public std::runtime_error {
+class SubscriptError : public InterpreterError {
    public:
-    using std::runtime_error::runtime_error;
+    explicit SubscriptError(const std::string& message)
+        : InterpreterError(message, Kind::Arithmetic) {
+    }
 };
 
 // Evaluate shell arithmetic with the operators, precedence, and integer forms of bash.
