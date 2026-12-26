@@ -26,11 +26,7 @@
   SOFTWARE.
 -->
 
-# CJ's Shell (cjsh)
-
-[![Version](https://img.shields.io/github/v/release/cjshell/cjsh?label=version)](https://github.com/cjshell/cjsh/releases/latest)
-[![Tests](https://img.shields.io/github/actions/workflow/status/cjshell/cjsh/ci.yml?label=tests)](https://github.com/cjshell/cjsh/actions/workflows/ci.yml)
-[![Documentation](https://img.shields.io/badge/documentation-online-blue)](https://cjshell.github.io/cjsh/)
+# CJ's Shell (cjsh) [![Version](https://img.shields.io/github/v/release/cjshell/cjsh?label=version)](https://github.com/cjshell/cjsh/releases/latest) [![Documentation](https://img.shields.io/badge/documentation-online-blue)](https://cjshell.github.io/cjsh/) [![Tests](https://img.shields.io/github/actions/workflow/status/cjshell/cjsh/ci.yml?label=tests)](https://github.com/cjshell/cjsh/actions/workflows/ci.yml)
 
 [![POSIX mode on yash](https://img.shields.io/endpoint?url=https://cjshell.github.io/cjsh/metrics/posix.json)](https://cjshell.github.io/cjsh/reference/language-compatibility/#measured-results)
 [![Bash mode on Oils](https://img.shields.io/endpoint?url=https://cjshell.github.io/cjsh/metrics/bash.json)](https://cjshell.github.io/cjsh/reference/language-compatibility/#measured-results)
