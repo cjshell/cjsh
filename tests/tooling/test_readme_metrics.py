@@ -27,14 +27,33 @@
 # SOFTWARE.
 
 import sys
+import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import readme_metrics as metrics
 
 
 class ReportTests(unittest.TestCase):
+    def test_oils_uses_the_physical_path_for_cd(self):
+        def run(args, **kwargs):
+            if "--work" in args:
+                path = Path(args[args.index("--work") + 1])
+                self.assertEqual(path, path.resolve())
+            return metrics.subprocess.CompletedProcess(
+                args, 0, "CJSH_TEST_COUNTS passed=1 failed=0 skipped=0\nBASH_MATCH passed=1 failed=0 skipped=0"
+            )
+
+        with tempfile.TemporaryDirectory() as root:
+            alias = Path(root) / "link"
+            alias.symlink_to(root, target_is_directory=True)
+            with patch.object(tempfile, "tempdir", str(alias)), patch.object(metrics, "OUTPUT", Path(root)), \
+                    patch.dict(metrics.os.environ, CJSH_OILS_SPEC_DIR=root, CJSH_YASH_SRC_DIR=root), \
+                    patch.object(metrics.subprocess, "run", run):
+                metrics.conformance()
+
     def test_equal_workload_weights_and_slowdowns(self):
         rows = [{"cjsh": 1, "fish": 8}, {"cjsh": 100, "fish": 50}]
         self.assertAlmostEqual(metrics.speedup(rows, "fish"), 2)

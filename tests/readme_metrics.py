@@ -69,9 +69,10 @@ def conformance():
                 prefix = "BASH_MATCH"
             else:
                 directory = "CJSH_OILS_SPEC_DIR" if suite == "Oils" else "CJSH_YASH_SRC_DIR"
+                # Oils compares the physical path from pwd -P with the work directory.
                 args = ["tests/conformance/run_conformance.py", suite.lower(), "--report-only",
                         "--cjsh", str(Path(timer.CJSH_BINARY).resolve()), "--dialect", name,
-                        "--suite-dir", os.environ[directory], "--work", work + "/cases"]
+                        "--suite-dir", os.environ[directory], "--work", str(Path(work).resolve() / "cases")]
                 prefix = "CJSH_TEST_COUNTS"
             run = subprocess.run([sys.executable, "-I", *args], stdout=subprocess.PIPE, text=True)
             print(run.stdout, flush=True)
