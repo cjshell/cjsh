@@ -64,11 +64,17 @@ scores = compatibility.find(id="conformance-tests").find_next("table")
 readme = unquote(Path("README.md").read_text())
 for row in scores.select("tbody tr"):
     dialect, oils, reference, yash = [cell.get_text(strip=True) for cell in row.select("td")]
-    label = f"{dialect.split()[0]} mode vs {reference.split()[0]}"
-    rates = f"{pass_rate(oils)} vs {pass_rate(reference)}"
-    assert f"img.shields.io/badge/{label}-{rates}-" in readme, label
+    pass_rate(oils)
+    pass_rate(reference)
     if yash != "No yash suite":
         pass_rate(yash)
+
+for name in ("posix", "bash", "native", "bash-match", "vs-bash", "vs-zsh", "vs-dash", "vs-fish"):
+    endpoint = f"{base}metrics/{name}.json"
+    assert f"img.shields.io/endpoint?url={endpoint}" in readme, name
+    if (root / "metrics").exists():
+        badge = json.loads((root / "metrics" / f"{name}.json").read_text())
+        assert badge["schemaVersion"] == 1 and badge["message"] in compatibility.get_text(), name
 
 index = json.loads((root / "search/search_index.json").read_text())
 locations = {doc["location"] for doc in index["docs"]}

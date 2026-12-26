@@ -26,15 +26,17 @@
   SOFTWARE.
 -->
 
-# CJ's Shell (cjsh)
+# CJ's Shell (cjsh) [![Version](https://img.shields.io/github/v/release/cjshell/cjsh?label=version)](https://github.com/cjshell/cjsh/releases/latest) [![Documentation](https://img.shields.io/badge/documentation-online-blue)](https://cjshell.github.io/cjsh/) [![Tests](https://img.shields.io/github/actions/workflow/status/cjshell/cjsh/ci.yml?label=tests)](https://github.com/cjshell/cjsh/actions/workflows/ci.yml)
 
-[![Version](https://img.shields.io/github/v/release/cjshell/cjsh?label=version)](https://github.com/cjshell/cjsh/releases/latest)
-[![Tests](https://img.shields.io/github/actions/workflow/status/cjshell/cjsh/ci.yml?label=tests)](https://github.com/cjshell/cjsh/actions/workflows/ci.yml)
-[![Documentation](https://img.shields.io/badge/documentation-online-blue)](https://cjshell.github.io/cjsh/)
+[![POSIX mode on yash](https://img.shields.io/endpoint?url=https://cjshell.github.io/cjsh/metrics/posix.json)](https://cjshell.github.io/cjsh/reference/language-compatibility/#measured-results)
+[![Bash mode on Oils](https://img.shields.io/endpoint?url=https://cjshell.github.io/cjsh/metrics/bash.json)](https://cjshell.github.io/cjsh/reference/language-compatibility/#measured-results)
+[![Native mode on Oils](https://img.shields.io/endpoint?url=https://cjshell.github.io/cjsh/metrics/native.json)](https://cjshell.github.io/cjsh/reference/language-compatibility/#measured-results)
+[![Bash mode matches Bash 5.3 stdout and exit status](https://img.shields.io/endpoint?url=https://cjshell.github.io/cjsh/metrics/bash-match.json)](https://cjshell.github.io/cjsh/reference/language-compatibility/#measured-results)
 
-[![Native mode vs Bash on Oils, 92.5% vs 93.2%](https://img.shields.io/badge/Native%20mode%20vs%20Bash-92.5%25%20vs%2093.2%25-087f73)](https://cjshell.github.io/cjsh/reference/language-compatibility/#conformance-tests)
-[![POSIX mode vs dash on Oils, 60.1% vs 59.7%](https://img.shields.io/badge/POSIX%20mode%20vs%20dash-60.1%25%20vs%2059.7%25-087f73)](https://cjshell.github.io/cjsh/reference/language-compatibility/#conformance-tests)
-[![Bash mode vs Bash on Oils, 94.1% vs 93.4%](https://img.shields.io/badge/Bash%20mode%20vs%20Bash-94.1%25%20vs%2093.4%25-087f73)](https://cjshell.github.io/cjsh/reference/language-compatibility/#conformance-tests)
+[![Native cjsh speedup vs Bash across 12 tasks](https://img.shields.io/endpoint?url=https://cjshell.github.io/cjsh/metrics/vs-bash.json)](https://cjshell.github.io/cjsh/reference/language-compatibility/#measured-results)
+[![Native cjsh speedup vs Zsh across 12 tasks](https://img.shields.io/endpoint?url=https://cjshell.github.io/cjsh/metrics/vs-zsh.json)](https://cjshell.github.io/cjsh/reference/language-compatibility/#measured-results)
+[![Native cjsh speedup vs dash across 12 tasks](https://img.shields.io/endpoint?url=https://cjshell.github.io/cjsh/metrics/vs-dash.json)](https://cjshell.github.io/cjsh/reference/language-compatibility/#measured-results)
+[![Native cjsh speedup vs fish across 12 tasks](https://img.shields.io/endpoint?url=https://cjshell.github.io/cjsh/metrics/vs-fish.json)](https://cjshell.github.io/cjsh/reference/language-compatibility/#measured-results)
 
 cjsh combines POSIX shell scripting with fuzzy completion, syntax highlighting, multiline editing, and searchable history. One binary includes the shell and its editor.
 
@@ -43,8 +45,8 @@ cjsh combines POSIX shell scripting with fuzzy completion, syntax highlighting, 
 ## Why cjsh?
 
 - **Three dialects.** Run native cjsh scripts, select POSIX mode with `--posix`, or try experimental Bash 5.3 support with `--dialect bash`.
-- **Conformance.** The badges compare each dialect with its reference shell across 2,469 Oils cases. POSIX mode also passed **99.8%** of 11,071 yash tests.
-- **Performance.** cjsh shows completions while it loads descriptions. In native mode, `text=$(<file)` reads a file without starting a subshell or running `cat`.
+- **Compatibility.** The yash suite tests POSIX behavior. Oils also tests shell extensions. A separate check compares Bash mode with Bash 5.3 on the same scripts.
+- **Performance.** The badges compare native cjsh with Bash, Zsh, dash, and fish across 12 noninteractive tasks. Each ratio includes startup. [See all timings and raw samples](https://cjshell.github.io/cjsh/reference/language-compatibility/#measured-results).
 
 [Try cjsh in your browser](https://cjshell.github.io/cjsh/playground/) · [Quick start](https://cjshell.github.io/cjsh/how-to/quick-start/) · [Test results](https://cjshell.github.io/cjsh/reference/language-compatibility/#conformance-tests)
 

@@ -36,11 +36,18 @@ on:
       - 'cjsh-core/src/**'
       - 'cjsh-isocline/src/**'
       - 'tests/docs/**'
+      - 'tests/readme_metrics.py'
+      - 'tests/tooling/test_readme_metrics.py'
       - '.github/scripts/playground/**'
       - '.github/workflows/deploy-docs.yml'
   pull_request:
     paths: *docs
   workflow_dispatch:
+  workflow_call:
+    inputs:
+      source_ref:
+        type: string
+        required: true
 
 permissions:
   contents: read
@@ -49,16 +56,30 @@ jobs:
   check:
     runs-on: ubuntu-latest
     timeout-minutes: 30
+    outputs:
+      refresh: ${{ steps.metrics.outputs.refresh }}
     steps:
       - uses: actions/checkout@v5
         with:
           persist-credentials: false
+          ref: ${{ inputs.source_ref && 'master' || github.sha }}
+      - id: metrics
+        name: Check for a published report
+        env:
+          RELEASE_REF: ${{ inputs.source_ref }}
+        run: |
+          git fetch --depth=1 origin gh-pages
+          if [[ -n "$RELEASE_REF" || "$GITHUB_EVENT_NAME" == workflow_dispatch ]] ||
+             ! git cat-file -e FETCH_HEAD:metrics/report.txt; then
+            echo refresh=true >> "$GITHUB_OUTPUT"
+          fi
       - uses: actions/setup-python@v6
         with:
           python-version: '3.13'
           cache: pip
           cache-dependency-path: docs/requirements.txt
       - run: python -m pip install -r docs/requirements.txt
+      - run: python tests/tooling/test_readme_metrics.py
       - &playground
         name: Build the playground with Emscripten
         run: bash .github/scripts/playground/build.sh
@@ -81,9 +102,37 @@ jobs:
           if-no-files-found: ignore
           retention-days: 7
 
-  deploy:
+  metrics:
     needs: check
-    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/master'
+    if: needs.check.outputs.refresh == 'true'
+    runs-on: macos-26
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ inputs.source_ref || github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6.3.0
+        with:
+          python-version: '3.13'
+      - run: brew install bash dash-shell fish
+      - run: sh .github/scripts/setup-conformance.sh
+      - run: cmake --preset release
+      - run: cmake --build --preset release --target cjsh --parallel 2
+      - name: Measure conformance and noninteractive workloads
+        run: JOBS=2 CJSH_YASH_JOBS=2 python3 tests/readme_metrics.py
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: readme-metrics
+          path: build/metrics/
+          if-no-files-found: error
+
+  deploy:
+    needs: [check, metrics]
+    if: >-
+      !cancelled() && needs.check.result == 'success' &&
+      (needs.metrics.result == 'success' || needs.metrics.result == 'skipped') &&
+      github.event_name != 'pull_request' && (github.ref == 'refs/heads/master' || inputs.source_ref)
     permissions:
       contents: write
     runs-on: ubuntu-latest
@@ -91,6 +140,15 @@ jobs:
       - uses: actions/checkout@v5
         with:
           fetch-depth: 0
+          ref: ${{ inputs.source_ref && 'master' || github.sha }}
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        if: needs.metrics.result == 'success'
+        with:
+          name: readme-metrics
+          path: docs/src/metrics
+      - name: Keep the previous release measurements
+        if: needs.metrics.result == 'skipped'
+        run: git archive origin/gh-pages metrics | tar -x -C docs/src
       - uses: actions/setup-python@v6
         with:
           python-version: '3.13'
@@ -98,5 +156,7 @@ jobs:
           cache-dependency-path: docs/requirements.txt
       - run: python -m pip install -r docs/requirements.txt
       - *playground
+      - run: mkdocs build --strict --config-file docs/mkdocs.yml
+      - run: python tests/docs/check.py
       # Each build of the playground module differs. Without --no-history, every deployment adds megabytes to gh-pages.
       - run: mkdocs gh-deploy --strict --force --no-history --config-file docs/mkdocs.yml
