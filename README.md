@@ -58,7 +58,7 @@ cjsh
 ```
 
 You can also [download a release](https://github.com/cjshell/cjsh/releases/latest),
-[install from the AUR](https://cjshell.github.io/cjsh/how-to/install/#arch-linux-aur),
+[install a Linux package](https://cjshell.github.io/cjsh/how-to/install/#package-managers),
 or [build from source](https://cjshell.github.io/cjsh/how-to/install/#build-from-source).
 
 ## Project
