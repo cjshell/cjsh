@@ -26,17 +26,19 @@
   SOFTWARE.
 -->
 
-# CJ's Shell (cjsh) [![Version](https://img.shields.io/github/v/release/cjshell/cjsh?label=version)](https://github.com/cjshell/cjsh/releases/latest) [![Documentation](https://img.shields.io/badge/documentation-online-blue)](https://cjshell.github.io/cjsh/) [![Tests](https://img.shields.io/github/actions/workflow/status/cjshell/cjsh/ci.yml?label=tests)](https://github.com/cjshell/cjsh/actions/workflows/ci.yml)
+# CJ's Shell (cjsh) [![Version](https://img.shields.io/github/v/release/cjshell/cjsh?label=version)](https://github.com/cjshell/cjsh/releases/latest) [![Tests](https://img.shields.io/github/actions/workflow/status/cjshell/cjsh/ci.yml?label=tests)](https://github.com/cjshell/cjsh/actions/workflows/ci.yml) [![Documentation](https://img.shields.io/badge/documentation-online-blue)](https://cjshell.github.io/cjsh/)
 
-[![POSIX mode on yash](https://img.shields.io/endpoint?url=https://cjshell.github.io/cjsh/metrics/posix.json)](https://cjshell.github.io/cjsh/reference/language-compatibility/#measured-results)
-[![Bash mode on Oils](https://img.shields.io/endpoint?url=https://cjshell.github.io/cjsh/metrics/bash.json)](https://cjshell.github.io/cjsh/reference/language-compatibility/#measured-results)
-[![Native mode on Oils](https://img.shields.io/endpoint?url=https://cjshell.github.io/cjsh/metrics/native.json)](https://cjshell.github.io/cjsh/reference/language-compatibility/#measured-results)
-[![Bash mode matches Bash 5.3 stdout and exit status](https://img.shields.io/endpoint?url=https://cjshell.github.io/cjsh/metrics/bash-match.json)](https://cjshell.github.io/cjsh/reference/language-compatibility/#measured-results)
-
-[![Native cjsh speedup vs Bash across 12 tasks](https://img.shields.io/endpoint?url=https://cjshell.github.io/cjsh/metrics/vs-bash.json)](https://cjshell.github.io/cjsh/reference/language-compatibility/#measured-results)
-[![Native cjsh speedup vs Zsh across 12 tasks](https://img.shields.io/endpoint?url=https://cjshell.github.io/cjsh/metrics/vs-zsh.json)](https://cjshell.github.io/cjsh/reference/language-compatibility/#measured-results)
-[![Native cjsh speedup vs dash across 12 tasks](https://img.shields.io/endpoint?url=https://cjshell.github.io/cjsh/metrics/vs-dash.json)](https://cjshell.github.io/cjsh/reference/language-compatibility/#measured-results)
-[![Native cjsh speedup vs fish across 12 tasks](https://img.shields.io/endpoint?url=https://cjshell.github.io/cjsh/metrics/vs-fish.json)](https://cjshell.github.io/cjsh/reference/language-compatibility/#measured-results)
+<p align="center">
+  <a href="https://cjshell.github.io/cjsh/reference/language-compatibility/#measured-results"><img src="https://img.shields.io/endpoint?url=https://cjshell.github.io/cjsh/metrics/posix.json" alt="POSIX mode on yash"></a>&ensp;
+  <a href="https://cjshell.github.io/cjsh/reference/language-compatibility/#measured-results"><img src="https://img.shields.io/endpoint?url=https://cjshell.github.io/cjsh/metrics/bash.json" alt="Bash mode on Oils"></a>&ensp;
+  <a href="https://cjshell.github.io/cjsh/reference/language-compatibility/#measured-results"><img src="https://img.shields.io/endpoint?url=https://cjshell.github.io/cjsh/metrics/native.json" alt="Native mode on Oils"></a>&ensp;
+  <a href="https://cjshell.github.io/cjsh/reference/language-compatibility/#measured-results"><img src="https://img.shields.io/endpoint?url=https://cjshell.github.io/cjsh/metrics/bash-match.json" alt="Bash mode matches Bash 5.3 stdout and exit status"></a>
+  <br>
+  <a href="https://cjshell.github.io/cjsh/reference/language-compatibility/#measured-results"><img src="https://img.shields.io/endpoint?url=https://cjshell.github.io/cjsh/metrics/vs-bash.json" alt="Native cjsh speedup vs Bash across 12 tasks"></a>&ensp;
+  <a href="https://cjshell.github.io/cjsh/reference/language-compatibility/#measured-results"><img src="https://img.shields.io/endpoint?url=https://cjshell.github.io/cjsh/metrics/vs-zsh.json" alt="Native cjsh speedup vs Zsh across 12 tasks"></a>&ensp;
+  <a href="https://cjshell.github.io/cjsh/reference/language-compatibility/#measured-results"><img src="https://img.shields.io/endpoint?url=https://cjshell.github.io/cjsh/metrics/vs-dash.json" alt="Native cjsh speedup vs dash across 12 tasks"></a>&ensp;
+  <a href="https://cjshell.github.io/cjsh/reference/language-compatibility/#measured-results"><img src="https://img.shields.io/endpoint?url=https://cjshell.github.io/cjsh/metrics/vs-fish.json" alt="Native cjsh speedup vs fish across 12 tasks"></a>
+</p>
 
 cjsh combines POSIX shell scripting with fuzzy completion, syntax highlighting, multiline editing, and searchable history. One binary includes the shell and its editor.
 
