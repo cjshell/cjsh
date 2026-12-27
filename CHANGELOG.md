@@ -116,6 +116,8 @@ date where available and the tag date otherwise, in the tag's local time zone.
 ### Fixed
 
 - On a Linux terminal without the line editor, react to each Ctrl-C at the prompt. In rare cases, the shell did not react until the next Enter key.
+- On a terminal without the line editor, print a job notice after the input line when the job ends during the prompt. The notice could split the line.
+- On macOS, start each command when job control is on. In rare cases on a busy computer, a command failed with `Operation not permitted`, because the shell and the new process set the process group at the same time.
 - cjsh turns off bracketed paste before it runs a command. Before, a program that asked for a password
   or a token, such as `gh secret set`, could save parts of the paste markers with the text.
 - `type`, `command -v`, `hash`, completion, and highlighting read an empty `PATH` entry as the
