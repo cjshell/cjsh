@@ -56,7 +56,6 @@
 #include "completions.h"
 #include "editline_viewport.h"
 #include "env.h"
-#include "env_internal.h"
 #include "fuzzy_match.h"
 #include "highlight.h"
 #include "history.h"
@@ -70,6 +69,26 @@
 #include "term.h"
 #include "tty.h"
 #include "unicode.h"
+
+_Static_assert(IC_VERSION >= 104, "The public header must identify the library version");
+_Static_assert(_Generic((ic_highlight_format_fun_t*)NULL,
+                   char* (*)(const char*, void*): 1,
+                   default: 0),
+               "The highlighter must accept text and user data");
+_Static_assert(_Generic((ic_typeahead_capture_allowed_fun_t*)NULL, bool (*)(void*): 1, default: 0),
+               "The capture callback must return a Boolean");
+_Static_assert(_Generic(&ic_vprintf, void (*)(const char*, va_list): 1, default: 0) &&
+                   _Generic(&ic_term_vwritef, void (*)(const char*, va_list): 1, default: 0),
+               "Both formatted output functions must accept a variable argument list");
+_Static_assert(IC_KEY_ACTION_TOGGLE_MENU_CONTROLS == IC_KEY_ACTION_SHOW_HELP,
+               "The menu controls alias must select help");
+_Static_assert(IC_KEY_CTRL_UP == IC_KEY_WITH_CTRL(IC_KEY_UP) &&
+                   IC_KEY_CTRL_DOWN == IC_KEY_WITH_CTRL(IC_KEY_DOWN) &&
+                   IC_KEY_CTRL_DEL == IC_KEY_WITH_CTRL(IC_KEY_DEL) &&
+                   IC_KEY_CTRL_INS == IC_KEY_WITH_CTRL(IC_KEY_INS) &&
+                   IC_KEY_CTRL_PAGEUP == IC_KEY_WITH_CTRL(IC_KEY_PAGEUP) &&
+                   IC_KEY_CTRL_PAGEDOWN == IC_KEY_WITH_CTRL(IC_KEY_PAGEDOWN),
+               "The control key aliases must preserve their modifiers");
 
 static void expect_safe_log(const char* format, ...) {
     va_list args;
@@ -181,19 +200,6 @@ static bool test_history_fuzzy_search(history_t* history, const char* query,
     return found;
 }
 
-static bool test_bind_key_named(const char* key_spec, const char* action_name) {
-    ic_keycode_t key = IC_KEY_NONE;
-    const ic_key_action_t action = ic_key_action_from_name(action_name);
-    return ic_parse_key_spec(key_spec, &key) && action != IC_KEY_ACTION__MAX &&
-           ic_bind_key(key, action);
-}
-
-static void set_typeahead_capture_gate(bool (*callback)(void*), void* arg) {
-    ic_env_t* env = ic_get_env();
-    env->typeahead_capture_allowed_callback = callback;
-    env->typeahead_capture_allowed_arg = arg;
-}
-
 static void set_env_string(const char** field, const char* value) {
     ic_env_t* env = ic_get_env();
     mem_free(env->mem, *field);
@@ -201,7 +207,7 @@ static void set_env_string(const char** field, const char* value) {
 }
 
 static void reset_typeahead_test_state(bool enabled) {
-    set_typeahead_capture_gate(NULL, NULL);
+    ic_set_typeahead_capture_allowed_callback(NULL, NULL);
     (void)ic_enable_typeahead(enabled);
     ic_typeahead_clear();
 }
@@ -304,6 +310,26 @@ static bool test_caret_control_widths(void) {
     EXPECT_TRUE(str_prev_ofs(malformed_followers, 5, NULL) == 5,
                 "non-caret backward movement should keep its existing follower scan");
     sbuf_free(input);  // also leaves the caret registry
+    return true;
+}
+
+static bool test_readline_disposition_name_mappings(void) {
+    EXPECT_STREQ(ic_readline_disposition_name(IC_READLINE_DISPOSITION_SUBMIT), "submit",
+                 "submit disposition name mismatch");
+    EXPECT_STREQ(ic_readline_disposition_name(IC_READLINE_DISPOSITION_INTERRUPT), "interrupt",
+                 "interrupt disposition name mismatch");
+    EXPECT_STREQ(ic_readline_disposition_name(IC_READLINE_DISPOSITION_EOF), "eof",
+                 "eof disposition name mismatch");
+    EXPECT_STREQ(ic_readline_disposition_name(IC_READLINE_DISPOSITION_STOP), "stop",
+                 "stop disposition name mismatch");
+    EXPECT_STREQ(ic_readline_disposition_name(IC_READLINE_DISPOSITION_IDLE), "idle",
+                 "idle disposition name mismatch");
+    EXPECT_STREQ(ic_readline_disposition_name(IC_READLINE_DISPOSITION_ERROR), "error",
+                 "error disposition name mismatch");
+    // Exercise the public API's fallback for an invalid enum value.
+    // NOLINTNEXTLINE(clang-analyzer-optin.core.EnumCastOutOfRange)
+    EXPECT_STREQ(ic_readline_disposition_name((ic_readline_disposition_t)999), "error",
+                 "unknown disposition should map to error");
     return true;
 }
 
@@ -505,11 +531,10 @@ static bool test_visible_whitespace_marker(void) {
     }
 
     env->show_whitespace_characters = false;
-    set_env_string((const char**)&env->whitespace_marker, NULL);
+    ic_set_whitespace_marker(NULL);
 
     const char* default_marker = "\xC2\xB7";  // UTF-8 middle dot
-    EXPECT_STREQ(ic_env_get_whitespace_marker(env), default_marker,
-                 "default whitespace marker mismatch");
+    EXPECT_STREQ(ic_get_whitespace_marker(), default_marker, "default whitespace marker mismatch");
 
     bool prev = ic_enable_visible_whitespace(true);
     EXPECT_FALSE(prev, "visible whitespace should report previously disabled state");
@@ -517,12 +542,13 @@ static bool test_visible_whitespace_marker(void) {
                 "visible whitespace flag should be enabled after calling API");
 
     const char* custom_marker = "<·>";
-    set_env_string((const char**)&env->whitespace_marker, custom_marker);
-    EXPECT_STREQ(ic_env_get_whitespace_marker(env), custom_marker,
+    ic_set_whitespace_marker(custom_marker);
+    ic_set_whitespace_marker(ic_get_whitespace_marker());
+    EXPECT_STREQ(ic_get_whitespace_marker(), custom_marker,
                  "custom whitespace marker should be applied verbatim");
 
-    set_env_string((const char**)&env->whitespace_marker, NULL);
-    EXPECT_STREQ(ic_env_get_whitespace_marker(env), default_marker,
+    ic_set_whitespace_marker(NULL);
+    EXPECT_STREQ(ic_get_whitespace_marker(), default_marker,
                  "resetting whitespace marker should restore default symbol");
 
     (void)ic_enable_visible_whitespace(false);
@@ -558,11 +584,11 @@ static bool test_multiline_start_line_count_clamp(void) {
 
 static void nested_leaf_completer(ic_completion_env_t* cenv, const char* prefix) {
     (void)prefix;
-    (void)ic_add_completion_ex(cenv, "nested-done", NULL, NULL);
+    (void)ic_add_completion(cenv, "nested-done");
 }
 
 static void nested_word_completer(ic_completion_env_t* cenv, const char* prefix) {
-    ic_complete_qword_ex(cenv, prefix, &nested_leaf_completer, NULL, '\\', NULL);
+    ic_complete_qword(cenv, prefix, &nested_leaf_completer, NULL);
 }
 
 static void nested_completion_builder(ic_completion_env_t* cenv, const char* prefix) {
@@ -587,10 +613,7 @@ static bool test_nested_word_completers_keep_their_closures(void) {
 }
 
 static void complete_fixture_filename(ic_completion_env_t* cenv, const char* prefix) {
-    ic_completer_fun_t* completer = NULL;
-    void* roots = NULL;
-    completions_get_completer(cenv->env->completions, &completer, &roots);
-    ic_complete_filename(cenv, prefix, 0, roots, ".long;.txt");
+    ic_complete_filename(cenv, prefix, 0, ic_completion_arg(cenv), ".long;.txt");
 }
 
 static bool check_filename_completion(ic_env_t* env, const char* roots, const char* input,
@@ -1874,20 +1897,38 @@ static bool test_history_search_sort_api(void) {
     }
 
     const char* metadata_key = "unexpected";
-    env->history_search_sort = IC_HISTORY_SEARCH_SORT_RECENT;
+
+    EXPECT_TRUE(ic_set_history_search_sort(IC_HISTORY_SEARCH_SORT_RECENT, NULL),
+                "history search sort should accept the default recency mode");
     EXPECT_TRUE(ic_get_history_search_sort(&metadata_key) == IC_HISTORY_SEARCH_SORT_RECENT,
                 "history search sort getter should report recency mode");
     EXPECT_TRUE(metadata_key == NULL, "recency sort should not expose a metadata key");
 
-    set_env_string((const char**)&env->history_search_sort_key, "project");
-    env->history_search_sort = IC_HISTORY_SEARCH_SORT_METADATA_DESC;
+    EXPECT_TRUE(ic_set_history_search_sort(IC_HISTORY_SEARCH_SORT_COMMAND_ASC, "ignored"),
+                "command sort should ignore an unnecessary metadata key");
+    metadata_key = "unexpected";
+    EXPECT_TRUE(ic_get_history_search_sort(&metadata_key) == IC_HISTORY_SEARCH_SORT_COMMAND_ASC,
+                "history search sort getter should report command ascending mode");
+    EXPECT_TRUE(metadata_key == NULL, "command sort should not expose a metadata key");
+
+    EXPECT_TRUE(ic_set_history_search_sort(IC_HISTORY_SEARCH_SORT_METADATA_DESC, "project"),
+                "metadata sort should accept a custom metadata key");
     metadata_key = NULL;
     EXPECT_TRUE(ic_get_history_search_sort(&metadata_key) == IC_HISTORY_SEARCH_SORT_METADATA_DESC,
                 "history search sort getter should report metadata descending mode");
-    EXPECT_STREQ(metadata_key, "project", "metadata sort getter should expose the key");
+    EXPECT_STREQ(metadata_key, "project", "metadata sort getter should expose the copied key");
 
-    set_env_string((const char**)&env->history_search_sort_key, NULL);
-    env->history_search_sort = IC_HISTORY_SEARCH_SORT_RECENT;
+    EXPECT_FALSE(ic_set_history_search_sort(IC_HISTORY_SEARCH_SORT_METADATA_ASC, NULL),
+                 "metadata sort should reject a missing metadata key");
+    metadata_key = NULL;
+    EXPECT_TRUE(ic_get_history_search_sort(&metadata_key) == IC_HISTORY_SEARCH_SORT_METADATA_DESC,
+                "failed metadata sort update should preserve the previous mode");
+    EXPECT_STREQ(metadata_key, "project", "failed metadata sort update should preserve the key");
+
+    EXPECT_FALSE(ic_set_history_search_sort(IC_HISTORY_SEARCH_SORT_METADATA_ASC, "bad key"),
+                 "metadata sort should reject whitespace in metadata keys");
+    EXPECT_TRUE(ic_set_history_search_sort(IC_HISTORY_SEARCH_SORT_RECENT, NULL),
+                "history search sort should be reset for later tests");
     return true;
 }
 
@@ -2148,6 +2189,32 @@ static bool test_unicode_decode_utf8_codepoints(void) {
     return true;
 }
 
+static bool test_unicode_encode_utf8_roundtrip(void) {
+    const unicode_codepoint_t cps[] = {0x24, 0x00A2, 0x20AC, 0x1F600};
+
+    for (size_t i = 0; i < sizeof(cps) / sizeof(cps[0]); ++i) {
+        uint8_t encoded[4] = {0, 0, 0, 0};
+        int encoded_len = unicode_encode_utf8(cps[i], encoded);
+        EXPECT_TRUE(encoded_len > 0 && encoded_len <= 4,
+                    "unicode_encode_utf8 should encode valid codepoints");
+
+        unicode_codepoint_t decoded = 0;
+        ssize_t bytes_read = 0;
+        EXPECT_TRUE(unicode_decode_utf8(encoded, encoded_len, &decoded, &bytes_read),
+                    "encoded bytes should decode successfully");
+        EXPECT_TRUE(decoded == cps[i], "decoded codepoint should match original encoded value");
+        EXPECT_TRUE(bytes_read == encoded_len,
+                    "decoder byte count should match encoded byte length");
+    }
+
+    uint8_t out[4] = {0, 0, 0, 0};
+    EXPECT_TRUE(unicode_encode_utf8(0x110000, out) == 0,
+                "encoder should reject codepoints above Unicode maximum");
+    EXPECT_TRUE(unicode_encode_utf8(0xD800, out) == 0,
+                "encoder should reject UTF-16 surrogate codepoints");
+    return true;
+}
+
 static bool test_unicode_qutf8_raw_byte_roundtrip(void) {
     const uint8_t invalid_utf8[] = {0xFF};
     ssize_t read = 0;
@@ -2176,6 +2243,36 @@ static bool test_unicode_qutf8_raw_byte_roundtrip(void) {
     EXPECT_TRUE(qutf8_out[0] == 0xE2 && qutf8_out[1] == 0x82 && qutf8_out[2] == 0xAC,
                 "Unicode codepoint should encode back to canonical UTF-8 bytes");
 
+    return true;
+}
+
+static bool test_unicode_width_calculation_with_invalid_and_ansi(void) {
+    static const uint8_t mixed[] = {'A', 0xE2, 0x82, 0xAC, 0x80, 'B'};
+    size_t width = unicode_calculate_utf8_width((const char*)mixed, sizeof(mixed));
+    EXPECT_TRUE(width == 4,
+                "utf8 width should count ASCII, valid UTF-8, and invalid bytes deterministically");
+
+    static const uint8_t ansi_and_invalid[] = {'\x1B', '[', '3', '1', 'm', 'A',
+                                               '\x1B', '[', '0', 'm', 0x80};
+    size_t ansi_chars = 0;
+    size_t visible_chars = 0;
+    size_t display_width = unicode_calculate_display_width(
+        (const char*)ansi_and_invalid, sizeof(ansi_and_invalid), &ansi_chars, &visible_chars);
+    EXPECT_TRUE(display_width == 2,
+                "display width should ignore ANSI escapes while counting invalid byte fallback");
+    EXPECT_TRUE(ansi_chars == 9,
+                "ANSI byte counter should include bytes belonging to both escape sequences");
+    EXPECT_TRUE(visible_chars == 2,
+                "visible character count should include regular glyphs and invalid byte fallback");
+
+    const char control_string[] = "A\033]0;title\033\\B\0337C";
+    EXPECT_TRUE(unicode_calculate_display_width(control_string, sizeof(control_string) - 1,
+                                                &ansi_chars, &visible_chars) == 3,
+                "terminal control sequences occupy no columns");
+    EXPECT_TRUE(visible_chars == 3 && ansi_chars == sizeof(control_string) - 4,
+                "the byte counts include both bytes of a string terminator");
+    EXPECT_TRUE(unicode_codepoint_width(0x110000) == 0 && unicode_codepoint_width(0x200B) == 0,
+                "invalid codepoints and the zero width space occupy no columns");
     return true;
 }
 
@@ -2295,6 +2392,7 @@ static bool test_push_raw_input_preconditions(void) {
 
     tty_t* saved_tty = env->tty;
     env->tty = NULL;
+    ic_set_tty_esc_delay(10, 20);
     EXPECT_FALSE(ic_push_raw_input(bytes, sizeof(bytes)),
                  "raw input push should fail when no TTY backend is available");
     EXPECT_FALSE(ic_push_key_event(KEY_ENTER),
@@ -2338,9 +2436,9 @@ static bool test_tty_escape_delay_setting(void) {
     tty_t* previous_tty = env->tty;
     struct tty_s tty_probe = {0};
     env->tty = &tty_probe;
-    tty_set_esc_delay(env->tty, 25, 7);
+    ic_set_tty_esc_delay(25, 7);
     const bool ordinary_values = tty_probe.esc_initial_timeout == 25 && tty_probe.esc_timeout == 7;
-    tty_set_esc_delay(env->tty, -1, 5001);
+    ic_set_tty_esc_delay(-1, 5001);
     const bool clamped_values = tty_probe.esc_initial_timeout == 0 && tty_probe.esc_timeout == 1000;
     env->tty = previous_tty;
 
@@ -2554,19 +2652,19 @@ static bool test_typeahead_toggle_lifecycle(void) {
     }
 
     reset_typeahead_test_state(false);
-    EXPECT_FALSE(env->typeahead_enabled, "typeahead should be disabled after reset");
+    EXPECT_FALSE(ic_typeahead_is_enabled(), "typeahead should be disabled after reset");
 
     bool previous = ic_enable_typeahead(true);
     EXPECT_FALSE(previous, "enabling typeahead should report previous disabled state");
-    EXPECT_TRUE(env->typeahead_enabled, "typeahead should be enabled");
+    EXPECT_TRUE(ic_typeahead_is_enabled(), "typeahead should be enabled");
 
     previous = ic_enable_typeahead(true);
     EXPECT_TRUE(previous, "enabling typeahead again should report previous enabled state");
-    EXPECT_TRUE(env->typeahead_enabled, "typeahead should remain enabled");
+    EXPECT_TRUE(ic_typeahead_is_enabled(), "typeahead should remain enabled");
 
     previous = ic_enable_typeahead(false);
     EXPECT_TRUE(previous, "disabling typeahead should report previous enabled state");
-    EXPECT_FALSE(env->typeahead_enabled, "typeahead should be disabled");
+    EXPECT_FALSE(ic_typeahead_is_enabled(), "typeahead should be disabled");
     EXPECT_TRUE(ic_typeahead_pending_initial_input_len(env) == 0,
                 "disabling typeahead should clear pending initial input");
     EXPECT_TRUE(ic_typeahead_pending_raw_byte_count(env) == 0,
@@ -2626,7 +2724,7 @@ static bool test_typeahead_capture_gate_registration_and_disabled_state(void) {
     g_typeahead_capture_gate_calls = 0;
     g_typeahead_capture_gate_result = true;
     g_typeahead_capture_gate_last_arg = NULL;
-    set_typeahead_capture_gate(stub_typeahead_capture_allowed, (void*)0xBEEF);
+    ic_set_typeahead_capture_allowed_callback(stub_typeahead_capture_allowed, (void*)0xBEEF);
 
     EXPECT_FALSE(ic_typeahead_capture_available_input(),
                  "disabled typeahead should not attempt capture");
@@ -3029,7 +3127,7 @@ static bool test_typeahead_prepare_clears_raw_without_controls_and_keeps_initial
 
     reset_typeahead_test_state(true);
     g_typeahead_capture_gate_result = false;
-    set_typeahead_capture_gate(stub_typeahead_capture_allowed, NULL);
+    ic_set_typeahead_capture_allowed_callback(stub_typeahead_capture_allowed, NULL);
     EXPECT_TRUE(ic_typeahead_ingest_raw_input((const uint8_t*)"abc", strlen("abc")),
                 "plain raw input should ingest");
     ic_typeahead_prepare_for_readline(env);
@@ -3051,7 +3149,7 @@ static bool test_typeahead_prepare_replays_control_raw_bytes_in_original_order(v
 
     reset_typeahead_test_state(true);
     g_typeahead_capture_gate_result = false;
-    set_typeahead_capture_gate(stub_typeahead_capture_allowed, NULL);
+    ic_set_typeahead_capture_allowed_callback(stub_typeahead_capture_allowed, NULL);
 
     static const uint8_t raw[] = {'a', 'b', 0x7F, 'c', 'd'};
     EXPECT_TRUE(ic_typeahead_ingest_raw_input(raw, sizeof(raw)), "control raw input should ingest");
@@ -3090,7 +3188,7 @@ static bool test_typeahead_prepare_failed_control_replay_preserves_initial_input
 
     reset_typeahead_test_state(true);
     g_typeahead_capture_gate_result = false;
-    set_typeahead_capture_gate(stub_typeahead_capture_allowed, NULL);
+    ic_set_typeahead_capture_allowed_callback(stub_typeahead_capture_allowed, NULL);
 
     static const uint8_t raw[] = {'r', 'u', 'n', '\r'};
     EXPECT_TRUE(ic_typeahead_ingest_raw_input(raw, sizeof(raw)), "Return raw input should ingest");
@@ -3138,17 +3236,21 @@ static bool test_prompt_marker_roundtrip(void) {
     }
 
     ic_set_prompt_marker("=> ", ".. ");
-    EXPECT_STREQ(env->prompt_marker, "=> ", "primary prompt marker should round-trip");
-    EXPECT_STREQ(env->cprompt_marker, ".. ", "continuation prompt marker should round-trip");
+    EXPECT_STREQ(ic_get_prompt_marker(), "=> ", "primary prompt marker should round-trip");
+    EXPECT_STREQ(ic_get_continuation_prompt_marker(), ".. ",
+                 "continuation prompt marker should round-trip");
+    ic_set_prompt_marker(ic_get_continuation_prompt_marker(), ic_get_prompt_marker());
+    EXPECT_STREQ(ic_get_prompt_marker(), ".. ", "The primary marker must change");
+    EXPECT_STREQ(ic_get_continuation_prompt_marker(), "=> ", "The markers must exchange values");
 
     ic_set_prompt_marker(":: ", NULL);
-    EXPECT_STREQ(env->prompt_marker, ":: ", "primary marker should update to custom value");
-    EXPECT_STREQ(env->cprompt_marker,
+    EXPECT_STREQ(ic_get_prompt_marker(), ":: ", "primary marker should update to custom value");
+    EXPECT_STREQ(ic_get_continuation_prompt_marker(),
                  ":: ", "NULL continuation marker should mirror primary marker");
 
     ic_set_prompt_marker(NULL, NULL);
-    EXPECT_STREQ(env->prompt_marker, "> ", "NULL primary marker should restore default marker");
-    EXPECT_STREQ(env->cprompt_marker, "> ",
+    EXPECT_STREQ(ic_get_prompt_marker(), "> ", "NULL primary marker should restore default marker");
+    EXPECT_STREQ(ic_get_continuation_prompt_marker(), "> ",
                  "NULL continuation marker should restore default continuation marker");
 
     return true;
@@ -3162,28 +3264,30 @@ static bool test_menu_prompt_api_roundtrip(void) {
 
     ic_set_history_search_prompt(NULL);
     ic_set_command_palette_prompt(NULL);
-    EXPECT_STREQ(ic_env_get_history_search_prompt(env),
+    EXPECT_STREQ(ic_get_history_search_prompt(),
                  "history search: ", "history search prompt default should be restored by NULL");
-    EXPECT_STREQ(ic_env_get_command_palette_prompt(env),
+    EXPECT_STREQ(ic_get_command_palette_prompt(),
                  "command palette: ", "command palette prompt default should be restored by NULL");
 
     char history_prompt[] = "hist> ";
     char palette_prompt[] = "cmd> ";
     ic_set_history_search_prompt(history_prompt);
     ic_set_command_palette_prompt(palette_prompt);
+    ic_set_history_search_prompt(ic_get_history_search_prompt());
+    ic_set_command_palette_prompt(ic_get_command_palette_prompt());
     history_prompt[0] = 'X';
     palette_prompt[0] = 'X';
 
-    EXPECT_STREQ(ic_env_get_history_search_prompt(env), "hist> ",
+    EXPECT_STREQ(ic_get_history_search_prompt(), "hist> ",
                  "history search prompt setter should copy caller storage");
-    EXPECT_STREQ(ic_env_get_command_palette_prompt(env), "cmd> ",
+    EXPECT_STREQ(ic_get_command_palette_prompt(), "cmd> ",
                  "command palette prompt setter should copy caller storage");
 
     ic_set_history_search_prompt(NULL);
     ic_set_command_palette_prompt(NULL);
-    EXPECT_STREQ(ic_env_get_history_search_prompt(env),
+    EXPECT_STREQ(ic_get_history_search_prompt(),
                  "history search: ", "history search prompt should reset to default");
-    EXPECT_STREQ(ic_env_get_command_palette_prompt(env),
+    EXPECT_STREQ(ic_get_command_palette_prompt(),
                  "command palette: ", "command palette prompt should reset to default");
 
     return true;
@@ -3343,6 +3447,38 @@ static bool test_mouse_reporting_option_toggles(void) {
     EXPECT_TRUE(env->mouse_reporting_enabled_by_default,
                 "smart mode should enable mouse capture by default");
 
+    EXPECT_TRUE(ic_enable_mouse_clicking(false),
+                "legacy mouse startup toggle should report previous enabled state");
+    EXPECT_FALSE(env->mouse_reporting_enabled_by_default,
+                 "legacy mouse startup toggle should disable startup capture");
+    EXPECT_TRUE(env->mouse_reporting_mode == IC_MOUSE_CLICKING_SMART,
+                "legacy mouse startup toggle should preserve smart mode");
+
+    EXPECT_FALSE(ic_enable_mouse_clicking(true),
+                 "legacy mouse startup toggle should report previous disabled state");
+    EXPECT_TRUE(env->mouse_reporting_enabled_by_default,
+                "legacy mouse startup toggle should enable startup capture");
+    EXPECT_TRUE(env->mouse_reporting_mode == IC_MOUSE_CLICKING_SMART,
+                "legacy mouse startup toggle should keep smart mode when already enabled");
+
+    env->mouse_reporting_mode = IC_MOUSE_CLICKING_DISABLED;
+    env->mouse_reporting_enabled_by_default = false;
+    EXPECT_FALSE(ic_enable_mouse_clicking(true),
+                 "legacy enable should report previous disabled startup state");
+    EXPECT_TRUE(env->mouse_reporting_mode == IC_MOUSE_CLICKING_SIMPLE,
+                "legacy enable should lift disabled mode to simple mode");
+    EXPECT_TRUE(env->mouse_reporting_enabled_by_default,
+                "legacy enable should turn startup mouse capture back on");
+
+    env->mouse_reporting_mode = IC_MOUSE_CLICKING_MENU_ONLY;
+    env->mouse_reporting_enabled_by_default = false;
+    EXPECT_FALSE(ic_enable_mouse_clicking(true),
+                 "legacy enable should report previous menu-only editing state");
+    EXPECT_TRUE(env->mouse_reporting_mode == IC_MOUSE_CLICKING_SIMPLE,
+                "legacy enable should lift menu-only mode to simple mode");
+    EXPECT_TRUE(env->mouse_reporting_enabled_by_default,
+                "legacy enable should activate editing capture from menu-only mode");
+
     env->mouse_reporting_status_line_enabled = true;
     EXPECT_TRUE(ic_enable_mouse_reporting_status_line(false),
                 "mouse status-line toggle should report previous enabled state");
@@ -3377,9 +3513,9 @@ static bool test_option_toggle_consistency(void) {
 
     EXPECT_TRUE(ic_menu_controls_are_enabled(), "Menus show controls by default");
     EXPECT_TRUE(ic_enable_menu_controls(false), "The setter returns the previous setting");
-    EXPECT_FALSE(ic_menu_controls_are_enabled(), "The getter returns the same setting");
-    EXPECT_FALSE(ic_enable_menu_controls(true), "The setter returns the previous setting");
-    EXPECT_TRUE(ic_menu_controls_are_enabled(), "The setter restores menu controls");
+    EXPECT_FALSE(ic_inline_help_is_enabled(), "The legacy getter returns the same setting");
+    EXPECT_FALSE(ic_enable_inline_help(true), "The legacy setter returns the previous setting");
+    EXPECT_TRUE(ic_menu_controls_are_enabled(), "The legacy setter restores menu controls");
 
     EXPECT_FALSE(ic_completion_auto_menu_is_enabled(),
                  "automatic completion menu should default to disabled");
@@ -3397,7 +3533,7 @@ static bool test_option_toggle_consistency(void) {
     EXPECT_FALSE(ic_enable_auto_tab(true), "auto-tab should report previously disabled state");
     EXPECT_TRUE(env->complete_autotab, "auto-tab flag should become enabled");
 
-    EXPECT_TRUE(ic_get_completion_preview_lines() == 0, "completion preview defaults to off");
+    EXPECT_FALSE(ic_completion_preview_is_enabled(), "completion preview defaults to off");
     EXPECT_FALSE(ic_enable_completion_preview(true),
                  "completion preview enable should report previously disabled state");
     EXPECT_TRUE(env->completion_preview_lines == SIZE_MAX,
@@ -3457,8 +3593,8 @@ static bool test_option_toggle_consistency(void) {
     EXPECT_TRUE(env->no_highlight, "highlight disable should set inverted flag");
 
     env->no_help = false;
-    EXPECT_TRUE(ic_enable_menu_controls(false),
-                "menu controls disable should report previously enabled state");
+    EXPECT_TRUE(ic_enable_inline_help(false),
+                "inline help disable should report previously enabled state");
     EXPECT_TRUE(env->no_help, "inline help disable should set inverted flag");
 
     env->highlight_current_line_number = true;
@@ -3473,14 +3609,26 @@ static bool test_option_toggle_consistency(void) {
     EXPECT_TRUE(ic_inline_right_prompt_follows_cursor(),
                 "inline right prompt follow getter should mirror state");
 
+    env->no_bracematch = false;
+    EXPECT_TRUE(ic_enable_brace_matching(false),
+                "brace matching disable should report previously enabled state");
+    EXPECT_TRUE(env->no_bracematch, "brace matching disable should set inverted flag");
+
+    env->no_autobrace = false;
+    EXPECT_TRUE(ic_enable_brace_insertion(false),
+                "brace insertion disable should report previously enabled state");
+    EXPECT_TRUE(env->no_autobrace, "brace insertion disable should set inverted flag");
+
     (void)ic_enable_multiline_indent(true);
     (void)ic_enable_hint(true);
     (void)ic_enable_spell_correct(true);
     (void)ic_enable_spell_correct_on_enter(false);
     (void)ic_enable_highlight(true);
-    (void)ic_enable_menu_controls(true);
+    (void)ic_enable_inline_help(true);
     (void)ic_enable_current_line_number_highlight(true);
     (void)ic_enable_inline_right_prompt_cursor_follow(false);
+    (void)ic_enable_brace_matching(true);
+    (void)ic_enable_brace_insertion(true);
     (void)ic_set_menu_highlight_mode(IC_MENU_HIGHLIGHT_NONE);
     return true;
 }
@@ -3526,11 +3674,16 @@ static bool test_brace_matching_skip_marker(void) {
 
 static void highlight_multibyte_ranges(ic_highlight_env_t* henv, const char* input, void* arg) {
     (void)arg;
-    ic_highlight(henv, 1, 3, "b");
+    ic_highlight_formatted(henv, input, "a[b]\xE2\x82\xAC[/b]\xC3\xA9");
     if (ic_highlight_is_visible(henv, 4, 6)) {
         ic_highlight(henv, 4, -1, "italic");
     }
     ic_highlight(henv, 4, -2, "underline");
+}
+
+static void highlight_formatted_mismatch(ic_highlight_env_t* henv, const char* input, void* arg) {
+    (void)arg;
+    ic_highlight_formatted(henv, input, "[b]short[/b]");
 }
 
 static bool test_highlight_multibyte_ranges(void) {
@@ -3550,7 +3703,9 @@ static bool test_highlight_multibyte_ranges(void) {
         accented_italic = accented_italic && attr.x.italic == IC_ON && attr.x.underline != IC_ON;
     }
 
-    // Exercise mismatched inner-brace recovery.
+    // Exercise formatted length-mismatch path and mismatched inner-brace recovery.
+    highlight(env->mem, env->bbcode, "longer text", attrs, highlight_formatted_mismatch, NULL, 0,
+              -1);
     attr_t match_attr = attr_none();
     match_attr.x.underline = IC_ON;
     attr_t error_attr = attr_none();
@@ -3891,8 +4046,11 @@ static bool test_abbreviation_management(void) {
     EXPECT_STREQ(env->abbreviations[0].expansion, "git commit --verbose",
                  "existing expansion should be replaced when trigger already exists");
 
-    ic_clear_abbreviations();
-    EXPECT_TRUE(env->abbreviation_count == 0, "clear should remove the abbreviation");
+    EXPECT_FALSE(ic_remove_abbreviation("missing"),
+                 "removing unknown trigger should report failure");
+    EXPECT_TRUE(ic_remove_abbreviation("gc"), "removing existing trigger should succeed");
+    EXPECT_TRUE(env->abbreviation_count == 0,
+                "abbreviation count should decrease after successful removal");
 
     EXPECT_TRUE(ic_add_abbreviation("ga", "git add"), "should allow adding first abbreviation");
     EXPECT_TRUE(ic_add_abbreviation("gs", "git status"), "should allow adding second abbreviation");
@@ -3900,6 +4058,39 @@ static bool test_abbreviation_management(void) {
     EXPECT_TRUE(env->abbreviation_count == 0 && env->abbreviation_capacity == 0,
                 "clear should reset abbreviation storage metadata");
     EXPECT_TRUE(env->abbreviations == NULL, "clear should release abbreviation array");
+
+    return true;
+}
+
+static bool test_brace_pair_setters_validation(void) {
+    ic_env_t* env = ensure_env();
+    if (env == NULL) {
+        return false;
+    }
+
+    ic_set_matching_braces("()<>[]");
+    EXPECT_STREQ(ic_env_get_match_braces(env), "()<>[]",
+                 "even-length matching brace string should be stored as-is");
+
+    ic_set_matching_braces("(");
+    EXPECT_STREQ(ic_env_get_match_braces(env), "()[]{}",
+                 "odd-length matching brace string should fall back to default");
+
+    ic_set_matching_braces(NULL);
+    EXPECT_STREQ(ic_env_get_match_braces(env), "()[]{}",
+                 "NULL matching brace string should fall back to default");
+
+    ic_set_insertion_braces("{}\"\"");
+    EXPECT_STREQ(ic_env_get_auto_braces(env), "{}\"\"",
+                 "even-length insertion brace string should be stored as-is");
+
+    ic_set_insertion_braces("{");
+    EXPECT_STREQ(ic_env_get_auto_braces(env), "()[]{}\"\"''",
+                 "odd-length insertion brace string should fall back to default");
+
+    ic_set_insertion_braces(NULL);
+    EXPECT_STREQ(ic_env_get_auto_braces(env), "()[]{}\"\"''",
+                 "NULL insertion brace string should fall back to default");
 
     return true;
 }
@@ -3991,21 +4182,21 @@ static bool test_key_binding_crud_and_profiles(void) {
     EXPECT_FALSE(ic_bind_key(IC_KEY_F3, IC_KEY_ACTION__MAX),
                  "binding invalid action enum should fail");
 
-    EXPECT_TRUE(test_bind_key_named("ctrl+x", "undo"),
+    EXPECT_TRUE(ic_bind_key_named("ctrl+x", "undo"),
                 "binding named action should accept known aliases");
     EXPECT_TRUE(ic_get_key_binding(IC_KEY_CTRL_X, &action),
                 "named binding should resolve to parsed keycode");
     EXPECT_TRUE(action == IC_KEY_ACTION_UNDO,
                 "named binding should map alias to expected action enum");
 
-    EXPECT_TRUE(test_bind_key_named("alt+.", "yank-last-arg"),
+    EXPECT_TRUE(ic_bind_key_named("alt+.", "yank-last-arg"),
                 "binding alt+. to yank-last-arg should succeed");
     EXPECT_TRUE(ic_get_key_binding(IC_KEY_WITH_ALT(ic_key_char('.')), &action),
                 "explicit alt+. yank-last-arg binding should be queryable");
     EXPECT_TRUE(action == IC_KEY_ACTION_YANK_LAST_ARG,
                 "alt+. should resolve to the yank-last-arg action");
 
-    EXPECT_TRUE(test_bind_key_named("alt+_", "insert-last-argument"),
+    EXPECT_TRUE(ic_bind_key_named("alt+_", "insert-last-argument"),
                 "binding alt+_ to insert-last-argument should succeed");
     EXPECT_TRUE(ic_get_key_binding(IC_KEY_WITH_ALT(ic_key_char('_')), &action),
                 "explicit alt+_ yank-last-arg binding should be queryable");
@@ -4344,6 +4535,10 @@ static bool test_key_action_name_mappings(void) {
     return true;
 }
 
+static bool is_lambda(const char* text, long len) {
+    return len == 2 && memcmp(text, "\xCE\xBB", 2) == 0;
+}
+
 static bool test_string_matching_and_token_helpers(void) {
     EXPECT_TRUE(ic_starts_with("prefix-value", "pre"),
                 "starts_with should match explicit ASCII prefixes");
@@ -4369,17 +4564,50 @@ static bool test_string_matching_and_token_helpers(void) {
                 "substring search requires text that contains the complete search string");
 
     EXPECT_TRUE(ic_char_is_white(" ", 1), "space should classify as whitespace");
+    EXPECT_TRUE(ic_char_is_nonwhite("x", 1), "regular letters should classify as non-whitespace");
     EXPECT_TRUE(ic_char_is_separator(";", 1), "semicolon should classify as separator");
     EXPECT_TRUE(ic_char_is_nonseparator("a", 1), "letters should classify as non-separators");
+    EXPECT_TRUE(ic_char_is_digit("9", 1), "digit classification should recognize decimal digits");
+    EXPECT_TRUE(ic_char_is_hexdigit("F", 1),
+                "hexdigit classification should recognize uppercase hexadecimal digits");
+    EXPECT_TRUE(ic_char_is_letter("Z", 1), "letter classification should recognize ASCII letters");
     EXPECT_TRUE(ic_char_is_idletter("_", 1), "idletter classification should include underscore");
     EXPECT_TRUE(ic_char_is_filename_letter(".", 1),
                 "filename letter classification should include period character");
-    ic_is_char_class_fun_t* classes[] = {ic_char_is_separator, ic_char_is_idletter,
-                                         ic_char_is_filename_letter};
+    ic_is_char_class_fun_t* classes[] = {ic_char_is_separator, ic_char_is_digit,
+                                         ic_char_is_hexdigit,  ic_char_is_letter,
+                                         ic_char_is_idletter,  ic_char_is_filename_letter};
     for (size_t i = 0; i < sizeof(classes) / sizeof(classes[0]); ++i) {
         EXPECT_FALSE(classes[i](NULL, 1), "a missing character cannot belong to a class");
         EXPECT_FALSE(classes[i]("A", 0), "an empty span cannot belong to a class");
     }
+
+    const char* lambdas = "\xCE\xBB\xCE\xBB";
+    EXPECT_TRUE(
+        ic_is_token(lambdas, 0, &is_lambda) == 4 && ic_is_token(lambdas, 2, &is_lambda) == -1,
+        "a token predicate should receive whole characters on both sides of a boundary");
+
+    const char* sample = "func test";
+    EXPECT_TRUE(ic_is_token(sample, -1, &ic_char_is_letter) == -1 &&
+                    ic_is_token(sample, 9, &ic_char_is_letter) == -1 &&
+                    ic_is_token(sample, 0, NULL) == -1,
+                "a token needs a character offset within the input and a predicate");
+    EXPECT_TRUE(ic_is_token(sample, 0, &ic_char_is_letter) == 4,
+                "token detector should report token length at token boundaries");
+    EXPECT_TRUE(ic_is_token(sample, 1, &ic_char_is_letter) == -1,
+                "token detector should reject offsets inside an existing token");
+    EXPECT_TRUE(ic_match_token(sample, 0, &ic_char_is_letter, "func") == 4,
+                "match_token should return token length on exact match");
+    EXPECT_TRUE(ic_match_token(sample, 0, &ic_char_is_letter, "fun") == 0,
+                "match_token should reject strict prefix matches");
+
+    const char* tokens[] = {"foo", "func", NULL};
+    EXPECT_TRUE(ic_match_any_token(sample, 0, &ic_char_is_letter, NULL) == 0,
+                "an absent token list cannot match a word");
+    EXPECT_TRUE(ic_match_any_token(sample, 0, &ic_char_is_letter, tokens) == 4,
+                "match_any_token should return matching token length when any candidate matches");
+    EXPECT_TRUE(ic_match_any_token(sample, 5, &ic_char_is_letter, tokens) == 0,
+                "match_any_token should return zero when no candidate matches");
 
     ssize_t number = 77;
     EXPECT_FALSE(ic_atoz("80px", &number), "decimal parsing should reject trailing text");
@@ -4414,11 +4642,39 @@ static bool test_prev_next_char_utf8_helpers(void) {
                 "next_char should advance over complete multi-byte UTF-8 sequence");
     EXPECT_TRUE(ic_next_char(sample, 4) == 5, "next_char should advance over trailing ASCII");
 
+    EXPECT_TRUE(ic_prev_char(sample, 5) == 4, "prev_char should step back one byte over ASCII");
+    EXPECT_TRUE(ic_prev_char(sample, 4) == 1,
+                "prev_char should step back over complete multi-byte UTF-8 sequence");
+    EXPECT_TRUE(ic_prev_char(sample, 1) == 0, "prev_char should step back to start of buffer");
+
     EXPECT_TRUE(ic_next_char(sample, 5) == -1, "next_char should fail at end-of-string cursor");
+    EXPECT_TRUE(ic_prev_char(sample, 0) == -1, "prev_char should fail at start-of-string cursor");
     EXPECT_TRUE(ic_next_char(NULL, 0) == -1, "next_char should reject NULL strings");
-    EXPECT_TRUE(ic_next_char(sample, 6) == -1,
+    EXPECT_TRUE(ic_prev_char(NULL, 0) == -1, "prev_char should reject NULL strings");
+    EXPECT_TRUE(ic_prev_char(sample, -1) == -1 && ic_next_char(sample, 6) == -1,
                 "positions outside the string have no adjacent character");
 
+    return true;
+}
+
+static bool test_string_copy_bounds(void) {
+    struct {
+        char text[4];
+        char guard;
+    } buffer = {{'?', '?', '?', '\0'}, '#'};
+
+    EXPECT_TRUE(ic_strcpy(buffer.text, sizeof(buffer.text), "abc"),
+                "an exact-fit string should include its terminator");
+    EXPECT_STREQ(buffer.text, "abc", "exact-fit copy should preserve the text");
+    EXPECT_TRUE(buffer.guard == '#', "copy should leave the next byte untouched");
+
+    EXPECT_TRUE(!ic_strcpy(buffer.text, sizeof(buffer.text), "abcd"),
+                "an oversized string should be rejected");
+    EXPECT_STREQ(buffer.text, "abc", "a rejected copy should leave the destination unchanged");
+    EXPECT_TRUE(!ic_strcpy(buffer.text, 0, ""), "a zero-capacity destination should be rejected");
+    EXPECT_TRUE(ic_strcpy(buffer.text, sizeof(buffer.text), ""), "an empty string should fit");
+    EXPECT_TRUE(buffer.text[0] == '\0' && buffer.text[1] == 'b' && buffer.guard == '#',
+                "an empty copy should write only its terminator");
     return true;
 }
 
@@ -5014,6 +5270,94 @@ static bool test_initial_input_env_lifecycle(void) {
     return true;
 }
 
+static bool test_unicode_display_width_control_codepoints(void) {
+    static const uint8_t control_mix[] = {'A', 0x01, 0x7F, 0x09, 'B'};
+    size_t ansi_chars = 0;
+    size_t visible_chars = 0;
+    size_t display_width = unicode_calculate_display_width(
+        (const char*)control_mix, sizeof(control_mix), &ansi_chars, &visible_chars);
+
+    EXPECT_TRUE(display_width == 2,
+                "control bytes should have zero width while printable bytes keep normal width");
+    EXPECT_TRUE(ansi_chars == 0, "plain control bytes should not be counted as ANSI escape bytes");
+    EXPECT_TRUE(visible_chars == 2,
+                "visible char count should exclude zero-width control codepoints");
+
+    size_t utf8_width = unicode_calculate_utf8_width((const char*)control_mix, sizeof(control_mix));
+    EXPECT_TRUE(utf8_width == 2,
+                "utf8 width helper should also treat C0/C1 controls as zero-width characters");
+
+    return true;
+}
+
+static bool test_unicode_display_width_osc_sequence_ignored(void) {
+    static const uint8_t osc_title[] = {'\x1B', ']', '0', ';',    't', 'i',
+                                        't',    'l', 'e', '\x07', 'X'};
+
+    size_t ansi_chars = 0;
+    size_t visible_chars = 0;
+    size_t width = unicode_calculate_display_width((const char*)osc_title, sizeof(osc_title),
+                                                   &ansi_chars, &visible_chars);
+    EXPECT_TRUE(width == 1, "OSC escape sequence bytes should not contribute to display width");
+    EXPECT_TRUE(visible_chars == 1,
+                "only printable payload after OSC sequence should count as visible text");
+    EXPECT_TRUE(ansi_chars == 10, "ANSI byte counter should include complete OSC sequence bytes");
+
+    return true;
+}
+
+static bool test_history_search_direction_and_position(void) {
+    alloc_t* mem = test_allocator();
+    if (mem == NULL) {
+        return false;
+    }
+
+    history_t* history = history_new(mem);
+    if (history == NULL) {
+        return false;
+    }
+
+    const char* history_path = "./isocline_history_search_behavior.log";
+    (void)remove(history_path);
+    history_load_from(history, history_path, 32);
+    history_clear(history);
+
+    EXPECT_TRUE(history_push(history, "echo alpha"), "first history entry should be stored");
+    EXPECT_TRUE(history_push(history, "printf beta"), "second history entry should be stored");
+    EXPECT_TRUE(history_push(history, "grep gamma"), "third history entry should be stored");
+
+    ssize_t idx = -1;
+    ssize_t pos = -1;
+    EXPECT_TRUE(history_search(history, 0, "beta", true, &idx, &pos),
+                "backward history search should find substring in older entries");
+    EXPECT_TRUE(idx == 1, "backward search should report history index relative to newest entry");
+    EXPECT_TRUE(pos == 7,
+                "search position should point to substring offset inside matched command");
+
+    idx = -1;
+    pos = -1;
+    EXPECT_TRUE(history_search(history, 2, "echo", false, &idx, &pos),
+                "forward history search should find substring in older-to-newer direction");
+    EXPECT_TRUE(idx == 2, "forward search should preserve found history offset in result index");
+    EXPECT_TRUE(pos == 0, "search position should be zero for command-prefix match");
+
+    idx = -1;
+    EXPECT_FALSE(history_search(history, 0, "missing", true, &idx, NULL),
+                 "search should fail for substrings absent from all history entries");
+    EXPECT_TRUE(history_search(history, 1, "", true, NULL, NULL),
+                "empty substring search should work without output pointers");
+    EXPECT_FALSE(history_search(history, 3, "echo", true, &idx, &pos),
+                 "backward search should reject a start beyond the oldest history entry");
+    EXPECT_TRUE(
+        history_search(history, 3, "echo", false, NULL, NULL),
+        "forward search should skip an out-of-range start and continue toward newer entries");
+
+    history_clear(history);
+    history_free(history);
+    (void)remove(history_path);
+    return true;
+}
+
 static bool test_history_auto_add_on_edit_end(void) {
     history_t* history = history_new(test_allocator());
     EXPECT_TRUE(history != NULL, "history should be allocated");
@@ -5237,11 +5581,13 @@ static bool test_key_spec_separator_and_invalid_forms(void) {
 }
 
 static bool test_key_binding_named_invalid_inputs(void) {
-    ic_keycode_t parsed = IC_KEY_NONE;
-    EXPECT_TRUE(ic_key_action_from_name("not-a-real-action") == IC_KEY_ACTION__MAX,
-                "action lookup should reject unknown action names");
-    EXPECT_FALSE(ic_parse_key_spec("not-a-real-key", &parsed),
-                 "key parsing should reject unknown key specification names");
+    EXPECT_FALSE(ic_bind_key_named("ctrl+x", "not-a-real-action"),
+                 "bind_key_named should reject unknown action names");
+    EXPECT_FALSE(ic_bind_key_named("not-a-real-key", "undo"),
+                 "bind_key_named should reject unknown key specification names");
+    EXPECT_FALSE(ic_bind_key_named(NULL, "undo"), "bind_key_named should reject NULL key specs");
+    EXPECT_FALSE(ic_bind_key_named("ctrl+x", NULL),
+                 "bind_key_named should reject NULL action names");
 
     EXPECT_TRUE(ic_key_binding_profile_default_specs(IC_KEY_ACTION_NONE) == NULL,
                 "default spec lookup should reject non-bindable NONE action");
@@ -5473,6 +5819,105 @@ static bool test_history_snapshot_bounds_and_order(void) {
     history_clear(history);
     history_free(history);
     (void)remove(history_path);
+    return true;
+}
+
+static bool test_history_search_prefix_empty_query_behavior(void) {
+    alloc_t* mem = test_allocator();
+    if (mem == NULL) {
+        return false;
+    }
+
+    history_t* history = history_new(mem);
+    if (history == NULL) {
+        return false;
+    }
+
+    const char* history_path = "./isocline_history_prefix_empty.log";
+    (void)remove(history_path);
+    history_load_from(history, history_path, 16);
+    history_clear(history);
+
+    EXPECT_TRUE(history_push(history, "alpha"), "prefix-search fixture first entry should persist");
+    EXPECT_TRUE(history_push(history, "beta"), "prefix-search fixture second entry should persist");
+
+    ssize_t idx = -1;
+    EXPECT_TRUE(history_search_prefix(history, 0, "", true, &idx),
+                "empty prefix backward search should accept in-range starting index");
+    EXPECT_TRUE(idx == 0, "empty prefix backward search should preserve provided starting index");
+
+    idx = -1;
+    EXPECT_TRUE(history_search_prefix(history, 1, "", false, &idx),
+                "empty prefix forward search should accept non-negative starting index");
+    EXPECT_TRUE(idx == 1, "empty prefix forward search should preserve provided starting index");
+
+    idx = -1;
+    EXPECT_FALSE(history_search_prefix(history, -1, "", false, &idx),
+                 "empty prefix forward search should reject negative starting index");
+
+    idx = -1;
+    EXPECT_TRUE(history_search_prefix(history, 0, "be", true, &idx),
+                "non-empty prefix search should still work after empty-prefix checks");
+    EXPECT_TRUE(idx == 0, "newest entry should be matched first when searching backward");
+
+    idx = -1;
+    EXPECT_TRUE(history_search_prefix(history, 2, "be", false, &idx),
+                "Forward prefix search must skip an index beyond the oldest entry");
+    EXPECT_TRUE(idx == 0, "Forward prefix search must find the matching newer entry");
+    EXPECT_FALSE(history_search_prefix(history, 1, "missing", false, NULL),
+                 "Forward prefix search must report a missing prefix");
+
+    history_clear(history);
+    history_free(history);
+    (void)remove(history_path);
+    return true;
+}
+
+static bool test_unicode_display_width_malformed_csi_sequences(void) {
+    static const uint8_t esc_only[] = {'\x1B'};
+    static const uint8_t csi_incomplete[] = {'\x1B', '[', '3', '1'};
+
+    size_t ansi_chars = 0;
+    size_t visible_chars = 0;
+    size_t width = unicode_calculate_display_width((const char*)esc_only, sizeof(esc_only),
+                                                   &ansi_chars, &visible_chars);
+    EXPECT_TRUE(width == 0, "standalone ESC byte should be treated as zero-width control input");
+    EXPECT_TRUE(ansi_chars == 0, "standalone ESC byte should not be counted as ANSI sequence");
+    EXPECT_TRUE(visible_chars == 0,
+                "standalone ESC byte should not contribute visible character width");
+
+    ansi_chars = 0;
+    visible_chars = 0;
+    width = unicode_calculate_display_width((const char*)csi_incomplete, sizeof(csi_incomplete),
+                                            &ansi_chars, &visible_chars);
+    EXPECT_TRUE(width == 0,
+                "incomplete CSI byte sequences should be consumed as non-visible ANSI bytes");
+    EXPECT_TRUE(ansi_chars == 4,
+                "ANSI byte accounting should include all bytes inside incomplete CSI sequence");
+    EXPECT_TRUE(visible_chars == 0,
+                "incomplete CSI sequence should not produce visible character width");
+
+    return true;
+}
+
+static bool test_unicode_display_width_invalid_utf8_fallback(void) {
+    static const uint8_t invalid_utf8[] = {0xFF, 0xFE, 'A'};
+
+    size_t ansi_chars = 0;
+    size_t visible_chars = 0;
+    size_t width = unicode_calculate_display_width((const char*)invalid_utf8, sizeof(invalid_utf8),
+                                                   &ansi_chars, &visible_chars);
+    EXPECT_TRUE(width == 3,
+                "invalid UTF-8 bytes should fall back to single-width visible placeholders");
+    EXPECT_TRUE(visible_chars == 3,
+                "invalid UTF-8 bytes should still increment visible character count");
+    EXPECT_TRUE(ansi_chars == 0, "invalid UTF-8 bytes should not be misclassified as ANSI escapes");
+
+    size_t utf8_width =
+        unicode_calculate_utf8_width((const char*)invalid_utf8, sizeof(invalid_utf8));
+    EXPECT_TRUE(utf8_width == 3,
+                "UTF-8 width helper should mirror fallback width behavior for invalid bytes");
+
     return true;
 }
 
@@ -5836,7 +6281,7 @@ static bool test_command_palette_entry_registration_and_listing(void) {
     }
 
     ic_clear_command_palette_entries();
-    EXPECT_TRUE((size_t)env->command_palette_entry_count == 0,
+    EXPECT_TRUE(ic_list_command_palette_entries(NULL, 0) == 0,
                 "clearing command palette entries should leave registry empty");
 
     EXPECT_FALSE(ic_set_command_palette_entries(NULL, 1),
@@ -5859,11 +6304,11 @@ static bool test_command_palette_entry_registration_and_listing(void) {
     EXPECT_TRUE(env->command_palette_entry_count == 2,
                 "environment should track registered command palette entry count");
 
-    EXPECT_TRUE((size_t)env->command_palette_entry_count == 2,
+    EXPECT_TRUE(ic_list_command_palette_entries(NULL, 0) == 2,
                 "listing command palette entries should report full count when buffer is NULL");
 
-    const ic_command_palette_entry_internal_t* listed = env->command_palette_entries;
-    size_t listed_count = (size_t)env->command_palette_entry_count;
+    ic_command_palette_entry_t listed[4];
+    size_t listed_count = ic_list_command_palette_entries(listed, 4);
     EXPECT_TRUE(
         listed_count == 2,
         "listing command palette entries should return all registered entries when buffer is "
@@ -5889,23 +6334,21 @@ static bool test_command_palette_entry_registration_and_listing(void) {
         if (committed) {
             break;
         }
-        EXPECT_TRUE(env->command_palette_entry_count == 2,
+        EXPECT_TRUE(ic_list_command_palette_entries(listed, 4) == 2,
                     "A failed replacement must retain both entries");
-        listed = env->command_palette_entries;
         EXPECT_STREQ(listed[0].id, "snippet-for",
                      "A failed replacement must retain the first entry");
         EXPECT_STREQ(listed[1].id, "Snippet: if guard",
                      "A failed replacement must retain the second entry");
     }
     EXPECT_TRUE(committed, "The palette replacement must succeed when allocation is available");
-    EXPECT_TRUE(env->command_palette_entry_count == 1,
+    EXPECT_TRUE(ic_list_command_palette_entries(listed, 4) == 1,
                 "A successful replacement must leave one entry");
-    listed = env->command_palette_entries;
     EXPECT_STREQ(listed[0].id, "snippet-while", "The replacement entry must be present");
 
     EXPECT_TRUE(ic_set_command_palette_entries(NULL, 0),
                 "An empty replacement must clear the palette");
-    EXPECT_TRUE((size_t)env->command_palette_entry_count == 0,
+    EXPECT_TRUE(ic_list_command_palette_entries(NULL, 0) == 0,
                 "command palette entry clear API should remove all registered rows");
     return true;
 }
@@ -5970,6 +6413,8 @@ static bool test_custom_menu_rejects_calls_without_active_editor(void) {
                  "extended custom menu should require an active readline editor");
     EXPECT_TRUE(accept == IC_MENU_ACCEPT_NONE,
                 "failed extended custom menu calls should clear the accept result");
+    EXPECT_FALSE(ic_current_loop_advance("replacement"),
+                 "advancing the editor should require an active readline operation");
     EXPECT_FALSE(ic_current_loop_advance_with_prompt("replacement", "final> ", NULL),
                  "advancing with a replacement prompt should require an active editor");
     return true;
@@ -6170,6 +6615,32 @@ static bool test_plain_reader_holds_input_between_lines(void) {
     return true;
 }
 
+static bool test_public_memory_and_option_apis(void) {
+    char original[] = "original";
+    const char* copy = ic_strdup(original);
+    char* allocation = ic_malloc(sizeof(original));
+    const bool allocated = allocation != NULL && copy != NULL;
+    if (allocated) {
+        memcpy(allocation, copy, sizeof(original));
+    }
+    original[0] = 'O';
+    const bool copied =
+        allocated && strcmp(copy, "original") == 0 && strcmp(allocation, "original") == 0;
+    ic_free((void*)copy);
+    ic_free(allocation);
+    EXPECT_TRUE(copied, "The library must allocate independent string storage");
+    EXPECT_TRUE(ic_strdup(NULL) == NULL, "A missing string must remain missing");
+
+    const size_t lines_before = ic_set_history_preview_lines(3);
+    const bool preview_enabled = ic_history_preview_is_enabled();
+    const bool disabled_from_on = ic_enable_history_preview(false);
+    const bool preview_disabled = !ic_history_preview_is_enabled();
+    (void)ic_set_history_preview_lines(lines_before);
+    EXPECT_TRUE(preview_enabled && disabled_from_on && preview_disabled,
+                "The preview flag must reflect the configured line count");
+    return true;
+}
+
 static bool test_history_entry_decoder(void) {
     const char* encoded = "a\\n\\t\\r\\\\\\x23\\xAf ";
     const char expected[] = {'a', '\n', '\t', '\\', '#', (char)0xAF, ' ', '\0'};
@@ -6305,6 +6776,21 @@ static bool test_history_visitor_and_edge_cases(void) {
 }
 
 static const test_case_t kTests[] = {
+    {"readline_disposition_name_mappings", test_readline_disposition_name_mappings},
+    {"unicode_encode_utf8_roundtrip", test_unicode_encode_utf8_roundtrip},
+    {"unicode_width_calculation_with_invalid_and_ansi",
+     test_unicode_width_calculation_with_invalid_and_ansi},
+    {"brace_pair_setters_validation", test_brace_pair_setters_validation},
+    {"string_copy_bounds", test_string_copy_bounds},
+    {"unicode_display_width_control_codepoints", test_unicode_display_width_control_codepoints},
+    {"unicode_display_width_osc_sequence_ignored", test_unicode_display_width_osc_sequence_ignored},
+    {"history_search_direction_and_position", test_history_search_direction_and_position},
+    {"history_search_prefix_empty_query_behavior", test_history_search_prefix_empty_query_behavior},
+    {"unicode_display_width_malformed_csi_sequences",
+     test_unicode_display_width_malformed_csi_sequences},
+    {"unicode_display_width_invalid_utf8_fallback",
+     test_unicode_display_width_invalid_utf8_fallback},
+    {"public_memory_and_option_apis", test_public_memory_and_option_apis},
     {"history_entry_decoder", test_history_entry_decoder},
     {"mouse_reporting_defaults", test_mouse_reporting_defaults},
     {"caret_control_widths", test_caret_control_widths},

@@ -24,6 +24,7 @@ for (const width of [1440, 390]) {
       for (const value of ['', 'noSuchCjshCommand']) {
         await open()
         await input.pressSequentially(value)
+        if (value) await expect(page.getByText('No matching documents', { exact: true })).toBeVisible()
         await page.mouse.click(100, 470)
         await expect(toggle).not.toBeChecked()
         await expect(input).not.toBeFocused()
