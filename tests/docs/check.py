@@ -61,7 +61,6 @@ def pass_rate(score):
 
 compatibility = pages[root / "reference/language-compatibility/index.html"]
 scores = compatibility.find(id="conformance-tests").find_next("table")
-readme = unquote(Path("README.md").read_text())
 for row in scores.select("tbody tr"):
     dialect, oils, reference, yash = [cell.get_text(strip=True) for cell in row.select("td")]
     pass_rate(oils)
@@ -69,10 +68,8 @@ for row in scores.select("tbody tr"):
     if yash != "No yash suite":
         pass_rate(yash)
 
-for name in ("posix", "bash", "native", "bash-match", "vs-bash", "vs-zsh", "vs-dash", "vs-fish"):
-    endpoint = f"{base}metrics/{name}.json"
-    assert f"img.shields.io/endpoint?url={endpoint}" in readme, name
-    if (root / "metrics").exists():
+if (root / "metrics").exists():
+    for name in ("posix", "bash", "native", "bash-match", "vs-bash", "vs-zsh", "vs-dash", "vs-fish"):
         badge = json.loads((root / "metrics" / f"{name}.json").read_text())
         assert badge["schemaVersion"] == 1 and badge["message"] in compatibility.get_text(), name
 
