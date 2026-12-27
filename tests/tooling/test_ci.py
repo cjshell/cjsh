@@ -56,11 +56,11 @@ class WorkflowTests(unittest.TestCase):
         self.assertIn("if: &extra ${{ !cancelled() && !inputs.source_ref && github.event_name != 'pull_request' }}", ci)
         self.assertIn("github.event_name == 'pull_request' && '120' || '600'", ci)
         for target, condition in (
-            ("macos-x86_64", "&platform"),
-            ("macos-arm64", "*platform"),
+            ("macos-x86_64", "&extra"),
+            ("macos-arm64", "&platform"),
             ("linux-gnu-x86_64", "*platform"),
             ("linux-musl-x86_64", "*platform"),
-            ("macos-universal2", "&extra"),
+            ("macos-universal2", "*extra"),
             ("linux-gnu-arm64", "*extra"),
             ("linux-musl-arm64", "*extra"),
             ("windows-wsl2-ubuntu-24.04-x86_64", "github.event_name != 'pull_request'"),

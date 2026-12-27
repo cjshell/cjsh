@@ -362,7 +362,7 @@ jobs:
     needs: changes
     name: Test macos-x86_64
     # Release builds already test all seven archive targets.
-    if: &platform ${{ !cancelled() && !inputs.source_ref && needs.changes.outputs.docs_only != 'true' }}
+    if: &extra ${{ !cancelled() && !inputs.source_ref && github.event_name != 'pull_request' }}
     runs-on: macos-15-intel
     timeout-minutes: 60
     env:
@@ -418,7 +418,7 @@ jobs:
   build-macos-arm64:
     needs: changes
     name: Test macos-arm64
-    if: *platform
+    if: &platform ${{ !cancelled() && !inputs.source_ref && needs.changes.outputs.docs_only != 'true' }}
     runs-on: macos-15
     timeout-minutes: 60
     env:
@@ -431,7 +431,7 @@ jobs:
   build-macos-universal2:
     needs: changes
     name: Test macos-universal2
-    if: &extra ${{ !cancelled() && !inputs.source_ref && github.event_name != 'pull_request' }}
+    if: *extra
     runs-on: macos-15
     timeout-minutes: 60
     env:
