@@ -362,8 +362,9 @@ before it publishes the release. The workflow preserves existing published relea
 
 ### Update the packages
 
-Each package repository looks for a new stable release every hour. It checks the signature of the
-release checksums, updates its recipes, and tests the packages before it publishes them.
+Each package repository has an hourly schedule that looks for a new stable release. GitHub can delay
+or skip these runs for many hours. The workflow checks the signature of the release checksums,
+updates the recipes, and tests the packages before it publishes them.
 
 After a release, do these steps:
 
