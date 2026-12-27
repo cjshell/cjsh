@@ -7695,7 +7695,7 @@ builtin
 file
 1
 === umask, ulimit, hash, and getopts
-umask 022; umask; umask -S; umask u=rwx,g=,o=; umask; umask -p; umask 9 2>/dev/null; echo $?; umask g+w,o-x; umask; ulimit -n >/dev/null; echo $?; ulimit -Z 2>/dev/null; echo $?; hash -r; hash ls; hash -t ls >/dev/null; echo $?; hash -d ls; hash nocmd 2>/dev/null; echo $?; printf '#!/bin/sh\necho $1\n' > e; chmod +x e; hash -p ./e e2; e2 hi; hash -l | grep e2; getopts ab: o -a -b v x; echo $o $OPTIND; getopts ab: o -a -b v x; echo $o $OPTARG $OPTIND; getopts :ab: o -b; echo "$o"
+umask 022; umask; umask -S; umask u=rwx,g=,o=; umask; umask -p; umask 9 2>/dev/null; echo $?; umask g+w,o-x; umask; ulimit -n >/dev/null; echo $?; ulimit -Z 2>/dev/null; echo $?; hash -r; hash ls; hash -t ls >/dev/null; echo $?; hash -d ls; hash nocmd 2>/dev/null; echo $?; printf '#!/bin/sh\necho $1\n' > e; chmod +x e; hash -p ./e e2; e2 hi; hash -l | grep ' e2$'; getopts ab: o -a -b v x; echo $o $OPTIND; getopts ab: o -a -b v x; echo $o $OPTARG $OPTIND; getopts :ab: o -b; echo "$o"
 --- 0
 0022
 u=rwx,g=rx,o=rx
