@@ -135,7 +135,7 @@ jobs:
 
       - name: Save coverage report
         if: always()
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: macos-line-coverage
           path: |
@@ -215,7 +215,7 @@ jobs:
 
       - name: Preserve sanitizer test logs
         if: failure()
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: sanitizer-test-logs
           path: build/ci-linux-clang-debug/Testing/Temporary/
@@ -284,7 +284,7 @@ jobs:
 
       - name: Preserve fuzzing failures
         if: failure()
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: fuzz-artifacts
           path: build/fuzz-artifacts/
@@ -477,7 +477,7 @@ jobs:
 
       - name: Preserve function timings
         if: env.EXPECTED_MACHINE == 'x86_64'
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: function-timings-linux-gnu-x86_64
           path: function-timings.csv
