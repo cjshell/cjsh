@@ -25,7 +25,7 @@
 # SOFTWARE.
 
 mkdocs>=1.6.1,<2
-mkdocs-material>=9.0.0
-mkdocs-mermaid2-plugin>=1.1.0
-mkdocs-glightbox>=0.3.0
-beautifulsoup4>=4.12
+mkdocs-material>=9.8.3
+mkdocs-mermaid2-plugin>=1.2.3
+mkdocs-glightbox>=0.5.3
+beautifulsoup4>=4.15.0
