@@ -556,6 +556,7 @@ Use `typeset` to declare a variable. Use `set -A name value ...` to replace an i
 
 KornShell and Zsh modes share these features.
 
+- In a noninteractive shell, `set -u` ends the script with status 1 when a variable expansion needs an unset value.
 - `print -r -- text` writes literal text. Use `-n` to omit the final newline.
 - `whence` resolves command names. Use `-v` for descriptions or `-p` to search only `PATH`.
 - Arithmetic accepts decimal and scientific notation. A leading zero keeps the decimal base. Two integer operands use integer arithmetic.
@@ -566,6 +567,8 @@ KornShell and Zsh modes share these features.
 
 By default, a scalar such as `s="one two"` gives one argument in `print -r -- $s`.
 Unquoted parameter values do not generate filenames unless you enable `GLOB_SUBST`.
+By default, an unmatched pattern or an invalid parameter modifier ends the script with status 1.
+Use `setopt NULL_GLOB` to remove unmatched patterns. Use `unsetopt NOMATCH` to keep them as literal arguments.
 
 - Array indexes start at one. Use `$a[1]` for the first element, `$a[-1]` for the last, and `$#a` for the element count.
 - Use `$a[2,4]` to select elements two through four. For a scalar, an index selects a character.

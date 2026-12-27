@@ -259,6 +259,9 @@ int ShellScriptInterpreter::handle_runtime_exception(const std::runtime_error& e
             status = 1;
             if (config::is_bash_mode()) {
                 list_abort_ = true;
+            } else if (config::is_zsh_mode()) {
+                status = cjsh_env::script_error_exit(1);
+                abandon_line();
             }
             break;
         case InterpreterError::Kind::Runtime:

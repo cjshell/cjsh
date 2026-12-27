@@ -363,6 +363,12 @@ def main():
     zsh = ("--dialect", "zsh")
     for expr in ("x++", "++x", "x--", "--x"):
         native("KornShell floating increment " + expr, 'x=1.25; echo "$((' + expr + '))"', "", 1, ksh)
+    for dialect in ("ksh93", "zsh"):
+        native(dialect + " nounset status", 'set -u; echo "$missing"; echo bad\necho next',
+               "", 1, ("--dialect", dialect))
+    for script in ("print missing*.cjsh_no_match", 'v=abc; print "${v:s/abc}"',
+                   'v=abc; print "${v:Z}"', 'v=abc; print "${v:t:Z}"', 'v=abc; print "${v:t/}"'):
+        native("Zsh fatal expansion " + script, script + "; echo bad\necho next", "", 1, zsh)
     native("Zsh invalid escape option", "print -e abc", "", 1, zsh)
     native("Zsh sparse array length", 'a=(one); a[10000002]=x; echo "$#a:${#a[@]}"; echo "$a"',
            "10000002:10000002\n", 1, zsh)

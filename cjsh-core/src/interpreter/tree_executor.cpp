@@ -3603,7 +3603,7 @@ using ArrayFields = ShellScriptInterpreter::ArrayFields;
 
 bool is_zsh_modifier(std::string_view operation) {
     return operation.size() > 1 && operation.front() == ':' && config::is_zsh_mode() &&
-           std::string_view("htrelus").find(operation[1]) != std::string_view::npos;
+           is_valid_identifier_start(operation[1]);
 }
 
 std::string zsh_modifiers(std::string value, std::string_view modifiers) {
@@ -3614,7 +3614,7 @@ std::string zsh_modifiers(std::string value, std::string_view modifiers) {
     };
     while (!modifiers.empty()) {
         if (modifiers.size() < 2 || modifiers.front() != ':') {
-            throw std::runtime_error("invalid Zsh modifier");
+            throw InterpreterError("invalid Zsh modifier", InterpreterError::Kind::Parameter);
         }
         const char op = modifiers[1];
         modifiers.remove_prefix(2);
@@ -3654,7 +3654,8 @@ std::string zsh_modifiers(std::string value, std::string_view modifiers) {
                 const size_t middle = modifiers.empty() ? std::string_view::npos
                                                         : modifiers.find(modifiers.front(), 1);
                 if (middle == std::string_view::npos || middle == 1) {
-                    throw std::runtime_error("invalid Zsh substitution");
+                    throw InterpreterError("invalid Zsh substitution",
+                                           InterpreterError::Kind::Parameter);
                 }
                 const size_t end = modifiers.find(modifiers.front(), middle + 1);
                 const auto from = modifiers.substr(1, middle - 1);
@@ -3666,7 +3667,7 @@ std::string zsh_modifiers(std::string value, std::string_view modifiers) {
                 break;
             }
             default:
-                throw std::runtime_error("invalid Zsh modifier");
+                throw InterpreterError("invalid Zsh modifier", InterpreterError::Kind::Parameter);
         }
     }
     return value;
