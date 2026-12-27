@@ -654,6 +654,7 @@ In POSIX mode, `local NAME` and `local NAME=VALUE` work in a function as in the 
 
 In dash and Bash modes, `local -` restores the `set` options when the function returns. It leaves changes to `shopt` options intact.
 In Bash mode, `shopt -s localvar_inherit` makes new locals inherit outer values and attributes.
+For a name reference, `local -I` and `localvar_inherit` copy the target name as text. The new local has no reference attribute.
 With `shopt -s localvar_unset`, an outer local that a nested function unsets continues to hide the global variable.
 
 `readonly` in a function marks the local variable if one with that name is visible. The mark ends with the function

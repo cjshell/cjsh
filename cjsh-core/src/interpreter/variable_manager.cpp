@@ -1487,7 +1487,6 @@ void VariableManager::declare_local(const std::string& name, bool inherit) {
     const auto* associative =
         local ? get_local_associative_array(name) : get_global_associative_array(name);
     const auto* indexed = local ? get_local_array(name) : get_global_array(name);
-    const auto value = get_variable_if_set(name);
     if (associative != nullptr) {
         AssociativeArray copy = *associative;
         local_associative_array_stack.back().insert_or_assign(name, std::move(copy));
@@ -1499,8 +1498,10 @@ void VariableManager::declare_local(const std::string& name, bool inherit) {
         inherit_export(name);
         hide_exported_array(name, local_variable_stack.size() - 1);
     } else {
+        const bool reference = config::is_bash_mode() && is_nameref(name);
+        const auto value = reference ? get_nameref_target(name) : get_variable_if_set(name);
         declare_local_unset(name);
-        if (value) {
+        if (value && (!reference || !value->empty())) {
             set_local_variable(name, *value);
         }
     }
