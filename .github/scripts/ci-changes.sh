@@ -27,11 +27,22 @@
 
 # Compare both sides of renames. Use full CI if the checkout lacks the base.
 # Release archives require a regular README.md file.
+# tests/docs/** is verified by deploy-docs.yml, not ci.yml.
 if [ -f README.md ] && [ ! -L README.md ] &&
     [ -n "$1" ] && git cat-file -e "$1^{tree}" 2>/dev/null &&
     git diff --cached --quiet --no-renames "$1" -- . \
-        ':(exclude)docs/**' ':(exclude)README.md' ':(exclude)CHANGELOG.md' \
-        ':(exclude)CONTRIBUTING.md' ':(exclude)SECURITY.md'
+        ':(exclude)docs/**' \
+        ':(exclude)tests/docs/**' \
+        ':(exclude)README.md' \
+        ':(exclude)CHANGELOG.md' \
+        ':(exclude)CONTRIBUTING.md' \
+        ':(exclude)PACKAGING.md' \
+        ':(exclude)SECURITY.md' \
+        ':(exclude)cjsh-core/README.md' \
+        ':(exclude)cjsh-isocline/README.md' \
+        ':(exclude)tests/README.md' \
+        ':(exclude)tests/posix/README.md' \
+        ':(exclude).github/maintenance/ROUTINES.md'
 then
     echo docs_only=true
 fi

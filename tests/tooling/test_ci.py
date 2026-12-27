@@ -115,6 +115,18 @@ class WorkflowTests(unittest.TestCase):
             (root / "README.md").write_text("Docs")
             (root / "docs").mkdir()
             (root / "docs/guide.md").touch()
+            for rel in (
+                "PACKAGING.md",
+                "cjsh-core/README.md",
+                "cjsh-isocline/README.md",
+                "tests/README.md",
+                "tests/posix/README.md",
+                "tests/docs/check.py",
+                ".github/maintenance/ROUTINES.md",
+            ):
+                target = root / rel
+                target.parent.mkdir(parents=True, exist_ok=True)
+                target.write_text("docs\n")
             git("add", ".")
             self.assertEqual(docs_only(base), "docs_only=true")
             self.assertEqual(docs_only(""), "")
@@ -126,6 +138,11 @@ class WorkflowTests(unittest.TestCase):
             self.assertEqual(docs_only(base), "")
             (root / "source.c").write_text("int main(void) {}")
             git("add", ".")
+            self.assertEqual(docs_only(base), "")
+            git("restore", "--source", base, "--staged", "--worktree", "source.c")
+            git("rm", "-q", "-f", "docs/source.md")
+            (root / "LICENSE").write_text("MIT\n")
+            git("add", "LICENSE")
             self.assertEqual(docs_only(base), "")
 
     def test_external_actions_are_pinned_to_commit_shas(self):
