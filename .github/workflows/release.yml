@@ -507,6 +507,13 @@ jobs:
           RELEASE_TAG: ${{ needs.prepare.outputs.tag }}
         run: gh release edit "$RELEASE_TAG" --draft=false --prerelease=false --latest
 
+  packages:
+    needs: publish
+    permissions: {}
+    uses: ./.github/workflows/update-packages.yml
+    secrets:
+      PACKAGE_UPDATE_TOKEN: ${{ secrets.PACKAGE_UPDATE_TOKEN }}
+
   measurements:
     needs: [prepare, publish]
     permissions:

@@ -1,0 +1,26 @@
+name: Update packages
+
+on:
+  workflow_call:
+    secrets:
+      PACKAGE_UPDATE_TOKEN:
+        required: false
+  workflow_dispatch:
+
+permissions: {}
+
+jobs:
+  start:
+    name: Start the ${{ matrix.repository }} update
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    strategy:
+      fail-fast: false
+      matrix:
+        repository: [homebrew-tap, packaging]
+    steps:
+      # The default token of this repository cannot start a workflow in another repository.
+      - name: Start the update workflow
+        env:
+          GH_TOKEN: ${{ secrets.PACKAGE_UPDATE_TOKEN }}
+        run: gh workflow run update.yml -R "cjshell/${{ matrix.repository }}"

@@ -74,6 +74,14 @@ class WorkflowTests(unittest.TestCase):
         self.assertIn("source_ref: ${{ needs.prepare.outputs.source_ref }}", release)
         self.assertIn("      - checks", release.split("  assemble:\n")[1].split("    runs-on:")[0])
 
+    def test_release_updates_packages(self):
+        release = (ROOT / ".github/workflows/release.yml").read_text()
+        job = release.split("\n  packages:\n")[1].split("\n\n")[0]
+        self.assertIn("    needs: publish\n", job)
+        self.assertIn("uses: ./.github/workflows/update-packages.yml", job)
+        update = (ROOT / ".github/workflows/update-packages.yml").read_text()
+        self.assertIn("repository: [homebrew-tap, packaging]", update)
+
     def test_master_smoke(self):
         smoke = (ROOT / ".github/workflows/smoke.yml").read_text()
         self.assertIn("  push:\n    branches: [master]", smoke)

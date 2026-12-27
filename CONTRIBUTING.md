@@ -362,21 +362,25 @@ before it publishes the release. The workflow preserves existing published relea
 
 ### Update the packages
 
-Each package repository requests a check for a new stable release every ten minutes. GitHub can delay
-or skip these checks for many hours. The workflow checks the signature of the release checksums,
-updates the recipes, and tests the packages before it publishes them.
+After the release workflow publishes a stable release, it starts the update workflows of
+[homebrew-tap](https://github.com/cjshell/homebrew-tap#releases) and
+[packaging](https://github.com/cjshell/packaging#releases). These workflows check the signature of the
+release checksums, update the recipes, and test the packages before they publish them.
 
 After a release, do these steps:
 
-1. Start both updates, so that you do not wait for the schedule:
+1. Check that both update workflows pass.
+2. Copy the updated Arch Linux recipe to the [AUR package](https://aur.archlinux.org/packages/cjsh).
 
-   ```bash
-   gh workflow run update.yml -R cjshell/homebrew-tap
-   gh workflow run update.yml -R cjshell/packaging
-   ```
+To start both updates again, run `gh workflow run update-packages.yml -R cjshell/cjsh`.
 
-2. Check that both workflows pass. [packaging](https://github.com/cjshell/packaging#releases) publishes the Debian, Fedora, and Alpine packages and updates the Nix and Arch Linux recipes.
-3. Copy the updated Arch Linux recipe to the [AUR package](https://aur.archlinux.org/packages/cjsh).
+The `PACKAGE_UPDATE_TOKEN` secret starts the updates. It is a fine-grained access token for only
+`cjshell/homebrew-tap` and `cjshell/packaging`, with read and write access to only Actions. If the token
+expires, the `packages` job fails after the release is public. Then do these steps:
+
+1. Create a new token with the same access.
+2. Run `gh secret set PACKAGE_UPDATE_TOKEN -R cjshell/cjsh`, and paste the token at the prompt.
+3. Run the failed jobs of the release workflow again.
 
 [PACKAGING.md](PACKAGING.md) contains the instructions for people who maintain packages elsewhere.
 
