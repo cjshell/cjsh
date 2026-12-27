@@ -389,7 +389,7 @@ jobs_shows_the_command_as_given() {
         output=$("$CJSH_PATH" --no-config $dialect -c \
             "x=1; sleep \$x '5 0' >/dev/null 2>&1 & jobs; kill %1; wait" 2>&1)
         case $output in
-            *"Running"*"$expected"*) ;;
+            *"[1]"*"$expected"*) ;; # sleep can end before jobs runs.
             *)
                 echo "FAIL: jobs text (${dialect:-native}), expected '$expected', got: $output"
                 return 1

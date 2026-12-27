@@ -47,6 +47,7 @@
 #include <string.h>
 #include <sys/stat.h>
 #include <sys/types.h>
+#include <termios.h>
 #include <unistd.h>
 
 #include "attr.h"
@@ -6120,6 +6121,36 @@ static bool test_plain_reader_keeps_a_signal_before_the_wait(void) {
     return true;
 }
 
+static bool test_plain_reader_keeps_a_signal_when_the_input_is_not_complete(void) {
+    int primary = -1;
+    int secondary = -1;
+    struct termios modes;
+    plain_reader_t reader;
+    EXPECT_TRUE(open_test_pty(&primary, &secondary), "open a test terminal");
+    EXPECT_TRUE(tcgetattr(secondary, &modes) == 0, "read the terminal modes");
+    // With these limits, the terminal reports one byte as input, but a read waits for more.
+    // Linux makes the same false report while Ctrl-C discards the input.
+    modes.c_lflag &= ~(tcflag_t)(ICANON | ECHO);
+    modes.c_cc[VMIN] = 5;
+    modes.c_cc[VTIME] = 100;
+    EXPECT_TRUE(tcsetattr(secondary, TCSANOW, &modes) == 0, "set the terminal modes");
+    EXPECT_TRUE(plain_reader_start(&reader), "start a reader without the editor");
+    (void)dup2(secondary, STDIN_FILENO);
+    g_plain_reader_raise = true;
+    const bool interrupted =
+        write(primary, "a", 1) == 1 &&
+        plain_reader_gives(IC_READLINE_TOKEN_CTRL_C, IC_READLINE_DISPOSITION_INTERRUPT);
+    const bool timeout = g_plain_reader_timeout != 0;
+    const int flags = fcntl(STDIN_FILENO, F_GETFL);
+    plain_reader_stop(&reader);
+    (void)close(secondary);
+    (void)close(primary);
+    EXPECT_TRUE(interrupted, "a signal should interrupt the read");
+    EXPECT_FALSE(timeout, "a signal should end the read when the input is not complete");
+    EXPECT_TRUE((flags & O_NONBLOCK) == 0, "the reader should restore the descriptor flags");
+    return true;
+}
+
 static bool test_plain_reader_holds_input_between_lines(void) {
     plain_reader_t reader;
     EXPECT_TRUE(plain_reader_start(&reader), "start a reader without the editor");
@@ -6482,6 +6513,8 @@ static const test_case_t kTests[] = {
     {"term_color_bits_and_toggle_roundtrip", test_term_color_bits_and_toggle_roundtrip},
     {"plain_reader_keeps_a_signal_before_the_wait",
      test_plain_reader_keeps_a_signal_before_the_wait},
+    {"plain_reader_keeps_a_signal_when_the_input_is_not_complete",
+     test_plain_reader_keeps_a_signal_when_the_input_is_not_complete},
     {"plain_reader_holds_input_between_lines", test_plain_reader_holds_input_between_lines},
 };
 

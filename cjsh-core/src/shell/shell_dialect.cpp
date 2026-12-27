@@ -63,7 +63,24 @@ ShellDialect shell_dialect() {
     return current_dialect.load(std::memory_order_relaxed);
 }
 bool is_posix_mode() {
-    return shell_dialect() == ShellDialect::Posix;
+    return uses_posix_grammar(shell_dialect());
+}
+
+bool is_dash_mode() {
+    return shell_dialect() == ShellDialect::Dash;
+}
+
+bool is_ksh_mode() {
+    return shell_dialect() == ShellDialect::Ksh93;
+}
+
+bool is_zsh_mode() {
+    return shell_dialect() == ShellDialect::Zsh;
+}
+
+bool uses_bash_variables() {
+    const auto dialect = shell_dialect();
+    return dialect == ShellDialect::Cjsh || dialect == ShellDialect::Bash;
 }
 
 bool is_bash_mode() {
@@ -73,7 +90,7 @@ bool is_bash_mode() {
 void set_posix_mode(bool enabled) {
     if (enabled) {
         set_shell_dialect(ShellDialect::Posix);
-    } else if (is_posix_mode()) {
+    } else if (shell_dialect() == ShellDialect::Posix) {
         const ShellDialect target = pre_posix_dialect.load(std::memory_order_relaxed);
         set_shell_dialect(target == ShellDialect::Posix ? ShellDialect::Cjsh : target);
     }
@@ -89,6 +106,15 @@ std::optional<ShellDialect> parse_shell_dialect(std::string_view name) {
     if (name == "bash") {
         return ShellDialect::Bash;
     }
+    if (name == "dash") {
+        return ShellDialect::Dash;
+    }
+    if (name == "ksh93") {
+        return ShellDialect::Ksh93;
+    }
+    if (name == "zsh") {
+        return ShellDialect::Zsh;
+    }
     return std::nullopt;
 }
 
@@ -100,6 +126,12 @@ const char* shell_dialect_name() {
             return "posix";
         case ShellDialect::Bash:
             return "bash";
+        case ShellDialect::Dash:
+            return "dash";
+        case ShellDialect::Ksh93:
+            return "ksh93";
+        case ShellDialect::Zsh:
+            return "zsh";
     }
     return "cjsh";
 }
@@ -132,6 +164,8 @@ void set_shell_dialect(ShellDialect dialect) {
         if (!config::interactive_mode || !config::history_enabled) {
             config::history_expansion_enabled = false;
         }
+    }
+    if (shell_dialect() == ShellDialect::Posix) {
         // Startup imports POSIXLY_CORRECT into the shell's variable table. Keep
         // that table in sync when a running shell leaves the dialect, too.
         (void)cjsh_env::unset_shell_variable_value("POSIXLY_CORRECT");
@@ -145,11 +179,13 @@ void set_shell_dialect(ShellDialect dialect) {
             (void)unsetenv("POSIXLY_CORRECT");
         }
     }
-    if (dialect == ShellDialect::Posix) {
+    if (uses_posix_grammar(dialect)) {
         for (size_t i = 0; i < settings.size(); ++i) {
             saved_native_settings[i] = *settings[i];
             *settings[i] = false;
         }
+    }
+    if (dialect == ShellDialect::Posix) {
         const char* value = std::getenv("POSIXLY_CORRECT");
         saved_posixly_correct = value ? std::optional<std::string>(value) : std::nullopt;
         saved_posixly_correct_variable =

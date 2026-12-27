@@ -30,6 +30,7 @@
 
 #include <fcntl.h>
 #include <poll.h>
+#include <sched.h>
 #include <signal.h>
 #include <spawn.h>
 #if defined(__APPLE__)
@@ -180,7 +181,7 @@ CommandOutput execute_with_stdout_capture_impl(const std::function<int()>& child
         cjsh_filesystem::safe_close(pipefd[0]);
         cjsh_filesystem::safe_close(stderr_pipefd[0]);
         if (private_group) {
-            (void)setpgid(0, 0);
+            (void)set_process_group(0, 0);
         }
         if (shell) {
             // captured commands must keep descendants in this private group so
@@ -227,7 +228,7 @@ CommandOutput execute_with_stdout_capture_impl(const std::function<int()>& child
     // keep the executor and any descendants in a private process group so a
     // cancellation cannot leave grandchildren holding the capture pipe open.
     if (private_group) {
-        (void)setpgid(pid, pid);
+        (void)set_process_group(pid, pid);
     }
     cjsh_filesystem::safe_close(pipefd[1]);
     cjsh_filesystem::safe_close(stderr_pipefd[1]);
@@ -397,6 +398,28 @@ CommandOutput execute_args_for_output_impl(const std::vector<std::string>& args,
 }
 
 }  // namespace
+
+int set_process_group(pid_t pid, pid_t pgid) {
+    // A parent and its child both set the group of the child. On macOS, one of two calls at the
+    // same time can give EPERM, before or after the group changes. Check the group, and let the
+    // other process complete its call.
+    constexpr int max_attempts = 1000;
+    const pid_t target_pgid = pgid == 0 ? (pid == 0 ? getpid() : pid) : pgid;
+    for (int attempt = 1;; ++attempt) {
+        if (setpgid(pid, pgid) == 0) {
+            return 0;
+        }
+        const int error = errno;
+        if (error == EPERM && getpgid(pid) == target_pgid) {
+            return 0;
+        }
+        if (error != EPERM || attempt == max_attempts) {
+            errno = error;
+            return -1;
+        }
+        (void)sched_yield();
+    }
+}
 
 bool is_capture_child() {
     return detail::g_capture_child != 0 && getpid() == detail::g_capture_child;

@@ -134,6 +134,30 @@ static int injected_setpgid(pid_t pid, pid_t pgid) {
         return -1;
     }
 
+    if (inject && strcmp(mode, "late") == 0) {
+        // Reproduce EPERM before the group changes. The call of the parent ends after the child
+        // sets its group.
+        static int denied_calls = 0;
+        if (!is_child) {
+            const struct timespec retry_delay = {0, 1000000};
+            const pid_t target_pgid = pgid == 0 ? pid : pgid;
+            for (int attempt = 0; attempt < 2000; ++attempt) {
+                const pid_t current_pgid = getpgid(pid);
+                if (current_pgid < 0 || current_pgid == target_pgid) {
+                    break;
+                }
+                (void)nanosleep(&retry_delay, NULL);
+            }
+            return 0;
+        }
+        if (denied_calls < 30) {
+            ++denied_calls;
+            record_injection(result_path);
+            errno = EPERM;
+            return -1;
+        }
+    }
+
 #if defined(__APPLE__)
     const int result = setpgid(pid, pgid);
 #else

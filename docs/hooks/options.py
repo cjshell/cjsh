@@ -8,7 +8,7 @@ REGISTRY = Path("cjsh-core/src/builtin/cjshopt/cjshopt_registry.cpp")
 # These defaults live outside the help strings.
 DEFAULTS = {
     "style_def": "Built-in token styles. Use `preview` to inspect them or `--reset` to restore them.",
-    "dialect": "`cjsh` by default. Choose `posix` (alias `sh`) or experimental `bash` for scripts.",
+    "dialect": "`cjsh` by default. Use `posix` (alias `sh`) or an experimental dialect such as `bash`, `dash`, `ksh93`, or `zsh`.",
     "hint-delay": "0 milliseconds. Values above 5000 use 5000.",
     "line-wrap-marker": "`↵`. Use `''` to hide the marker.",
     "line-numbers-continuation": "`off`",

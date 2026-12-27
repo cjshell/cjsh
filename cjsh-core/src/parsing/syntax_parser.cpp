@@ -1029,13 +1029,15 @@ Word Parser::scan_word() {
             const bool test_negated_group = in_double_bracket_ && !expect_test_pattern_ &&
                                             !rules_.condition_extended_glob &&
                                             word.span.begin + 1 == pos_ && source_[pos_ - 1] == '!';
-            if (!test_negated_group && (rules_.extended_glob || expect_test_pattern_) &&
-                after_literal &&
-                std::string_view("?*+@!").find(source_[pos_ - 1]) != std::string_view::npos) {
+            if (at_zsh_qualifier(word.span.begin) ||
+                (!test_negated_group && (rules_.extended_glob || expect_test_pattern_) &&
+                 after_literal &&
+                 std::string_view("?*+@!").find(source_[pos_ - 1]) != std::string_view::npos)) {
                 word.parts.push_back(scan_extended_glob(pos_));
                 continue;
             }
-            if (!in_double_bracket_ && word.parts.size() == 1 && after_literal) {
+            if (!in_double_bracket_ && after_literal &&
+                (word.parts.size() == 1 || rules_.dialect == config::ShellDialect::Zsh)) {
                 const std::string_view text =
                     source_.substr(word.span.begin, pos_ - word.span.begin);
                 const auto equals = assignment_equals(text, true);
@@ -1131,6 +1133,19 @@ Word Parser::scan_word() {
     return word;
 }
 
+bool Parser::at_zsh_qualifier(size_t begin) const {
+    if (rules_.dialect != config::ShellDialect::Zsh || in_double_bracket_ || begin == pos_) {
+        return false;
+    }
+    const auto prefix = source_.substr(begin, pos_ - begin);
+    if (prefix.back() == '=' && assignment_equals(prefix, true) == prefix.size() - 1) {
+        return false;
+    }
+    const auto close = source_.find(')', pos_ + 1);
+    return close != std::string_view::npos &&
+           is_zsh_glob_qualifier(source_.substr(pos_, close + 1 - pos_));
+}
+
 void Parser::scan_word_discard_ast(Token& token) {
     const size_t word_begin = pos_;
     bool all_literal = true;
@@ -1185,14 +1200,17 @@ void Parser::scan_word_discard_ast(Token& token) {
             const bool test_negated_group = in_double_bracket_ && !expect_test_pattern_ &&
                                             !rules_.condition_extended_glob &&
                                             word_begin + 1 == pos_ && data[pos_ - 1] == '!';
-            if (!test_negated_group && (rules_.extended_glob || expect_test_pattern_) &&
-                after_literal &&
-                std::string_view("?*+@!").find(data[pos_ - 1]) != std::string_view::npos) {
+            if (at_zsh_qualifier(word_begin) ||
+                (!test_negated_group && (rules_.extended_glob || expect_test_pattern_) &&
+                 after_literal &&
+                 std::string_view("?*+@!").find(data[pos_ - 1]) != std::string_view::npos)) {
                 all_literal = false;
                 (void)scan_extended_glob(pos_);
                 continue;
             }
-            if (!in_double_bracket_ && all_literal && literal_count == 1 && after_literal) {
+            if (!in_double_bracket_ && after_literal &&
+                ((all_literal && literal_count == 1) ||
+                 rules_.dialect == config::ShellDialect::Zsh)) {
                 const std::string_view text = source_.substr(word_begin, pos_ - word_begin);
                 const auto equals = assignment_equals(text, true);
                 if (equals && *equals + 1 == text.size()) {
@@ -1417,7 +1435,7 @@ std::optional<WordPart> Parser::scan_dollar(bool in_double_quotes) {
     }
     if (ch == '{') {
         const size_t body_start = skip_continuations(after + 1);
-        if (rules_.dialect != config::ShellDialect::Posix && body_start < source_.size()) {
+        if (!config::uses_posix_grammar(rules_.dialect) && body_start < source_.size()) {
             const char lead = source_[body_start];
             if (lead == ' ' || lead == '\t' || lead == '\n' || lead == '|') {
                 return scan_nofork_substitution(begin, body_start + 1, lead == '|');
@@ -1426,7 +1444,7 @@ std::optional<WordPart> Parser::scan_dollar(bool in_double_quotes) {
         const DepthGuard guard = enter(begin);
         return scan_braced_parameter(begin, after + 1, in_double_quotes);
     }
-    if (ch == '"' && !in_double_quotes && rules_.dialect != config::ShellDialect::Posix) {
+    if (ch == '"' && !in_double_quotes && !config::uses_posix_grammar(rules_.dialect)) {
         pos_ = after;
         return scan_double_quoted();
     }
@@ -1434,10 +1452,24 @@ std::optional<WordPart> Parser::scan_dollar(bool in_double_quotes) {
         pos_ = after;
         return scan_single_quoted(begin, WordPartKind::DollarSingleQuoted);
     }
-    if (is_valid_identifier_start(ch)) {
+    const bool zsh_length = rules_.dialect == config::ShellDialect::Zsh && ch == '#' &&
+                            after + 1 < source_.size() &&
+                            is_valid_identifier_start(source_[after + 1]);
+    if (is_valid_identifier_start(ch) || zsh_length) {
         pos_ = after + 1;
         while (pos_ < source_.size() && is_valid_identifier_char(source_[pos_])) {
             ++pos_;
+        }
+        if (rules_.dialect == config::ShellDialect::Zsh && pos_ < source_.size() &&
+            source_[pos_] == '[') {
+            if (const auto close = find_subscript_close(pos_, true)) {
+                auto& parts = std::get<WordPart::Parts>(part.payload);
+                ++pos_;
+                while (pos_ < *close) {
+                    scan_nested_construct(parts, true);
+                }
+                pos_ = *close + 1;
+            }
         }
     } else if (is_digit(ch) || std::string_view("@*#?-$!").find(ch) != std::string_view::npos) {
         pos_ = after + 1;
@@ -2495,7 +2527,7 @@ Command Parser::parse_command() {
                 break;
             case 's': {
                 bool is_select_loop = (word == "select");
-                if (is_select_loop && rules_.dialect == config::ShellDialect::Posix) {
+                if (is_select_loop && config::uses_posix_grammar(rules_.dialect)) {
                     size_t look = token.span.end;
                     while (look < source_.size() &&
                            (source_[look] == ' ' || source_[look] == '\t')) {
@@ -2733,7 +2765,9 @@ Command Parser::parse_simple_command(std::optional<Word> first) {
         }
         if (command.words.size() == 1) {
             if (rules_.reject_local_options &&
-                is_one_of(source_.substr(word.span.begin, 1), {"-", "+"}) &&
+                config::rejects_local_option(
+                    rules_.dialect,
+                    source_.substr(word.span.begin, word.span.end - word.span.begin)) &&
                 source_.substr(command.words[0].span.begin,
                                command.words[0].span.end - command.words[0].span.begin) ==
                     "local") {
@@ -2824,6 +2858,7 @@ Command Parser::parse_function(size_t begin, const Token& name, bool keyword) {
     }
     Command function;
     function.kind = CommandKind::Function;
+    function.function_keyword = keyword;
     function.name = std::string(name.text);  // without line continuations
     skip_newlines();
     const Token& body = peek();

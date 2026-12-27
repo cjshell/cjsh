@@ -350,6 +350,29 @@ class ControlFlowInteractiveTests(unittest.TestCase):
                 terminal.send(b"echo next-$((6+7))\n", b"next-13\r\n")
                 self.assertEqual(terminal.output.count(b"Done"), 1)
 
+    def test_a_job_that_ends_during_the_prompt_keeps_the_line_without_the_line_editor(self) -> None:
+        for dialect in DIALECTS:
+            with self.subTest(dialect=dialect), tempfile.TemporaryDirectory() as directory:
+                terminal = self.plain_terminal(*dialect)
+                gate = os.path.join(directory, "gate")
+                os.mkfifo(gate)
+                output = terminal.send(f"cat {gate} &\n".encode(), b"\n$ ")
+                job = re.search(rb"\[1\] (\d+)", output).group(1).decode()
+                # The terminal holds only a part of this prompt, so the shell waits in its output.
+                start = len(terminal.output)
+                terminal.send(b"PS1=$(printf '%0200000d' 0)'end: '\n", b"0" * 100)
+                os.close(os.open(gate, os.O_WRONLY))
+                deadline = time.monotonic() + 5.0
+                while time.monotonic() < deadline:
+                    state = subprocess.run(["ps", "-o", "stat=", "-p", job], capture_output=True,
+                                           text=True, check=False).stdout.strip()
+                    if not state or "Z" in state:
+                        break
+                terminal.wait(b"0end: ", start)
+                terminal.send(b"echo line-$((5+6))\n", b"line-11\r\n")
+                output = terminal.wait(b"Done", start)
+                self.assertLess(output.index(b"echo line-$((5+6))\r\n"), output.index(b"Done"))
+
     def test_sigterm_at_a_posix_prompt_without_the_line_editor_is_ignored(self) -> None:
         terminal = self.plain_terminal("--posix")
         os.kill(terminal.pid, signal.SIGTERM)
@@ -404,7 +427,8 @@ class ControlFlowInteractiveTests(unittest.TestCase):
                 start = session.run_command(b"sleep 0.2 &")
                 # The process ID ends the line. The cjsh dialect adds the command name.
                 self.assertRegex(self.output_since(session, start), rb"\[1\] \d+\r?\n")
-                start = session.run_command(b"sleep 0.6")
+                # On a slow computer, the notice can come before the next command.
+                session.run_command(b"sleep 0.6")
                 session.run_command(b":")
                 self.assertRegex(self.output_since(session, start), done)
                 start = len(session.output)

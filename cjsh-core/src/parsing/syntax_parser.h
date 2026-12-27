@@ -241,6 +241,7 @@ class Parser {
     std::string_view match_operator(size_t& end);
     Word scan_word();
     void scan_word_discard_ast(Token& token);
+    bool at_zsh_qualifier(size_t begin) const;
     size_t skip_expansion_group(size_t begin) const;
     // Find the ] of a subscript. Outside an array literal, = or += must follow it on the same line.
     std::optional<size_t> find_subscript_close(size_t open_bracket, bool array_element) const;

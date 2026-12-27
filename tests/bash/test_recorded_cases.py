@@ -78,6 +78,9 @@ def run(argv: list[str], script: str, launcher: Path) -> tuple[int, str, str]:
         (tools / "shell").symlink_to(launcher)
         env = {"HOME": str(home), "PATH": str(tools), "LC_ALL": "C", "TERM": "dumb",
                "SELF": str(tools / "shell")}
+        # The macOS sanitizer needs atos even when a test isolates PATH.
+        if sys.platform == "darwin" and os.access("/usr/bin/atos", os.X_OK):
+            env["ASAN_SYMBOLIZER_PATH"] = "/usr/bin/atos"
         result = subprocess.run([*argv, "-c", script], cwd=home, env=env, timeout=60, check=False,
                                 stdin=subprocess.DEVNULL, capture_output=True)
         text = result.stdout.decode("utf-8", "backslashreplace")

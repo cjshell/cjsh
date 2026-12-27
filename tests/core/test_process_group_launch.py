@@ -105,6 +105,21 @@ print('launched', flush=True)
                 self.assertIn("launched", output)
                 self.assertNotIn("runtime error", result.stderr)
 
+    def test_children_repeat_a_group_change_that_the_system_denies(self) -> None:
+        for name, command in self.launch_commands().items():
+            with self.subTest(launch=name):
+                result = self.run_case(command, "late")
+                self.assertEqual((result.returncode, result.stderr), (0, ""))
+                self.assertTrue(self.marker.exists())
+        for command, expected in (
+                ("value=$(exec /bin/sh -c 'printf replaced; exit 42'); echo \"$value|$?\"",
+                 "replaced|42\n"),
+                ("coproc cat; [ \"$(ps -o pgid= -p $COPROC_PID | tr -d ' ')\" = $COPROC_PID ]; echo $?",
+                 "0\n")):
+            with self.subTest(command=command):
+                result = self.run_case(command, "late")
+                self.assertEqual((result.stdout, result.stderr), (expected, ""))
+
     def test_ungrouped_children_still_fail(self) -> None:
         for name, command in self.launch_commands().items():
             with self.subTest(launch=name):

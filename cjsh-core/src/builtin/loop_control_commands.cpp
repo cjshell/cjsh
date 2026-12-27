@@ -142,7 +142,7 @@ int return_command(const std::vector<std::string>& args) {
                                                              interpreter.source_scope_depth())) {
         exit_code = *trap_status;
     }
-    const bool can_return = interpreter.in_function_scope() || interpreter.in_source_scope();
+    const bool can_return = interpreter.in_function_call() || interpreter.in_source_scope();
     if (!can_return && !config::is_posix_mode()) {
         print_error({ErrorType::UNKNOWN_ERROR,
                      "return",

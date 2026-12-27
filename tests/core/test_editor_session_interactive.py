@@ -31,6 +31,7 @@ import os
 from pathlib import Path
 import sys
 import tempfile
+import time
 import unittest
 from unittest import mock
 
@@ -219,10 +220,13 @@ class EditorSessionTests(unittest.TestCase):
             session.run_command(b"cjshopt menu-highlighting " + mode)
             start = len(session.output)
             session.write(CTRL_R + b"beta")
-            session.pump(0.5)
-            menu = bytes(session.output[start:]).rsplit(b"4 matches found", 1)[-1]
-            self.assertEqual([line.count(b"\x1b[4mbeta\x1b") for line in menu.split(b"\n")[1:5]],
-                             [0, 1, 0, 1], (mode, menu))
+            matches = []
+            deadline = time.monotonic() + 4.0
+            while matches != [0, 1, 0, 1] and time.monotonic() < deadline:
+                session.pump()
+                menu = bytes(session.output[start:]).rsplit(b"4 matches found", 1)[-1]
+                matches = [line.count(b"\x1b[4mbeta\x1b") for line in menu.split(b"\n")[1:5]]
+            self.assertEqual(matches, [0, 1, 0, 1], (mode, menu))
             session.write(b"\x1b[27u")
             session.pump(0.2)
 

@@ -112,7 +112,7 @@ bool completions_enabled = true;
 bool completion_learning_enabled = true;
 std::optional<bool> smart_cd_override;
 bool smart_cd_enabled() {
-    return !is_posix_mode() && smart_cd_override.value_or(!is_bash_mode());
+    return !is_posix_mode() && smart_cd_override.value_or(shell_dialect() == ShellDialect::Cjsh);
 }
 bool extglob_enabled = false;
 bool syntax_highlighting_enabled = true;
@@ -1094,7 +1094,7 @@ std::vector<std::pair<std::string, std::string>> setup_user_system_vars(
         cjsh_env::env_vars().insert_or_assign("CJSH_VERSION", version_str);
     }
 
-    if (config::is_posix_mode()) {
+    if (config::shell_dialect() == config::ShellDialect::Posix) {
         if (getenv("POSIXLY_CORRECT") != nullptr) {
             (void)env_vars.emplace_back("POSIXLY_CORRECT", "1");
         } else {
@@ -1542,7 +1542,7 @@ int errexit_exit(int status) {
 
 int parameter_error_exit() {
     int status = config::is_posix_mode() ? 2 : 1;
-    if (status == 1 && !config::interactive_mode && config::execute_command &&
+    if (config::uses_bash_variables() && !config::interactive_mode && config::execute_command &&
         !SignalHandler::is_forked_child()) {
         status = 127;
     }
@@ -1566,8 +1566,10 @@ int posix_line_error_exit(int status) {
     return script_error_exit(status);
 }
 
-// dash and yash end the shell with status 2. Bash continues with status 1.
 int readonly_assignment_exit() {
+    if (config::is_ksh_mode() || config::is_zsh_mode()) {
+        return script_error_exit(1);
+    }
     return config::is_posix_mode() ? posix_line_error_exit(2) : 1;
 }
 

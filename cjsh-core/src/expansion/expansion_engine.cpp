@@ -49,6 +49,7 @@
 #include <utility>
 #include <vector>
 
+#include "grammar_rules.h"
 #include "interpreter_error.h"
 #include "pattern_matcher.h"
 #include "quote_info.h"
@@ -820,9 +821,23 @@ std::vector<std::string> ExpansionEngine::expand_wildcards(const std::string& pa
     }
 
     std::string unescaped = remove_escape_markers(pattern);
-    const std::string matching_pattern = preserve_quoted_glob_chars(pattern);
+    std::string_view qualifiers;
+    if (config::is_zsh_mode()) {
+        const size_t open = pattern.rfind('(');
+        if (open != std::string::npos &&
+            syntax::is_zsh_glob_qualifier(std::string_view(pattern).substr(open))) {
+            qualifiers = std::string_view(pattern).substr(open + 1, pattern.size() - open - 2);
+        }
+    }
+    const auto qualifies = [qualifiers](char flag) {
+        return qualifiers.find(flag) != std::string_view::npos;
+    };
+    const std::string matching_pattern =
+        qualifiers.empty()
+            ? preserve_quoted_glob_chars(pattern)
+            : preserve_quoted_glob_chars(pattern.substr(0, pattern.size() - qualifiers.size() - 2));
 
-    if (!has_wildcards) {
+    if (!has_wildcards && qualifiers.empty()) {
         result.push_back(unescaped);
         return result;
     }
@@ -831,7 +846,8 @@ std::vector<std::string> ExpansionEngine::expand_wildcards(const std::string& pa
     const bool globstar_enabled =
         non_posix && shell != nullptr && shell->get_shell_option(ShellOption::Globstar);
     const bool nullglob_enabled =
-        non_posix && shell != nullptr && shell->get_shell_option(ShellOption::Nullglob);
+        qualifies('N') ||
+        (non_posix && shell != nullptr && shell->get_shell_option(ShellOption::Nullglob));
     const bool failglob_enabled =
         non_posix && shell != nullptr && shell->get_shell_option(ShellOption::Failglob);
     const std::string globignore = non_posix ? cjsh_env::active_globignore() : std::string{};
@@ -839,14 +855,15 @@ std::vector<std::string> ExpansionEngine::expand_wildcards(const std::string& pa
     const bool globasciiranges_enabled =
         shell != nullptr && shell->get_shell_option(ShellOption::Globasciiranges);
     const GlobOptions glob_opts{
-        non_posix && shell != nullptr && shell->get_shell_option(ShellOption::Dotglob),
+        qualifies('D') ||
+            (non_posix && shell != nullptr && shell->get_shell_option(ShellOption::Dotglob)),
         non_posix && shell != nullptr && shell->get_shell_option(ShellOption::Nocaseglob),
         has_globignore || !non_posix || shell == nullptr ||
             shell->get_shell_option(ShellOption::Globskipdots),
         globasciiranges_enabled};
 
     auto finish_no_match = [&]() -> std::vector<std::string> {
-        if (failglob_enabled) {
+        if (failglob_enabled && !(config::is_zsh_mode() && nullglob_enabled)) {
             throw InterpreterError("no match: " + unescaped, InterpreterError::Kind::GlobNoMatch);
         }
         if (nullglob_enabled) {
@@ -855,7 +872,26 @@ std::vector<std::string> ExpansionEngine::expand_wildcards(const std::string& pa
         return {std::move(unescaped)};
     };
 
-    auto apply_globignore = [&](std::vector<std::string> candidates) -> std::vector<std::string> {
+    auto filter_matches = [&](std::vector<std::string> candidates) -> std::vector<std::string> {
+        if (qualifiers.find_first_of("./@*x") != std::string_view::npos) {
+            const auto reject = [&](const std::string& path) {
+                struct stat info{};
+                if (lstat(path.c_str(), &info) != 0) {
+                    return true;
+                }
+                const auto mode = info.st_mode;
+                return (qualifies('.') && !S_ISREG(mode)) || (qualifies('/') && !S_ISDIR(mode)) ||
+                       (qualifies('@') && !S_ISLNK(mode)) ||
+                       (qualifies('x') && (mode & S_IXUSR) == 0) ||
+                       (qualifies('*') &&
+                        (!S_ISREG(mode) || (mode & (S_IXUSR | S_IXGRP | S_IXOTH)) == 0));
+            };
+            candidates.erase(std::remove_if(candidates.begin(), candidates.end(), reject),
+                             candidates.end());
+            if (candidates.empty()) {
+                return finish_no_match();
+            }
+        }
         if (!has_globignore || candidates.empty()) {
             return candidates;
         }
@@ -900,15 +936,16 @@ std::vector<std::string> ExpansionEngine::expand_wildcards(const std::string& pa
     const ParsedGlobPattern parsed = parse_glob_pattern(matching_pattern, globstar_enabled);
     // A pattern without a bracket expression or a glob option can take the read of one
     // directory. The walker matches each other pattern with fnmatch, which has [:class:] and ^.
-    const bool simple = !parsed.contains_globstar && !parsed.contains_extglob && !has_bracket &&
-                        !glob_opts.dotglob && !glob_opts.nocaseglob && glob_opts.globskipdots &&
-                        !has_globignore && pattern.find('\x1f') == std::string::npos;
+    const bool simple = has_wildcards && !parsed.contains_globstar && !parsed.contains_extglob &&
+                        !has_bracket && !glob_opts.dotglob && !glob_opts.nocaseglob &&
+                        glob_opts.globskipdots && !has_globignore &&
+                        pattern.find('\x1f') == std::string::npos;
     if (simple) {
         if (auto matches = expand_simple_glob(matching_pattern)) {
             if (matches->empty()) {
                 return finish_no_match();
             }
-            return apply_globignore(std::move(*matches));
+            return filter_matches(std::move(*matches));
         }
     }
 
@@ -916,7 +953,7 @@ std::vector<std::string> ExpansionEngine::expand_wildcards(const std::string& pa
     if (matches.empty()) {
         return finish_no_match();
     }
-    return apply_globignore(std::move(matches));
+    return filter_matches(std::move(matches));
 }
 
 template <typename T>

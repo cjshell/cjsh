@@ -37,10 +37,10 @@
 #include "interpreter.h"
 #include "shell.h"
 #include "shell_dialect.h"
+#include "shell_env.h"
 
 int local_command(const std::vector<std::string>& args, Shell* shell) {
-    if (config::is_posix_mode() && args.size() > 1 && !args[1].empty() &&
-        (args[1][0] == '-' || args[1][0] == '+')) {
+    if (args.size() > 1 && config::rejects_local_option(config::shell_dialect(), args[1])) {
         print_error({ErrorType::INVALID_ARGUMENT,
                      "local",
                      "'local' options are disabled in POSIX mode",
@@ -48,21 +48,23 @@ int local_command(const std::vector<std::string>& args, Shell* shell) {
         return 1;
     }
 
-    if (builtin_handle_help(args,
-                            {"Usage: local [-aAIilnprux] NAME[=VALUE] ...",
-                             "Define local variables within a function scope.",
-                             "Attributes: -a indexed array, -A associative array, -n nameref,",
-                             "            -i integer, -l lowercase, -u uppercase,",
-                             "            -r readonly, -x exported.",
-                             "-I inherits the value and attributes from the previous scope.",
-                             "-p prints local variables."})) {
+    if (builtin_handle_help(
+            args,
+            {"Usage: local [-aAIilnprux] NAME[=VALUE] ...",
+             "Define local variables within a function scope.",
+             "Attributes: -a indexed array, -A associative array, -n nameref,",
+             "            -i integer, -l lowercase, -u uppercase,",
+             "            -r readonly, -x exported.",
+             "-I inherits the value and attributes from the previous scope.",
+             "-p prints local variables.",
+             "In Bash and dash modes, local - restores set options when the function returns."})) {
         return 0;
     }
 
     auto* interpreter = shell->get_interpreter();
     if (interpreter == nullptr || !interpreter->in_function_scope()) {
         print_error({ErrorType::RUNTIME_ERROR, "local", "not available outside of functions", {}});
-        return 1;
+        return config::is_dash_mode() ? cjsh_env::posix_line_error_exit(2) : 1;
     }
 
     return declare_command(args, shell);

@@ -53,7 +53,8 @@ static GrammarRules enable_native_extensions(GrammarRules rules) {
     rules.repeated_bang = true;
     rules.any_function_name = true;
     // The POSIX runtime validator needs the operator to report POSIX012.
-    rules.auto_background = rules.dialect != config::ShellDialect::Bash;
+    rules.auto_background =
+        rules.dialect == config::ShellDialect::Cjsh || config::uses_posix_grammar(rules.dialect);
     rules.bash_parameter_operators = true;
     rules.reject_special_builtin_function = false;
     rules.reject_local_options = false;
@@ -63,7 +64,7 @@ static GrammarRules enable_native_extensions(GrammarRules rules) {
 GrammarRules grammar_rules(config::ShellDialect dialect, bool extended_glob) {
     GrammarRules rules{dialect};
     rules.arithmetic_subshell_with_separator = true;
-    if (dialect == config::ShellDialect::Posix) {
+    if (config::uses_posix_grammar(dialect)) {
         return rules;
     }
     rules.reject_in_loop_variable = (dialect == config::ShellDialect::Cjsh);
@@ -83,11 +84,11 @@ GrammarRules with_runtime_extensions(GrammarRules rules) {
         rules.background_separator = true;
         rules.empty_compound_list = true;
     }
-    rules.time_keyword = rules.dialect != config::ShellDialect::Posix;
+    rules.time_keyword = !config::uses_posix_grammar(rules.dialect);
     // Execution reads extglob groups in both dialects. Expansion checks the option.
     rules.extended_glob = true;
     rules = enable_native_extensions(rules);
-    if (rules.dialect == config::ShellDialect::Posix) {
+    if (config::uses_posix_grammar(rules.dialect)) {
         rules.redirect_output_and_error = false;
         rules.ampersand_ends_command = true;
         rules.repeated_bang = false;
@@ -98,6 +99,12 @@ GrammarRules with_runtime_extensions(GrammarRules rules) {
     rules.array_literal_operand =
         rules.array_assignment && rules.dialect != config::ShellDialect::Bash;
     return rules;
+}
+
+bool is_zsh_glob_qualifier(std::string_view suffix) {
+    return suffix.size() > 2 && suffix.front() == '(' && suffix.back() == ')' &&
+           suffix.substr(1, suffix.size() - 2).find_first_not_of("./@*xDN") ==
+               std::string_view::npos;
 }
 
 GrammarRules current_grammar_rules() {
@@ -127,7 +134,7 @@ bool is_reserved_word(std::string_view word, const GrammarRules& rules) {
     }
     return (rules.double_bracket_test && (word == "[[" || word == "]]")) ||
            (rules.function_keyword && word == "function") ||
-           (rules.select_loop && rules.dialect != config::ShellDialect::Posix && word == "select");
+           (rules.select_loop && !config::uses_posix_grammar(rules.dialect) && word == "select");
 }
 
 bool is_keyword(std::string_view word, const GrammarRules& rules) {

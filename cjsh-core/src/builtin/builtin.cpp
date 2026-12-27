@@ -125,6 +125,15 @@ constexpr std::uint8_t kFlagFirstBoot = 1U << 2U;
 constexpr std::uint8_t kFlagCjshopt = 1U << 3U;
 constexpr std::uint8_t kFlagNoSpecialAbort = 1U << 4U;
 constexpr std::uint8_t kFlagPosixCustomReject = 1U << 5U;
+constexpr std::uint8_t kFlagKshZsh = 1U << 6U;
+constexpr std::uint8_t kFlagZsh = 1U << 7U;
+
+bool available_in_dialect(std::uint8_t flags) {
+    if ((flags & kFlagKshZsh) != 0) {
+        return config::is_ksh_mode() || config::is_zsh_mode();
+    }
+    return (flags & kFlagZsh) == 0 || config::is_zsh_mode();
+}
 
 bool is_posix_hidden_builtin(std::uint8_t flags) {
     return (flags & (kFlagPosixRestricted | kFlagPosixCustomReject)) != 0;
@@ -241,7 +250,7 @@ int invoke_help_builtin(Built_ins& self, const std::vector<std::string>& args) {
 }
 
 // Sorted lexicographically by name so all entries sharing a first byte are contiguous.
-constexpr std::array<BuiltinEntry, 78> kBuiltins = {{
+constexpr std::array<BuiltinEntry, 82> kBuiltins = {{
     {".", [](Built_ins&, const std::vector<std::string>& a) { return ::source_command(a); },
      kFlagPosixSpecial | kFlagNoSpecialAbort},
     {":", &invoke_colon_builtin, kFlagPosixSpecial},
@@ -384,6 +393,8 @@ constexpr std::array<BuiltinEntry, 78> kBuiltins = {{
                           a) { return ::mapfile_command(a, BuiltinDispatch::owner_shell(s)); },
      kFlagPosixRestricted},
     {"popd", &BuiltinDispatch::invoke_popd, kFlagPosixRestricted},
+    {"print", [](Built_ins&, const std::vector<std::string>& a) { return ::print_command(a); },
+     kFlagKshZsh},
     {"printf", [](Built_ins&, const std::vector<std::string>& a) { return ::printf_command(a); },
      kFlagNone},
     {"pushd", &BuiltinDispatch::invoke_pushd, kFlagPosixRestricted},
@@ -410,6 +421,10 @@ constexpr std::array<BuiltinEntry, 78> kBuiltins = {{
      [](Built_ins& s, const std::vector<std::string>&
                           a) { return ::set_command(a, BuiltinDispatch::owner_shell(s)); },
      kFlagPosixSpecial},
+    {"setopt",
+     [](Built_ins& s, const std::vector<std::string>&
+                          a) { return ::setopt_command(a, BuiltinDispatch::owner_shell(s)); },
+     kFlagZsh},
     {"shift",
      [](Built_ins& s, const std::vector<std::string>&
                           a) { return ::shift_command(a, BuiltinDispatch::owner_shell(s)); },
@@ -457,10 +472,18 @@ constexpr std::array<BuiltinEntry, 78> kBuiltins = {{
      [](Built_ins& s, const std::vector<std::string>&
                           a) { return ::unset_command(a, BuiltinDispatch::owner_shell(s)); },
      kFlagPosixSpecial},
+    {"unsetopt",
+     [](Built_ins& s, const std::vector<std::string>&
+                          a) { return ::setopt_command(a, BuiltinDispatch::owner_shell(s)); },
+     kFlagZsh},
     {"version", [](Built_ins&, const std::vector<std::string>& a) { return ::version_command(a); },
      kFlagPosixRestricted},
     {"wait", [](Built_ins&, const std::vector<std::string>& a) { return ::wait_command(a); },
      kFlagNone},
+    {"whence",
+     [](Built_ins& s, const std::vector<std::string>&
+                          a) { return ::command_command(a, BuiltinDispatch::owner_shell(s)); },
+     kFlagKshZsh},
     {"which",
      [](Built_ins& s, const std::vector<std::string>&
                           a) { return ::which_command(a, BuiltinDispatch::owner_shell(s)); },
@@ -505,7 +528,7 @@ const BuiltinEntry* find_builtin_entry(std::string_view name) {
     }
     const FirstCharRange range = kBuiltinRanges[first];
     for (size_t i = range.begin; i < range.end; ++i) {
-        if (kBuiltins[i].name == name) {
+        if (kBuiltins[i].name == name && available_in_dialect(kBuiltins[i].flags)) {
             if ((kBuiltins[i].flags & kFlagFirstBoot) != 0 && !cjsh_filesystem::is_first_boot()) {
                 return nullptr;
             }
@@ -577,7 +600,8 @@ std::vector<std::string> Built_ins::get_builtin_commands() const {
     std::vector<std::string> names;
     names.reserve(kBuiltins.size());
     for (const auto& entry : kBuiltins) {
-        if ((entry.flags & kFlagFirstBoot) != 0 && !first_boot) {
+        if (!available_in_dialect(entry.flags) ||
+            ((entry.flags & kFlagFirstBoot) != 0 && !first_boot)) {
             continue;
         }
         if (posix_mode && is_posix_hidden_builtin(entry.flags)) {
@@ -621,7 +645,8 @@ std::vector<std::pair<std::string, bool>> Built_ins::list_builtins_with_status(
     std::vector<std::pair<std::string, bool>> result;
     result.reserve(kBuiltins.size());
     for (const auto& entry : kBuiltins) {
-        if ((entry.flags & kFlagFirstBoot) != 0 && !first_boot) {
+        if (!available_in_dialect(entry.flags) ||
+            ((entry.flags & kFlagFirstBoot) != 0 && !first_boot)) {
             continue;
         }
         if (posix_mode && is_posix_hidden_builtin(entry.flags)) {

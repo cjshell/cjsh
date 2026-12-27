@@ -44,6 +44,8 @@
 #include "flags.h"
 #include "interpreter.h"
 #include "numeric_utils.h"
+#include "parser_utils.h"
+#include "readonly_command.h"
 #include "shell.h"
 #include "shell_dialect.h"
 #include "shell_env.h"
@@ -66,11 +68,13 @@ std::string pad_option_name(const std::string& name) {
 }
 
 void print_option_status(Shell* shell, bool reusable = false) {
-    std::map<std::string_view, bool> options{{"posix", config::is_posix_mode()}};
+    std::map<std::string_view, bool> options{
+        {"posix", config::shell_dialect() == config::ShellDialect::Posix}};
     for (const auto& opt : get_shell_option_descriptors()) {
-        if (opt.shopt || (config::is_posix_mode() && (opt.option == ShellOption::BraceExpand ||
-                                                      opt.option == ShellOption::HistExpand ||
-                                                      opt.option == ShellOption::Errtrace))) {
+        if (opt.shopt || (config::is_dash_mode() && opt.option == ShellOption::Hashall) ||
+            (config::is_posix_mode() &&
+             (opt.option == ShellOption::BraceExpand || opt.option == ShellOption::HistExpand ||
+              opt.option == ShellOption::Errtrace))) {
             continue;
         }
         options.emplace(opt.name, shell->get_shell_option(opt.option));
@@ -95,7 +99,7 @@ void print_option_status(Shell* shell, bool reusable = false) {
 
 bool add_short_flag(char flag, bool enable, Shell* shell, OptionChanges& changes) {
     auto option = parse_shell_option_short(flag);
-    if (!option.has_value()) {
+    if (!option.has_value() || (config::is_dash_mode() && *option == ShellOption::Hashall)) {
         return false;
     }
     if (config::is_posix_mode() &&
@@ -154,7 +158,7 @@ bool handle_named_option(const std::string& raw_option, bool enable, Shell* shel
     }
 
     auto option = parse_shell_option(normalized_key);
-    if (option.has_value()) {
+    if (option.has_value() && (!config::is_dash_mode() || *option != ShellOption::Hashall)) {
         changes.emplace_back([shell, option, enable] { shell->set_shell_option(*option, enable); });
         return true;
     }
@@ -241,6 +245,22 @@ int set_command(const std::vector<std::string>& args, Shell* shell) {
         return 0;
     }
 
+    if ((config::is_ksh_mode() || config::is_zsh_mode()) && args.size() > 1 && args[1] == "-A") {
+        if (args.size() < 3 || !is_valid_identifier(args[2])) {
+            print_error(
+                {ErrorType::INVALID_ARGUMENT, "set", "expected an array name after -A", {}});
+            return 2;
+        }
+        if (!readonly_manager_can_assign(args[2], "set")) {
+            return 1;
+        }
+        auto first = args.begin() + 3;
+        if (config::is_ksh_mode() && first != args.end() && *first == "--") {
+            ++first;
+        }
+        auto& variables = shell->get_interpreter()->get_variable_manager();
+        return variables.set_indexed_array_elements(args[2], {first, args.end()}) ? 0 : 1;
+    }
     if (args.size() == 1) {
         auto& manager = shell->get_interpreter()->get_variable_manager();
         auto names = manager.get_variable_names();
