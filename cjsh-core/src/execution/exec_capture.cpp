@@ -487,7 +487,7 @@ std::optional<CommandOutput> run_builtin_with_stdout_capture(const std::vector<s
     if (cjsh_filesystem::create_pipe_cloexec(pipefd).is_error()) {
         return std::nullopt;
     }
-    const int saved_stdout = fcntl(STDOUT_FILENO, F_DUPFD_CLOEXEC, 10);
+    const int saved_stdout = cjsh_filesystem::dup_cloexec(STDOUT_FILENO, 10);
     if (saved_stdout < 0) {
         cjsh_filesystem::close_pipe(pipefd);
         return std::nullopt;
@@ -551,7 +551,7 @@ std::optional<CommandOutput> spawn_external_with_stdout_capture(
     // Keep capture pipe ends above stdio slots so redirections cannot collide with them.
     for (int& fd : pipefd) {
         if (fd <= STDERR_FILENO) {
-            const int moved = fcntl(fd, F_DUPFD_CLOEXEC, STDERR_FILENO + 1);
+            const int moved = cjsh_filesystem::dup_cloexec(fd, STDERR_FILENO + 1);
             if (moved < 0) {
                 cjsh_filesystem::close_pipe(pipefd);
                 return std::nullopt;

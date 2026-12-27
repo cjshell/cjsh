@@ -120,14 +120,14 @@ int save_fd_high(int fd) {
     }
     for (int candidate = top - 1; candidate >= 10; --candidate) {
         if (fcntl(candidate, F_GETFD) == -1 && errno == EBADF) {
-            const int copy = fcntl(fd, F_DUPFD_CLOEXEC, candidate);
+            const int copy = cjsh_filesystem::dup_cloexec(fd, candidate);
             if (copy != -1) {
                 return copy;
             }
             break;
         }
     }
-    return fcntl(fd, F_DUPFD_CLOEXEC, 10);
+    return cjsh_filesystem::dup_cloexec(fd, 10);
 }
 
 // Flush the C++ and C standard streams. When a write failed, as to a closed stdout,
@@ -554,7 +554,7 @@ bool open_pipeline_pipe(std::array<int, 2>& ends) {
     // Mark pipe ends close-on-exec so posix_spawn stages inherit only dup2 targets.
     for (int& fd : ends) {
         if (fd <= STDERR_FILENO) {
-            const int moved = fcntl(fd, F_DUPFD_CLOEXEC, STDERR_FILENO + 1);
+            const int moved = cjsh_filesystem::dup_cloexec(fd, STDERR_FILENO + 1);
             if (moved == -1) {
                 return false;
             }
@@ -868,9 +868,9 @@ bool substitution_uses_pipe(const ProcessSubstitution& substitution) {
 
 // Keep the descriptor away from the numbers that scripts use.
 int move_to_high_descriptor(int fd) {
-    int moved = fcntl(fd, F_DUPFD_CLOEXEC, 63);
+    int moved = cjsh_filesystem::dup_cloexec(fd, 63);
     if (moved < 0) {
-        moved = fcntl(fd, F_DUPFD_CLOEXEC, 10);
+        moved = cjsh_filesystem::dup_cloexec(fd, 10);
     }
     const int saved_errno = errno;
     cjsh_filesystem::safe_close(fd);
@@ -1707,7 +1707,7 @@ Exec::Exec() : shell_pgid(getpid()), shell_terminal(STDIN_FILENO), shell_is_inte
 #endif
     // keep the terminal above 0-9, which scripts use for their own redirections.
     if (tty_fd >= 0 && tty_fd < 10) {
-        const int high = fcntl(tty_fd, F_DUPFD_CLOEXEC, 10);
+        const int high = cjsh_filesystem::dup_cloexec(tty_fd, 10);
         if (high >= 0) {
             (void)close(tty_fd);
             tty_fd = high;
@@ -1900,7 +1900,7 @@ int Exec::pin_command_redirections(Command& cmd, const std::function<int()>& act
             if (fd < 0) {
                 continue;
             }
-            const int copy = fcntl(fd, F_DUPFD_CLOEXEC, first_copy);
+            const int copy = cjsh_filesystem::dup_cloexec(fd, first_copy);
             if (copy >= 0) {
                 kept.push_back(copy);
                 pinned.push_back({CommandRedirectionType::Duplicate, fd, copy, {}});
@@ -3163,30 +3163,14 @@ int Exec::run_with_command_redirections(Command& cmd, const std::function<int()>
 
     // backups must not occupy any descriptor named by the command, including duplication
     // sources: otherwise saving stdout could make an invalid `1>&10` unexpectedly succeed.
-    auto duplicate_fd = [&](int fd) {
-        const int min_fd = highest_fd + 1;
-        int dup_fd = -1;
-#ifdef F_DUPFD_CLOEXEC
-        dup_fd = fcntl(fd, F_DUPFD_CLOEXEC, min_fd);
-        if (dup_fd != -1) {
-            return dup_fd;
-        }
-#endif
-        dup_fd = fcntl(fd, F_DUPFD, min_fd);
-        if ((dup_fd != -1) && (fcntl(dup_fd, F_SETFD, FD_CLOEXEC) == -1)) {
-            cjsh_filesystem::safe_close(dup_fd);
-            return -1;
-        }
-
-        return dup_fd;
-    };
+    const int min_fd = highest_fd + 1;
 
     // a loop or function can launch foreground jobs while its redirections are active.
     // keep the owned terminal handle usable even when the command redirects or closes it,
     // including persistent `exec` redirections.
     if (owns_shell_terminal &&
         std::binary_search(redirected_fds.begin(), redirected_fds.end(), shell_terminal)) {
-        const int terminal_copy = duplicate_fd(shell_terminal);
+        const int terminal_copy = cjsh_filesystem::dup_cloexec(shell_terminal, min_fd);
         if (terminal_copy == -1) {
             set_error(ErrorType::RUNTIME_ERROR, command_name,
                       "failed to preserve the controlling terminal", {});
@@ -3216,7 +3200,7 @@ int Exec::run_with_command_redirections(Command& cmd, const std::function<int()>
             saved_descriptors.push_back({fd, -1, -1});
             continue;
         }
-        const int backup = flags == -1 ? -1 : duplicate_fd(fd);
+        const int backup = flags == -1 ? -1 : cjsh_filesystem::dup_cloexec(fd, min_fd);
         if (backup == -1) {
             close_backups();
             set_error(ErrorType::RUNTIME_ERROR, command_name,
