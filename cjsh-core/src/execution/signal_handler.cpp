@@ -1028,12 +1028,13 @@ pid_t SignalHandler::fork_substitution_member(bool background) {
     }
     const pid_t original_group = getpgrp();
     SignalMask mask({SIGINT, SIGQUIT, SIGHUP, SIGTERM});
-    if (setpgid(0, 0) < 0) {
+    if (exec_utils::set_process_group(0, 0) < 0) {
         return -1;
     }
     const pid_t pid = fork();
     const int fork_error = errno;
-    if (pid != 0 && setpgid(0, original_group) < 0 && exec_utils::is_capture_child()) {
+    if (pid != 0 && exec_utils::set_process_group(0, original_group) < 0 &&
+        exec_utils::is_capture_child()) {
         // The original group vanished while its shell was exiting, so nothing reads the capture.
         // A process substitution of "exec" outlives its shell, and continues in its own group.
         (void)kill(-substitution_owner, SIGKILL);

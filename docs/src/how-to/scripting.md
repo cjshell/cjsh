@@ -340,9 +340,17 @@ cjshopt script-extension-interpreter on
 Disable it again with `--no-script-extension-interpreter` or
 `cjshopt script-extension-interpreter off`.
 
-## Known boundaries
+## Select a script dialect
 
-Use `cjsh --dialect bash script` to try the experimental dialect for GNU Bash 5.3 scripts.
-The [language compatibility inventory](../reference/language-compatibility.md#experimental-bash-dialect)
-describes the differences and limits. cjsh does not support Zsh-only parameter modifiers,
-glob qualifiers, modules, or the Zsh completion language.
+Choose the dialect that matches the script. For example, these commands use the same cjsh executable.
+
+```sh
+cjsh --dialect bash -c 'f() { local -; set -u; }; f; echo "${x-unset}"'
+cjsh --dialect dash -c 'x=outer; f() { local x; echo "$x"; }; f'
+cjsh --dialect ksh93 -c 'set -A a one two; print -r -- "${a[0]}"'
+cjsh --dialect zsh -c 'a=(one two); print -r -- "$a[1]"'
+```
+
+The script modes use the cjsh parser and executor. They do not require the other shells.
+Check the [language compatibility inventory](../reference/language-compatibility.md) before you move a script.
+The experimental modes cover selected language features. Zsh modules and the Zsh completion system remain outside their scope.

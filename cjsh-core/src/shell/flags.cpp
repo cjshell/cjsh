@@ -172,12 +172,10 @@ ParseResult parse_arguments(int argc, char* argv[]) {
 
     const auto invocation = invocation_name(argc > 0 ? argv[0] : nullptr);
     sh_invocation = invocation == "sh";
-    auto selected_dialect = config::ShellDialect::Cjsh;
-    if (sh_invocation) {
-        selected_dialect = config::ShellDialect::Posix;
-    } else if (invocation == "bash") {
-        selected_dialect = config::ShellDialect::Bash;
-    }
+    auto selected_dialect =
+        invocation == "posix"
+            ? config::ShellDialect::Cjsh
+            : config::parse_shell_dialect(invocation).value_or(config::ShellDialect::Cjsh);
 
     // Early diagnostics use the last selector. Successful startup collects all flags first.
     const auto parse_error = [&selected_dialect](const ErrorInfo& error) {
@@ -400,7 +398,7 @@ ParseResult parse_arguments(int argc, char* argv[]) {
                     parse_error({ErrorType::INVALID_ARGUMENT,
                                  "startup",
                                  "invalid dialect: " + std::string(optarg),
-                                 {"Use cjsh, posix, sh, or bash"}});
+                                 {"Use cjsh, posix, sh, bash, dash, ksh93, or zsh"}});
                     result.should_exit = true;
                     result.exit_code = 2;
                     return result;
@@ -577,7 +575,7 @@ ParseResult parse_arguments(int argc, char* argv[]) {
     // An exported SHELLOPTS turns its options on. A shell with other privileges than its user
     // does not trust the environment.
     if (const char* inherited = std::getenv("SHELLOPTS");
-        inherited != nullptr && !config::is_posix_mode() && !config::secure_mode &&
+        inherited != nullptr && config::uses_bash_variables() && !config::secure_mode &&
         getuid() == geteuid() && getgid() == getegid()) {
         std::vector<std::pair<std::string, bool>> options;
         std::istringstream names(inherited);
@@ -594,7 +592,9 @@ ParseResult parse_arguments(int argc, char* argv[]) {
         if ((config::is_posix_mode() &&
              (option || name == "braceexpand" || name == "histexpand" || name == "errtrace")) ||
             (!config::is_bash_mode() && option &&
-             get_shell_option_descriptors()[static_cast<size_t>(*option)].bash_only)) {
+             get_shell_option_descriptors()[static_cast<size_t>(*option)].bash_only) ||
+            (!config::is_zsh_mode() && option &&
+             get_shell_option_descriptors()[static_cast<size_t>(*option)].zsh_only)) {
             print_error({ErrorType::INVALID_ARGUMENT,
                          "startup",
                          config::is_posix_mode()

@@ -28,15 +28,18 @@
 
 # Language Compatibility Inventory
 
-cjsh supports three dialects. All three use the same parser, executor, and builtins.
+cjsh runs six dialects with its own parser, executor, and builtins. It does not start another shell to implement a dialect.
 
 | Dialect | Run a script | When to use it |
 | --- | --- | --- |
 | Native (default) | `cjsh script.sh` | Use cjsh extensions such as arrays and `[[ … ]]`. |
 | POSIX | `cjsh --posix script.sh` | Check portable `sh` scripts with native extensions such as `[[ … ]]` disabled. |
 | [Bash (experimental)](#experimental-bash-dialect) | `cjsh --dialect bash script.sh` | Test scripts that use GNU Bash 5.3 features. |
+| [dash (experimental)](#dash) | `cjsh --dialect dash script.sh` | Run scripts that rely on dash local variables and echo behavior. |
+| [KornShell (experimental)](#ksh93) | `cjsh --dialect ksh93 script.ksh` | Run scripts with KornShell function scopes and arrays. |
+| [Zsh (experimental)](#zsh) | `cjsh --dialect zsh script.zsh` | Run scripts with Zsh word splitting, array indexes, and glob qualifiers. |
 
-cjsh does not claim POSIX certification or full Bash compatibility.
+Each experimental dialect supports the features that this page describes. cjsh does not claim POSIX certification or full compatibility with another shell.
 See [known boundaries](#known-boundaries) before you migrate a script.
 
 ## Measured results
@@ -79,7 +82,7 @@ Bash mode and native mode expect different results for three cases. Bash passes 
 The Oils comparison used cjsh at [`a3d85dd7`](https://github.com/cjshell/cjsh/commit/a3d85dd7e19c9de068c95537d83c8b7d7a07d772), Bash 5.3.20, and dash 0.5.13.6 on macOS.
 The [macOS test run for PR #105](https://github.com/cjshell/cjsh/actions/runs/51997529346/job/160769856912) supplies the yash results. Each yash rate excludes 14 skipped cases.
 
-The release tests require each dialect to keep passing the cases on its [pass lists](https://github.com/cjshell/cjsh/tree/master/tests/conformance/baseline).
+The release tests require native, POSIX, and Bash modes to keep passing the cases on their [pass lists](https://github.com/cjshell/cjsh/tree/master/tests/conformance/baseline).
 If a listed case fails, the test runner repeats its file once in isolation.
 The suite fails if the same case fails again. A new pass can extend the list.
 The [test guide](https://github.com/cjshell/cjsh/blob/master/tests/README.md#conformance-corpus-and-crash-matrix-tests) explains how to reproduce the checks.
@@ -230,7 +233,8 @@ An interactive shell saves each line at once. There, `-a` and `-n` do not accept
 `GLOBIGNORE` filters pathname expansion matches in non-POSIX modes.
 While `GLOBIGNORE` has a value, a pattern also matches hidden files. The removal of `GLOBIGNORE` turns `dotglob` off.
 The `time` keyword measures a pipeline or a compound command, and `TIMEFORMAT` sets the format of its report.
-In non-POSIX modes, cjsh sets the shell options from `SHELLOPTS` in the environment when it starts.
+In native and Bash modes, cjsh reads `SHELLOPTS` from the environment at startup unless secure mode is active.
+The POSIX, dash, ksh93, and Zsh dialects treat `SHELLOPTS` and `BASHOPTS` as ordinary variables.
 When a signal ends a foreground command, cjsh prints the name of the signal on standard error, as Bash and dash do.
 `SIGINT` and `SIGPIPE` give no message.
 cjsh ignores NUL bytes in a script, in standard input, and in a sourced file.
@@ -525,15 +529,70 @@ inherit the ERR trap only when `set -E` (`set -o errtrace`) is on.
 as dash does. The script continues. `--posix` mode also rejects `set -E` and
 `set -o errtrace`. When `set` rejects an option, it changes no options.
 
+## Script dialects
+
+The [script tests](https://github.com/cjshell/cjsh/blob/master/tests/core/test_shell_dialect.py) check results from dash 0.5.13.6, ksh 93u+m/1.0.10, and Zsh 5.9.
+They run each script as a command string, a file, standard input, an `eval` operand, and a sourced file.
+
+The invocation name `sh` selects `posix`. The names `bash`, `dash`, `ksh93`, and `zsh` select the corresponding script dialect.
+An explicit `--dialect NAME` or `--posix` overrides the invocation name. The last selector wins.
+Use `cjshopt dialect status` to print the current name.
+Use `cjshopt dialect NAME` to change the mode for subsequent commands. The switch preserves explicit options and reads no startup files.
+Subshells and command substitutions inherit the mode. Their changes stay local.
+
+### dash
+
+The dash dialect uses the POSIX grammar. It leaves `POSIXLY_CORRECT` under the control of the script.
+
+- Inside a function, `local x` inherits the outer value. A change to the local value stays in the function.
+- Outside a function, `local` ends a noninteractive script with status 2.
+- `local -` saves the current `set` options. The shell restores them when the function returns.
+- Arithmetic rejects `**`, the comma operator, and `base#number`. In `++n`, both plus signs act as unary operators.
+- `echo` interprets escapes. Only the first `-n` suppresses the newline. The command prints `-e` and `-E` as data.
+
+### ksh93
+
+A function that starts with `function name` has a separate variable scope. A function that starts with `name()` shares the caller's scope.
+Use `typeset` to declare a variable. Use `set -A name value ...` to replace an indexed array. The first index is zero.
+
+KornShell and Zsh modes share these features.
+
+- In a noninteractive shell, `set -u` ends the script with status 1 when a variable expansion needs an unset value.
+- An assignment to a readonly variable ends a noninteractive script with status 1.
+- `print -r -- text` writes literal text. Use `-n` to omit the final newline.
+- `whence` resolves command names. Use `-v` for descriptions or `-p` to search only `PATH`.
+- Arithmetic accepts decimal and scientific notation. A leading zero keeps the decimal base. Two integer operands use integer arithmetic.
+- Use `typeset -F x=1.5` for a variable with ten decimal places. Use `x+=2.25` to add to its value.
+- The final command of a foreground script pipeline runs in the current shell when job control is off. For example, `echo result | read x` sets `x`.
+
+### Zsh
+
+By default, a scalar such as `s="one two"` gives one argument in `print -r -- $s`.
+Unquoted parameter values do not generate filenames unless you enable `GLOB_SUBST`.
+By default, an unmatched pattern or an invalid parameter modifier ends the script with status 1.
+Use `setopt NULL_GLOB` to remove unmatched patterns. Use `unsetopt NOMATCH` to keep them as literal arguments.
+
+- Array indexes start at one. Use `$a[1]` for the first element, `$a[-1]` for the last, and `$#a` for the element count.
+- Use `$a[2,4]` to select elements two through four. For a scalar, an index selects a character.
+- Use `a[2,4]=(x y)` to replace three elements with two. Use `a[2,4]=()` to remove the three elements.
+- Use `text[2,4]=x` to replace three characters with one.
+- Use `"${(@)a}"` to keep separate arguments. Use `"${(j:,:)a}"` to join the elements with commas.
+- Use `${=text}` to split a scalar on `IFS` for one expansion.
+- Read `$pipestatus` for the exit status of each pipeline command.
+- Use `print -l -- "$@"` to print one argument per line.
+- Apply `:h`, `:t`, `:r`, `:e`, `:l`, and `:u` to parameters. For example, `${path:t:r}` removes the directory and final extension.
+- Use `${text:s/old/new/}` to replace the first occurrence of `old` with `new`.
+- Use `*(.)` for regular files, `*(/)` for directories, `*(@)` for symbolic links, and `*(*)` for executable files.
+- Use `x` for owner execute permission, `D` to include hidden files, and `N` to accept an empty match.
+- Apply a qualifier to a name or a pattern. For example, `src(/N)` selects `src` only if it is a directory.
+
+`setopt` and `unsetopt` ignore case and underscores in option names. The prefix `NO` reverses the option.
+Use `[[ -o NAME ]]` to test an option.
+The supported names are `ALIASES`, `ALL_EXPORT`, `AUTO_CD`, `CASE_GLOB`, `CLOBBER`, `ERR_EXIT`, `EXTENDED_GLOB`, `GLOB`, `GLOB_DOTS`, `GLOB_SUBST`, `KSH_ARRAYS`, `NOMATCH`, `NULL_GLOB`, `PIPE_FAIL`, `SH_WORD_SPLIT`, `UNSET`, `VERBOSE`, and `XTRACE`.
+
 ## Experimental Bash dialect
 
 Use `cjsh --dialect bash script` for experimental support for GNU Bash 5.3 scripts.
-All dialects share the cjsh parser, executor, and builtins.
-
-- The default dialect is `cjsh`. The invocation names `sh` and `bash` select `posix` and `bash`, respectively.
-- The last `--dialect NAME` or `--posix` flag wins. The alias `sh` selects `posix`. The status command prints `posix` for either name.
-- `cjshopt dialect bash` changes the dialect for the next command that cjsh parses. A switch preserves explicit shell options and reads no startup files.
-- Subshells and command substitutions inherit the dialect. Their changes stay local.
 
 The `bash` dialect disables automatic and smart `cd`, extension dispatch, `huponexit`, and `extglob` by default.
 It also disables alias expansion by default in scripts. Only POSIX mode sets `POSIXLY_CORRECT`.
@@ -567,11 +626,11 @@ Only use initialization commands from tools you trust.
 - `PS1` and `PS2` accept a single function call such as `PS1='$(render)'`. cjsh treats the function output as data.
 - `shopt -u promptvars` disables these prompt substitutions. `${value@P}` decodes prompt escapes.
 - `shopt -u checkwinsize` disables the size check before each prompt. Resize signals still update the terminal size.
-- `RANDOM` supplies values from 0 through 32767 by default. Assignments store ordinary values and do not seed a generator.
+- `RANDOM` supplies values from 0 through 32767 by default. An assignment seeds the generator.
 
 ## Configuration
 
-Language options use `shopt`; editor configuration and dialect selection use `cjshopt`:
+Use `shopt` for Bash options. Use `cjshopt` to configure the editor and select a dialect.
 
 ```bash
 shopt -s extglob
@@ -598,7 +657,10 @@ In POSIX mode, `local NAME` and `local NAME=VALUE` work in a function as in the 
 - POSIX mode rejects the options of `local`, `NAME+=VALUE`, and array operands. `cjsh --posix -n` reports an option.
   `declare` and `typeset` stay disabled.
 
-No cjsh dialect supports `local -`. In dash and Bash 5.3, that form restores the `set` options when the function returns.
+In dash and Bash modes, `local -` restores the `set` options when the function returns. It leaves changes to `shopt` options intact.
+In Bash mode, `shopt -s localvar_inherit` makes new locals inherit outer values and attributes.
+For a name reference, `local -I` and `localvar_inherit` copy the target name as text. The new local has no reference attribute.
+With `shopt -s localvar_unset`, an outer local that a nested function unsets continues to hide the global variable.
 
 `readonly` in a function marks the local variable if one with that name is visible. The mark ends with the function
 that declared the variable. Without a local variable, `readonly` marks the global variable.
@@ -616,7 +678,6 @@ that declared the variable. Without a local variable, `readonly` marks the globa
 - The `shopt` registry supports a broad subset of Bash options. Unknown options fail.
 - CJSH bridges `bind -x`, `complete`, and `compgen` to the cjsh editor and completion engine alongside native `cjshopt` and `cjsh-widget`.
 - Native `printf -v NAME` assigns formatted text to a scalar or array element. Native `read -a NAME` assigns fields to an indexed array.
-- Zsh-only parameter modifiers, glob qualifiers, option dialect, modules, and completion language
-  are outside the supported extensions listed above.
+- The Zsh script dialect does not load Zsh modules or implement the Zsh completion language.
 
 For maximally portable scripts, continue to target POSIX `sh` syntax and test with `cjsh --posix`.

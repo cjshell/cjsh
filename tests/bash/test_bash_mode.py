@@ -47,6 +47,14 @@ class Case:
 
 
 CASES = [
+    Case("local options nest", 'g() { local -; set +u; set -f; }; f() { local - x=ok; set -u; g; echo "$x:$-"; local -; set -o pipefail; return 7; }; f; echo "$?:$-"; false | true; echo "$?"'),
+    Case("local set options leave shopt alone", 'f() { local -; shopt -s nullglob; set -o posix; }; f; shopt -q nullglob; echo "$?"; shopt -oq posix; echo "$?"'),
+    Case("inherit local values and attributes", 'shopt -s localvar_inherit; n=outer; a=(x y); declare -i i=3; f() { local n i a; i+=2; a+=(z); echo "$n $i ${a[*]}"; }; f; echo "$n $i ${a[*]}"'),
+    Case("inherit the name of a reference target",
+         'a=(one two); declare -n ref="a[1]" empty missing=target; '
+         'f() { local -I ref; echo "$ref"; ref=changed; }; f; echo "$ref"; '
+         'shopt -s localvar_inherit; g() { local ref empty missing; echo "$ref:${empty-unset}:$missing"; }; g; echo "$ref"'),
+    Case("unset an outer local", 'shopt -s localvar_unset; x=global; g() { unset x; echo "${x-gone}"; }; f() { local x=outer; g; echo "${x-gone}"; }; f; echo "$x"'),
     Case("pipeline array", 'false | true; printf "<%s>\\n" "${PIPESTATUS[@]}"'),
     Case("pipeline index", 'false | true; printf "%s:%s\\n" "${PIPESTATUS[0]}" "${PIPESTATUS[1]}"'),
     Case("array fields", 'a=("two words" "" "*"); printf "<%s>\\n" "${a[@]}"'),

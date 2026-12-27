@@ -153,6 +153,7 @@ class ShellScriptInterpreter {
     bool has_function(const std::string& name) const;
     // The first line of a function and the file that defined it.
     std::string function_location(const std::string& name) const;
+    std::string function_source(const std::string& name) const;
     bool resolves_to_function(const std::string& name) const;
     bool unset_function(const std::string& name);
     std::vector<std::string> get_function_names() const;
@@ -168,10 +169,14 @@ class ShellScriptInterpreter {
 
     std::string get_variable_value(const std::string& var_name);
 
-    long long evaluate_arithmetic_expression(std::string_view expr);
+    long long evaluate_arithmetic_expression(std::string_view expr,
+                                             std::optional<double>* real = nullptr);
+    static std::string format_decimal(double value, bool fixed);
     // Evaluate the subscript of an indexed array. Errors throw SubscriptError.
     long long evaluate_subscript(std::string_view expr);
     long long evaluate_value_subscript(std::string_view expr);
+    std::pair<long long, long long> zsh_subscript(std::string_view expr, long long size,
+                                                  bool assignment);
     // Report an error of a command and return its status.
     int handle_runtime_exception(const std::runtime_error& error);
 
@@ -179,6 +184,9 @@ class ShellScriptInterpreter {
     bool unset_local_variable(const std::string& name);
     void mark_local_as_exported(const std::string& name);
     bool in_function_scope() const;
+    bool in_function_call() const {
+        return in_function_scope() || shared_function_depth_ != 0;
+    }
     size_t function_scope_depth() const {
         return variable_manager.function_scope_depth();
     }
@@ -418,7 +426,8 @@ class ShellScriptInterpreter {
     bool expand_arithmetic_text(const std::vector<syntax::WordPart>& parts, std::string_view source,
                                 size_t begin, size_t end, std::string& out);
     bool evaluate_arithmetic_part(const syntax::WordPart& part, std::string_view source,
-                                  long long& out, bool trace = false);
+                                  long long& out, bool trace = false,
+                                  std::string* decimal = nullptr);
     bool expand_value_part(const syntax::WordPart& part, std::string_view source, bool quoted,
                            std::string& out);
     std::optional<int> try_tree_assignments(const syntax::Command& command, std::string_view source,
@@ -473,6 +482,7 @@ class ShellScriptInterpreter {
     size_t substitution_depth = 0;
     size_t alias_text_depth_ = 0;  // the levels of bodies that run from a text with an alias
     std::string error_source;
+    size_t shared_function_depth_ = 0;
     std::vector<CallFrame> call_stack_;
     function_evaluator::FunctionMap functions;
     VariableManager variable_manager;

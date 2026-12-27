@@ -181,7 +181,7 @@ int parameter_error_exit();
 int posix_error_exit(int status);
 // An assignment or expansion error. An interactive POSIX shell skips the rest of the line.
 int posix_line_error_exit(int status);
-// The status after an assignment to a readonly variable. The error ends a POSIX shell.
+// An assignment to a readonly variable ends a noninteractive POSIX, dash, ksh93, or Zsh script.
 int readonly_assignment_exit();
 
 bool startup_active();

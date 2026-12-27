@@ -33,6 +33,7 @@
 #include <cstdint>
 #include <deque>
 #include <functional>
+#include <optional>
 #include <string>
 #include <string_view>
 
@@ -71,7 +72,14 @@ class ArithmeticEvaluator {
     ArithmeticEvaluator(VariableReader var_reader, VariableWriter var_writer);
     ArithmeticEvaluator(void* context, FastVariableReader var_reader, FastVariableWriter var_writer,
                         FastTargetResolver target_resolver = nullptr);
-    long long evaluate(std::string_view expr);
+    struct FloatingPoint {
+        bool zsh = false;
+        std::function<long long(std::string_view, std::optional<double>&)> read;
+        std::function<void(std::string_view, double)> write;
+        std::optional<double> result;
+    };
+    static long long integer(double value);
+    long long evaluate(std::string_view expr, FloatingPoint* floating = nullptr, bool dash = false);
 
    private:
     enum class Op : std::uint8_t {
@@ -126,7 +134,16 @@ class ArithmeticEvaluator {
     struct Value {
         long long number = 0;
         std::string_view name;
+        std::optional<double> real = std::nullopt;
+        bool truth() const {
+            return real ? *real != 0.0 : number != 0;
+        }
     };
+
+    FloatingPoint* floating_ = nullptr;
+    bool dash_ = false;
+    Value combine(Op op, const Value& a, const Value& b);
+    void store(std::string_view name, const Value& value);
 
     VariableReader read_variable;
     VariableWriter write_variable;

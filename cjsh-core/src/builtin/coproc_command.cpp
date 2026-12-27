@@ -118,7 +118,7 @@ int launch_coprocess(const std::string& variable_name, const std::string& comman
     }
 
     if (child == 0) {
-        (void)setpgid(0, 0);
+        (void)exec_utils::set_process_group(0, 0);
         reset_child_signals();
         SignalHandler::enter_subshell();
         trap_manager_enter_subshell();
@@ -151,7 +151,7 @@ int launch_coprocess(const std::string& variable_name, const std::string& comman
         _exit(status & 0xff);
     }
 
-    (void)setpgid(child, child);
+    (void)exec_utils::set_process_group(child, child);
     close_fd(input_pipe[0]);
     close_fd(output_pipe[1]);
     close_fd(coprocess_read_fd);

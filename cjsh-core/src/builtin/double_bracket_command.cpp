@@ -33,6 +33,7 @@
 #include "shell.h"
 #include "shell_dialect.h"
 #include "shell_env.h"
+#include "shopt_command.h"
 #include "test_expression_utils.h"
 
 #include <regex.h>
@@ -44,6 +45,9 @@ bool evaluate_unary_condition(const std::string& op, const std::string& operand)
     if (op == "-o") {
         if (operand == "history") {
             return config::interactive_mode && config::history_enabled;
+        }
+        if (config::is_zsh_mode()) {
+            return zsh_option_enabled(operand, shell.get());
         }
         const auto option = parse_shell_option(operand);
         return option && shell && shell->get_shell_option(*option);

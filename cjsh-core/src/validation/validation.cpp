@@ -937,7 +937,7 @@ std::vector<ShellScriptInterpreter::SyntaxError> ShellScriptInterpreter::validat
                                     "'source' is disabled in POSIX mode",
                                     "Use '.' to read a file in the current shell");
                 } else if (first_tok == "local" && posix_tokens.size() > 1 &&
-                           (posix_tokens[1].front() == '-' || posix_tokens[1].front() == '+')) {
+                           config::rejects_local_option(config::shell_dialect(), posix_tokens[1])) {
                     add_posix_error("POSIX010", first_non_space, first_non_space + first_tok.size(),
                                     "'local' options are disabled in POSIX mode",
                                     "Use 'local NAME' or 'local NAME=VALUE'");

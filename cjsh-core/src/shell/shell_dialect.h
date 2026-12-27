@@ -38,7 +38,10 @@ namespace config {
 enum class ShellDialect : std::uint8_t {
     Cjsh,
     Posix,
-    Bash
+    Bash,
+    Dash,
+    Ksh93,
+    Zsh
 };
 
 ShellDialect shell_dialect();
@@ -46,8 +49,27 @@ void set_shell_dialect(ShellDialect dialect);
 void set_posix_mode(bool enabled);
 std::optional<ShellDialect> parse_shell_dialect(std::string_view name);
 const char* shell_dialect_name();
+constexpr bool uses_posix_grammar(ShellDialect dialect) {
+    return dialect == ShellDialect::Posix || dialect == ShellDialect::Dash;
+}
+constexpr bool rejects_local_option(ShellDialect dialect, std::string_view operand) {
+    if (dialect == ShellDialect::Dash && operand == "-") {
+        return false;
+    }
+    return uses_posix_grammar(dialect) && !operand.empty() &&
+           (operand.front() == '-' || operand.front() == '+');
+}
 bool is_posix_mode();
+bool is_dash_mode();
+bool is_ksh_mode();
+bool is_zsh_mode();
 bool is_bash_mode();
+bool uses_bash_variables();
+inline bool is_readonly_bash_variable(std::string_view name) {
+    return ((name == "SHELLOPTS" || name == "BASHOPTS" || name == "BASH_VERSINFO") &&
+            uses_bash_variables()) ||
+           (name == "PPID" && is_bash_mode());
+}
 
 }  // namespace config
 

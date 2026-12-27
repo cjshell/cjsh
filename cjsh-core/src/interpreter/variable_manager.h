@@ -68,6 +68,7 @@ class VariableManager {
         AttrUppercase = 1U << 2U,
         AttrUnassigned = 1U << 3U,  // an array that a declaration made and nothing assigned
         AttrCapitalize = 1U << 4U,
+        AttrFloat = 1U << 5U,
     };
 
     // One element of an array literal. The key is the expanded text of [key]= or [key]+=.
@@ -86,8 +87,9 @@ class VariableManager {
 
     // Record that the current process is a new subshell.
     void enter_subshell();
-    void push_scope();
+    void push_scope(bool isolated = false);
     void pop_scope();
+    void save_local_options();
     // Apply the effect of the local variable NAME now, and the outer one at the end of the scope.
     void apply_local_effect(const std::string& name);
 
@@ -242,9 +244,18 @@ class VariableManager {
     };
 
     VariableStack local_variable_stack;
+    std::vector<size_t> scope_boundaries_;
+    size_t first_visible_scope() const {
+        return scope_boundaries_.empty() ? 0 : scope_boundaries_.back();
+    }
     VariableMap recycled_local_scalars_;
     // The scope depth and name of each local variable that has an effect on the shell.
     std::vector<std::pair<size_t, std::string>> effective_locals_;
+    struct LocalOptions {
+        size_t depth;
+        std::vector<bool> values;
+    };
+    std::vector<LocalOptions> local_options_;
     std::vector<std::pair<size_t, std::string>> saved_getopts_pos_stack_;
     ArrayStack local_array_stack;
     ArrayMap global_array_variables;
@@ -296,9 +307,9 @@ class VariableManager {
     // True for LINENO while the name has its special meaning.
     bool is_line_number(std::string_view name) const;
     std::uint32_t next_random() const;
-    bool is_dynamic_bash_array(std::string_view name) const;
+    bool is_dynamic_array(std::string_view name) const;
     std::optional<std::string> read_dynamic_bash_scalar(std::string_view name) const;
-    std::vector<std::string> read_dynamic_bash_array(std::string_view name) const;
+    std::vector<std::string> read_dynamic_array(std::string_view name) const;
     bool assign_scalar_in_frame(const std::string& name, const std::string& value, bool append,
                                 size_t frame);
 
@@ -317,6 +328,8 @@ class VariableManager {
                                         bool keep_existing_values);
     bool assign_array_element_value(const std::string& name, const std::string& index_expr,
                                     const std::string& value, bool append, bool local_scope);
+    bool assign_zsh_range(const std::string& name, std::string_view subscript,
+                          const std::vector<ArrayElement>& elements, bool append, bool local_scope);
     void assign_indexed_elements(const std::string& name, size_t frame, IndexedArray& array,
                                  const std::vector<ArrayElement>& elements);
     void assign_associative_elements(const std::string& name, size_t frame, AssociativeArray& array,

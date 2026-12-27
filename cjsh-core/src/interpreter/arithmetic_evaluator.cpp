@@ -30,8 +30,11 @@
 
 #include <array>
 #include <charconv>
+#include <cmath>
 #include <cstddef>
 #include <cstdint>
+#include <locale>
+#include <sstream>
 #include <string>
 #include <string_view>
 #include <system_error>
@@ -153,7 +156,9 @@ ArithmeticEvaluator::ArithmeticEvaluator(void* context, FastVariableReader var_r
       fast_target_resolver_(target_resolver) {
 }
 
-long long ArithmeticEvaluator::evaluate(std::string_view expr) {
+long long ArithmeticEvaluator::evaluate(std::string_view expr, FloatingPoint* floating, bool dash) {
+    floating_ = floating;
+    dash_ = dash;
     text_ = expr;
     pos_ = 0;
     peek_pos_ = std::string_view::npos;
@@ -162,18 +167,23 @@ long long ArithmeticEvaluator::evaluate(std::string_view expr) {
     if (pos_ >= text_.size()) {
         return 0;
     }
-    if (long long simple = 0; evaluate_simple(simple)) {
-        return simple;
+    if (!floating_ && !dash_) {
+        if (long long simple = 0; evaluate_simple(simple)) {
+            return simple;
+        }
+        if (long long cached = 0; evaluate_cached_bytecode(expr, cached)) {
+            return cached;
+        }
     }
-    if (long long cached = 0; evaluate_cached_bytecode(expr, cached)) {
-        return cached;
-    }
-    const long long result = comma().number;
+    const Value result = comma();
     skip_spaces();
     if (pos_ < text_.size()) {
         fail("syntax error in expression");
     }
-    return result;
+    if (floating_) {
+        floating_->result = result.real;
+    }
+    return result.real ? static_cast<long long>(result.truth()) : result.number;
 }
 
 bool ArithmeticEvaluator::evaluate_simple(long long& result) {
@@ -524,7 +534,14 @@ ArithmeticEvaluator::OpToken ArithmeticEvaluator::peek_op() {
     }
     skip_spaces();
     const size_t after_spaces = pos_;
-    const OpToken token = scan_op(text_, after_spaces);
+    OpToken token = scan_op(text_, after_spaces);
+    if (dash_) {
+        if (token.op == Op::Inc || token.op == Op::Dec) {
+            token = {token.op == Op::Inc ? Op::Add : Op::Sub, 1};
+        } else if (token.op == Op::Pow || token.op == Op::Comma) {
+            fail("invalid arithmetic operator");
+        }
+    }
     peek_pos_ = after_spaces;
     peek_after_spaces_ = after_spaces;
     peek_tok_ = token;
@@ -644,6 +661,71 @@ long long ArithmeticEvaluator::apply(Op op, long long a, long long b) {
     }
 }
 
+long long ArithmeticEvaluator::integer(double value) {
+    if (!std::isfinite(value) || value < -0x1p63 || value >= 0x1p63) {
+        throw ArithmeticError("number outside the integer range");
+    }
+    return static_cast<long long>(value);
+}
+
+ArithmeticEvaluator::Value ArithmeticEvaluator::combine(Op op, const Value& a, const Value& b) {
+    if (!a.real && !b.real) {
+        return {apply(op, a.number, b.number), {}};
+    }
+    if (skip_ > 0) {
+        return {};
+    }
+    const double x = a.real.value_or(static_cast<double>(a.number));
+    const double y = b.real.value_or(static_cast<double>(b.number));
+    switch (op) {
+        case Op::Add:
+        case Op::AddAssign:
+            return {0, {}, x + y};
+        case Op::Sub:
+        case Op::SubAssign:
+            return {0, {}, x - y};
+        case Op::Mul:
+        case Op::MulAssign:
+            return {0, {}, x * y};
+        case Op::Div:
+        case Op::DivAssign:
+            return {0, {}, x / y};
+        case Op::Mod:
+        case Op::ModAssign:
+            if (floating_->zsh) {
+                return {0, {}, std::fmod(x, y)};
+            }
+            return {apply(op, integer(x), integer(y)), {}};
+        case Op::Pow:
+            return {0, {}, std::pow(x, y)};
+        case Op::Eq:
+            return {x == y, {}};
+        case Op::Ne:
+            return {x != y, {}};
+        case Op::Gt:
+            return {x > y, {}};
+        case Op::Lt:
+            return {x < y, {}};
+        case Op::Ge:
+            return {x >= y, {}};
+        case Op::Le:
+            return {x <= y, {}};
+        default:
+            if (floating_->zsh) {
+                return {apply(op, integer(x), integer(y)), {}};
+            }
+            fail("operator requires integer operands");
+    }
+}
+
+void ArithmeticEvaluator::store(std::string_view name, const Value& value) {
+    if (!value.real) {
+        write(name, value.number);
+    } else if (skip_ == 0) {
+        floating_->write(name, *value.real);
+    }
+}
+
 ArithmeticEvaluator::Value ArithmeticEvaluator::comma() {
     Value value = assignment();
     while (accept(Op::Comma)) {
@@ -662,10 +744,13 @@ ArithmeticEvaluator::Value ArithmeticEvaluator::assignment() {
         fail("attempted assignment to non-variable");
     }
     pos_ += tok.len;
-    const long long rhs = assignment().number;
-    const long long result = tok.op == Op::Assign ? rhs : apply(tok.op, target.number, rhs);
-    write(target.name, result);
-    return {result, {}};
+    Value result = assignment();
+    if (tok.op != Op::Assign) {
+        result = combine(tok.op, target, result);
+    }
+    store(target.name, result);
+    result.name = {};
+    return result;
 }
 
 ArithmeticEvaluator::Value ArithmeticEvaluator::conditional() {
@@ -673,17 +758,19 @@ ArithmeticEvaluator::Value ArithmeticEvaluator::conditional() {
     if (!accept(Op::Question)) {
         return condition;
     }
-    const bool take_first = condition.number != 0;
+    const bool take_first = condition.truth();
     skip_ += take_first ? 0 : 1;
-    const long long first = comma().number;
+    Value first = comma();
     skip_ -= take_first ? 0 : 1;
     if (!accept(Op::Colon)) {
         fail("`:' expected for conditional expression");
     }
     skip_ += take_first ? 1 : 0;
-    const long long second = conditional().number;
+    Value second = conditional();
     skip_ -= take_first ? 1 : 0;
-    return {take_first ? first : second, {}};
+    Value result = take_first ? first : second;
+    result.name = {};
+    return result;
 }
 
 ArithmeticEvaluator::Value ArithmeticEvaluator::binary(int min_prec) {
@@ -736,22 +823,21 @@ ArithmeticEvaluator::Value ArithmeticEvaluator::binary(int min_prec) {
         }
         pos_ += tok.len;
         if (tok.op == Op::LogOr) {
-            const bool known = left.number != 0;
+            const bool known = left.truth();
             skip_ += known ? 1 : 0;
-            const long long right = binary(5).number;
+            const bool right = binary(5).truth();
             skip_ -= known ? 1 : 0;
-            left = {(known || right != 0) ? 1 : 0, {}};
+            left = {(known || right) ? 1 : 0, {}};
         } else if (tok.op == Op::LogAnd) {
-            const bool known = left.number == 0;
+            const bool known = !left.truth();
             skip_ += known ? 1 : 0;
-            const long long right = binary(6).number;
+            const bool right = binary(6).truth();
             skip_ -= known ? 1 : 0;
-            left = {(!known && right != 0) ? 1 : 0, {}};
+            left = {(!known && right) ? 1 : 0, {}};
         } else {
             // ** groups from the right: 2**3**2 is 2**9.
             const int next_prec = tok.op == Op::Pow ? prec : prec + 1;
-            const long long right = binary(next_prec).number;
-            left = {apply(tok.op, left.number, right), {}};
+            left = combine(tok.op, left, binary(next_prec));
         }
     }
 }
@@ -765,26 +851,37 @@ ArithmeticEvaluator::Value ArithmeticEvaluator::unary() {
         // them as two signs, so ++5 is 5.
         if (pos_ < text_.size() && is_valid_identifier_start(text_[pos_])) {
             const Value target = primary();
-            const long long result =
-                tok.op == Op::Inc ? wrap_add(target.number, 1) : wrap_sub(target.number, 1);
-            write(target.name, result);
-            return {result, {}};
+            if (target.real && !floating_->zsh && skip_ == 0) {
+                fail("increment requires an integer");
+            }
+            const Value result = combine(tok.op == Op::Inc ? Op::Add : Op::Sub, target, {1, {}});
+            store(target.name, result);
+            return result;
         }
-        return {unary().number, {}};
+        Value value = unary();
+        value.name = {};
+        return value;
     }
     if (tok.op == Op::Sub || tok.op == Op::Add || tok.op == Op::Bang || tok.op == Op::Tilde) {
         pos_ += tok.len;
-        const long long operand = unary().number;
+        Value operand = unary();
+        operand.name = {};
         if (tok.op == Op::Sub) {
-            return {wrap_sub(0, operand), {}};
+            return combine(Op::Sub, {}, operand);
         }
         if (tok.op == Op::Bang) {
-            return {operand == 0 ? 1 : 0, {}};
+            return {!operand.truth(), {}};
         }
         if (tok.op == Op::Tilde) {
-            return {~operand, {}};
+            if (operand.real) {
+                if (floating_->zsh) {
+                    return {~integer(*operand.real), {}};
+                }
+                fail("operator requires an integer operand");
+            }
+            return {~operand.number, {}};
         }
-        return {operand, {}};
+        return operand;
     }
     return postfix();
 }
@@ -797,9 +894,11 @@ ArithmeticEvaluator::Value ArithmeticEvaluator::postfix() {
     const OpToken tok = peek_op();
     if (tok.op == Op::Inc || tok.op == Op::Dec) {
         pos_ += tok.len;
-        write(value.name,
-              tok.op == Op::Inc ? wrap_add(value.number, 1) : wrap_sub(value.number, 1));
-        return {value.number, {}};
+        if (value.real && !floating_->zsh && skip_ == 0) {
+            fail("increment requires an integer");
+        }
+        store(value.name, combine(tok.op == Op::Inc ? Op::Add : Op::Sub, value, {1, {}}));
+        value.name = {};
     }
     return value;
 }
@@ -812,11 +911,43 @@ ArithmeticEvaluator::Value ArithmeticEvaluator::primary() {
     const char c = text_[pos_];
     if (c == '(') {
         ++pos_;
-        const long long value = comma().number;
+        Value value = comma();
         if (!accept(Op::RParen)) {
             fail("missing `)'");
         }
-        return {value, {}};
+        value.name = {};
+        return value;
+    }
+    if (floating_ && (c == '.' || is_ascii_digit(c))) {
+        size_t end = pos_;
+        while (end < text_.size() && is_ascii_digit(text_[end])) {
+            ++end;
+        }
+        if (end < text_.size() && (text_[end] == '.' || text_[end] == 'e' || text_[end] == 'E')) {
+            if (text_[end] == '.') {
+                ++end;
+                while (end < text_.size() && is_ascii_digit(text_[end])) {
+                    ++end;
+                }
+            }
+            if (end < text_.size() && (text_[end] == 'e' || text_[end] == 'E')) {
+                ++end;
+                if (end < text_.size() && (text_[end] == '+' || text_[end] == '-')) {
+                    ++end;
+                }
+                while (end < text_.size() && is_ascii_digit(text_[end])) {
+                    ++end;
+                }
+            }
+            std::istringstream input{std::string(text_.substr(pos_, end - pos_))};
+            input.imbue(std::locale::classic());
+            double value = 0;
+            if (!(input >> value) || !input.eof()) {
+                fail("invalid floating-point number");
+            }
+            pos_ = end;
+            return {0, {}, value};
+        }
     }
     if (is_ascii_digit(c)) {
         return {number_literal(), {}};
@@ -856,6 +987,11 @@ ArithmeticEvaluator::Value ArithmeticEvaluator::primary() {
         }
     }
     // A plain assignment does not read the previous value.
+    if (floating_ && skip_ == 0 && peek_op().op != Op::Assign) {
+        Value value{0, name};
+        value.number = floating_->read(name, value.real);
+        return value;
+    }
     const long long value = peek_op().op == Op::Assign ? 0 : read(name);
     return {value, name};
 }
@@ -864,7 +1000,7 @@ long long ArithmeticEvaluator::number_literal() {
     const size_t start = pos_;
     const char* const data = text_.data();
     const size_t size = text_.size();
-    bool plain_decimal = (data[start] != '0');
+    bool plain_decimal = floating_ || data[start] != '0';
     unsigned long long decimal_value = 0;
     while (pos_ < size) {
         const char ch = data[pos_];
@@ -892,7 +1028,7 @@ long long ArithmeticEvaluator::number_literal() {
     int base = 10;
     std::string_view digits = literal;
     if (const size_t hash = literal.find('#'); hash != std::string_view::npos) {
-        if (literal.front() == '0') {
+        if (dash_ || literal.front() == '0') {
             pos_ = start;
             fail("invalid number");
         }

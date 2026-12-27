@@ -60,10 +60,13 @@ When invoked as
 .BR sh ,
 .B cjsh
 selects POSIX.1-2024 mode.
-When invoked as
+The invocation names
 .BR bash ,
-.B cjsh
-selects experimental Bash compatibility mode.
+.BR dash ,
+.BR ksh93 ,
+and
+.B zsh
+select the corresponding script dialect.
 .SH OPTIONS
 Short shell options use
 .B \-
@@ -131,14 +134,20 @@ and
 .TP
 .BI \-\-dialect " name"
 Select the shell dialect.
-Accepted values are
-.BR cjsh ,
+Use
+.B cjsh
+for native mode or
 .B posix
 (alias
-.BR sh ),
+.BR sh )
+for POSIX mode.
+The experimental script dialects are
+.BR bash ,
+.BR dash ,
+.BR ksh93 ,
 and
-.B bash
-(experimental).
+.BR zsh .
+The last explicit selector overrides the invocation name.
 .TP
 .B \-\-posix
 Select strict POSIX.1-2024 mode.
@@ -257,6 +266,13 @@ and inherited
 .BR SHELLOPTS .
 This mode is not a sandbox.
 .SH DIALECTS
+Use
+.B cjshopt dialect status
+to print the active dialect.
+Use
+.BI "cjshopt dialect " name
+to change the dialect for subsequent commands.
+All modes use the cjsh parser and executor.
 .TP
 .B cjsh
 Default native mode.
@@ -269,7 +285,30 @@ Strict POSIX.1-2024 mode.
 Disable non-POSIX extensions and Bash-only options.
 .TP
 .B bash
-Experimental Bash compatibility mode.
+Experimental mode for Bash 5.3 scripts.
+Use
+.B local \-
+to restore shell options when a function returns.
+.TP
+.B dash
+Experimental mode for dash scripts.
+This mode uses the POSIX grammar and lets local variables inherit outer values.
+.TP
+.B ksh93
+Experimental mode for KornShell scripts.
+This mode supports separate scopes for functions that start with
+.BR function ,
+decimal arithmetic, and indexed arrays.
+.TP
+.B zsh
+Experimental mode for Zsh scripts.
+Array indexes start at one.
+Use
+.B setopt
+and
+.B unsetopt
+to change options such as
+.BR SH_WORD_SPLIT .
 .SH INTERACTIVE FEATURES
 Run
 .B help
@@ -362,8 +401,10 @@ Control history file location, entry limits, deduplication, and ignored
 patterns.
 .TP
 .B SHELLOPTS
-Colon-separated list of enabled shell options inherited from the environment in
-native and Bash modes when not in secure mode.
+In native and Bash modes,
+.B cjsh
+reads this list of shell options from the environment unless secure mode is active.
+Use a colon between option names.
 .TP
 .BR PS1 ", " PS2 ", " PS3 ", " PS4 ", " RPS1 ", " PROMPT_COMMAND ", " PROMPT_EOL_MARK
 Prompt templates, pre-prompt command, and partial-line marker.
@@ -382,8 +423,11 @@ Successful execution.
 .TP
 .B 1\-125
 Command failure, builtin error, or startup option error.
-In POSIX and Bash dialects, syntax errors and invalid startup options return
-.BR 2 .
+In POSIX mode and the experimental script dialects,
+.B cjsh
+returns
+.B 2
+for a syntax error or an invalid startup option.
 .TP
 .B 126
 Command found but not executable.
