@@ -30,6 +30,7 @@
   and recover from the race.
   Its waitpid interposer can also return EINTR with a stop report still pending, checking that
   general SIGCHLD processing leaves the report for the foreground waiter.
+  Its read and poll interposers can send a signal to the shell just before it waits for input.
 */
 
 #define _DARWIN_C_SOURCE
@@ -38,11 +39,13 @@
 
 #include <errno.h>
 #include <fcntl.h>
+#include <poll.h>
 #include <pthread.h>
 #include <signal.h>
 #include <stdlib.h>
 #include <string.h>
 #include <sys/ioctl.h>
+#include <sys/stat.h>
 #include <sys/types.h>
 #include <sys/wait.h>
 #include <time.h>
@@ -233,6 +236,39 @@ static pid_t injected_waitpid(pid_t pid, int* status, int options) {
     return wait4(pid, status, options, NULL);
 }
 
+static void send_signal_before_input(int fd) {
+    const char* early_signal = getenv("CJSH_TEST_SIGNAL_BEFORE_INPUT");
+    struct stat status;
+    if (early_signal == NULL || injection_fired || getpid() != shell_pid ||
+        (fd != STDIN_FILENO && (fstat(fd, &status) != 0 || !S_ISFIFO(status.st_mode)))) {
+        return;
+    }
+    // The shell already checked for signals, but does not wait yet.
+    injection_fired = 1;
+    (void)kill(getpid(), (int)strtol(early_signal, NULL, 10));
+}
+
+static ssize_t injected_read(int fd, void* buffer, size_t size) {
+    send_signal_before_input(fd);
+#if defined(__APPLE__)
+    return read(fd, buffer, size);
+#else
+    return syscall(SYS_read, fd, buffer, size);
+#endif
+}
+
+static int injected_poll(struct pollfd* fds, nfds_t count, int timeout) {
+    if (count == 1) {
+        send_signal_before_input(fds[0].fd);
+    }
+#if defined(__APPLE__)
+    return poll(fds, count, timeout);
+#else
+    const struct timespec limit = {timeout / 1000, (long)(timeout % 1000) * 1000000};
+    return ppoll(fds, count, timeout < 0 ? NULL : &limit, NULL);
+#endif
+}
+
 #if defined(__APPLE__)
 #define DYLD_INTERPOSE(replacement, replacee)                                  \
     __attribute__((used)) static struct {                                      \
@@ -244,6 +280,8 @@ static pid_t injected_waitpid(pid_t pid, int* status, int options) {
 DYLD_INTERPOSE(injected_tcsetpgrp, tcsetpgrp)
 DYLD_INTERPOSE(injected_waitpid, waitpid)
 DYLD_INTERPOSE(injected_setpgid, setpgid)
+DYLD_INTERPOSE(injected_read, read)
+DYLD_INTERPOSE(injected_poll, poll)
 #else
 int setpgid(pid_t pid, pid_t pgid) {
     return injected_setpgid(pid, pgid);
@@ -255,5 +293,13 @@ int tcsetpgrp(int fd, pid_t pgrp_id) {
 
 pid_t waitpid(pid_t pid, int* stat_loc, int options) {
     return injected_waitpid(pid, stat_loc, options);
+}
+
+ssize_t read(int fd, void* buf, size_t nbytes) {
+    return injected_read(fd, buf, nbytes);
+}
+
+int poll(struct pollfd* fds, nfds_t nfds, int timeout) {
+    return injected_poll(fds, nfds, timeout);
 }
 #endif

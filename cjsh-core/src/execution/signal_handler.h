@@ -31,9 +31,11 @@
 
 #include <pthread.h>  // IWYU pragma: keep
 #include <signal.h>
+#include <unistd.h>  // IWYU pragma: keep
 
 #include <array>
 #include <atomic>
+#include <cstddef>
 #include <cstdint>
 #include <string>
 #include <unordered_map>
@@ -41,6 +43,7 @@
 #include <vector>
 
 class Exec;
+struct pollfd;
 
 struct SignalProcessingResult {
     bool sigint = false;
@@ -100,6 +103,8 @@ class SignalHandler {
     static void reap_pending_children(Exec* executor, bool managed_jobs_only = false);
     static bool has_pending_termination_signal();
     static int pending_exit_signal();
+    // True after an untrapped signal that ends the shell or, in an interactive shell, the command.
+    static bool input_must_stop();
     // Wait as waitpid does. Fail with EINTR also when an untrapped SIGHUP or SIGTERM
     // arrived before the wait began.
     static pid_t wait_for_foreground_child(pid_t target, int* status, int options);
@@ -163,6 +168,7 @@ class SignalHandler {
     static void unobserve_signal(int signum);
     static bool is_signal_observed(int signum);
     static void signal_handler(int signum);
+    static void signal_entry(int signum);
 
     static std::atomic<SignalHandler*> s_instance;
 
@@ -234,6 +240,21 @@ class ForegroundWait {
 };
 
 void reset_child_signals();
+
+// Wait for input until STOP is true. Each call then fails with EINTR, also when the signal
+// arrives after the last check and before the system call starts to wait. A readiness check
+// before read cannot replace this class, because macOS reports the end of a FIFO only once.
+class InputWait {
+   public:
+    using Stop = bool (*)();
+    explicit InputWait(Stop stop = SignalHandler::input_must_stop);
+    ssize_t read(int fd, void* buffer, size_t size) const;
+    int poll(struct pollfd* input, int timeout_ms) const;
+
+   private:
+    Stop stop_;
+    sigset_t mask_{};
+};
 
 // A signal check in the middle of a command holds one. Trap actions then wait for the
 // check at the end of the command, where the status of the command is current.

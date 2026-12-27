@@ -29,6 +29,8 @@
 #include "signal_handler.h"
 
 #include <fcntl.h>
+#include <poll.h>
+#include <setjmp.h>
 #include <signal.h>
 #include <sys/select.h>
 #include <sys/types.h>
@@ -496,6 +498,11 @@ int SignalHandler::pending_exit_signal() {
     return s_sigterm_received != 0 && !is_signal_observed(SIGTERM) ? SIGTERM : 0;
 }
 
+bool SignalHandler::input_must_stop() {
+    return pending_exit_signal() != 0 || (startup_interrupted() && !executing_trap()) ||
+           (s_sigint_received != 0 && !is_signal_observed(SIGINT));
+}
+
 pid_t SignalHandler::wait_for_foreground_child(pid_t target, int* status, int options) {
     pid_t waited = -1;
     int wait_error = EINTR;
@@ -877,7 +884,7 @@ void SignalHandler::install_signal_handler(int signum, struct sigaction* old_act
         return;
     }
     struct sigaction sa{};
-    sa.sa_handler = signal_handler;
+    sa.sa_handler = signal_entry;
     sigemptyset(&sa.sa_mask);
     sigfillset(&sa.sa_mask);
 
@@ -1048,6 +1055,61 @@ void SignalHandler::prepare_nested_substitution_child() {
     if (s_substitution_pid != 0 && s_substitution_pid != getpid()) {
         prepare_substitution_child();
     }
+}
+
+namespace {
+
+// The input call that waits now, and the check that ends it.
+sigjmp_buf* volatile g_input_call = nullptr;
+InputWait::Stop volatile g_input_stop = nullptr;
+
+template <typename Call>
+auto wait_for_input_call(InputWait::Stop stop, const sigset_t& mask, Call call) {
+    sigjmp_buf interrupted;
+    if (sigsetjmp(interrupted, 0) != 0) {
+        // The jump leaves the handler with all signals blocked.
+        (void)pthread_sigmask(SIG_SETMASK, &mask, nullptr);
+        errno = EINTR;
+        return decltype(call()){-1};
+    }
+    g_input_stop = stop;
+    g_input_call = &interrupted;
+    // From here, the handler ends the call. The check finds a signal that came earlier.
+    if (stop()) {
+        g_input_call = nullptr;
+        errno = EINTR;
+        return decltype(call()){-1};
+    }
+    const auto result = call();
+    g_input_call = nullptr;
+    return result;
+}
+
+}  // namespace
+
+InputWait::InputWait(Stop stop) : stop_(stop) {
+    (void)pthread_sigmask(SIG_SETMASK, nullptr, &mask_);
+}
+
+ssize_t InputWait::read(int fd, void* buffer, size_t size) const {
+    return wait_for_input_call(stop_, mask_, [&] { return ::read(fd, buffer, size); });
+}
+
+int InputWait::poll(struct pollfd* input, int timeout_ms) const {
+    return wait_for_input_call(stop_, mask_, [&] { return ::poll(input, 1, timeout_ms); });
+}
+
+void SignalHandler::signal_entry(int signum) {
+    signal_handler(signum);
+#ifndef __EMSCRIPTEN__
+    // Only the system call of the input wait is active here, so the jump skips no cleanup.
+    // In WebAssembly, a signal arrives only while the call waits, and the call then returns.
+    sigjmp_buf* const call = g_input_call;
+    if (call != nullptr && g_input_stop()) {
+        g_input_call = nullptr;
+        siglongjmp(*call, 1);
+    }
+#endif
 }
 
 // asynchronous entry point: do not add allocation, ordinary diagnostics, or trap

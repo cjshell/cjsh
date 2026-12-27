@@ -162,6 +162,52 @@ print('launched', flush=True)
                         output = process.communicate()[0]
                     self.assertEqual(output, b"")
 
+    def run_with_signal_before_input(self, arguments: list[str], sig: signal.Signals,
+                                     stdin) -> tuple[int, str, str]:
+        preload = "DYLD_INSERT_LIBRARIES" if sys.platform == "darwin" else "LD_PRELOAD"
+        process = subprocess.Popen(
+            [self.binary, "--no-source", "--minimal", *arguments],
+            env={**os.environ, preload: self.injector, "HOME": str(self.root),
+                 "CJSH_TEST_SIGNAL_BEFORE_INPUT": str(int(sig))},
+            stdin=stdin, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
+            start_new_session=True)
+        try:
+            # A shell that missed the signal waits for input that does not come.
+            stdout, stderr = process.communicate(timeout=5)
+        except subprocess.TimeoutExpired:
+            os.killpg(process.pid, signal.SIGKILL)
+            process.communicate()
+            self.fail(f"the shell missed {sig.name}")
+        return process.returncode, stdout, stderr
+
+    def test_signal_before_the_wait_for_input(self) -> None:
+        fifo = self.root / "fifo"
+        os.mkfifo(fifo)
+        # Both ends stay open, so a read of the FIFO waits.
+        writer = os.open(fifo, os.O_RDWR)
+        self.addCleanup(os.close, writer)
+        path = shlex.quote(str(fifo))
+        cases = [["-c", command + "; echo unexpected"] for command in (
+            "read x", "read -t 30 x", "read -n 3 x", "mapfile x", "mapfile -n 1 x",
+            f"x=$(<{path})", f". {path}")]
+        for arguments in (*cases, [str(fifo)], []):
+            for sig in (signal.SIGTERM, signal.SIGHUP, signal.SIGINT):
+                with self.subTest(arguments=arguments, signal=sig):
+                    self.assertEqual(self.run_with_signal_before_input(arguments, sig, writer),
+                                     (-sig, "", ""))
+
+    def test_trapped_signal_before_input_from_a_file(self) -> None:
+        # The record is longer than one block, so the signal comes before the shell has all of it.
+        record = "x" * 20000
+        source = self.root / "record"
+        source.write_text(record + "\n", encoding="utf-8")
+        for options in ("-r", ""):
+            with self.subTest(options=options), source.open(encoding="utf-8") as stdin:
+                command = f"trap 'echo trap' TERM; read {options} x; echo $? ${{#x}}"
+                self.assertEqual(
+                    self.run_with_signal_before_input(["-c", command], signal.SIGTERM, stdin),
+                    (0, f"trap\n0 {len(record)}\n", ""))
+
     def test_slow_output_substitution_still_runs(self) -> None:
         preload = "DYLD_INSERT_LIBRARIES" if sys.platform == "darwin" else "LD_PRELOAD"
         env = {**os.environ, preload: self.injector, "HOME": str(self.root),

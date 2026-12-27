@@ -1649,6 +1649,10 @@ int handle_non_interactive_mode(const std::string& script_file) {
 
     if (!script_file.empty()) {
         auto read_result = cjsh_filesystem::read_file_content(script_file);
+        if (!read_result.is_ok() && shell && SignalHandler::input_must_stop()) {
+            (void)shell->process_pending_signals();
+            return read_exit_code_or(128 + SIGINT);
+        }
         if (!read_result.is_ok()) {
             // distinguish a missing script from one that cannot be read or is a
             // directory, using the conventional 127 and 126 invocation statuses.
@@ -1689,6 +1693,7 @@ int handle_non_interactive_mode(const std::string& script_file) {
         syntax::CompletenessCheck completeness;
         size_t line_offset = 0;
         size_t chunk_lines = 0;
+        const InputWait input(SignalHandler::has_pending_termination_signal);
         for (;;) {
             (void)shell->process_pending_signals();
             if (cjsh_env::exit_requested()) {
@@ -1697,7 +1702,8 @@ int handle_non_interactive_mode(const std::string& script_file) {
             // Executed commands can read the next byte from standard input.
             read_command_flush_buffer();
             const bool syntax_only = shell->get_shell_option(ShellOption::Noexec);
-            const ssize_t count = read(STDIN_FILENO, buffer, syntax_only ? sizeof(buffer) : 1);
+            const ssize_t count =
+                input.read(STDIN_FILENO, buffer, syntax_only ? sizeof(buffer) : 1);
             if (count < 0) {
                 if (errno == EINTR || cjsh_filesystem::retry_blocking_read(STDIN_FILENO)) {
                     continue;
