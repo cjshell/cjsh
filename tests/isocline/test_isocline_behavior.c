@@ -56,7 +56,6 @@
 #include "completions.h"
 #include "editline_viewport.h"
 #include "env.h"
-#include "env_internal.h"
 #include "fuzzy_match.h"
 #include "highlight.h"
 #include "history.h"
