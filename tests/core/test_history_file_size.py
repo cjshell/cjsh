@@ -115,14 +115,14 @@ class HistoryFileSizeTests(unittest.TestCase):
         text = self.history.read_text()
         self.assertTrue(text.startswith(self.original), text[:200])
         added = [line for line in text[len(self.original):].splitlines()
-                 if not line.startswith("#")]
+                 if line and not line.startswith("#")]
         self.assertEqual(added, list(commands))
 
     def check_limit(self, limit: int, *commands: str) -> None:
         """The file holds the newest records only, and the old records did not change."""
         text = self.history.read_text()
         self.assertEqual(count_records(text), limit)
-        old = text[:text.index("# timestamp=")]
+        old = text[:text.index("# timestamp=")].lstrip("\n")
         self.assertTrue(self.original.endswith(old))
         self.assertEqual(count_records(old), limit - len(commands))
 
@@ -151,6 +151,58 @@ class HistoryFileSizeTests(unittest.TestCase):
                 session.run_command(b"echo new")
                 self.end(session)
                 self.check_limit(limit, "echo new", "exit")
+
+    def test_open_writer_survives_trim_before_first_bash_record(self) -> None:
+        old = "# timestamp=1700000000 frequency=1\necho first\n"
+        keep = "# timestamp=1700000001 frequency=1\necho second\n"
+        for variable in ("HISTFILE", "CJSH_HISTORY_FILE"):
+            with self.subTest(variable=variable):
+                self.history.write_text(old + keep)
+                with self.history.open("ab", buffering=0) as writer:
+                    session = self.session(HISTFILESIZE="1", **{variable: str(self.history)})
+                    self.assertEqual(self.history.read_text(), "\n" * len(old) + keep)
+                    writer.write(b"#1700000002\necho late\n")
+                    self.assertEqual(self.listed(session), ["echo second", "echo late"])
+                    self.end(session)
+                    writer.write(b"#1700000003\necho after exit\n")
+                self.assertTrue(self.history.read_text().endswith("\nexit\n#1700000003\necho after exit\n"))
+
+    def test_zero_limit_keeps_the_open_writer(self) -> None:
+        with self.history.open("ab", buffering=0) as writer:
+            self.end(self.session(HISTFILESIZE="0"))
+            self.assertEqual(self.history.read_bytes(), b"")
+            writer.write(b"#1700000000\necho late\n")
+        self.assertEqual(self.history.read_text(), "#1700000000\necho late\n")
+
+    def test_zero_limit_clears_padding_and_incomplete_headers(self) -> None:
+        for data in (b"\n" * 70000, b"#1700000000"):
+            with self.subTest(size=len(data)):
+                self.history.write_bytes(data)
+                session = self.session(HISTFILESIZE="0")
+                self.assertEqual(self.history.stat().st_size, 0)
+                self.end(session)
+
+    def test_clear_does_not_follow_a_retargeted_alias(self) -> None:
+        alias = self.home / "alias"
+        alias.symlink_to(self.history)
+        session = self.session(HISTFILE=str(alias), HISTFILESIZE="-1")
+        other = self.home / "other"
+        other.write_text("keep this file\n")
+        alias.unlink()
+        alias.symlink_to(other)
+        session.run_command(b"history -c")
+        self.assertEqual(other.read_text(), "keep this file\n")
+        self.assertEqual(count_records(self.history.read_text()), 1)
+        self.end(session)
+
+    def test_clear_respects_a_failed_lock(self) -> None:
+        lock = self.history.with_name(self.history.name + ".lock")
+        lock.mkdir()
+        result = subprocess.run([self.binary, "--no-config", "-c", "history -c"],
+                                env=self.environment(), capture_output=True, text=True,
+                                timeout=30, check=False)
+        self.assertEqual(self.history.read_text(), self.original)
+        self.assertEqual(result.returncode, 1)
 
     def test_limit_below_the_editor_applies_at_exit(self) -> None:
         for file_size, limit in (("0", 0), ("3", 3)):
