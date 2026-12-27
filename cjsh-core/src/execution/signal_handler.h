@@ -33,7 +33,8 @@
 #include <signal.h>
 
 #include <array>
-#include <atomic> #include <cstddef>
+#include <atomic>
+#include <cstddef>
 #include <cstdint>
 #include <string>
 #include <unordered_map>
