@@ -3595,11 +3595,34 @@ struct ShellScriptInterpreter::ArrayFields {
     bool star = false;
     std::string_view operation;
     bool prefix_names = false;
+    std::optional<std::string_view> join = std::nullopt;
 };
 
 namespace {
 
 using ArrayFields = ShellScriptInterpreter::ArrayFields;
+
+std::string_view zsh_array_flag(std::string_view& expr) {
+    if (expr.size() < 3 || expr.front() != '(') {
+        return {};
+    }
+    size_t end = 2;
+    if (expr[1] == 'j') {
+        const auto close = expr.find(expr[2], 3);
+        if (close == std::string_view::npos || close + 1 == expr.size()) {
+            return {};
+        }
+        end = close + 1;
+    } else if (expr[1] != '@' && expr[1] != 'k' && expr[1] != 'v') {
+        return {};
+    }
+    if (expr[end] != ')') {
+        return {};
+    }
+    const auto flag = expr.substr(1, end - 1);
+    expr.remove_prefix(end + 1);
+    return flag;
+}
 
 bool is_zsh_modifier(std::string_view operation) {
     return operation.size() > 1 && operation.front() == ':' && config::is_zsh_mode() &&
@@ -3803,6 +3826,9 @@ bool is_array_slice(std::string_view operation) {
 }
 
 std::vector<std::string> array_values(const VariableManager& variables, const ArrayFields& array) {
+    if (!array.operation.empty() && array.operation.front() == '[') {
+        return {};  // A Zsh subscript reads only the selected range.
+    }
     if (array.prefix_names) {
         std::vector<std::string> matches;
         auto names = variables.get_variable_names();
@@ -3896,6 +3922,9 @@ std::optional<syntax::Span> parameter_subscript(const syntax::WordPart& part,
     auto expr = parameter_name(text);
     if (!expr.empty() && (expr.front() == '#' || expr.front() == '!')) {
         expr.remove_prefix(1);
+    }
+    if (config::is_zsh_mode()) {
+        (void)zsh_array_flag(expr);
     }
     const size_t open = expr.find('[');
     if (open == std::string_view::npos || !is_valid_identifier(expr.substr(0, open))) {
@@ -4181,17 +4210,6 @@ std::string ShellScriptInterpreter::expand_tree_parameter(
             const std::string name(expr.substr(1));
             check_parameter_set(name);
             return variable_manager.get_variable_value(name);
-        }
-        if (expr.size() > 5 && expr.substr(0, 2) == "(j") {
-            const auto end = expr.find(expr[2], 3);
-            if (end != std::string_view::npos && end + 2 < expr.size() && expr[end + 1] == ')' &&
-                is_valid_identifier(expr.substr(end + 2))) {
-                const std::string name(expr.substr(end + 2));
-                check_parameter_set(name);
-                return string_utils::join_strings(
-                    array_values(variable_manager, {name, false, false, {}, false}),
-                    expr.substr(3, end - 3));
-            }
         }
         const auto colon = expr.find(':');
         if (colon != std::string_view::npos && is_valid_identifier(expr.substr(0, colon)) &&
@@ -4648,42 +4666,38 @@ std::optional<ArrayFields> ShellScriptInterpreter::parameter_array(
     }
     if (config::is_zsh_mode() && !expr.empty()) {
         const bool ksh = shell->get_shell_option(ShellOption::KshArrays);
-        const auto flag = expr.substr(0, 3);
-        if ((flag == "(@)" || flag == "(k)" || flag == "(v)") &&
-            is_valid_identifier(expr.substr(3))) {
-            const std::string name(expr.substr(3));
-            const bool keys = flag == "(k)" && variable_manager.is_associative_array(name);
-            return ArrayFields{name, keys, flag != "(@)", {}, false};
+        auto target = expr;
+        const bool length = target.front() == '#';
+        if (length) {
+            target.remove_prefix(1);
         }
-        const auto colon = expr.find(':');
-        if (!ksh && colon != std::string_view::npos && is_zsh_modifier(expr.substr(colon)) &&
-            is_valid_identifier(expr.substr(0, colon))) {
-            const std::string name(expr.substr(0, colon));
-            if (variable_manager.is_indexed_array(name) ||
-                variable_manager.is_associative_array(name)) {
-                return ArrayFields{name, false, true, expr.substr(colon), false};
-            }
-        }
-        if (!ksh && is_valid_identifier(expr)) {
-            std::string name(expr);
-            if (variable_manager.is_indexed_array(name) ||
-                variable_manager.is_associative_array(name)) {
-                return ArrayFields{std::move(name), false, true, {}, false};
-            }
-        }
-        if (expr.back() == ']' && (!ksh || parameter_open_brace(text) != std::string_view::npos)) {
-            const size_t open = expr.find('[');
-            const size_t begin = expr.front() == '#' ? 1 : 0;
-            if (open != std::string_view::npos && open > begin &&
-                is_valid_identifier(expr.substr(begin, open - begin))) {
-                const std::string name(expr.substr(begin, open - begin));
-                const auto operation = expr.substr(open);
-                if (operation != "[@]" && operation != "[*]" &&
-                    !variable_manager.is_associative_array(name) &&
-                    (!variable_manager.is_indexed_array(name) ||
-                     operation.find(',') != std::string_view::npos)) {
-                    return ArrayFields{name, false, true, operation, false};
+        const auto flag = zsh_array_flag(target);
+        const auto base = target.substr(0, target.find_first_of("[:"));
+        if (is_valid_identifier(base) &&
+            (!ksh || parameter_open_brace(text) != std::string_view::npos)) {
+            const std::string name(base);
+            const bool indexed = variable_manager.is_indexed_array(name);
+            const bool associative = variable_manager.is_associative_array(name);
+            const auto operation = target.substr(base.size());
+            const bool indexed_form = !operation.empty() && operation.front() == '[';
+            const auto close = indexed_form ? operation.rfind(']') : std::string_view::npos;
+            const auto modifier = indexed_form ? operation.substr(close + 1) : operation;
+            const auto subscript =
+                indexed_form ? operation.substr(0, close + 1) : std::string_view{};
+            const bool all = subscript == "[@]" || subscript == "[*]";
+            const bool slice = indexed_form && !all && !associative &&
+                               (!indexed || subscript.find(',') != std::string_view::npos);
+            const bool whole_array = !indexed_form && !ksh && (indexed || associative);
+            const bool transform = !flag.empty() || (indexed_form && !modifier.empty());
+            if ((modifier.empty() || is_zsh_modifier(modifier)) &&
+                (slice || (!length && (whole_array || transform)))) {
+                const bool keys = flag == "k" && associative;
+                const bool star = flag != "@" && subscript != "[@]";
+                ArrayFields array{name, keys, star, all ? modifier : operation, false};
+                if (!flag.empty() && flag.front() == 'j') {
+                    array.join = flag.substr(2, flag.size() - 3);
                 }
+                return array;
             }
         }
     }
@@ -4710,55 +4724,71 @@ std::optional<ArrayFields> ShellScriptInterpreter::parameter_array(
 std::optional<syntax::Span> ShellScriptInterpreter::apply_array_operation(
     const syntax::WordPart& part, std::string_view source, bool quoted, const ArrayFields& array,
     const IndirectParameter* parameter, std::vector<std::string>& values) {
-    if (array.operation.empty()) {
-        return std::nullopt;
-    }
-    if (is_zsh_modifier(array.operation)) {
-        if (quoted && array.star) {
-            values.assign(1, join_array(values, array, true));
-        }
-        for (auto& value : values) {
-            value = zsh_modifiers(std::move(value), array.operation);
-        }
-        return std::nullopt;
-    }
-    if (array.operation.front() == '[') {
+    auto operation = array.operation;
+    if (!operation.empty() && operation.front() == '[') {
         const auto subscript = parameter_subscript(part, source);
         if (!subscript) {
             throw SubscriptError("invalid subscript");
         }
         const auto key = expand_parameter_operand(part, source, true, *subscript, {});
-        const auto comma = key.find(',');
-        const auto start = evaluate_subscript(key.substr(0, comma));
-        const auto end =
-            comma == std::string::npos ? start : evaluate_subscript(key.substr(comma + 1));
-        const bool scalar = !variable_manager.is_indexed_array(array.name);
-        const auto offsets = scalar && !values.empty()
-                                 ? string_utils::character_offsets(values.front())
-                                 : std::vector<size_t>{};
-        const auto size =
-            static_cast<long long>(offsets.empty() ? values.size() : offsets.size() - 1);
-        const auto index = [&](long long n) {
-            return n < 0 ? size + n : n - (shell->get_shell_option(ShellOption::KshArrays) ? 0 : 1);
-        };
-        const long long first = index(start);
-        const long long last = std::min(index(end), size - 1);
-        if (first < 0 || first > last) {
-            values.clear();
-        } else if (scalar) {
-            const size_t pos = offsets[static_cast<size_t>(first)];
-            values.front() =
-                values.front().substr(pos, offsets[static_cast<size_t>(last + 1)] - pos);
-        } else {
-            values.resize(static_cast<size_t>(last + 1));
-            values.erase(values.begin(), values.begin() + first);
-        }
         const auto text = source.substr(part.span.begin, part.span.end - part.span.begin);
-        if (parameter_name(text).front() == '#') {
-            const auto count = scalar && !values.empty()
-                                   ? string_utils::character_count(values.front())
-                                   : values.size();
-            values.assign(1, std::to_string(count));
+        const bool length = parameter_name(text).front() == '#';
+        if (variable_manager.is_associative_array(array.name) ||
+            (variable_manager.is_indexed_array(array.name) && key.find(',') == std::string::npos)) {
+            if (auto value = variable_manager.get_variable_if_set(array.name + "[" + key + "]")) {
+                values.push_back(std::move(*value));
+            }
+        } else if (variable_manager.is_indexed_array(array.name)) {
+            const auto size = variable_manager.get_array_length(array.name + "[@]").value_or(0);
+            if (size > static_cast<size_t>(std::numeric_limits<long long>::max())) {
+                throw SubscriptError(array.name + ": array index overflow");
+            }
+            const auto [first, end] = zsh_subscript(key, static_cast<long long>(size), false);
+            const auto last = std::min(end, static_cast<long long>(size) - 1);
+            const auto count = first < 0 || first > last ? 0LL : last - first + 1;
+            if (length) {
+                values.push_back(std::to_string(count));
+            } else if (count != 0) {
+                if (auto slice =
+                        variable_manager.get_indexed_array_slice(array.name, first, count)) {
+                    values = std::move(*slice);
+                } else {
+                    // Dynamic arrays, such as pipestatus, have no stored elements.
+                    values = array_values(variable_manager, {array.name, false, false, {}, false});
+                    values.resize(std::min(values.size(), static_cast<size_t>(last + 1)));
+                    values.erase(
+                        values.begin(),
+                        values.begin() + std::min(first, static_cast<long long>(values.size())));
+                }
+            }
+        } else {
+            const auto value = variable_manager.get_variable_value(array.name);
+            const auto offsets = string_utils::character_offsets(value);
+            const auto size = static_cast<long long>(offsets.size() - 1);
+            const auto [begin, end] = zsh_subscript(key, size, false);
+            const auto first = std::max(0LL, begin);
+            const auto last = std::min(end, size - 1);
+            if (length) {
+                values.push_back(std::to_string(first > last ? 0 : last - first + 1));
+            } else if (first <= last) {
+                const size_t pos = offsets[static_cast<size_t>(first)];
+                values.push_back(value.substr(pos, offsets[static_cast<size_t>(last + 1)] - pos));
+            }
+        }
+        operation.remove_prefix(operation.rfind(']') + 1);
+    }
+    if (array.join) {
+        values.assign(1, string_utils::join_strings(values, *array.join));
+    }
+    if (operation.empty()) {
+        return std::nullopt;
+    }
+    if (is_zsh_modifier(operation)) {
+        if (quoted && array.star) {
+            values.assign(1, join_array(values, array, true));
+        }
+        for (auto& value : values) {
+            value = zsh_modifiers(std::move(value), operation);
         }
         return std::nullopt;
     }
@@ -6264,6 +6294,10 @@ std::optional<int> ShellScriptInterpreter::try_tree_assignments(const syntax::Co
             continue;
         }
         for (const auto& part : word.parts) {
+            if (config::is_zsh_mode() && part.kind == syntax::WordPartKind::ArrayLiteral &&
+                &part == &parts.back()) {
+                continue;
+            }
             if (!value_part_supported(part, source, false)) {
                 return std::nullopt;
             }

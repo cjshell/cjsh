@@ -822,7 +822,7 @@ std::vector<std::string> ExpansionEngine::expand_wildcards(const std::string& pa
 
     std::string unescaped = remove_escape_markers(pattern);
     std::string_view qualifiers;
-    if (config::is_zsh_mode() && has_wildcards) {
+    if (config::is_zsh_mode()) {
         const size_t open = pattern.rfind('(');
         if (open != std::string::npos &&
             syntax::is_zsh_glob_qualifier(std::string_view(pattern).substr(open))) {
@@ -837,7 +837,7 @@ std::vector<std::string> ExpansionEngine::expand_wildcards(const std::string& pa
             ? preserve_quoted_glob_chars(pattern)
             : preserve_quoted_glob_chars(pattern.substr(0, pattern.size() - qualifiers.size() - 2));
 
-    if (!has_wildcards) {
+    if (!has_wildcards && qualifiers.empty()) {
         result.push_back(unescaped);
         return result;
     }
@@ -936,9 +936,10 @@ std::vector<std::string> ExpansionEngine::expand_wildcards(const std::string& pa
     const ParsedGlobPattern parsed = parse_glob_pattern(matching_pattern, globstar_enabled);
     // A pattern without a bracket expression or a glob option can take the read of one
     // directory. The walker matches each other pattern with fnmatch, which has [:class:] and ^.
-    const bool simple = !parsed.contains_globstar && !parsed.contains_extglob && !has_bracket &&
-                        !glob_opts.dotglob && !glob_opts.nocaseglob && glob_opts.globskipdots &&
-                        !has_globignore && pattern.find('\x1f') == std::string::npos;
+    const bool simple = has_wildcards && !parsed.contains_globstar && !parsed.contains_extglob &&
+                        !has_bracket && !glob_opts.dotglob && !glob_opts.nocaseglob &&
+                        glob_opts.globskipdots && !has_globignore &&
+                        pattern.find('\x1f') == std::string::npos;
     if (simple) {
         if (auto matches = expand_simple_glob(matching_pattern)) {
             if (matches->empty()) {

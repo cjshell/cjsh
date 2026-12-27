@@ -328,6 +328,8 @@ class VariableManager {
                                         bool keep_existing_values);
     bool assign_array_element_value(const std::string& name, const std::string& index_expr,
                                     const std::string& value, bool append, bool local_scope);
+    bool assign_zsh_range(const std::string& name, std::string_view subscript,
+                          const std::vector<ArrayElement>& elements, bool append, bool local_scope);
     void assign_indexed_elements(const std::string& name, size_t frame, IndexedArray& array,
                                  const std::vector<ArrayElement>& elements);
     void assign_associative_elements(const std::string& name, size_t frame, AssociativeArray& array,

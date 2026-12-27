@@ -1036,6 +1036,19 @@ bool VariableManager::assign_array_literal(const std::string& name,
     if (resolved_name != name) {
         return assign_array_literal(resolved_name, elements, append, force_global);
     }
+    if (config::is_zsh_mode() && name.find('[') != std::string::npos) {
+        ParsedArrayReference parsed;
+        if (!parse_array_reference(name, parsed) || !parsed.has_index || !writable(parsed.name)) {
+            return false;
+        }
+        if (is_associative_array(parsed.name) ||
+            (!is_indexed_array(parsed.name) && variable_is_set(parsed.name))) {
+            throw InterpreterError(parsed.name + ": cannot assign an array to this parameter",
+                                   InterpreterError::Kind::Parameter);
+        }
+        return assign_zsh_range(parsed.name, parsed.index, elements, append,
+                                !force_global && is_local_variable(parsed.name));
+    }
     if (!writable(name) || !is_valid_identifier(name)) {
         return false;
     }
@@ -1403,15 +1416,81 @@ std::optional<std::vector<std::string>> VariableManager::get_indexed_array_slice
     }
     std::vector<std::string> values;
     if (start < 0 && !indexed->empty()) {
-        start += indexed->rbegin()->first + 1;
+        start = indexed->rbegin()->first + (start + 1);
     }
     if (start < 0) {
+        return values;
+    }
+    if (config::is_zsh_mode() && !indexed->empty() && count > 0 &&
+        start <= indexed->rbegin()->first) {
+        const auto available = indexed->rbegin()->first - start;
+        if (count - 1 > available) {
+            count = available + 1;
+        }
+        if (count > static_cast<long long>(ExpansionEngine::MAX_EXPANSION_SIZE)) {
+            throw SubscriptError(name + ": array expansion exceeds the size limit");
+        }
+        values.resize(static_cast<size_t>(count));
+        for (auto it = indexed->lower_bound(start);
+             it != indexed->end() && it->first - start < count; ++it) {
+            values[static_cast<size_t>(it->first - start)] = it->second;
+        }
         return values;
     }
     for (auto it = indexed->lower_bound(start); it != indexed->end() && count > 0; ++it, --count) {
         values.push_back(it->second);
     }
     return values;
+}
+
+bool VariableManager::assign_zsh_range(const std::string& name, std::string_view subscript,
+                                       const std::vector<ArrayElement>& elements, bool append,
+                                       bool local_scope) {
+    const auto frame = local_scope ? find_local_frame(name) : local_variable_stack.size();
+    const auto* current = local_scope ? get_local_array(name) : get_global_array(name);
+    const auto length = [&](const IndexedArray& array) {
+        if (array.empty()) {
+            return 0LL;
+        }
+        if (array.rbegin()->first == std::numeric_limits<long long>::max()) {
+            throw SubscriptError(name + ": array index overflow");
+        }
+        return array.rbegin()->first + 1;
+    };
+    const auto size = current == nullptr ? 0LL : length(*current);
+    const auto [start, last] = shell->get_interpreter()->zsh_subscript(subscript, size, true);
+    if (!append && last >= 0 && elements.size() == 1 && !elements.front().key &&
+        (start == last || elements.front().append)) {
+        const auto& element = elements.front();
+        auto& slot = prepare_indexed_array(name, local_scope, true)[last];
+        slot = transform_assigned_value(name, frame, slot, element.value, element.append);
+        hide_exported_array(name, frame);
+        return true;
+    }
+    const auto end = std::max({0LL, start, std::min(last, size - 1) + 1});
+    const auto first = append ? end : std::max(0LL, start);
+    IndexedArray replacement;
+    assign_indexed_elements(name, frame, replacement, elements);
+    const auto count = length(replacement);
+    if (std::max(size - end, 0LL) > std::numeric_limits<long long>::max() - first - count) {
+        throw SubscriptError(name + ": array index overflow");
+    }
+    // Shift only stored elements. A gap can span millions of empty array entries.
+    auto& target = prepare_indexed_array(name, local_scope, true);
+    IndexedArray tail;
+    for (auto it = target.lower_bound(end); it != target.end(); ++it) {
+        tail.emplace_hint(tail.end(), first + count + (it->first - end), std::move(it->second));
+    }
+    target.erase(target.lower_bound(first), target.end());
+    if (count == 0 && first > size) {
+        target[first - 1] = "";
+    }
+    for (auto& [index, value] : replacement) {
+        target.emplace_hint(target.end(), first + index, std::move(value));
+    }
+    target.merge(tail);
+    hide_exported_array(name, frame);
+    return true;
 }
 
 void VariableManager::assign_indexed_elements(const std::string& name, size_t frame,
@@ -2679,22 +2758,20 @@ bool VariableManager::assign_array_element_value(const std::string& name,
     }
 
     IndexedArray* array = local_scope ? get_local_array(name) : get_global_array(name);
-    if (!array && config::is_zsh_mode() && !is_dynamic_array(name)) {
-        if (auto scalar = get_variable_if_set(name)) {
+    if (config::is_zsh_mode() && !is_dynamic_array(name)) {
+        if (auto scalar = array == nullptr ? get_variable_if_set(name) : std::nullopt) {
             const auto offsets = string_utils::character_offsets(*scalar);
             const auto size = static_cast<long long>(offsets.size() - 1);
-            const auto raw = shell->get_interpreter()->evaluate_value_subscript(index_expr);
-            const auto index =
-                raw < 0 ? size + raw
-                        : raw - (shell->get_shell_option(ShellOption::KshArrays) ? 0 : 1);
-            if (index < 0) {
-                throw bad_subscript();
-            }
-            const size_t pos = static_cast<size_t>(std::min(index, size));
-            const size_t end = index < size ? offsets[pos + 1] : scalar->size();
-            scalar->replace(append ? end : offsets[pos], append ? 0 : end - offsets[pos], value);
+            const auto [first, last] =
+                shell->get_interpreter()->zsh_subscript(index_expr, size, true);
+            const auto end = offsets[static_cast<size_t>(std::clamp(last, -1LL, size - 1) + 1)];
+            const auto pos =
+                append ? end : offsets[static_cast<size_t>(std::clamp(first, 0LL, size))];
+            *scalar = scalar->substr(0, pos) + value + scalar->substr(end);
             return assign_scalar_in_frame(name, *scalar, false, frame);
         }
+        return assign_zsh_range(name, index_expr, {{value, std::nullopt, append}}, false,
+                                local_scope);
     }
     auto index = evaluate_array_index_expression(index_expr, array);
     if (!index.has_value()) {

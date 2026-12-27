@@ -1566,8 +1566,10 @@ int posix_line_error_exit(int status) {
     return script_error_exit(status);
 }
 
-// dash and yash end the shell with status 2. Bash continues with status 1.
 int readonly_assignment_exit() {
+    if (config::is_ksh_mode() || config::is_zsh_mode()) {
+        return script_error_exit(1);
+    }
     return config::is_posix_mode() ? posix_line_error_exit(2) : 1;
 }
 

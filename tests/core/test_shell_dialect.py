@@ -121,6 +121,29 @@ SCRIPT_CASES = {
         ('((n=1.25)); ((n+=.75)); echo "$n:$((n * 2.5))"', "2:5\n"),
     ],
     "zsh": SHARED_CASES + [
+        (': > a; : > b; chmod +x b; print -l -- nested(/) a(.) b(*) [ab](x) missing(N) a(/N)',
+         "nested\na\nb\nb\n"),
+        (': > "file name"; ln -s "file name" sym; print -l -- "file name"(.) sym(@); '
+         'unsetopt NOMATCH; print -r -- missing(.)', "file name\nsym\nmissing(.)\n"),
+        ('a=(one two); a[1,2]=(x); echo "$a"; print -r -- "nested(/)" nested\\(\\/\\)', "x\nnested(/) nested(/)\n"),
+        ('false | true | false; echo "${pipestatus[1,2]}"', "1 0\n"),
+        ('a=(a "b b" c); printf "<%s>" "${(@)a[2,3]}"; echo "${(j:,:)a[2,3]}"', "<b b><c>b b,c\n"),
+        ('a=(one/a.txt two/b.txt three/c.txt); printf "<%s>" "${(@)a[2,-1]:t:r}"; '
+         'echo "${a[2]:t}|${a[1,2]:t}|${(j:,:)a[1,2]:t}"', "<b><c>b.txt|b.txt|b.txt\n"),
+        ('s=abcd; a=(aa bb cc dd); echo "${s[1]:u}|${s[0,2]}|${a[0,2]}|${#a[1,2]}"', "A|ab|aa bb|2\n"),
+        ('s=abcdef; s[2,4]=xyz; echo "$s"; s[-2,-1]+=!; echo "$s"; s[1,0]=start; echo "$s"',
+         "axyzef\naxyzef!\nstartaxyzef!\n"),
+        ('a=(a b c d); a[2,3]=(X Y Z); echo "$a"; a[2,4]=Q; echo "$a"; a[1,2]=(); echo "$a"',
+         "a X Y Z d\na Q d\nd\n"),
+        ('a=(a b c); a[2]+=(x y); echo "$a"; a[1,2]+=Z; echo "$a"; a[2]=(a b); echo "$a"',
+         "a b x y c\na bZ x y c\na a b x y c\n"),
+        ('a=(a b c d); i=2; a[$i,-2]=("two words"); echo "$#a:$a"; a[-1]=(); echo "$#a:$a"',
+         "3:a two words d\n2:a two words\n"),
+        ('a=(a b); a[4,5]=(x y); echo "$#a:$a"; a[1,0]=(first); echo "$a"',
+         "5:a b  x y\nfirst a b  x y\n"),
+        ('a=(a b c); i=1; a[i++,2]=(x); echo "$a:$i"; a[-4]=X; echo "$a"', "x c:2\nX x c\n"),
+        ('a=(a b c); i=1; a[$i,$((i+1))]=(D); echo "$a"; a[2,2]=(N); echo "$a"', "D c\nD N\n"),
+        ('setopt KSH_ARRAYS; a=(a b c); a[0,1]=(x y); echo "${a[@]}"', "x y c\n"),
         ("alias say='print hi'; whence -v if say; whence say", "if is a reserved word\nsay is an alias for print hi\nprint hi\n"),
         ('whence -v missing_cjsh_tool; echo "$?"', "missing_cjsh_tool not found\n1\n"),
         ('typeset -A a; a[foo]=bar; echo "${(k)a}:${(v)a}:$a[foo]"', "foo:bar:bar\n"),
@@ -347,6 +370,7 @@ def main():
         native(dialect + " help as data", "echo --help", "--help\n", flags=flags)
     for dialect in ("ksh93", "zsh"):
         flags = ("--dialect", dialect)
+        native(dialect + " readonly assignment", 'readonly x=ok; x=bad; echo bad\necho next', "", 1, flags)
         native(dialect + " raw print", r'print -r -- "\n" "two words"', "\\n two words\n", flags=flags)
         native(dialect + " command lookup", "whence print; whence -v print; whence missing_cjsh_tool", "print\nprint is a shell builtin\n", 1, flags)
         native(dialect + " print flags", r'print -n "a\tb"; print -r -- -n', "a\tb-n\n", flags=flags)
@@ -366,10 +390,15 @@ def main():
     for dialect in ("ksh93", "zsh"):
         native(dialect + " nounset status", 'set -u; echo "$missing"; echo bad\necho next',
                "", 1, ("--dialect", dialect))
-    for script in ("print missing*.cjsh_no_match", 'v=abc; print "${v:s/abc}"',
+    for script in ("print nested(.)", "print missing*.cjsh_no_match", 'v=abc; print "${v:s/abc}"',
                    'v=abc; print "${v:Z}"', 'v=abc; print "${v:t:Z}"', 'v=abc; print "${v:t/}"'):
         native("Zsh fatal expansion " + script, script + "; echo bad\necho next", "", 1, zsh)
+    for script in ("a=(a b); a[0]=x", "a=(a b); a[0,0]=(x)", "s=abc; s[1,2]=(x y)",
+                   "readonly -a a=(a b); a[1,2]=(new)", "readonly -a a=(a b); a=(new)"):
+        native("Zsh invalid assignment " + script, script + "; echo bad\necho next", "", 1, zsh)
     native("Zsh invalid escape option", "print -e abc", "", 1, zsh)
+    native("Zsh sparse array slices", 'a=(one); a[10000002]=x; a[2,3]=(z); '
+           'echo "${a[1,3]}|${a[-2,-1]}|${a[-1]:u}|${#a[1,-1]}"', "one z | x|X|10000001\n", flags=zsh)
     native("Zsh sparse array length", 'a=(one); a[10000002]=x; echo "$#a:${#a[@]}"; echo "$a"',
            "10000002:10000002\n", 1, zsh)
     native("Zsh function description", "f() { :; }; whence -v f", "f is a shell function from zsh\n", flags=zsh)

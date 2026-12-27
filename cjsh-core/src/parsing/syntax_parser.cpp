@@ -1023,24 +1023,21 @@ Word Parser::scan_word() {
             if (ch != '(') {
                 break;
             }
-            if (const auto end = zsh_qualifier_end(word.span.begin)) {
-                append_literal(word, pos_, *end);
-                pos_ = *end;
-                continue;
-            }
             const bool after_literal = !word.parts.empty() &&
                                        word.parts.back().kind == WordPartKind::Literal &&
                                        word.parts.back().span.end == pos_;
             const bool test_negated_group = in_double_bracket_ && !expect_test_pattern_ &&
                                             !rules_.condition_extended_glob &&
                                             word.span.begin + 1 == pos_ && source_[pos_ - 1] == '!';
-            if (!test_negated_group && (rules_.extended_glob || expect_test_pattern_) &&
-                after_literal &&
-                std::string_view("?*+@!").find(source_[pos_ - 1]) != std::string_view::npos) {
+            if (at_zsh_qualifier(word.span.begin) ||
+                (!test_negated_group && (rules_.extended_glob || expect_test_pattern_) &&
+                 after_literal &&
+                 std::string_view("?*+@!").find(source_[pos_ - 1]) != std::string_view::npos)) {
                 word.parts.push_back(scan_extended_glob(pos_));
                 continue;
             }
-            if (!in_double_bracket_ && word.parts.size() == 1 && after_literal) {
+            if (!in_double_bracket_ && after_literal &&
+                (word.parts.size() == 1 || rules_.dialect == config::ShellDialect::Zsh)) {
                 const std::string_view text =
                     source_.substr(word.span.begin, pos_ - word.span.begin);
                 const auto equals = assignment_equals(text, true);
@@ -1136,17 +1133,17 @@ Word Parser::scan_word() {
     return word;
 }
 
-std::optional<size_t> Parser::zsh_qualifier_end(size_t begin) const {
-    if (rules_.dialect != config::ShellDialect::Zsh || in_double_bracket_ ||
-        source_.substr(begin, pos_ - begin).find_first_of("*?[") == std::string_view::npos) {
-        return std::nullopt;
+bool Parser::at_zsh_qualifier(size_t begin) const {
+    if (rules_.dialect != config::ShellDialect::Zsh || in_double_bracket_ || begin == pos_) {
+        return false;
+    }
+    const auto prefix = source_.substr(begin, pos_ - begin);
+    if (prefix.back() == '=' && assignment_equals(prefix, true) == prefix.size() - 1) {
+        return false;
     }
     const auto close = source_.find(')', pos_ + 1);
-    if (close == std::string_view::npos ||
-        !is_zsh_glob_qualifier(source_.substr(pos_, close + 1 - pos_))) {
-        return std::nullopt;
-    }
-    return close + 1;
+    return close != std::string_view::npos &&
+           is_zsh_glob_qualifier(source_.substr(pos_, close + 1 - pos_));
 }
 
 void Parser::scan_word_discard_ast(Token& token) {
@@ -1199,23 +1196,21 @@ void Parser::scan_word_discard_ast(Token& token) {
             if (ch != '(') {
                 break;
             }
-            if (const auto end = zsh_qualifier_end(word_begin)) {
-                note_literal(pos_, *end);
-                pos_ = *end;
-                continue;
-            }
             const bool after_literal = literal_count > 0 && last_literal.end == pos_;
             const bool test_negated_group = in_double_bracket_ && !expect_test_pattern_ &&
                                             !rules_.condition_extended_glob &&
                                             word_begin + 1 == pos_ && data[pos_ - 1] == '!';
-            if (!test_negated_group && (rules_.extended_glob || expect_test_pattern_) &&
-                after_literal &&
-                std::string_view("?*+@!").find(data[pos_ - 1]) != std::string_view::npos) {
+            if (at_zsh_qualifier(word_begin) ||
+                (!test_negated_group && (rules_.extended_glob || expect_test_pattern_) &&
+                 after_literal &&
+                 std::string_view("?*+@!").find(data[pos_ - 1]) != std::string_view::npos)) {
                 all_literal = false;
                 (void)scan_extended_glob(pos_);
                 continue;
             }
-            if (!in_double_bracket_ && all_literal && literal_count == 1 && after_literal) {
+            if (!in_double_bracket_ && after_literal &&
+                ((all_literal && literal_count == 1) ||
+                 rules_.dialect == config::ShellDialect::Zsh)) {
                 const std::string_view text = source_.substr(word_begin, pos_ - word_begin);
                 const auto equals = assignment_equals(text, true);
                 if (equals && *equals + 1 == text.size()) {

@@ -557,6 +557,7 @@ Use `typeset` to declare a variable. Use `set -A name value ...` to replace an i
 KornShell and Zsh modes share these features.
 
 - In a noninteractive shell, `set -u` ends the script with status 1 when a variable expansion needs an unset value.
+- An assignment to a readonly variable ends a noninteractive script with status 1.
 - `print -r -- text` writes literal text. Use `-n` to omit the final newline.
 - `whence` resolves command names. Use `-v` for descriptions or `-p` to search only `PATH`.
 - Arithmetic accepts decimal and scientific notation. A leading zero keeps the decimal base. Two integer operands use integer arithmetic.
@@ -572,6 +573,8 @@ Use `setopt NULL_GLOB` to remove unmatched patterns. Use `unsetopt NOMATCH` to k
 
 - Array indexes start at one. Use `$a[1]` for the first element, `$a[-1]` for the last, and `$#a` for the element count.
 - Use `$a[2,4]` to select elements two through four. For a scalar, an index selects a character.
+- Use `a[2,4]=(x y)` to replace three elements with two. Use `a[2,4]=()` to remove the three elements.
+- Use `text[2,4]=x` to replace three characters with one.
 - Use `"${(@)a}"` to keep separate arguments. Use `"${(j:,:)a}"` to join the elements with commas.
 - Use `${=text}` to split a scalar on `IFS` for one expansion.
 - Read `$pipestatus` for the exit status of each pipeline command.
@@ -580,6 +583,7 @@ Use `setopt NULL_GLOB` to remove unmatched patterns. Use `unsetopt NOMATCH` to k
 - Use `${text:s/old/new/}` to replace the first occurrence of `old` with `new`.
 - Use `*(.)` for regular files, `*(/)` for directories, `*(@)` for symbolic links, and `*(*)` for executable files.
 - Use `x` for owner execute permission, `D` to include hidden files, and `N` to accept an empty match.
+- Apply a qualifier to a name or a pattern. For example, `src(/N)` selects `src` only if it is a directory.
 
 `setopt` and `unsetopt` ignore case and underscores in option names. The prefix `NO` reverses the option.
 Use `[[ -o NAME ]]` to test an option.

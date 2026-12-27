@@ -495,11 +495,14 @@ int ShellScriptInterpreter::assign_array_values(
     bool append) {
     const int status = pending_assignment_exit_status.value_or(0);
     pending_assignment_exit_status.reset();
-    if (!readonly_manager_can_assign(name, "assignment")) {
+    const bool subscript = config::is_zsh_mode() && name.find('[') != std::string::npos;
+    if (!readonly_manager_can_assign(name, "assignment") ||
+        (subscript &&
+         !readonly_manager_can_assign(variable_manager.write_target_name(name), "assignment"))) {
         list_abort_ = list_abort_ || config::is_bash_mode();
-        return 1;
+        return cjsh_env::readonly_assignment_exit();
     }
-    if (!is_valid_identifier(name)) {
+    if (!subscript && !is_valid_identifier(name)) {
         throw InterpreterError(name + ": cannot assign list to array member",
                                InterpreterError::Kind::ListAbort);
     }
@@ -1020,6 +1023,24 @@ long long ShellScriptInterpreter::evaluate_value_subscript(std::string_view expr
     return evaluate_subscript(expr.find_first_of("$`") == std::string_view::npos
                                   ? std::string(expr)
                                   : expand_subscript(expr, true));
+}
+
+// Return zero-based, inclusive endpoints. A single subscript evaluates only once.
+std::pair<long long, long long> ShellScriptInterpreter::zsh_subscript(std::string_view expr,
+                                                                      long long size,
+                                                                      bool assignment) {
+    const auto evaluate = [&](std::string_view part) {
+        return assignment ? evaluate_value_subscript(part) : evaluate_subscript(part);
+    };
+    const auto comma = expr.find(',');
+    const auto start = evaluate(expr.substr(0, comma));
+    const auto end = comma == std::string_view::npos ? start : evaluate(expr.substr(comma + 1));
+    const bool ksh = shell->get_shell_option(ShellOption::KshArrays);
+    if (assignment && !ksh && start == 0 && end == 0) {
+        throw InterpreterError("invalid subscript range", InterpreterError::Kind::Parameter);
+    }
+    const auto index = [&](long long n) { return n < 0 ? size + n : n - (ksh ? 0 : 1); };
+    return {start == 0 && end != 0 ? 0 : index(start), index(end)};
 }
 
 // publish scalar status together with the executor's most recent pipeline vector.
