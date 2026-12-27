@@ -638,8 +638,11 @@ jobs:
         with:
           python-version: "3.13"
 
-      - name: Configure
-        run: cmake --preset minimal
+      - name: Configure without F_DUPFD_CLOEXEC
+        run: |
+          # Older macOS headers lack this command. Exercise the fallback in this build.
+          printf '#include <fcntl.h>\n#undef F_DUPFD_CLOEXEC\n' > "$RUNNER_TEMP/legacy-fcntl.h"
+          cmake --preset minimal -DCMAKE_CXX_FLAGS="-include $RUNNER_TEMP/legacy-fcntl.h"
 
       - name: Build
         run: cmake --build --preset minimal --parallel

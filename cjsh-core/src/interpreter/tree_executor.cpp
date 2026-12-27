@@ -5797,9 +5797,10 @@ int ShellScriptInterpreter::execute_nofork_substitution(
     std::cout.flush();
     (void)std::fflush(stdout);
     // The commands run in this shell, so keep these descriptors away from the ones they use.
-    const int capture = fcntl(file, F_DUPFD_CLOEXEC, kFirstPrivateDescriptor);
-    const int saved_stdout =
-        file == STDOUT_FILENO ? -1 : fcntl(STDOUT_FILENO, F_DUPFD_CLOEXEC, kFirstPrivateDescriptor);
+    const int capture = cjsh_filesystem::dup_cloexec(file, kFirstPrivateDescriptor);
+    const int saved_stdout = file == STDOUT_FILENO ? -1
+                                                   : cjsh_filesystem::dup_cloexec(
+                                                         STDOUT_FILENO, kFirstPrivateDescriptor);
     cjsh_filesystem::safe_close(file);
     if (capture < 0) {
         cjsh_filesystem::safe_close(saved_stdout);

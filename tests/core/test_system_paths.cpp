@@ -340,6 +340,12 @@ bool test_filesystem_descriptors(const std::filesystem::path& root, test_support
         expect(move_fd(saved_read, saved_read).is_ok() && fcntl(saved_read, F_GETFD) == 0 &&
                    fcntl(saved_write, F_GETFD) == FD_CLOEXEC,
                "moving a descriptor onto itself clears close-on-exec only on that descriptor");
+        const int copy = dup_cloexec(saved_read, 10);
+        expect(copy >= 10 && fcntl(copy, F_GETFD) == FD_CLOEXEC && fcntl(saved_read, F_GETFD) == 0,
+               "only the new descriptor should close on exec");
+        safe_close(copy);
+        expect(dup_cloexec(-1, 10) == -1 && errno == EBADF,
+               "duplicating an invalid descriptor should report EBADF");
         const auto previous_sigpipe = signal(SIGPIPE, SIG_IGN);
         safe_close(saved_read);
         pipe_fds[0] = -1;

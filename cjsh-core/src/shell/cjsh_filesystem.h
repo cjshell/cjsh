@@ -130,6 +130,7 @@ class Result<void> {
 };
 
 Result<int> safe_open(const std::string& path, int flags, mode_t mode = 0644);
+int dup_cloexec(int fd, int min_fd);
 Result<void> safe_dup2(int oldfd, int newfd);
 // Install fd as target and close fd. When fd already is target, as after a closed
 // standard stream, keep it open and make it inheritable.

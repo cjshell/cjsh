@@ -1239,6 +1239,24 @@ Result<void> move_fd(int fd, int target) {
     return result;
 }
 
+int dup_cloexec(int fd, int min_fd) {
+#ifdef F_DUPFD_CLOEXEC
+    // Older kernels can reject a command that the SDK defines.
+    const int atomic_copy = ::fcntl(fd, F_DUPFD_CLOEXEC, min_fd);
+    if (atomic_copy != -1 || errno != EINVAL) {
+        return atomic_copy;
+    }
+#endif
+    const int copy = ::fcntl(fd, F_DUPFD, min_fd);
+    if (copy != -1 && ::fcntl(copy, F_SETFD, FD_CLOEXEC) == -1) {
+        const int saved_errno = errno;
+        safe_close(copy);
+        errno = saved_errno;
+        return -1;
+    }
+    return copy;
+}
+
 Result<void> safe_dup2(int oldfd, int newfd) {
     if (::dup2(oldfd, newfd) == -1) {
         return Result<void>::error("Failed to duplicate file descriptor " + std::to_string(oldfd) +

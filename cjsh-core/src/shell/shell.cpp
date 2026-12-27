@@ -706,19 +706,15 @@ void Shell::setup_job_control() {
             continue;
         }
         // keep the copy above 0-9, which scripts use for their own redirections.
-        tty_fd = fcntl(fd, F_DUPFD, 10);
+        tty_fd = cjsh_filesystem::dup_cloexec(fd, 10);
         if (tty_fd >= 0) {
-            if (fcntl(tty_fd, F_SETFD, FD_CLOEXEC) == 0) {
-                break;
-            }
-            (void)close(tty_fd);
-            tty_fd = -1;
+            break;
         }
     }
     if (tty_fd < 0) {
         tty_fd = open("/dev/tty", O_RDWR | O_NOCTTY | O_CLOEXEC);
         if (tty_fd >= 0 && tty_fd < 10) {
-            const int high = fcntl(tty_fd, F_DUPFD_CLOEXEC, 10);
+            const int high = cjsh_filesystem::dup_cloexec(tty_fd, 10);
             if (high >= 0) {
                 (void)close(tty_fd);
                 tty_fd = high;
@@ -974,7 +970,7 @@ bool Shell::set_job_control_enabled(bool enabled) {
         script_terminal_owner = 0;
         if (enabled && !owns_shell_terminal) {
             const int tty_fd = open("/dev/tty", O_RDWR | O_NOCTTY | O_CLOEXEC);
-            const int high = tty_fd >= 0 ? fcntl(tty_fd, F_DUPFD_CLOEXEC, 10) : -1;
+            const int high = tty_fd >= 0 ? cjsh_filesystem::dup_cloexec(tty_fd, 10) : -1;
             if (tty_fd >= 0) {
                 (void)close(tty_fd);
             }
