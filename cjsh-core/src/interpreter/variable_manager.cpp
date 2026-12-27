@@ -227,10 +227,8 @@ std::string VariableManager::write_target_name(const std::string& target) const 
 // readonly covers every write path (namerefs, declare, loops, arithmetic, builtins),
 // so check it where values are stored.
 bool VariableManager::writable(const std::string& name, const char* command_name) const {
-    const bool builtin_ro =
-        !config::is_posix_mode() &&
-        (name == "UID" || name == "EUID" || name == "SHELLOPTS" || name == "BASHOPTS" ||
-         name == "BASH_VERSINFO" || (config::is_bash_mode() && name == "PPID"));
+    const bool builtin_ro = !config::is_posix_mode() && (name == "UID" || name == "EUID" ||
+                                                         config::is_readonly_bash_variable(name));
     if (!readonly_manager_is_declared(name) && !builtin_ro) {
         return true;
     }
@@ -530,8 +528,10 @@ bool VariableManager::is_assignable_dynamic_scalar(std::string_view name) const 
     if (config::is_posix_mode()) {
         return false;
     }
-    return (name == "SECONDS" || name == "BASH_SUBSHELL" || name == "SRANDOM" ||
-            name == "BASH_COMMAND" || (name == "RANDOM" && config::is_bash_mode())) &&
+    return (name == "SECONDS" || name == "SRANDOM" ||
+            ((name == "BASH_SUBSHELL" || name == "BASH_COMMAND") &&
+             config::uses_bash_variables()) ||
+            (name == "RANDOM" && config::is_bash_mode())) &&
            unset_dynamic_scalars_.count(name) == 0;
 }
 
@@ -578,8 +578,9 @@ bool VariableManager::is_dynamic_bash_scalar(std::string_view name) const {
         // A local variable hides the dynamic value, as in Bash.
         return find_local_frame(std::string(name)) >= local_variable_stack.size();
     }
-    return name == "BASHPID" || name == "EPOCHSECONDS" || name == "EPOCHREALTIME" ||
-           name == "SHELLOPTS" || name == "BASHOPTS" || name == "HISTCMD";
+    return name == "EPOCHSECONDS" || name == "EPOCHREALTIME" || name == "HISTCMD" ||
+           ((name == "BASHPID" || name == "SHELLOPTS" || name == "BASHOPTS") &&
+            config::uses_bash_variables());
 }
 
 bool VariableManager::is_dynamic_array(std::string_view name) const {
@@ -589,8 +590,9 @@ bool VariableManager::is_dynamic_array(std::string_view name) const {
     if (config::is_posix_mode()) {
         return false;
     }
-    return name == "FUNCNAME" || name == "BASH_SOURCE" || name == "BASH_LINENO" ||
-           name == "DIRSTACK" || name == "BASH_VERSINFO";
+    return name == "DIRSTACK" || ((name == "FUNCNAME" || name == "BASH_SOURCE" ||
+                                   name == "BASH_LINENO" || name == "BASH_VERSINFO") &&
+                                  config::uses_bash_variables());
 }
 
 std::optional<std::string> VariableManager::read_dynamic_bash_scalar(std::string_view name) const {

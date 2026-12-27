@@ -82,6 +82,10 @@ def run(shell, prefix, script, source="command", extra=(), argv0=None):
 
 # dash 0.5.13.6, ksh 93u+m/1.0.10, and Zsh 5.9.
 SHARED_CASES = [
+    ('echo "${BASH_VERSINFO-na}:${BASHPID-na}:${BASH_SUBSHELL-na}:${BASH_COMMAND-na}"; '
+     'f() { echo "${BASH_SOURCE-na}:${BASH_LINENO-na}:${FUNCNAME-na}"; }; f', "na:na:na:na\nna:na:na\n"),
+    ('SHELLOPTS=one; BASHOPTS=two; BASH_VERSINFO=three; echo "$SHELLOPTS:$BASHOPTS:$BASH_VERSINFO"',
+     "one:two:three\n"),
     ('echo "$((08)) $((010)) $((0x10)) $((2#11))"', "8 10 16 3\n"),
     ('x=.25; [[ $x -gt 0 ]] && echo yes; [[ .99 -lt 1 ]] && echo yes', "yes\nyes\n"),
     ('typeset -F x; x+=2.5; echo "$x"; ((x=3)); echo "$x"', "2.5000000000\n3.0000000000\n"),

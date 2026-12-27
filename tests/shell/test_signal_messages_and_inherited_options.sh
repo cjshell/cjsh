@@ -127,6 +127,19 @@ done
 
 run "posix: wait gives no message" "129" 'sleep 30 & kill -HUP $!; wait $!; echo $?' --posix
 
+INHERITED=SHELLOPTS=pipefail
+for dialect in dash ksh93 zsh; do
+    run "$dialect preserves SHELLOPTS as data" "0:pipefail
+pipefail" 'false | true; echo "$?:$SHELLOPTS"; set -f; printenv SHELLOPTS' --dialect "$dialect"
+    run "$dialect restores imported values after Bash mode" "5.3
+pipefail:unset" 'mode=$(cjshopt dialect status)
+cjshopt dialect bash
+echo "${BASH_VERSINFO[0]}.${BASH_VERSINFO[1]}"
+cjshopt dialect "$mode"
+echo "$SHELLOPTS:${BASH_VERSINFO-unset}"' --dialect "$dialect"
+done
+run "Bash reads the pipefail option from SHELLOPTS" "1" 'false | true; echo "$?"' --dialect bash
+
 INHERITED=SHELLOPTS=noglob
 run "posix: the environment does not set options" "no" \
     'case $- in *f*) echo yes ;; *) echo no ;; esac' --posix

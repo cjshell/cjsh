@@ -233,7 +233,8 @@ An interactive shell saves each line at once. There, `-a` and `-n` do not accept
 `GLOBIGNORE` filters pathname expansion matches in non-POSIX modes.
 While `GLOBIGNORE` has a value, a pattern also matches hidden files. The removal of `GLOBIGNORE` turns `dotglob` off.
 The `time` keyword measures a pipeline or a compound command, and `TIMEFORMAT` sets the format of its report.
-In non-POSIX modes, cjsh sets the shell options from `SHELLOPTS` in the environment when it starts.
+In native and Bash modes, cjsh reads `SHELLOPTS` from the environment at startup unless secure mode is active.
+The POSIX, dash, ksh93, and Zsh dialects treat `SHELLOPTS` and `BASHOPTS` as ordinary variables.
 When a signal ends a foreground command, cjsh prints the name of the signal on standard error, as Bash and dash do.
 `SIGINT` and `SIGPIPE` give no message.
 cjsh ignores NUL bytes in a script, in standard input, and in a sourced file.

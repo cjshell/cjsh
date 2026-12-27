@@ -1054,7 +1054,8 @@ void Shell::apply_startup_options(const std::vector<std::pair<std::string, bool>
 void Shell::set_shell_option(ShellOption option, bool value) {
     change_shell_option(option, value);
     // A child process reads the current options from an exported SHELLOPTS.
-    if (interpreter != nullptr && std::getenv("SHELLOPTS") != nullptr) {
+    if (interpreter != nullptr && config::uses_bash_variables() &&
+        std::getenv("SHELLOPTS") != nullptr) {
         (void)setenv("SHELLOPTS", interpreter->get_variable_value("SHELLOPTS").c_str(), 1);
     }
 }

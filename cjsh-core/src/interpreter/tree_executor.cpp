@@ -2118,7 +2118,7 @@ int ShellScriptInterpreter::execute_source(const std::string& source, size_t fir
     }
     tracks_bash_command_ =
         tracks_bash_command_ ||
-        (!config::is_posix_mode() && source.find("BASH_COMMAND") != std::string::npos);
+        (config::uses_bash_variables() && source.find("BASH_COMMAND") != std::string::npos);
     struct SourcedFileScope {
         size_t& depth;
         bool active;
@@ -4076,11 +4076,13 @@ bool is_bash_dynamic_variable(std::string_view name) {
     if (name == "RANDOM") {
         return config::is_bash_mode();
     }
-    return name == "BASHPID" || name == "BASH_SUBSHELL" || name == "SRANDOM" || name == "SECONDS" ||
-           name == "EPOCHSECONDS" || name == "EPOCHREALTIME" || name == "SHELLOPTS" ||
-           name == "BASHOPTS" || name == "HISTCMD" || name == "BASH_COMMAND" ||
-           name == "DIRSTACK" || name == "BASH_VERSINFO" || name == "UID" || name == "EUID" ||
-           name == "OSTYPE" || name == "HOSTTYPE" || name == "MACHTYPE";
+    if (name == "BASHPID" || name == "BASH_SUBSHELL" || name == "SHELLOPTS" || name == "BASHOPTS" ||
+        name == "BASH_COMMAND" || name == "BASH_VERSINFO") {
+        return config::uses_bash_variables();
+    }
+    return name == "SRANDOM" || name == "SECONDS" || name == "EPOCHSECONDS" ||
+           name == "EPOCHREALTIME" || name == "HISTCMD" || name == "DIRSTACK" || name == "UID" ||
+           name == "EUID" || name == "OSTYPE" || name == "HOSTTYPE" || name == "MACHTYPE";
 }
 
 bool is_plain_ascii_literal_pattern(std::string_view text) {

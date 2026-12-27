@@ -1542,8 +1542,8 @@ int errexit_exit(int status) {
 
 int parameter_error_exit() {
     int status = config::is_posix_mode() ? 2 : 1;
-    if ((config::shell_dialect() == config::ShellDialect::Cjsh || config::is_bash_mode()) &&
-        !config::interactive_mode && config::execute_command && !SignalHandler::is_forked_child()) {
+    if (config::uses_bash_variables() && !config::interactive_mode && config::execute_command &&
+        !SignalHandler::is_forked_child()) {
         status = 127;
     }
     return script_error_exit(status);

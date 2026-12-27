@@ -78,6 +78,11 @@ bool is_zsh_mode() {
     return shell_dialect() == ShellDialect::Zsh;
 }
 
+bool uses_bash_variables() {
+    const auto dialect = shell_dialect();
+    return dialect == ShellDialect::Cjsh || dialect == ShellDialect::Bash;
+}
+
 bool is_bash_mode() {
     return shell_dialect() == ShellDialect::Bash;
 }

@@ -64,6 +64,12 @@ bool is_dash_mode();
 bool is_ksh_mode();
 bool is_zsh_mode();
 bool is_bash_mode();
+bool uses_bash_variables();
+inline bool is_readonly_bash_variable(std::string_view name) {
+    return ((name == "SHELLOPTS" || name == "BASHOPTS" || name == "BASH_VERSINFO") &&
+            uses_bash_variables()) ||
+           (name == "PPID" && is_bash_mode());
+}
 
 }  // namespace config
 
