@@ -11496,3 +11496,27 @@ v=x w='a  b' g='*' e=; : > f1; printf '<%s>' "$(echo "$u")" "$(echo "${u}a")" "$
 --- 0
 <><a><x x x><a b a  b><f1><1><:><a b><a><a	b><-nx><a><a-b><    3><   2><><a\ b><1><1><1><1 2 3 4 5 6 7 8 9><1><x><3><2>l
 mine
+=== pipeline command hashes
+hash -r; cat /dev/null | sed 's/x/y/'; hash
+hash cat; cat /dev/null | sed 's/x/y/'; hash
+hash -r; shopt -s lastpipe; cat /dev/null | sed 's/x/y/'; hash -l
+--- 0
+hash: hash table empty
+hits	command
+   0	BIN/cat
+builtin hash -p BIN/sed sed
+=== pipeline command lookup failures
+hash -r; : | sh -c 'exit 127'; echo "status=$?"; hash -l
+hash -p "$HOME/missing" cat; echo first | cat 2>/dev/null; echo "status=$?"; hash -t cat
+shopt -s checkhash; echo second | cat; hash -t cat
+--- 0
+status=127
+status=127
+HOME/missing
+second
+HOME/missing
+=== pipeline with hashing disabled
+hash -p "$HOME/missing" cat; set +h; echo disabled | cat 2>/dev/null; set -h; hash -t cat
+--- 0
+disabled
+HOME/missing
