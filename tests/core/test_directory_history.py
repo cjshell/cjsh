@@ -269,7 +269,7 @@ class DirectoryHistoryTests(unittest.TestCase):
             self.assertIn("invalid option: --bad", result.stderr)
             result = invoke("history -d 0")
             self.assertEqual(result.returncode, 0, result.stderr)
-            kept = path.read_text().splitlines()
+            kept = path.read_text().lstrip("\n").splitlines()
             self.assertEqual(kept, ["malformed", "# cwd=/tmp code=1", "echo second"])
             result = invoke("history -c")
             self.assertEqual(result.returncode, 0, result.stderr)

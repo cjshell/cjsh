@@ -55,7 +55,7 @@ def session_process_groups(session_id):
                 continue
     else:
         result = subprocess.run(["ps", "-axo", "pid=,stat="], capture_output=True,
-                                text=True, timeout=2, check=True)
+                                text=True, timeout=10, check=True)
         processes = [(int(pid), state.startswith("Z")) for pid, state in
                      (line.split() for line in result.stdout.splitlines())]
     groups = set()

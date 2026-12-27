@@ -544,6 +544,10 @@ void ic_style_close(void);
 /// select the default (200). Values above IC_HISTORY_MAX_ENTRIES use that limit.
 void ic_set_history(const char* fname, long max_entries);
 
+/// Use this form when another program can append without the Isocline lock.
+/// Trimming preserves the file identity and replaces expired records with empty lines.
+void ic_set_shared_history(const char* fname, long max_entries);
+
 /// Set the maximum number of records in the history file. Call it before ic_set_history().
 /// Use -1 for no limit. Without this call, the file has the same limit as the editor.
 /// A load and ic_history_apply_file_limit() remove the oldest records past the limit. Between
@@ -567,6 +571,10 @@ void ic_history_remove_last(void);
 
 /// Clear the history.
 void ic_history_clear(void);
+
+/// Clear a history file under its lock. Pass NULL to clear the history of the editor.
+/// Return false if the lock or the write fails.
+bool ic_history_clear_file(const char* fname);
 
 /// Metadata key/value pair attached to a history entry.
 typedef struct ic_history_metadata_s {

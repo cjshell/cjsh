@@ -302,6 +302,11 @@ const std::filesystem::path& g_cjsh_history_path() {
     return state.path;
 }
 
+bool has_custom_history_path() {
+    const auto& value = history_path_state().override_value;
+    return value && !value->empty();
+}
+
 void finalize_history_path() {
     auto& state = history_path_state();
     // refresh an early startup lookup, but leave scripts that never used history lazy.
@@ -1788,7 +1793,7 @@ void initialize_history_storage() {
     // an early history command may have prepared a different path before .cjshrc.
     // retry for a changed selection, and let custom storage work even when the
     // default cache directory is unavailable.
-    const bool custom = !history_path_state().override_value->empty();
+    const bool custom = has_custom_history_path();
     const bool cache_ok = config::cache_persistence_enabled;
     const bool directory_ok =
         (custom || cache_ok) && prepare_persistence_directory(path.parent_path());

@@ -141,7 +141,7 @@ A `HISTSIZE` value that is negative, empty, or not a number also gives the file 
 that you use in Bash. Without these variables, cjsh keeps the newest 1,000 records.
 
 Cjsh applies the file limit when an interactive session starts, when the limit changes, and when the session ends.
-During the session, cjsh appends each new entry. It rewrites the file when the
+During the session, cjsh appends each new entry. It removes old records when the
 records past the limit exceed a quarter of the limit. If `HISTFILESIZE` is less than `HISTSIZE`,
 the file can hold up to `HISTSIZE` records and this quarter until the session ends.
 History commands and recall show only the newest entries up to the limit.
@@ -150,6 +150,13 @@ Cjsh does not change the records that another shell wrote, and it keeps their `#
 It removes such a record only when the file limit applies or when you use `history -d` or `history -c`.
 In a file with such records, or in a file larger than 1 MiB, cjsh can replace a removed record with a
 comment line of the same length.
+
+When you set `HISTFILE` or `CJSH_HISTORY_FILE`, cjsh treats the file as shared.
+Cjsh also detects records from other shells.
+It keeps the same file so that another shell can continue to append through an open descriptor.
+For a positive limit, cjsh replaces expired records with empty lines.
+The limit controls the record count. The file can still grow in bytes.
+Neither cjsh nor Bash recalls these empty lines as commands.
 
 The editor suppresses duplicate entries by default. Set `HISTCONTROL` to change which entries it records.
 `ignorespace` skips commands with a leading space. `ignoredups` suppresses duplicate entries.

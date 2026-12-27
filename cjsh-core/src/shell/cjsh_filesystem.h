@@ -193,6 +193,7 @@ const std::filesystem::path& g_cjsh_source_alt_path();
 const std::filesystem::path& g_cjsh_logout_alt_path();
 
 const std::filesystem::path& g_cjsh_history_path();
+bool has_custom_history_path();
 void finalize_history_path();
 
 const std::filesystem::path& g_cjsh_first_boot_path();
