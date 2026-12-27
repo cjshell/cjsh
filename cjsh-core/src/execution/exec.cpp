@@ -2657,17 +2657,20 @@ int Exec::execute_pipeline(const std::vector<Command>& input_commands) {
                 ShellScriptInterpreter* interpreter = shell ? shell->get_interpreter() : nullptr;
                 const bool is_function =
                     interpreter != nullptr && interpreter->resolves_to_function(cmd.args[0]);
-                if (!is_function) {
-                    const auto plan = resolve_command_exec_plan(cmd.args);
-                    if (!plan.is_builtin && !plan.cached_exec_path.empty() &&
-                        !script_dispatch::build_extension_interpreter_args(
-                             cmd.args, plan.cached_exec_path.c_str())
+                if (!is_function && !is_builtin_or_special_command(cmd.args)) {
+                    // Bash pipeline children leave the parent's command table unchanged.
+                    const auto path =
+                        config::is_bash_mode()
+                            ? cjsh_filesystem::resolve_executable_readonly(cmd.args[0])
+                            : cjsh_filesystem::resolve_executable_for_execution(cmd.args[0]);
+                    if (!path.empty() &&
+                        !script_dispatch::build_extension_interpreter_args(cmd.args, path.c_str())
                              .has_value()) {
                         const int stage_stdin = (i > 0) ? pipes[i - 1][0] : -1;
                         const int stage_stdout = (i + 1 < commands.size()) ? pipes[i][1] : -1;
                         pid = exec_internal::spawn_external_command_with_actions(
-                            cmd.args, plan.cached_exec_path, stage_stdin, stage_stdout,
-                            cmd.redirection_order, &pipes);
+                            cmd.args, path, stage_stdin, stage_stdout, cmd.redirection_order,
+                            &pipes);
                     }
                 }
             }
