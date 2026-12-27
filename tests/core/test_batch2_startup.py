@@ -1170,7 +1170,7 @@ printf '%s\\n' "$value"
         for name in (".cjshenv", ".cjprofile", ".cjshrc"):
             self.assertEqual((self.home / f"{name}-snapshot").read_text(), original)
         self.assertEqual([line for line in history.read_text().splitlines()
-                          if not line.startswith("#")], commands[-3:])
+                          if line and not line.startswith("#")], commands[-3:])
         start = len(session.output)
         session.write(b"\x1b[A\r")
         session.wait_for_prompt(start, command_completed=True)
@@ -1210,7 +1210,7 @@ printf '%s\\n' "$value"
                         self.assertEqual(selected.read_text(), original)
                     else:
                         self.assertEqual([line for line in selected.read_text().splitlines()
-                                          if not line.startswith("#")], expected)
+                                          if line and not line.startswith("#")], expected)
                     self.assertEqual([line.strip() for line in result.stdout.splitlines()],
                                      [f"{index}  {command}" for index, command in enumerate(expected)])
 
@@ -1231,7 +1231,7 @@ printf '%s\\n' "$value"
                     "History file will retain up to 2 entries.",
                     "0  echo second", "1  echo third", "History persistence disabled."])
                 self.assertEqual([line for line in history.read_text().splitlines()
-                                  if not line.startswith("#")], ["echo second", "echo third"])
+                                  if line and not line.startswith("#")], ["echo second", "echo third"])
 
     def test_history_reports_the_effective_limit(self):
         history = self.home / "selected-history"
@@ -1243,7 +1243,7 @@ printf '%s\\n' "$value"
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertIn("History file retains up to 5000 entries.", result.stdout)
         self.assertEqual([line for line in history.read_text().splitlines()
-                          if not line.startswith("#")], commands[-5000:])
+                          if line and not line.startswith("#")], commands[-5000:])
 
     def test_startup_history_limit_respects_final_persistence_flags(self):
         history = self.home / "selected-history"

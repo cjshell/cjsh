@@ -412,6 +412,13 @@ ic_public void ic_set_history(const char* fname, long max_entries) {
     history_load_from(env->history, fname, max_entries);
 }
 
+ic_public void ic_set_shared_history(const char* fname, long max_entries) {
+    ic_env_t* env = ic_get_env();
+    if (env != NULL) {
+        history_load_file(env->history, fname, max_entries, true);
+    }
+}
+
 ic_public void ic_set_history_file_limit(long max_records) {
     ic_env_t* env = ic_get_env();
     if (env != NULL) {
@@ -474,12 +481,16 @@ ic_public void ic_history_add(const char* entry) {
     ic_history_add_with_metadata(entry, NULL, 0);
 }
 
-ic_public void ic_history_clear(void) {
+ic_public bool ic_history_clear_file(const char* fname) {
     ic_env_t* env = ic_get_env();
     if (env == NULL) {
-        return;
+        return false;
     }
-    history_clear(env->history);
+    return fname == NULL ? history_clear(env->history) : history_clear_file(env->mem, fname);
+}
+
+ic_public void ic_history_clear(void) {
+    (void)ic_history_clear_file(NULL);
 }
 
 ic_public bool ic_enable_vi_mode(bool enable) {

@@ -31,6 +31,7 @@
 
 #include <algorithm>
 #include <cerrno>
+#include <csignal>
 #include <cstddef>
 #include <cstdio>
 #include <cstring>
@@ -48,6 +49,7 @@
 #include "readonly_command.h"
 #include "shell.h"
 #include "shell_env.h"
+#include "signal_handler.h"
 #include "variable_manager.h"
 
 int mapfile_command(const std::vector<std::string>& args, Shell* shell) {
@@ -267,6 +269,7 @@ int mapfile_command(const std::vector<std::string>& args, Shell* shell) {
     // early or a callback can read the same descriptor.
     const size_t chunk_size =
         (seekable || (max_count == 0 && callback.empty())) ? sizeof(buffer) : 1;
+    const InputWait input;
     size_t pos = 0;
     size_t len = 0;
     auto give_back_unread = [&] {
@@ -312,8 +315,13 @@ int mapfile_command(const std::vector<std::string>& args, Shell* shell) {
             break;
         }
         if (pos == len) {
-            const ssize_t n = read(input_fd, buffer, chunk_size);
+            const ssize_t n = seekable ? read(input_fd, buffer, chunk_size)
+                                       : input.read(input_fd, buffer, chunk_size);
             if (n < 0) {
+                if (errno == EINTR && !seekable && SignalHandler::input_must_stop()) {
+                    status = SignalHandler::interrupt_pending() ? 128 + SIGINT : 1;
+                    break;
+                }
                 if (errno == EINTR || cjsh_filesystem::retry_blocking_read(input_fd)) {
                     continue;
                 }

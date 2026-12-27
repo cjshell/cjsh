@@ -92,6 +92,15 @@ class HistoryConcurrencyTests(unittest.TestCase):
         self.assertEqual(self.path.stat().st_ino, status.st_ino)
         self.assertEqual(self.path.stat().st_mtime_ns, status.st_mtime_ns)
 
+    def test_trim_keeps_an_append_from_an_open_descriptor(self):
+        self.path.write_text("#1700000000\nold\n#1700000001\nkeep\n")
+        self.path.chmod(0o600)
+        with self.path.open("ab", buffering=0) as writer:
+            self.assertEqual(self.start("trim", 0, maximum=1).wait(timeout=10), 0)
+            writer.write(b"#1700000002\nlate\n")
+        padding = "\n" * len("#1700000000\nold\n")
+        self.assertEqual(self.path.read_text(), padding + "#1700000001\nkeep\n#1700000002\nlate\n")
+
     def test_symlink_aliases_share_the_transaction_lock(self):
         self.path.touch()
         alias = self.path.with_name("alias")

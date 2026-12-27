@@ -6712,6 +6712,10 @@ static bool test_history_visitor_and_edge_cases(void) {
     const char* resolved_name = ic_history_get_filename();
     EXPECT_TRUE(resolved_name != NULL && strstr(resolved_name, path) != NULL,
                 "history filename getter should report resolved path");
+    ic_set_shared_history(resolved_name, 50);
+    EXPECT_TRUE(
+        ic_history_get_filename() != NULL && strstr(ic_history_get_filename(), path) != NULL,
+        "the editor can reuse its resolved history path");
 
     // Push an entry with >8 metadata keys to exercise metadata capacity growth and O_APPEND path.
     const ic_history_metadata_t many_meta[] = {

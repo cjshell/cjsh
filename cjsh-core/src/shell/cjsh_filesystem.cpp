@@ -302,6 +302,11 @@ const std::filesystem::path& g_cjsh_history_path() {
     return state.path;
 }
 
+bool has_custom_history_path() {
+    const auto& value = history_path_state().override_value;
+    return value && !value->empty();
+}
+
 void finalize_history_path() {
     auto& state = history_path_state();
     // refresh an early startup lookup, but leave scripts that never used history lazy.
@@ -1642,6 +1647,26 @@ bool is_auto_cd_directory_token(const std::string& value, const std::string& cwd
     return path_is_directory(candidate);
 }
 
+bool read_to_end(int fd, std::string& output) {
+    struct stat status{};
+    // A regular file does not wait for input. Read all of it also while the shell ends.
+    const bool can_wait = fstat(fd, &status) != 0 || !S_ISREG(status.st_mode);
+    const InputWait input;
+    char buffer[8192];
+    for (;;) {
+        const ssize_t count =
+            can_wait ? input.read(fd, buffer, sizeof(buffer)) : ::read(fd, buffer, sizeof(buffer));
+        if (count == 0) {
+            return true;
+        }
+        if (count > 0) {
+            (void)output.append(buffer, static_cast<size_t>(count));
+        } else if (errno != EINTR || (can_wait && SignalHandler::input_must_stop())) {
+            return false;
+        }
+    }
+}
+
 // read and, when requested, validate the same opened object. nonblocking open
 // prevents a substituted FIFO from hanging regular-file-only startup reads;
 // fstat then rejects non-regular targets before any content is consumed.
@@ -1664,27 +1689,10 @@ Result<std::string> read_file_content(const std::string& path, bool require_regu
         }
     }
     std::string content;
-    char buffer[4096];
-
-    while (true) {
-        ssize_t bytes_read = ::read(fd.get(), buffer, sizeof(buffer));
-        if (bytes_read > 0) {
-            (void)content.append(buffer, static_cast<size_t>(bytes_read));
-            continue;
-        }
-
-        if (bytes_read == 0) {
-            break;
-        }
-
-        if (errno == EINTR) {
-            continue;
-        }
-
+    if (!read_to_end(fd.get(), content)) {
         return Result<std::string>::error("Failed to read from file '" + path +
                                           "': " + describe_errno(errno));
     }
-
     return Result<std::string>::ok(content);
 }
 
@@ -1788,7 +1796,7 @@ void initialize_history_storage() {
     // an early history command may have prepared a different path before .cjshrc.
     // retry for a changed selection, and let custom storage work even when the
     // default cache directory is unavailable.
-    const bool custom = !history_path_state().override_value->empty();
+    const bool custom = has_custom_history_path();
     const bool cache_ok = config::cache_persistence_enabled;
     const bool directory_ok =
         (custom || cache_ok) && prepare_persistence_directory(path.parent_path());
@@ -1999,7 +2007,7 @@ bool execute_startup_file_if_present(const std::filesystem::path& path, bool opt
     // check must not block startup, and regular-file symlinks remain supported.
     auto content = read_file_content(path.string(), require_regular_file);
     if (content.is_error()) {
-        if (!optional_mode) {
+        if (!optional_mode && !SignalHandler::input_must_stop()) {
             print_error({ErrorType::RUNTIME_ERROR, "source", content.error(), {}});
         }
         return false;

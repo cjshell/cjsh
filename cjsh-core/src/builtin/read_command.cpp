@@ -309,17 +309,24 @@ bool read_interrupted() {
            interrupt_ends_read();
 }
 
-int poll_input_events(int input_fd, int timeout_ms) {
+// Return -1 when a signal ends the wait.
+int poll_input_events(const InputWait& wait, int input_fd, int timeout_ms) {
     struct pollfd pfd{input_fd, POLLIN, 0};
     int poll_result = 0;
     do {
-        poll_result = poll(&pfd, 1, timeout_ms);
-    } while (poll_result < 0 && errno == EINTR && !read_interrupted());
+        poll_result = wait.poll(&pfd, timeout_ms);
+        if (poll_result < 0 && errno == EINTR && read_interrupted()) {
+            return -1;
+        }
+    } while (poll_result < 0 && errno == EINTR);
     return poll_result > 0 ? pfd.revents : 0;
 }
 
 bool input_is_ready(int input_fd) {
-    const int events = poll_input_events(input_fd, 0);
+    const int events = poll_input_events(InputWait(read_interrupted), input_fd, 0);
+    if (events < 0) {
+        return false;
+    }
 #ifdef __APPLE__
     // macOS poll reports POLLNVAL for an open device such as /dev/null. select accepts the device.
     if ((events & POLLNVAL) != 0) {
@@ -334,27 +341,30 @@ bool input_is_ready(int input_fd) {
     return (events & (POLLIN | POLLHUP)) != 0;
 }
 
-bool wait_for_input(const std::optional<std::chrono::steady_clock::time_point>& deadline,
-                    int input_fd) {
+// Return 1 for input, 0 at the deadline, and -1 when a signal ends the wait.
+int wait_for_input(const InputWait& wait,
+                   const std::optional<std::chrono::steady_clock::time_point>& deadline,
+                   int input_fd) {
     if (!deadline.has_value()) {
-        return true;
+        return 1;
     }
 
     const auto now = std::chrono::steady_clock::now();
     if (now >= deadline.value()) {
-        return false;
+        return 0;
     }
 
     const auto remaining_ms =
         std::chrono::duration_cast<std::chrono::milliseconds>(deadline.value() - now).count();
     if (remaining_ms < 0) {
-        return false;
+        return 0;
     }
 
     const int timeout_ms =
         static_cast<int>(std::min<long long>(remaining_ms, std::numeric_limits<int>::max()));
 
-    return poll_input_events(input_fd, timeout_ms) != 0;
+    const int events = poll_input_events(wait, input_fd, timeout_ms);
+    return events < 0 ? -1 : static_cast<int>(events != 0);
 }
 
 struct ReadFileCache {
@@ -397,25 +407,23 @@ ReadInputStatus collect_input(const ReadOptions& options, std::string& input) {
         }
     }
 
+    // A file does not wait for input, so a trapped signal does not cut its record.
+    const auto fill_file_cache = [&]() -> bool {
+        ssize_t count = -1;
+        errno = EINTR;
+        while (count < 0 && errno == EINTR && !SignalHandler::input_must_stop()) {
+            count = read(options.input_fd, g_read_cache.data, sizeof(g_read_cache.data));
+        }
+        reached_eof = count == 0;
+        read_error = count < 0 ? errno : 0;
+        g_read_cache.pos = 0;
+        g_read_cache.len = count > 0 ? static_cast<size_t>(count) : 0;
+        return count > 0;
+    };
+
     if (buffered_file && options.raw_mode && options.nchars < 0 && options.delim.size() == 1) {
         const char delim_char = options.delim[0];
-        while (!read_interrupted()) {
-            if (g_read_cache.pos == g_read_cache.len) {
-                ssize_t count = 0;
-                do {
-                    count = read(options.input_fd, g_read_cache.data, sizeof(g_read_cache.data));
-                } while (count < 0 && errno == EINTR && !read_interrupted());
-                if (count == 0) {
-                    reached_eof = true;
-                    break;
-                }
-                if (count < 0) {
-                    read_error = errno;
-                    break;
-                }
-                g_read_cache.pos = 0;
-                g_read_cache.len = static_cast<size_t>(count);
-            }
+        while (g_read_cache.pos < g_read_cache.len || fill_file_cache()) {
             const char* chunk = g_read_cache.data + g_read_cache.pos;
             const size_t avail = g_read_cache.len - g_read_cache.pos;
             const void* hit = std::memchr(chunk, static_cast<unsigned char>(delim_char), avail);
@@ -432,39 +440,27 @@ ReadInputStatus collect_input(const ReadOptions& options, std::string& input) {
             (void)input.erase(std::remove(input.begin(), input.end(), '\0'), input.end());
         }
     } else {
+        std::optional<InputWait> wait;
+        if (!buffered_file) {
+            wait.emplace(read_interrupted);
+        }
         auto read_char = [&](char& out) -> bool {
-            if (read_interrupted()) {
-                return false;
-            }
-            if (!wait_for_input(deadline, options.input_fd)) {
-                timed_out = true;
-                return false;
-            }
-            if (buffered_file) {
-                if (g_read_cache.pos < g_read_cache.len) {
-                    out = g_read_cache.data[g_read_cache.pos++];
-                    return true;
-                }
-                ssize_t count = 0;
-                do {
-                    count = read(options.input_fd, g_read_cache.data, sizeof(g_read_cache.data));
-                } while (count < 0 && errno == EINTR && !read_interrupted());
-                reached_eof = count == 0;
-                if (count <= 0) {
-                    if (count < 0) {
-                        read_error = errno;
-                    }
+            if (!wait) {
+                if (g_read_cache.pos == g_read_cache.len && !fill_file_cache()) {
                     return false;
                 }
-                g_read_cache.pos = 1;
-                g_read_cache.len = static_cast<size_t>(count);
-                out = g_read_cache.data[0];
+                out = g_read_cache.data[g_read_cache.pos++];
                 return true;
+            }
+            if (const int ready = wait_for_input(*wait, deadline, options.input_fd); ready <= 0) {
+                timed_out = ready == 0;
+                read_error = ready < 0 ? EINTR : 0;
+                return false;
             }
             char byte = 0;
             ssize_t count = 0;
             do {
-                count = read(options.input_fd, &byte, 1);
+                count = wait->read(options.input_fd, &byte, 1);
             } while (count < 0 &&
                      (errno == EINTR ? !read_interrupted()
                                      : cjsh_filesystem::retry_blocking_read(options.input_fd)));
@@ -507,10 +503,12 @@ ReadInputStatus collect_input(const ReadOptions& options, std::string& input) {
 
     if (read_error != 0) {
         read_command_flush_buffer();
-        print_error({ErrorType::RUNTIME_ERROR,
-                     kReadCommandName,
-                     "read error: " + std::string(std::strerror(read_error)),
-                     {}});
+        if (read_error != EINTR) {
+            print_error({ErrorType::RUNTIME_ERROR,
+                         kReadCommandName,
+                         "read error: " + std::string(std::strerror(read_error)),
+                         {}});
+        }
         return ReadInputStatus::Error;
     }
 
