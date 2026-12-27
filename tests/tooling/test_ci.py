@@ -149,6 +149,66 @@ class WorkflowTests(unittest.TestCase):
 
         self.assertGreater(external_count, 0)
 
+    def test_dependabot_configuration(self):
+        config_path = ROOT / ".github/dependabot.yml"
+        self.assertTrue(config_path.is_file(), "Missing .github/dependabot.yml")
+        config = config_path.read_text(encoding="utf-8")
+        self.assertIn("\nversion: 2\n", config)
+        self.assertIn('package-ecosystem: "github-actions"', config)
+        self.assertIn('directory: "/"', config)
+        self.assertIn('package-ecosystem: "pip"', config)
+        self.assertIn('directory: "/docs"', config)
+        self.assertIn('interval: "weekly"', config)
+        self.assertTrue((ROOT / "docs/requirements.txt").is_file())
+
+    def test_gitattributes_rules(self):
+        attributes_file = ROOT / ".gitattributes"
+        self.assertTrue(attributes_file.is_file(), "Missing .gitattributes")
+
+        demo_svgs = sorted(
+            path.relative_to(ROOT).as_posix() for path in (ROOT / "docs/src/demos").glob("*.svg")
+        )
+        self.assertGreater(len(demo_svgs), 0)
+        self.assertTrue((ROOT / "docs/src/cjsh_recording.svg").is_file())
+
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            subprocess.check_call(["git", "init", "-q"], cwd=root)
+            (root / ".gitattributes").write_bytes(attributes_file.read_bytes())
+
+            def check_attrs(*paths):
+                output = subprocess.check_output(
+                    ["git", "check-attr", "text", "eol", "linguist-generated", "--", *paths],
+                    cwd=root,
+                    text=True,
+                )
+                parsed = {}
+                for line in output.splitlines():
+                    path_str, attr, value = line.rsplit(": ", 2)
+                    parsed.setdefault(path_str, {})[attr] = value
+                return parsed
+
+            lf_paths = [
+                "tests/ci.sh",
+                "sample.cjsh",
+                "tests/lint.py",
+                "tests/fuzz/corpus/sample",
+                "tests/shell/resources/sample.txt",
+                "tests/conformance/baseline/oils-spec-cjsh-pass.txt",
+            ]
+            attrs = check_attrs(*lf_paths, "docs/src/cjsh_recording.svg", *demo_svgs)
+
+            for path_str in lf_paths:
+                self.assertEqual(attrs[path_str]["text"], "set", path_str)
+                self.assertEqual(attrs[path_str]["eol"], "lf", path_str)
+
+            for path_str in (
+                "tests/conformance/baseline/oils-spec-cjsh-pass.txt",
+                "docs/src/cjsh_recording.svg",
+                *demo_svgs,
+            ):
+                self.assertEqual(attrs[path_str]["linguist-generated"], "set", path_str)
+
 
 if __name__ == "__main__":
     unittest.main()
