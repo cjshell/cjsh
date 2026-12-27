@@ -258,6 +258,9 @@ foreach(suite IN ITEMS
     set_tests_properties("${suite}" PROPERTIES LABELS "unit")
 endforeach()
 
+# The allocation suite drives the editor through a PTY, even on a host with TERM=dumb.
+set_property(TEST isocline_allocation_tests APPEND PROPERTY ENVIRONMENT "TERM=xterm-256color")
+
 if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
     set_property(
         TEST executor_tests shell.test_printf_comprehensive APPEND PROPERTY ENVIRONMENT

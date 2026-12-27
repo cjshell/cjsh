@@ -133,6 +133,10 @@ typedef struct history_match_s {
     ssize_t match_len;  // length of match
 } history_match_t;
 
+ic_private bool history_search(const history_t* h, ssize_t from, const char* search, bool backward,
+                               ssize_t* hidx, ssize_t* hpos);
+ic_private bool history_search_prefix(const history_t* h, ssize_t from, const char* prefix,
+                                      bool backward, ssize_t* hidx);
 ic_private bool history_snapshot_fuzzy_search(const history_t* h, const history_snapshot_t* snap,
                                               const char* query, history_match_t* matches,
                                               ssize_t max_matches, ssize_t* match_count,
