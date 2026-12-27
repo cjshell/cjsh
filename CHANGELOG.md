@@ -44,6 +44,12 @@ date where available and the tag date otherwise, in the tag's local time zone.
 - Add experimental `dash`, `ksh93`, and `zsh` script dialects. Select one with `--dialect`, `cjshopt dialect`, or the corresponding invocation name.
 - Support `local -` in the Bash and dash dialects. Support the Bash options `localvar_inherit` and `localvar_unset`.
 
+### Fixed
+
+- Restore the 63 Isocline functions that 2.1.0 removed, including `ic_readline`, `ic_add_completion`, and `ic_async_stop`.
+  Restore the two callback types, `IC_VERSION`, and the key aliases from 2.0.3.
+- Allow Isocline programs to reuse marker and prompt strings when they change the corresponding settings.
+
 ## [2.1.0] - 2026-12-26
 
 ### Added
