@@ -83,6 +83,23 @@ The CSV file contains one row per measured run for each shell that completed the
 The `vampire_numbers` workload uses CJsh, Bash 4 or later, Zsh, and OSH to find vampire numbers up to 125460.
 It skips the cjsh `posix` dialect because that dialect rejects `[[` conditionals.
 
+## README measurements
+
+Use a quiet Mac with Homebrew and the release build.
+Install Bash 5.3, dash, and fish with `brew install bash dash-shell fish`.
+Use the system Zsh. Put the Homebrew binaries first on `PATH`.
+Configure the [pinned suites](#conformance-corpus-and-crash-matrix-tests).
+Export `CJSH_OILS_SPEC_DIR` and `CJSH_YASH_SRC_DIR`.
+
+```sh
+JOBS=2 CJSH_YASH_JOBS=2 python3 tests/readme_metrics.py
+```
+
+The script writes the report, badge data, and timing samples to `build/metrics/`.
+The documentation workflow publishes them together on GitHub Pages.
+It refreshes the measurements for each release and each manual deployment.
+Other deployments preserve the last report.
+
 ## Unit tests and function timings
 
 Run `ctest --preset release-unit` to run the unit suites serially and print their timings.
