@@ -33,7 +33,6 @@
 #include <charconv>
 #include <cstddef>
 #include <functional>
-#include <stdexcept>
 #include <string>
 #include <string_view>
 #include <system_error>
@@ -42,6 +41,7 @@
 
 #include "flags.h"
 #include "interpreter.h"
+#include "interpreter_error.h"
 #include "parameter_utils.h"
 #include "parser_utils.h"
 #include "shell.h"
@@ -143,7 +143,8 @@ std::string VariableExpander::resolve_parameter_value(const std::string& var_nam
             return it->second;
         }
         if (config::is_posix_mode() && shell && shell->get_shell_option(ShellOption::Nounset)) {
-            throw std::runtime_error(var_name + ": parameter not set");
+            throw InterpreterError(var_name + ": parameter not set",
+                                   InterpreterError::Kind::Nounset);
         }
         return "";
     }
@@ -163,8 +164,8 @@ std::string VariableExpander::resolve_parameter_value(const std::string& var_nam
         if (it != env_vars.end()) {
             value = it->second;
         } else if (shell != nullptr && shell->get_shell_option(ShellOption::Nounset)) {
-            std::string error_msg = var_name + ": parameter not set";
-            throw std::runtime_error(error_msg);
+            throw InterpreterError(var_name + ": parameter not set",
+                                   InterpreterError::Kind::Nounset);
         }
     }
     return value;
@@ -230,7 +231,7 @@ void VariableExpander::expand_env_vars(std::string& arg, const PromptLiterals* l
                 std::string value;
 
                 if (param_expr.empty()) {
-                    throw std::runtime_error("bad substitution");
+                    throw InterpreterError("bad substitution");
                 }
                 size_t name_end = posix_parameter_name_end(param_expr);
                 if (name_end == std::string::npos) {
@@ -244,7 +245,7 @@ void VariableExpander::expand_env_vars(std::string& arg, const PromptLiterals* l
                                      !std::all_of(name.begin(), name.end(), [](unsigned char ch) {
                                          return std::isdigit(ch) != 0;
                                      }))) {
-                    throw std::runtime_error("bad substitution");
+                    throw InterpreterError("bad substitution");
                 }
 
                 const bool has_literals = literals && literals->contains(param_expr);
