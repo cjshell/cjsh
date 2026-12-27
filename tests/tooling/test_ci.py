@@ -149,6 +149,18 @@ class WorkflowTests(unittest.TestCase):
 
         self.assertGreater(external_count, 0)
 
+    def test_dependabot_configuration(self):
+        config_path = ROOT / ".github/dependabot.yml"
+        self.assertTrue(config_path.is_file(), "Missing .github/dependabot.yml")
+        config = config_path.read_text(encoding="utf-8")
+        self.assertIn("\nversion: 2\n", config)
+        self.assertIn('package-ecosystem: "github-actions"', config)
+        self.assertIn('directory: "/"', config)
+        self.assertIn('package-ecosystem: "pip"', config)
+        self.assertIn('directory: "/docs"', config)
+        self.assertIn('interval: "weekly"', config)
+        self.assertTrue((ROOT / "docs/requirements.txt").is_file())
+
 
 if __name__ == "__main__":
     unittest.main()
