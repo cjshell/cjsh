@@ -310,6 +310,10 @@ if(Python3_Interpreter_FOUND)
         COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tooling/test_ci.py"
     )
     cjsh_add_test(
+        NAME copyright_year_tests
+        COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tooling/test_copyright_year.py"
+    )
+    cjsh_add_test(
         NAME lint_tooling_tests
         COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tooling/test_lint.py"
     )
@@ -329,8 +333,9 @@ if(Python3_Interpreter_FOUND)
         NAME oils_runner_tests
         COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tooling/test_oils_runner.py"
     )
-    set_tests_properties(ci_workflow_tests lint_tooling_tests release_notice_tests
-                         release_version_tests shell_isolation_tests oils_runner_tests
+    set_tests_properties(ci_workflow_tests copyright_year_tests lint_tooling_tests
+                         release_notice_tests release_version_tests
+                         shell_isolation_tests oils_runner_tests
                          PROPERTIES LABELS "tooling")
 
     cjsh_add_test(NAME bash.differential
