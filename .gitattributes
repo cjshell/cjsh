@@ -1,0 +1,42 @@
+# .gitattributes
+#
+# This file is part of cjsh, CJ's Shell
+#
+# MIT License
+#
+# Copyright (c) 2026 Caden Finley
+#
+# Permission is hereby granted, free of charge, to any person obtaining a copy
+# of this software and associated documentation files (the "Software"), to deal
+# in the Software without restriction, including without limitation the rights
+# to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+# copies of the Software, and to permit persons to whom the Software is
+# furnished to do so, subject to the following conditions:
+#
+# The above copyright notice and this permission notice shall be included in all
+# copies or substantial portions of the Software.
+#
+# THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+# IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+# FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+# AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+# LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+# OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+# SOFTWARE.
+
+* text=auto
+
+# A CRLF checkout breaks shebangs and shell parsing under WSL.
+*.sh text eol=lf
+*.cjsh text eol=lf
+*.py text eol=lf
+
+# Tests compare these files byte for byte.
+tests/fuzz/corpus/** text eol=lf
+tests/shell/resources/** text eol=lf
+# update_baseline.sh generates the baseline files.
+tests/conformance/baseline/** text eol=lf linguist-generated
+
+# .github/scripts/demos/record.py generates these files.
+docs/src/demos/*.svg linguist-generated
+docs/src/cjsh_recording.svg linguist-generated
