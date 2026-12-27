@@ -80,6 +80,13 @@ class WorkflowTests(unittest.TestCase):
         self.assertIn("--target cjsh cjsh_test_runner", smoke)
         self.assertIn("ctest --preset release-artifact --no-tests=error", smoke)
 
+    def test_copyright_year_schedule(self):
+        workflow = (ROOT / ".github/workflows/copyright-year.yml").read_text(encoding="utf-8")
+        self.assertIn("    - cron: '15 0 1 1 *'", workflow)
+        self.assertIn("  workflow_dispatch:", workflow)
+        self.assertIn("python3 .github/scripts/update-copyright-year.py", workflow)
+        self.assertIn("gh pr create", workflow)
+
     def test_docs_only(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
