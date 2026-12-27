@@ -41,11 +41,9 @@
 #include <cstdio>
 #include <cstdlib>
 #include <filesystem>
-#include <fstream>
 #include <iostream>
 #include <memory>
 #include <optional>
-#include <sstream>
 #include <string>
 #include <string_view>
 #include <system_error>
@@ -570,8 +568,11 @@ int Shell::execute_script_file(const std::filesystem::path& path, bool optional)
     const auto absolute_path = std::filesystem::absolute(path, abs_ec);
     const std::string display_path = (abs_ec ? path : absolute_path).string();
 
-    std::ifstream file(path);
-    if (!file) {
+    auto file = cjsh_filesystem::read_file_content(path.string());
+    if (file.is_error()) {
+        if (SignalHandler::input_must_stop()) {
+            return SignalHandler::interrupt_pending() ? 128 + SIGINT : 1;
+        }
         if (optional) {
             return 0;
         }
@@ -597,10 +598,7 @@ int Shell::execute_script_file(const std::filesystem::path& path, bool optional)
         return 1;
     }
 
-    std::stringstream buffer;
-    buffer << file.rdbuf();
-    file.close();
-    std::string content = buffer.str();
+    std::string content = std::move(file.value());
     remove_null_bytes(content);
     return execute_script_content(content, display_path, path.string());
 }

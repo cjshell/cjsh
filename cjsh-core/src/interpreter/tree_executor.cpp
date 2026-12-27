@@ -5180,33 +5180,19 @@ bool ShellScriptInterpreter::try_input_redirection_substitution(const syntax::Li
         return true;
     }
 
-    const int fd = open(path.c_str(), O_RDONLY | O_CLOEXEC);
-    if (fd < 0) {
-        print_error_errno({ErrorType::FILE_NOT_FOUND, "", path, {}});
-        output.clear();
-        status = 1;
-        return true;
-    }
     output.clear();
-    char buf[8192];
-    for (;;) {
-        const ssize_t nread = read(fd, buf, sizeof(buf));
-        if (nread < 0) {
-            if (errno == EINTR) {
-                continue;
-            }
-            print_error_errno({ErrorType::RUNTIME_ERROR, "", path, {}});
-            cjsh_filesystem::safe_close(fd);
+    const int fd = open(path.c_str(), O_RDONLY | O_CLOEXEC);
+    status = 0;
+    if (fd < 0 || !cjsh_filesystem::read_to_end(fd, output)) {
+        if (SignalHandler::input_must_stop()) {
+            status = SignalHandler::interrupt_pending() ? 128 + SIGINT : 1;
+        } else {
+            print_error_errno(
+                {fd < 0 ? ErrorType::FILE_NOT_FOUND : ErrorType::RUNTIME_ERROR, "", path, {}});
             status = 1;
-            return true;
         }
-        if (nread == 0) {
-            break;
-        }
-        output.append(buf, static_cast<size_t>(nread));
     }
     cjsh_filesystem::safe_close(fd);
-    status = 0;
     return true;
 }
 

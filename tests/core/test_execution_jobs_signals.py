@@ -201,6 +201,47 @@ echo survived
                                      (expected, "", 0))
                     self.assertLess(elapsed, 1.5)
 
+    def test_signal_ends_a_wait_for_input(self) -> None:
+        fifo = self.root / "fifo"
+        os.mkfifo(fifo)
+        # Both ends stay open, so a read of the FIFO waits.
+        writer = os.open(fifo, os.O_RDWR)
+        self.addCleanup(os.close, writer)
+        env = dict(os.environ, HOME=str(self.root))
+        for arguments in (["-c", "echo ready; read x; echo after"],
+                          ["-c", "echo ready; read -t 30 x; echo after"],
+                          ["-c", "echo ready; mapfile x; echo after"],
+                          ["-c", "echo ready; x=$(<fifo); echo after"],
+                          ["-c", "echo ready; . ./fifo; echo after"],
+                          ["./fifo"]):
+            for sig in (signal.SIGTERM, signal.SIGHUP, signal.SIGINT):
+                with self.subTest(arguments=arguments, signal=sig):
+                    process = subprocess.Popen(
+                        [self.binary, *arguments], stdin=writer, stdout=subprocess.PIPE,
+                        stderr=subprocess.PIPE, cwd=self.root, env=env, text=True)
+                    try:
+                        if arguments[0] == "-c":
+                            self.assertEqual(process.stdout.readline(), "ready\n")
+                        time.sleep(0.3)
+                        process.send_signal(sig)
+                        self.assertEqual(process.wait(timeout=5), -sig)
+                    finally:
+                        process.kill()
+                        output = process.communicate()
+                    self.assertEqual(output, ("", ""))
+
+    def test_trapped_signal_keeps_the_input_of_mapfile(self) -> None:
+        script = "trap 'echo trap' TERM; echo ready; mapfile -t x; echo \"$? ${x[*]}\""
+        process = subprocess.Popen([self.binary, "-c", script], stdin=subprocess.PIPE,
+                                   stdout=subprocess.PIPE, text=True, cwd=self.root,
+                                   env=dict(os.environ, HOME=str(self.root)))
+        self.assertEqual(process.stdout.readline(), "ready\n")
+        time.sleep(0.3)
+        process.send_signal(signal.SIGTERM)
+        time.sleep(0.1)
+        output, _ = process.communicate("one\ntwo\n", timeout=5)
+        self.assertEqual((output, process.returncode), ("trap\n0 one two\n", 0))
+
     def test_wait_ends_quietly_after_sigint(self) -> None:
         for dialect in DIALECTS:
             with self.subTest(dialect=dialect):
