@@ -31,6 +31,7 @@
 
 #include <pthread.h>  // IWYU pragma: keep
 #include <signal.h>
+#include <sys/types.h>  // IWYU pragma: keep
 
 #include <array>
 #include <atomic>
