@@ -39,9 +39,31 @@ cjsh supports three dialects. All three use the same parser, executor, and built
 cjsh does not claim POSIX certification or full Bash compatibility.
 See [known boundaries](#known-boundaries) before you migrate a script.
 
+## Measured results
+
+The README badges use the results below. Each percentage excludes skipped cases.
+The Bash comparison checks standard output and exit status for each script in five contexts.
+It runs each script as a command, a file, standard input, an argument to `eval`, and a sourced file.
+The full test also checks diagnostics and file contents.
+
+<!-- README measurements -->
+
+A speedup of 2× means the other shell took twice as long as native cjsh on average across these tasks.
+A value below 1× favors the other shell.
+For each task, divide the other shell's median time by the cjsh median.
+Take the geometric mean of those ratios. Each task has equal weight.
+
+The runner checks output before timing. It discards five warmups and measures 50 runs per shell and task.
+It rotates the shell order and runs one process at a time.
+Each time includes noninteractive startup. These measurements do not predict how quickly the first interactive prompt appears.
+Fish uses its own syntax for the same tasks. The comparison excludes `vampire_numbers` because dash and fish lack that workload.
+
+To reproduce the report on macOS, use the commit above.
+Follow the [test guide](https://github.com/cjshell/cjsh/blob/master/tests/README.md#readme-measurements).
+
 ## Conformance tests
 
-Each conformance badge compares two pass rates on the same 2,469 Oils cases. The first rate belongs to cjsh. The second belongs to the reference shell.
+The table below records an earlier comparison with reference shells.
 The [test runner](https://github.com/cjshell/cjsh/blob/a3d85dd7e19c9de068c95537d83c8b7d7a07d772/tests/conformance/oils-spec/run_spec.py) applies the same expectations to both shells in each row.
 
 | Dialect | cjsh on Oils | Reference shell on Oils | cjsh on yash POSIX tests |
