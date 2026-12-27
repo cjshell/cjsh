@@ -1101,12 +1101,15 @@ int InputWait::poll(struct pollfd* input, int timeout_ms) const {
 
 void SignalHandler::signal_entry(int signum) {
     signal_handler(signum);
+#ifndef __EMSCRIPTEN__
     // Only the system call of the input wait is active here, so the jump skips no cleanup.
+    // In WebAssembly, a signal arrives only while the call waits, and the call then returns.
     sigjmp_buf* const call = g_input_call;
     if (call != nullptr && g_input_stop()) {
         g_input_call = nullptr;
         siglongjmp(*call, 1);
     }
+#endif
 }
 
 // asynchronous entry point: do not add allocation, ordinary diagnostics, or trap
