@@ -536,9 +536,10 @@ class PathHashCache {
         }
 
         const bool hashall_enabled = !shell || shell->get_shell_option(ShellOption::Hashall);
+        const bool execution = usage == CacheUsage::Execution || usage == CacheUsage::ReadOnly;
         auto it = entries_.find(name);
-        if (it != entries_.end() &&
-            (hashall_enabled || usage != CacheUsage::Execution || it->second.manually_added)) {
+        if (it != entries_.end() && (hashall_enabled || !execution ||
+                                     (it->second.manually_added && !config::is_bash_mode()))) {
             // a valid hash keeps its selected path until invalidated or reset;
             // a missing or no-longer-executable target falls through to a fresh scan.
             if (entry_is_valid(it->second)) {
@@ -555,12 +556,15 @@ class PathHashCache {
             }
             // Like Bash without checkhash, a command runs from its remembered path, so the
             // command fails when its file is gone.
-            if (usage == CacheUsage::Execution && config::is_bash_mode() && shell &&
+            if (execution && config::is_bash_mode() && shell &&
                 !shell->get_shell_option(ShellOption::Checkhash)) {
-                return it->second.path;
+                // Let the child report the stale path when the parent probes for a spawn.
+                return usage == CacheUsage::Execution ? it->second.path : std::string{};
             }
-            note_key_change_locked(name);
-            (void)entries_.erase(it);
+            if (usage != CacheUsage::ReadOnly) {
+                note_key_change_locked(name);
+                (void)entries_.erase(it);
+            }
         }
 
         if (current_path.empty()) {
@@ -1526,7 +1530,7 @@ bool command_exists(const std::string& command_path) {
     if (command_path.find('/') != std::string::npos) {
         return ::access(command_path.c_str(), F_OK) == 0;
     }
-    return !resolve_command_with_cache(command_path, CacheUsage::Query).empty();
+    return !resolve_executable_readonly(command_path).empty();
 }
 
 bool resolves_to_executable(const std::string& name, const std::string& cwd) {
