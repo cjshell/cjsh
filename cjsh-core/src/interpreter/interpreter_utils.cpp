@@ -45,13 +45,6 @@ std::string trim(const std::string& s) {
     return string_utils::trim_ascii_whitespace_copy(s);
 }
 
-// run the ERR trap for a failed command in a context where errexit would apply.
-void run_err_trap(int exit_code) {
-    if (exit_code != 0 && shell && !shell->errexit_suppressed()) {
-        trap_manager_execute_err_trap(exit_code);
-    }
-}
-
 namespace {
 // Each interactive command starts with a fresh interrupt state.
 bool g_shell_interrupted = false;
@@ -104,7 +97,7 @@ std::optional<int> collect_pending_signal_exit_code_slow() {
 }
 
 bool is_terminating_signal_exit_code(int exit_code) {
-    if (exit_code != 128 + SIGINT) {
+    if (exit_code != 128 + SIGINT && exit_code != 256 + SIGINT) {
         return false;
     }
     if (g_shell_interrupted) {

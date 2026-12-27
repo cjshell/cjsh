@@ -384,8 +384,8 @@ int main() {
         }
 
         reset_interpreter();
-        check(handle_capturing_stderr(
-                  InterpreterError("redirect", InterpreterError::Kind::Redirect), diag) == 1 &&
+        check(handle_capturing_stderr(InterpreterError("redirect", InterpreterError::Kind::Command),
+                                      diag) == 1 &&
                   !interpreter->line_stopped() && !cjsh_env::exit_requested(),
               "structured redirect error returns status 1 without stopping the line");
 

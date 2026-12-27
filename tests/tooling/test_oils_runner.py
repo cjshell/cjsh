@@ -48,6 +48,37 @@ TOOLS = ROOT / "tests/conformance/oils-spec/tools.py"
 
 
 class RunCaseTests(unittest.TestCase):
+    def test_compare_uses_full_stdout_and_status_and_preserves_the_suite_verdict(self) -> None:
+        with tempfile.TemporaryDirectory(prefix="cjsh-oils-pair-") as work, mock.patch.dict(
+            os.environ, {"OILS_ROOT": work, "MODE": "file"}
+        ):
+            # BusyBox selects the shell from the executable name.
+            reference = Path(work) / "reference" / "sh"
+            reference.parent.mkdir()
+            reference.symlink_to("/bin/sh")
+            for code, match in (
+                ('test ! -e file && touch file && echo "$PWD"; echo "$SH" >&2', True),
+                ('echo "$SH"; printf "%0600d\\n" 1', False),
+                ('case $SH in */reference/sh) exit 7;; esac; exit 3', False),
+            ):
+                case = {"code": code, "line": 1, "expect": {"stdout": "other\n"}, "variants": {}}
+                result = run_spec.run_pair(
+                    "cjsh_dash", ["/bin/sh"], [str(reference)], case, 0, "runner", work, work, "/usr/bin:/bin"
+                )
+                self.assertEqual(result["verdict"], "FAIL")
+                self.assertEqual(result["match"], match)
+
+    def test_compare_counts_a_cjsh_timeout_and_excludes_a_reference_timeout(self) -> None:
+        ok = ("PASS", {"stdout": "", "status": 0})
+        for outcomes, expected in (
+            ([("TIMEOUT", None), ok], False),
+            ([ok, ("TIMEOUT", None)], None),
+            ([ok, ("CRASH", {"status": -9, "stdout": ""})], None),
+        ):
+            with mock.patch.object(run_spec, "run_case", side_effect=outcomes):
+                result = run_spec.run_pair("cjsh_zsh", ["cjsh"], ["zsh", "-f"], {}, 0, "", "", "", "")
+                self.assertIs(result["match"], expected)
+
     def verdict(self, code: str, expected: str, status: int = 0) -> str:
         case = {
             "code": code,
@@ -125,6 +156,7 @@ from-bash
 ## OK-2 bash stdout-json: "other-bash\\n"
 ## OK-2 bash status: 3
 ## N-I zsh stdout: from-zsh
+## OK ksh stdout: from-ksh
 """
 
     def outcome(self, label: str, result: str, status: int, spec: str = "runner", line: int = 1):
@@ -160,9 +192,12 @@ from-bash
             "cjsh": {("default", 0), ("from-bash", 0), ("other-bash", 3)},
             "cjsh_bash": {("default", 0), ("from-bash", 0), ("other-bash", 3)},
             "cjsh_posix": {("default", 0), ("from-dash", 0), ("default", 2)},
+            "cjsh_dash": {("default", 0), ("from-dash", 0), ("default", 2)},
+            "cjsh_ksh93": {("default", 0), ("from-ksh", 0)},
+            "cjsh_zsh": {("default", 0), ("from-zsh", 0)},
         }
         for label, accepted in passes.items():
-            for result in ("default", "from-dash", "from-bash", "other-bash", "from-zsh"):
+            for result in ("default", "from-dash", "from-bash", "other-bash", "from-zsh", "from-ksh"):
                 for status in (0, 1, 2, 3):
                     with self.subTest(label=label, result=result, status=status):
                         self.assertEqual(

@@ -28,9 +28,26 @@
 
 #ifndef CJSH_CORE_SRC_BUILTIN_SHOPT_COMMAND_H
 #define CJSH_CORE_SRC_BUILTIN_SHOPT_COMMAND_H
+#include <cstdint>
+#include <optional>
 #include <string>
+#include <string_view>
 #include <vector>
 class Shell;
+enum class ShellOption : std::uint8_t;
+
+struct ZshOption {
+    std::string_view name;
+    ShellOption option;
+    char flag = 0;
+    bool default_on = false;
+    bool inverted = false;
+    bool flag_inverted = false;
+};
+std::optional<ZshOption> zsh_option(const std::string& name);
+std::optional<ZshOption> zsh_option(char flag);
+std::string zsh_option_flags(const Shell& owner);
+void print_zsh_options(const Shell& owner, bool reusable);
 bool zsh_option_enabled(const std::string& name, Shell* shell);
 int setopt_command(const std::vector<std::string>& args, Shell* shell);
 int shopt_command(const std::vector<std::string>& args, Shell* shell);

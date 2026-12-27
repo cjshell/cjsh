@@ -48,7 +48,11 @@ namespace {
 
 std::string format_octal_mode(mode_t mode) {
     std::ostringstream oss;
-    oss << std::setfill('0') << std::setw(4) << std::oct << mode;
+    if (config::is_ksh_mode() || (config::is_zsh_mode() && (mode & 0700) != 0)) {
+        oss << '0';
+    }
+    oss << std::setfill('0') << std::setw(config::is_zsh_mode() || config::is_ksh_mode() ? 3 : 4)
+        << std::oct << mode;
     return oss.str();
 }
 
@@ -97,24 +101,19 @@ bool parse_octal_mode(const std::string& str, mode_t& result) {
         return false;
     }
 
+    unsigned mode = 0;
+    const bool truncate = config::is_dash_mode() || config::is_ksh_mode() || config::is_zsh_mode();
     for (char c : str) {
         if (c < '0' || c > '7') {
             return false;
         }
-    }
-
-    try {
-        unsigned long mode = std::stoul(str, nullptr, 8);
-        // The file type bits are valid in a mask, as in dash and Bash. The system drops
-        // the bits that it does not keep.
-        if (mode > 07777) {
+        mode = (mode << 3U) | static_cast<unsigned>(c - '0');
+        if (!truncate && mode > 07777) {
             return false;
         }
-        result = static_cast<mode_t>(mode);
-        return true;
-    } catch (...) {
-        return false;
     }
+    result = static_cast<mode_t>(mode & 07777);
+    return true;
 }
 
 bool parse_symbolic_mode(const std::string& str, mode_t current_mask, mode_t& result) {
@@ -233,15 +232,20 @@ int umask_command(const std::vector<std::string>& args) {
                     symbolic_output = true;
                     return true;
                 case 'p':
-                    posix_output = true;
-                    return true;
+                    posix_output =
+                        !config::is_dash_mode() && !config::is_ksh_mode() && !config::is_zsh_mode();
+                    return posix_output;
                 default:
                     return false;
             }
         },
         false);
     if (!options_ok) {
-        return 2;
+        return config::is_zsh_mode() ? 1 : 2;
+    }
+    if (config::is_zsh_mode() && args.size() > mode_index + 1) {
+        print_error({ErrorType::INVALID_ARGUMENT, "umask", "too many arguments", {}});
+        return 1;
     }
 
     if (mode_index >= args.size()) {
@@ -268,12 +272,12 @@ int umask_command(const std::vector<std::string>& args) {
         if (!parse_symbolic_mode(mode_str, current_mask, new_mask)) {
             print_error(
                 {ErrorType::INVALID_ARGUMENT, "umask", "invalid symbolic mode: " + mode_str, {}});
-            return 1;
+            return config::is_dash_mode() ? 2 : 1;
         }
     } else {
         if (!parse_octal_mode(mode_str, new_mask)) {
             print_error({ErrorType::INVALID_ARGUMENT, "umask", "invalid mode: " + mode_str, {}});
-            return 1;
+            return config::is_dash_mode() ? 2 : 1;
         }
     }
 

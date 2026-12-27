@@ -29,8 +29,8 @@
 """Run one conformance suite on cjsh, then compare the result with its pass list.
 
 Usage:
-  run_conformance.py oils|yash --cjsh PATH --dialect native|posix|bash --suite-dir DIR
-                     --work DIR --locale LOCALE [--update]
+  run_conformance.py oils|yash --cjsh PATH --dialect NAME --suite-dir DIR
+                     --work DIR --locale LOCALE [--update | --report-only [--reference PATH]]
 
 The command exits with status 1 when a case on the pass list fails (a regression).
 With --update, it also adds the new passes to the pass list in baseline/.
@@ -49,6 +49,7 @@ import subprocess
 import sys
 
 HERE = os.path.dirname(os.path.abspath(__file__))
+SCRIPT_DIALECTS = ('dash', 'ksh93', 'zsh')
 
 
 def read_pins():
@@ -205,7 +206,7 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument('suite', choices=['oils', 'yash'])
     ap.add_argument('--cjsh', required=True)
-    ap.add_argument('--dialect', choices=['native', 'posix', 'bash'], required=True)
+    ap.add_argument('--dialect', choices=['native', 'posix', 'bash', *SCRIPT_DIALECTS], required=True)
     ap.add_argument('--suite-dir', required=True)
     ap.add_argument('--work', required=True)
     ap.add_argument('--locale', default='en_US.UTF-8')
@@ -213,26 +214,46 @@ def main():
     ap.add_argument('--update', action='store_true')
     ap.add_argument('--report-only', action='store_true',
                     default=os.environ.get('CJSH_CONFORMANCE_REPORT_ONLY') == '1')
+    ap.add_argument('--reference', help='Compare the output and exit status with this shell for each Oils case.')
     a = ap.parse_args()
     if a.suite == 'yash' and a.dialect == 'bash':
         ap.error('Only Oils supports --dialect bash.')
     if a.report_only and a.update:
         ap.error('--report-only cannot be combined with --update')
+    script = a.dialect in SCRIPT_DIALECTS
+    if script and not a.report_only:
+        ap.error('Use --report-only for dash, ksh93, and zsh.')
+    reference = None
+    if a.reference:
+        if not script or a.suite != 'oils':
+            ap.error('Use --reference with Oils and the dash, ksh93, or zsh dialect.')
+        path = shutil.which(a.reference)
+        if not path:
+            ap.error(f'Cannot execute the reference shell {a.reference}.')
+        reference = [os.path.abspath(path)]
+        if a.dialect == 'zsh':
+            reference.append('-f')
 
     check_pin(a.suite, a.suite_dir)
     label = 'cjsh' if a.dialect == 'native' else 'cjsh_' + a.dialect
-    extra = {'native': [], 'posix': ['--posix'], 'bash': ['--dialect', 'bash']}[a.dialect]
+    extra = {'posix': ['--posix'], 'bash': ['--dialect', 'bash']}.get(a.dialect, [])
     shutil.rmtree(a.work, ignore_errors=True)
     os.makedirs(a.work)
     # On macOS a new file takes the group of its directory, and /tmp belongs to
     # wheel. Use the effective group so that test -G sees the shell's group.
     os.chown(a.work, -1, os.getegid())
+    if script:
+        # A script that invokes "$SH" must keep the dialect in the child shell.
+        link = os.path.abspath(os.path.join(a.work, a.dialect))
+        os.symlink(os.path.abspath(a.cjsh), link)
+        a.cjsh = link
 
     if a.suite == 'oils':
         baseline = os.path.join(HERE, 'baseline', 'oils-spec-%s-pass.txt' % label)
         specs = [os.path.join(a.suite_dir, 'spec', l.strip()) for l in open(os.path.join(HERE, 'oils-spec', 'specs.txt')) if l.strip()]
         out_json = os.path.join(a.work, 'oils.json')
         env = dict(os.environ, SHELLS=json.dumps({label: [a.cjsh] + extra}), MODE='file',
+                   CJSH_OILS_REFERENCE_ARGV=json.dumps(reference),
                    JOBS=os.environ.get('JOBS', '4'), OILS_ROOT=a.suite_dir, WORK=os.path.join(a.work, 'cases'),
                    OUT=out_json, LOCALE=a.locale, SPEC_BIN=prepare_oils_bin(a.suite_dir, a.work))
         run_spec = [sys.executable, '-I', os.path.join(HERE, 'oils-spec', 'run_spec.py')]

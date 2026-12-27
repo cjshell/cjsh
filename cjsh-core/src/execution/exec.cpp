@@ -430,7 +430,7 @@ CommandExecutionPlan resolve_command_exec_plan(
     (void)fflush(stdout);
     (void)fflush(stderr);
     read_command_flush_buffer();
-    _exit(status);
+    exec_utils::exit_child_with_status(status);
 }
 
 [[noreturn]] void exec_builtin_or_external_child(const std::vector<std::string>& cmd_args,
@@ -472,6 +472,11 @@ bool command_has_stderr_redirection(const Command& cmd) {
 void apply_assignments_to_shell_env(
     const std::vector<std::pair<std::string, std::string>>& assignments) {
     if (!shell || assignments.empty()) {
+        return;
+    }
+
+    if (config::is_dash_mode()) {
+        cjsh_env::TemporaryEnvAssignmentScope scope(shell.get(), assignments, true);
         return;
     }
 
@@ -614,10 +619,10 @@ std::string create_process_substitution_directory() {
 }
 
 [[noreturn]] void child_exit_with_error(ErrorType type, const std::string& command,
-                                        const std::string& message) {
+                                        const std::string& message, int status = EXIT_FAILURE) {
     ErrorInfo info{type, ErrorSeverity::ERROR, command, message, {}};
     print_error(info);
-    _exit(EXIT_FAILURE);
+    _exit(status);
 }
 
 std::array<int, 2> make_launch_barrier(bool foreground_job_control, int shell_terminal) {
@@ -1004,7 +1009,7 @@ ProcessSubstitutionResources setup_process_substitutions(
                     exec_utils::exit_child_after_exception();
                 }
                 read_command_flush_buffer();
-                _exit(result);
+                exec_utils::exit_child_with_status(result);
             }
 
             cjsh_filesystem::safe_close(readiness_pipe[1]);
@@ -1241,6 +1246,18 @@ void detach_redirected_substitutions(ProcessSubstitutionResources& resources) {
                    children.end());
 }
 
+bool descriptor_available(int fd) {
+    const int flags = fcntl(fd, F_GETFD);
+    return flags >= 0 && (!config::is_ksh_mode() || !(flags & FD_CLOEXEC));
+}
+
+int append_flags(CommandRedirectionType type) {
+    const bool require_file = config::is_zsh_mode() && type == CommandRedirectionType::Append &&
+                              shell && shell->get_shell_option(ShellOption::Noclobber) &&
+                              !shell->get_shell_option(ShellOption::AppendCreate);
+    return O_WRONLY | O_APPEND | (require_file ? 0 : O_CREAT);
+}
+
 // apply operations left to right, including repeated targets and descriptor closes.
 // descriptor duplication observes the source as it exists at that point, so summary
 // fields cannot replace this sequence. callers decide how to report or unwind errors.
@@ -1293,10 +1310,11 @@ bool apply_ordered_redirections(const Command& cmd, ErrorHandler&& on_error) {
                     return false;
                 }
                 break;
+            case CommandRedirectionType::ForceAppend:
             case CommandRedirectionType::Append:
                 if (!redirect_file(redirection.value,
                                    redirection.fd >= 0 ? redirection.fd : STDOUT_FILENO,
-                                   O_WRONLY | O_CREAT | O_APPEND, true)) {
+                                   append_flags(redirection.type), true)) {
                     return false;
                 }
                 break;
@@ -1314,6 +1332,14 @@ bool apply_ordered_redirections(const Command& cmd, ErrorHandler&& on_error) {
                 }
                 break;
             case CommandRedirectionType::Duplicate: {
+                // Check after preceding opens and closes. Ksh even checks a self-duplication.
+                if (config::is_ksh_mode() && !descriptor_available(redirection.target_fd)) {
+                    const int target = redirection.target_fd;
+                    return fail(ErrorType::RUNTIME_ERROR,
+                                target < 0 ? redirection.value + ": bad file unit number"
+                                           : std::to_string(target) +
+                                                 ": cannot open [Bad file descriptor]");
+                }
                 // A descriptor onto itself needs no call. Bash and dash accept a closed one.
                 if (redirection.target_fd == redirection.fd) {
                     break;
@@ -1376,7 +1402,7 @@ bool apply_ordered_redirections(const Command& cmd, ErrorHandler&& on_error) {
 
 void apply_child_redirections(const Command& command) {
     (void)apply_ordered_redirections(command, [](ErrorType type, const std::string& message) {
-        child_exit_with_error(type, "", message);
+        child_exit_with_error(type, "", message, config::is_dash_mode() ? 2 : EXIT_FAILURE);
     });
 }
 
@@ -1420,7 +1446,7 @@ pid_t spawn_external_command_with_actions(
         if (const auto tracked = find_fd_state(fd)) {
             return *tracked;
         }
-        return fcntl(fd, F_GETFD) >= 0;
+        return descriptor_available(fd);
     };
 
     if (stdin_fd >= 0) {
@@ -1498,13 +1524,14 @@ pid_t spawn_external_command_with_actions(
                 set_fd_state(target_fd, true);
                 break;
             }
+            case CommandRedirectionType::ForceAppend:
             case CommandRedirectionType::Append: {
                 if (redirection.value.empty()) {
                     return -1;
                 }
                 const int target_fd = redirection.fd >= 0 ? redirection.fd : STDOUT_FILENO;
                 planned.push_back({PlannedAction::Kind::Open, target_fd, -1,
-                                   O_WRONLY | O_CREAT | O_APPEND, redirection.value.c_str()});
+                                   append_flags(redirection.type), redirection.value.c_str()});
                 set_fd_state(target_fd, true);
                 break;
             }
@@ -1621,7 +1648,8 @@ pid_t spawn_external_command_with_actions(
 #endif
 
 int extract_exit_code(int status) {
-    return wait_status_utils::to_exit_code(status, 1);
+    // ksh93 distinguishes a signal from a child that explicitly exits with 128 + signal.
+    return wait_status_utils::to_exit_code(status, 1, config::is_ksh_mode() ? 256 : 128);
 }
 
 int flush_command_output(const std::string& command_name, int status) {
@@ -1836,8 +1864,14 @@ static size_t command_name_index(const std::vector<std::string>& args) {
 
 static bool exec_keeps_redirections(const std::vector<std::string>& args) {
     const size_t i = command_name_index(args);
-    return i < args.size() && args[i] == "exec" &&
-           (i + 1 == args.size() || (i + 2 == args.size() && args.back() == "--"));
+    if (i >= args.size() || args[i] != "exec") {
+        return false;
+    }
+    if (i + 1 == args.size()) {
+        return true;
+    }
+    return i + 2 == args.size() && !config::is_dash_mode() &&
+           args.back() == (config::is_zsh_mode() ? "-" : "--");
 }
 
 // preserve parent-shell builtin effects while temporarily changing descriptors.
@@ -1867,8 +1901,9 @@ int Exec::execute_builtin_with_redirections(Command cmd) {
 
     if (!action_invoked) {
         last_exit_code = exit_code;
-        if (is_posix_special_builtin(command_name)) {
-            (void)cjsh_env::posix_error_exit(exit_code);
+        if ((config::is_posix_mode() || config::is_ksh_mode()) &&
+            is_posix_special_builtin(command_name)) {
+            (void)cjsh_env::script_error_exit(exit_code);
         }
         return exit_code;
     }
@@ -1918,8 +1953,9 @@ int Exec::pin_command_redirections(Command& cmd, const std::function<int()>& act
         run_with_command_redirections(cmd, pin_and_run, command_name, false, &invoked);
     if (!invoked) {
         last_exit_code = status;
-        if (is_posix_special_builtin(command_name)) {
-            (void)cjsh_env::posix_error_exit(status);
+        if ((config::is_posix_mode() || config::is_ksh_mode()) &&
+            is_posix_special_builtin(command_name)) {
+            (void)cjsh_env::script_error_exit(status);
         }
         return status;
     }
@@ -2223,7 +2259,7 @@ int Exec::execute_pipeline(const std::vector<Command>& input_commands) {
 
         if (!cjsh_env::remove_readonly_assignments(env_assignments,
                                                    cmd_start_idx < original_arg_count)) {
-            return finalize_exit(cjsh_env::readonly_assignment_exit());
+            return finalize_exit(cjsh_env::readonly_assignment_exit(cmd.args, cmd_start_idx));
         }
         if (cmd_start_idx >= original_arg_count) {
             apply_assignments_to_shell_env(env_assignments);
@@ -2244,8 +2280,7 @@ int Exec::execute_pipeline(const std::vector<Command>& input_commands) {
         const bool runs_function =
             interpreter && !cmd.args.empty() && interpreter->resolves_to_function(cmd.args[0]);
         const bool assignments_persist = has_temporary_env && !cmd.background && !runs_function &&
-                                         !cmd.args.empty() && !config::is_bash_mode() &&
-                                         is_posix_special_builtin(cmd.args[0]);
+                                         builtin_retains_assignments(cmd.args);
 
         if (assignments_persist) {
             apply_assignments_to_shell_env(env_assignments);
@@ -2512,6 +2547,7 @@ int Exec::execute_pipeline(const std::vector<Command>& input_commands) {
                         [](const CommandRedirection& redirection) {
                             return redirection.type == CommandRedirectionType::Output ||
                                    redirection.type == CommandRedirectionType::ForceOutput ||
+                                   redirection.type == CommandRedirectionType::ForceAppend ||
                                    redirection.type == CommandRedirectionType::Append ||
                                    redirection.type == CommandRedirectionType::StderrOutput;
                         });
@@ -2739,7 +2775,7 @@ int Exec::execute_pipeline(const std::vector<Command>& input_commands) {
                 try {
                     if (cmd.prepare_in_child || cmd.tree_action) {
                         SignalHandler::enter_subshell();
-                        trap_manager_enter_subshell();
+                        trap_manager_enter_subshell(TrapSubshell::Pipeline);
                     }
                     if (cmd.prepare_in_child) {
                         Command expanded;
@@ -2805,7 +2841,7 @@ int Exec::execute_pipeline(const std::vector<Command>& input_commands) {
                             (name > 0 ||
                              !(interpreter && interpreter->resolves_to_function("trap")))) {
                             SignalHandler::enter_subshell();
-                            trap_manager_enter_subshell();
+                            trap_manager_enter_subshell(TrapSubshell::Pipeline);
                             finish_shell_child(execute_builtin_with_redirections(std::move(cmd)));
                         }
                     }
@@ -2821,7 +2857,7 @@ int Exec::execute_pipeline(const std::vector<Command>& input_commands) {
                     }
                     if (interpreter && interpreter->resolves_to_function(cmd.args[0])) {
                         SignalHandler::enter_subshell();
-                        trap_manager_enter_subshell();
+                        trap_manager_enter_subshell(TrapSubshell::Pipeline);
                         finish_shell_child(interpreter->invoke_function(cmd.args));
                     }
                     const auto path_override = has_temporary_env
@@ -2831,7 +2867,7 @@ int Exec::execute_pipeline(const std::vector<Command>& input_commands) {
                         resolve_command_exec_plan(cmd.args, std::nullopt, false, path_override);
                     if (plan.is_builtin) {
                         SignalHandler::enter_subshell();
-                        trap_manager_enter_subshell();
+                        trap_manager_enter_subshell(TrapSubshell::Pipeline);
                     } else if (path_override.has_value() && plan.cached_exec_path.empty()) {
                         report_exec_failure(cmd.args, ENOENT);
                     }
@@ -3147,7 +3183,8 @@ int Exec::run_with_command_redirections(Command& cmd, const std::function<int()>
     };
     // Bash leaves the descriptor of {name}>file open unless varredir_close is set.
     const bool close_named =
-        shell != nullptr && shell->get_shell_option(ShellOption::VarredirClose);
+        config::is_ksh_mode() ||
+        (shell != nullptr && shell->get_shell_option(ShellOption::VarredirClose));
     for (const auto& redirection : cmd.redirection_order) {
         const int fd = redirection.destination_fd();
         const bool keep = !close_named && std::find(cmd.named_fds.begin(), cmd.named_fds.end(),
@@ -3208,7 +3245,7 @@ int Exec::run_with_command_redirections(Command& cmd, const std::function<int()>
             close_backups();
             set_error(ErrorType::RUNTIME_ERROR, command_name,
                       "failed to save original file descriptors", {});
-            return EXIT_FAILURE;
+            return config::is_dash_mode() ? 2 : EXIT_FAILURE;
         }
         saved_descriptors.push_back({fd, backup, flags});
     }
@@ -3261,7 +3298,8 @@ int Exec::run_with_command_redirections(Command& cmd, const std::function<int()>
             if (cmd.rollback_named_fds) {
                 cmd.rollback_named_fds();
             }
-            return EXIT_FAILURE;  // a failed redirection is status 1, as in bash
+            // dash returns status 2 for a failed redirection.
+            return config::is_dash_mode() ? 2 : EXIT_FAILURE;
         }
         proc_resources.close_descriptors(true);
         proc_resources.pass_argument_descriptors();

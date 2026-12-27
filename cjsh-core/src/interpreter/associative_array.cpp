@@ -83,7 +83,18 @@ std::string& AssociativeArray::operator[](const std::string& key) {
     if (inserted) {
         item->second.insertion = insertions_++;
     }
+    item->second.compound = false;
     return item->second.value;
+}
+
+void AssociativeArray::set_empty_compound(const std::string& key) {
+    (*this)[key] = "(\n)";
+    items_.at(key).compound = true;
+}
+
+bool AssociativeArray::is_compound(const std::string& key) const {
+    const auto it = items_.find(key);
+    return it != items_.end() && it->second.compound;
 }
 
 const std::string* AssociativeArray::find(const std::string& key) const {

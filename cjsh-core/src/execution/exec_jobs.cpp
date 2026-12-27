@@ -49,6 +49,7 @@
 #include <unordered_set>
 #include <vector>
 
+#include "exec_internal.h"
 #include "job_control.h"
 #include "shell.h"
 #include "shell_env.h"
@@ -58,13 +59,7 @@
 
 // Execution and job control share each job record. Their indexes have separate
 // lifetimes because private foreground jobs do not need a visible job number.
-namespace {
-
-int extract_exit_code(int status) {
-    return wait_status_utils::to_exit_code(status, 1);
-}
-
-}  // namespace
+using exec_internal::extract_exit_code;
 
 void Exec::set_error_from_wait_status(const std::string& command, int status) {
     if (const std::string message = wait_status_utils::signal_message(status); !message.empty()) {

@@ -108,6 +108,7 @@ constexpr std::array<ShellOptionDescriptor, static_cast<size_t>(ShellOption::Cou
          {ShellOption::Vi, 0, "vi"},
          {ShellOption::Emacs, 0, "emacs"},
          {ShellOption::Extglob, 0, "extglob", true},
+         {ShellOption::KshGlob, 0, "kshglob", true, false, true},
          {ShellOption::ExpandAliases, 0, "expand_aliases", true},
          {ShellOption::BraceExpand, 'B', "braceexpand"},
          {ShellOption::HistExpand, 'H', "histexpand"},
@@ -147,7 +148,18 @@ constexpr std::array<ShellOptionDescriptor, static_cast<size_t>(ShellOption::Cou
          {ShellOption::LocalvarUnset, 0, "localvar_unset", true, true},
          {ShellOption::ShWordSplit, 0, "shwordsplit", true, false, true},
          {ShellOption::GlobSubst, 0, "globsubst", true, false, true},
-         {ShellOption::KshArrays, 0, "ksharrays", true, false, true}}};
+         {ShellOption::BadPattern, 0, "badpattern", true, false, true},
+         {ShellOption::AppendCreate, 0, "appendcreate", true, false, true},
+         {ShellOption::ClobberEmpty, 0, "clobberempty", true, false, true},
+         {ShellOption::KshArrays, 0, "ksharrays", true, false, true},
+         {ShellOption::FunctionArgZero, 0, "functionargzero", true, false, true},
+         {ShellOption::Rcs, 0, "rcs", true, false, true},
+         {ShellOption::Beep, 0, "beep", true, false, true},
+         {ShellOption::AutoList, 0, "autolist", true, false, true},
+         {ShellOption::BgNice, 0, "bgnice", true, false, true},
+         {ShellOption::ListTypes, 0, "listtypes", true, false, true},
+         {ShellOption::HashDirs, 0, "hashdirs", true, false, true},
+         {ShellOption::PushdSilent, 0, "pushdsilent", true, false, true}}};
 
 struct ErrexitSeverityDescriptor {
     ErrorSeverity severity;
@@ -197,6 +209,20 @@ std::optional<ShellOption> parse_shell_option(const std::string& name) {
         }
     }
     return std::nullopt;
+}
+
+std::optional<ShellOption> parse_ksh_option(std::string name, bool& enable) {
+    name.erase(
+        std::remove_if(name.begin(), name.end(), [](char ch) { return ch == '_' || ch == '-'; }),
+        name.end());
+    if (name == "errtrace") {
+        return std::nullopt;
+    }
+    if (name == "exec" || name == "glob" || name == "clobber" || name == "unset") {
+        name = "no" + name;
+        enable = !enable;
+    }
+    return parse_shell_option(name);
 }
 
 std::optional<ShellOption> parse_shopt_option(const std::string& name) {
@@ -449,7 +475,7 @@ int Shell::check_syntax(const std::string& script) {
                      "",
                      "line " + std::to_string(parser.line_of(error.offset())) + ": " + error.what(),
                      {}});
-        return cjsh_env::script_error_exit(2);
+        return cjsh_env::script_error_exit(config::syntax_error_status());
     } catch (const syntax::ParseInterrupted&) {
         return std::max(signal_status, 0);
     }
@@ -495,7 +521,7 @@ int Shell::execute_prepared_command(cjsh_env::PreparedCommand command) {
     for (const auto& [name, value] : command.assignments) {
         (void)value;
         if (!readonly_manager_can_assign(name, "assignment")) {
-            return cjsh_env::readonly_assignment_exit();
+            return cjsh_env::readonly_assignment_exit(command.args);
         }
     }
     if (!executor || !builtins) {
@@ -521,13 +547,14 @@ int Shell::execute_prepared_command(cjsh_env::PreparedCommand command) {
     // builtins retain those assignments; other direct commands restore them on return.
     const auto& env_assignments = command.assignments;
     const auto& command_args = command.args;
-    if (env_assignments.empty()) {
+    const bool allow_builtins = command.is_builtin.value_or(true);
+    if (allow_builtins && env_assignments.empty()) {
         if (auto status = builtins->try_builtin_or_runtime_command(command_args)) {
             return *status;
         }
-    } else if (!command_args.empty() && builtins->is_builtin_or_runtime_command(command_args[0])) {
-        const bool assignments_persist =
-            !config::is_bash_mode() && is_posix_special_builtin(command_args[0]);
+    } else if (allow_builtins && !command_args.empty() &&
+               builtins->is_builtin_or_runtime_command(command_args[0])) {
+        const bool assignments_persist = builtin_retains_assignments(command_args);
         const bool mirror_process_env = assignments_persist || command_args[0] != "read";
         cjsh_env::TemporaryEnvAssignmentScope assignments(this, env_assignments,
                                                           assignments_persist, mirror_process_env);
@@ -537,7 +564,7 @@ int Shell::execute_prepared_command(cjsh_env::PreparedCommand command) {
 
     // implicit cd is only considered for a lone foreground interactive token
     // after builtin lookup; the lookup helper enforces autocd and dialect policy.
-    if (interactive_mode && command_args.size() == 1 && builtins) {
+    if (allow_builtins && interactive_mode && command_args.size() == 1 && builtins) {
         const std::string& candidate = command_args[0];
 
         if (command_lookup::should_auto_cd_token(candidate, this)) {
@@ -625,6 +652,7 @@ int Shell::execute_script_content(const std::string& content, const std::string&
     // A source boundary consumes only an explicit return request.
     if (auto returned = interpreter->control_flow_state().consume_return()) {
         exit_code = *returned;
+        pipeline_status_utils::set_explicit_return(true);
         pipeline_status_utils::set_last_status_env(exit_code);
     }
     return exit_code;
@@ -1054,6 +1082,15 @@ void Shell::set_shell_option(ShellOption option, bool value) {
     }
 }
 
+// A pattern in GLOBIGNORE changes the Bash default without changing other dialects.
+void Shell::set_globignore_dotglob(bool enabled) {
+    const auto index = to_index(ShellOption::Dotglob);
+    if (config::uses_bash_variables() || !explicit_shell_options[index]) {
+        shell_options[index] = enabled;
+        explicit_shell_options[index] = false;
+    }
+}
+
 void Shell::change_shell_option(ShellOption option, bool value) {
     explicit_shell_options[to_index(option)] = true;
     if (option == ShellOption::Noexec && config::interactive_mode) {
@@ -1068,7 +1105,7 @@ void Shell::change_shell_option(ShellOption option, bool value) {
         // An ignored startup -n must not suppress startup files or PATH setup.
         config::no_exec = false;
     }
-    if (option == ShellOption::Extglob) {
+    if (option == (config::is_zsh_mode() ? ShellOption::KshGlob : ShellOption::Extglob)) {
         config::extglob_enabled = value && !config::is_posix_mode();
     } else if (option == ShellOption::HistExpand) {
         config::history_expansion_enabled = value;
@@ -1102,7 +1139,7 @@ void Shell::change_shell_option(ShellOption option, bool value) {
 // and untouched options can depend on the current dialect or invocation mode.
 bool Shell::get_dynamic_shell_option(ShellOption option) const {
     if (option == ShellOption::Extglob) {
-        return config::extglob_enabled;
+        return config::is_zsh_mode() ? shell_options[to_index(option)] : config::extglob_enabled;
     }
     if (option == ShellOption::HistExpand) {
         return config::history_expansion_enabled;
@@ -1124,8 +1161,20 @@ bool Shell::get_dynamic_shell_option(ShellOption option) const {
     }
     if (!explicit_shell_options[to_index(option)]) {
         switch (option) {
+            case ShellOption::Dotglob:
+                return config::uses_bash_variables() && shell_options[to_index(option)];
             case ShellOption::Lastpipe:
                 return config::is_ksh_mode() || config::is_zsh_mode();
+            case ShellOption::Rcs:
+                return config::is_zsh_mode() && !config::no_config;
+            case ShellOption::BadPattern:
+            case ShellOption::FunctionArgZero:
+            case ShellOption::BgNice:
+            case ShellOption::AutoList:
+            case ShellOption::Beep:
+            case ShellOption::ListTypes:
+            case ShellOption::Notify:
+            case ShellOption::Globstar:
             case ShellOption::Failglob:
                 return config::is_zsh_mode();
             case ShellOption::Emacs:

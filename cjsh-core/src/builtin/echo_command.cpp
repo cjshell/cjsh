@@ -29,10 +29,12 @@
 #include "echo_command.h"
 #include "shell_env.h"
 
+#include <cctype>
 #include <cstddef>
 #include <cstdint>
 #include <cstdio>
 #include <string>
+#include <string_view>
 #include <vector>
 
 #include "builtin_help.h"
@@ -54,7 +56,7 @@ bool is_valid_echo_option(const std::string& option) {
 
     for (size_t i = 1; i < option.length(); ++i) {
         char c = option[i];
-        if (c != 'e' && c != 'E' && c != 'n') {
+        if (c != 'e' && c != 'n' && (c != 'E' || config::is_ksh_mode())) {
             return false;
         }
     }
@@ -78,7 +80,7 @@ void apply_echo_option(const std::string& option, bool& interpret_escapes, bool&
     }
 }
 
-unsigned int consume_octal_digits(const std::string& text, size_t& i, unsigned int value,
+unsigned int consume_octal_digits(std::string_view text, size_t& i, unsigned int value,
                                   size_t max_digits) {
     size_t digits = 0;
     while (digits < max_digits && i + 1 < text.length() && is_octal_digit(text[i + 1])) {
@@ -89,7 +91,7 @@ unsigned int consume_octal_digits(const std::string& text, size_t& i, unsigned i
     return value;
 }
 
-bool parse_hex_byte(const std::string& text, size_t& i, unsigned int& value) {
+bool parse_hex_byte(std::string_view text, size_t& i, unsigned int& value) {
     if (i + 1 >= text.length() || !is_hex_digit(text[i + 1])) {
         return false;
     }
@@ -113,7 +115,11 @@ bool parse_hex_byte(const std::string& text, size_t& i, unsigned int& value) {
     return true;
 }
 
-bool append_with_escapes(std::string& out, const std::string& input, bool echo = false) {
+}  // namespace
+
+bool append_echo_escapes(std::string& out, std::string_view input, bool print) {
+    const bool zsh_print = print && config::is_zsh_mode();
+    const bool ksh = config::is_ksh_mode();
     size_t i = 0;
     while (i < input.length()) {
         if (input[i] != '\\') {
@@ -129,6 +135,11 @@ bool append_with_escapes(std::string& out, const std::string& input, bool echo =
             break;
         }
         const auto c = static_cast<unsigned char>(input[i]);
+        if (ksh && (c == 'e' || c == 'x' || c == 'u' || c == 'U')) {
+            out += '\\';
+            out += input[i++];
+            continue;
+        }
 
         switch (c) {
             case 'a':
@@ -143,7 +154,8 @@ bool append_with_escapes(std::string& out, const std::string& input, bool echo =
                 out += '\x1B';
                 break;
             case 'E':
-                out += config::is_posix_mode() || (echo && config::is_zsh_mode()) ? "\\E" : "\x1B";
+                out +=
+                    config::is_posix_mode() || (!print && config::is_zsh_mode()) ? "\\E" : "\x1B";
                 break;
             case 'f':
                 out += '\f';
@@ -164,6 +176,8 @@ bool append_with_escapes(std::string& out, const std::string& input, bool echo =
                 unsigned int value = 0;
                 if (parse_hex_byte(input, i, value)) {
                     out += static_cast<char>(static_cast<unsigned char>(value));
+                } else if (config::is_dash_mode() || config::is_zsh_mode()) {
+                    out += '\0';
                 } else {
                     out += "\\x";
                 }
@@ -180,7 +194,7 @@ bool append_with_escapes(std::string& out, const std::string& input, bool echo =
                     codepoint = codepoint * 16U + static_cast<uint32_t>(from_hex_digit(input[i]));
                     ++digits;
                 }
-                if (digits == 0) {
+                if (digits == 0 && !config::is_dash_mode() && !config::is_zsh_mode()) {
                     out += '\\';
                     out += static_cast<char>(c);
                 } else {
@@ -189,7 +203,31 @@ bool append_with_escapes(std::string& out, const std::string& input, bool echo =
                 break;
             }
             case '0': {
-                unsigned int value = consume_octal_digits(input, i, 0U, 3);
+                unsigned int value = 0;
+                if (!print && config::is_zsh_mode()) {
+                    // Zsh accepts a sign or an x prefix in the three bytes after \0.
+                    const size_t begin = i;
+                    if (i + 1 < input.size() && input[i + 1] == 'x') {
+                        ++i;
+                        (void)parse_hex_byte(input, i, value);
+                    } else {
+                        while (i - begin < 3 && i + 1 < input.size() &&
+                               std::isspace(static_cast<unsigned char>(input[i + 1]))) {
+                            ++i;
+                        }
+                        bool negative = false;
+                        if (i - begin < 3 && i + 1 < input.size() &&
+                            (input[i + 1] == '-' || input[i + 1] == '+')) {
+                            negative = input[++i] == '-';
+                        }
+                        value = consume_octal_digits(input, i, 0U, 3 - (i - begin));
+                        if (negative) {
+                            value = 0U - value;
+                        }
+                    }
+                } else {
+                    value = consume_octal_digits(input, i, 0U, zsh_print ? 2 : 3);
+                }
                 out += static_cast<char>(static_cast<unsigned char>(value));
                 break;
             }
@@ -200,7 +238,7 @@ bool append_with_escapes(std::string& out, const std::string& input, bool echo =
             case '5':
             case '6':
             case '7': {
-                if (!config::is_posix_mode()) {
+                if (!config::is_posix_mode() && !zsh_print) {
                     // Bash and zsh accept an octal value only after a zero.
                     out += '\\';
                     out += static_cast<char>(c);
@@ -215,7 +253,9 @@ bool append_with_escapes(std::string& out, const std::string& input, bool echo =
                 out += '\\';
                 break;
             default:
-                out += '\\';
+                if (!zsh_print) {
+                    out += '\\';
+                }
                 out += static_cast<char>(c);
                 break;
         }
@@ -225,8 +265,6 @@ bool append_with_escapes(std::string& out, const std::string& input, bool echo =
 
     return true;
 }
-
-}  // namespace
 
 std::string format_echo(const std::vector<std::string>& args) {
     static const std::string kPosixlyCorrect = "POSIXLY_CORRECT";
@@ -267,7 +305,10 @@ std::string format_echo(const std::vector<std::string>& args) {
         }
         if (!interpret_escapes) {
             out += args[i];
-        } else if (!append_with_escapes(out, args[i], true)) {
+        } else if (!append_echo_escapes(out, args[i])) {
+            if (config::is_ksh_mode() && i + 1 < args.size()) {
+                out += ' ';
+            }
             return out;
         }
     }
@@ -320,7 +361,7 @@ int print_command(const std::vector<std::string>& args) {
         }
         if (raw) {
             out += args[i];
-        } else if (!append_with_escapes(out, args[i])) {
+        } else if (!append_echo_escapes(out, args[i], true)) {
             if (config::is_ksh_mode() && i + 1 < args.size()) {
                 out += separator;
             }

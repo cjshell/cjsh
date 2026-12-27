@@ -337,7 +337,9 @@ annotation for the reference shell. An annotation can give the output, the statu
 | Dialect | Reference shell |
 | --- | --- |
 | `cjsh` (native) and `bash` | Bash |
-| `posix` | dash |
+| `posix` and `dash` | dash |
+| `ksh93` | ksh |
+| `zsh` | zsh |
 
 `EXCEPTIONS` in `conformance/oils-spec/run_spec.py` holds the cases that follow a different result.
 An exception replaces each other accepted result. A comment gives the evidence for each one.
@@ -372,6 +374,26 @@ CJSH_KSH93_REFERENCE=/opt/homebrew/bin/ksh \
 CJSH_ZSH_REFERENCE=/bin/zsh \
 ctest --preset release -R '^shell_dialect_tests$' -j 2 --output-on-failure
 ```
+
+To compare a script dialect directly with an installed shell, run the Oils suite with `--reference`.
+Use `--report-only` for `dash`, `ksh93`, and `zsh`.
+Give each run a separate work directory. The runner deletes its previous contents.
+
+```sh
+work=$(mktemp -d)
+JOBS=2 python3 -I tests/conformance/run_conformance.py oils \
+  --cjsh "$PWD/build/release/cjsh" --dialect ksh93 --reference /opt/homebrew/bin/ksh \
+  --suite-dir "$CJSH_OILS_SPEC_DIR" --work "$work/oils" --report-only
+CJSH_YASH_JOBS=2 python3 -I tests/conformance/run_conformance.py yash \
+  --cjsh "$PWD/build/release/cjsh" --dialect ksh93 \
+  --suite-dir "$CJSH_YASH_SRC_DIR" --work "$work/yash" --report-only
+```
+
+The Oils report gives two counts. The first counts identical standard output and exit status for each pair of runs.
+It excludes cases where the reference shell crashes or exceeds the time limit.
+The second counts passes against the Oils expectations. The counts can differ even when both shells agree.
+Inspect `oils.json` in the work directory for each result and the corresponding reference output.
+The yash suite checks POSIX behavior. Neither report changes a pass list.
 
 The original native and POSIX pass lists come from the audit of commit `535b97aa` and hold only cases that pass on
 every run. A run on another machine can pass a few more cases that depend on the file system or on the

@@ -32,30 +32,20 @@
 #include "builtin_option_parser.h"
 
 #include <cstddef>
-#include <iostream>
+#include <set>
 #include <string>
 #include <utility>
 #include <vector>
 
 #include "builtin.h"
-#include "cjsh_filesystem.h"
-#include "command_lookup.h"
 #include "error_out.h"
-#include "interpreter.h"
 #include "shell.h"
 #include "shell_dialect.h"
 #include "shell_env.h"
+#include "type_which_command.h"
 
 int command_command(const std::vector<std::string>& args, Shell* shell) {
-    const bool whence = !args.empty() && args.front() == "whence";
-    if (whence &&
-        builtin_handle_help(
-            args, {"Usage: whence [-vp] NAME ...", "Show how the shell resolves each name.",
-                   "Use -v for descriptions. Use -p to search PATH only."})) {
-        return 0;
-    }
-    if (!whence &&
-        builtin_handle_help(args, {"Usage: command [-pVv] COMMAND [ARG ...]",
+    if (builtin_handle_help(args, {"Usage: command [-pVv] COMMAND [ARG ...]",
                                    "Execute COMMAND with arguments, bypassing shell functions.", "",
                                    "Options:", "  -p    Use a default PATH value",
                                    "  -v    Print a description of COMMAND (similar to type)",
@@ -63,151 +53,22 @@ int command_command(const std::vector<std::string>& args, Shell* shell) {
         return 0;
     }
 
-    bool use_default_path = false;
-    bool describe_command = whence;
-    bool path_only = false;
-    bool verbose_description = false;
     size_t start_index = 1;
-
-    const bool options_ok = builtin_parse_short_options(
-        args, start_index, whence ? "whence" : "command", [&](char option) {
-            if (whence) {
-                if (option == 'p') {
-                    path_only = true;
-                } else if (option == 'v') {
-                    verbose_description = true;
-                } else {
-                    return false;
-                }
-                return true;
+    std::set<char> flags;
+    if (!builtin_parse_short_options(args, start_index, "command", [&](char option) {
+            if (option != 'p' && option != 'v' && option != 'V') {
+                return false;
             }
-            switch (option) {
-                case 'p':
-                    use_default_path = true;
-                    return true;
-                case 'v':
-                    describe_command = true;
-                    return true;
-                case 'V':
-                    verbose_description = true;
-                    return true;
-                default:
-                    return false;
-            }
-        });
-    const bool zsh = whence && config::is_zsh_mode();
-    const bool ksh = whence && config::is_ksh_mode();
-    if (!options_ok) {
-        return zsh ? 1 : 2;
+            flags.insert(option);
+            return true;
+        })) {
+        return config::is_zsh_mode() ? 1 : 2;
+    }
+    if (flags.count('v') || flags.count('V')) {
+        return describe_commands(args, shell, start_index, flags);
     }
     if (start_index >= args.size()) {
-        if (ksh) {
-            print_error({ErrorType::INVALID_ARGUMENT, "whence", "expected a command name", {}});
-            return 2;
-        }
-        return zsh ? 1 : 0;
-    }
-    if (ksh && path_only) {
-        verbose_description = false;
-    }
-
-    if (describe_command || verbose_description) {
-        int status = 0;
-        bool any_found = false;
-        for (size_t i = start_index; i < args.size(); ++i) {
-            const std::string& command_name = args[i];
-            const auto resolution = command_lookup::resolve_command(command_name, shell);
-            const char* kind = nullptr;
-            if (resolution.has_alias) {
-                kind = "alias";
-            } else if (resolution.has_function) {
-                kind = "function";
-            } else if (resolution.is_builtin) {
-                // POSIX requires that the text identifies a special built-in utility.
-                kind = (config::is_posix_mode() || ksh) && is_posix_special_builtin(command_name)
-                           ? "special shell builtin"
-                           : "shell builtin";
-            } else if (resolution.is_keyword) {
-                kind = zsh ? "reserved word" : (ksh ? "keyword" : "shell keyword");
-            }
-            if (kind != nullptr && !path_only) {
-                if (whence && resolution.has_alias) {
-                    if (verbose_description) {
-                        std::cout << command_name << " is an alias for ";
-                    }
-                    std::cout << (ksh ? cjsh_env::quote_reusable_value(resolution.alias_value)
-                                      : resolution.alias_value)
-                              << '\n';
-                } else if (zsh && verbose_description && resolution.has_function) {
-                    auto* interpreter = shell->get_interpreter();
-                    auto origin = interpreter->function_source(command_name);
-                    if (origin == interpreter->get_variable_value("0")) {
-                        if (config::execute_command) {
-                            origin = "zsh";
-                        } else if (config::commands_from_stdin) {
-                            origin.clear();
-                        }
-                    }
-                    std::cout << command_name << " is a shell function";
-                    if (!origin.empty()) {
-                        std::cout << " from " << origin;
-                    }
-                    std::cout << '\n';
-                } else if (verbose_description) {
-                    if (resolution.has_alias) {
-                        std::cout << command_name << " is aliased to `" << resolution.alias_value
-                                  << "'\n";
-                    } else {
-                        std::cout << command_name << " is a " << kind << '\n';
-                        if (!whence && resolution.has_function && !config::is_posix_mode()) {
-                            std::cout << shell->get_interpreter()
-                                             ->get_function_definition_text(command_name)
-                                             .value_or("")
-                                      << '\n';
-                        }
-                    }
-                } else if (resolution.has_alias) {
-                    std::cout << "alias " << command_name << "="
-                              << cjsh_env::quote_shell_value(resolution.alias_value) << '\n';
-                } else {
-                    std::cout << command_name << '\n';
-                }
-                any_found = true;
-                continue;
-            }
-
-            std::string full_path =
-                use_default_path ? cjsh_filesystem::find_executable_in_default_path(command_name)
-                                 : cjsh_filesystem::find_executable_in_path(command_name);
-            // POSIX requires an absolute pathname. Bash prints a name with a slash as given.
-            if (!config::is_bash_mode()) {
-                full_path = cjsh_filesystem::absolute_command_path(full_path);
-            }
-            if (full_path.empty()) {
-                status = 1;
-                if (verbose_description && zsh) {
-                    std::cout << command_name << " not found\n";
-                } else if (verbose_description) {
-                    print_error({ErrorType::UNKNOWN_ERROR,
-                                 ErrorSeverity::ERROR,
-                                 whence ? "whence" : "command",
-                                 command_name + ": not found",
-                                 {}});
-                }
-            } else if (verbose_description) {
-                std::cout << command_name << " is ";
-                if (ksh && command_name.find('/') == std::string::npos) {
-                    std::cout << "a tracked alias for ";
-                }
-                std::cout << full_path << '\n';
-                any_found = true;
-            } else {
-                std::cout << full_path << '\n';
-                any_found = true;
-            }
-        }
-        // Bash reports success when it found one of the names.
-        return config::is_bash_mode() && any_found ? 0 : status;
+        return 0;
     }
 
     if (shell == nullptr) {
@@ -220,7 +81,10 @@ int command_command(const std::vector<std::string>& args, Shell* shell) {
     RegularBuiltinScope regular_scope(args[start_index]);
     cjsh_env::PreparedCommand prepared;
     prepared.args = std::move(exec_args);
-    prepared.default_path = use_default_path;
+    prepared.default_path = flags.count('p') != 0;
+    if (config::is_zsh_mode()) {
+        prepared.is_builtin = false;
+    }
     // The trace has the line of `command` itself, as in dash and Bash.
     prepared.traced = true;
     return shell->execute_prepared_command(std::move(prepared));

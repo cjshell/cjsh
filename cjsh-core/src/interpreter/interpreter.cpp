@@ -64,6 +64,7 @@
 #include "cjsh_filesystem.h"
 #include "error_out.h"
 #include "exec.h"
+#include "exec_internal.h"
 #include "flags.h"
 #include "function_evaluator.h"
 #include "function_ref.h"
@@ -82,6 +83,7 @@
 #include "signal_handler.h"
 #include "string_utils.h"
 #include "syntax_printer.h"
+#include "syntax_tree.h"
 #include "trap_command.h"
 #include "variable_manager.h"
 #include "wait_status_utils.h"
@@ -226,6 +228,17 @@ void ShellScriptInterpreter::check_expansion_signals() {
     }
 }
 
+int ShellScriptInterpreter::stop_failed_expansion() {
+    if (eval_execution_depth || sourced_file_depth) {
+        // An assignment alone can bypass with_tree_command. Use the input's own depth.
+        list_abort_ = true;
+        input_stop_depth = active_input_depth_;
+        return config::is_zsh_mode() && sourced_file_depth ? 126 : 1;
+    }
+    abandon_line();
+    return cjsh_env::script_error_exit(1);
+}
+
 // Translate expansion and evaluation failures into shell diagnostics and statuses.
 int ShellScriptInterpreter::handle_runtime_exception(const std::runtime_error& error) {
     const auto* failure = dynamic_cast<const InterpreterError*>(&error);
@@ -235,17 +248,33 @@ int ShellScriptInterpreter::handle_runtime_exception(const std::runtime_error& e
     switch (kind) {
         case InterpreterError::Kind::SignalExit:
             return failure->signal_status;
+        case InterpreterError::Kind::InputAbort:
+            status = stop_failed_expansion();
+            break;
         case InterpreterError::Kind::Nounset:
         case InterpreterError::Kind::Parameter:
+            if (config::is_ksh_mode() ||
+                (config::is_zsh_mode() && kind == InterpreterError::Kind::Nounset)) {
+                status = stop_failed_expansion();
+                break;
+            }
+            [[fallthrough]];
         case InterpreterError::Kind::Nesting:
             status = cjsh_env::parameter_error_exit();
             abandon_line();
             break;
-        case InterpreterError::Kind::Redirect:
+        case InterpreterError::Kind::Command:
             status = 1;
+            break;
+        case InterpreterError::Kind::ShellExit:
+            status = cjsh_env::script_error_exit(1);
             break;
         case InterpreterError::Kind::Arithmetic:
             is_arithmetic = true;
+            if (config::is_ksh_mode() || config::is_zsh_mode()) {
+                status = stop_failed_expansion();
+                break;
+            }
             [[fallthrough]];
         case InterpreterError::Kind::ListAbort:
             if (!config::is_posix_mode()) {
@@ -358,7 +387,7 @@ int ShellScriptInterpreter::execute_subshell_body(cjsh::FunctionRef<int()> body,
                 !message.empty()) {
                 print_error({ErrorType::UNKNOWN_ERROR, std::string(text), message, {}});
             }
-            return set_last_status(wait_status_utils::to_exit_code(status, 1));
+            return set_last_status(exec_internal::extract_exit_code(status));
         }
     }
     SignalHandler::enter_subshell();
@@ -403,7 +432,7 @@ int ShellScriptInterpreter::execute_subshell_body(cjsh::FunctionRef<int()> body,
     (void)std::clog.flush();
     (void)std::fflush(nullptr);
     read_command_flush_buffer();
-    _exit(exit_code);
+    exec_utils::exit_child_with_status(exit_code);
 }
 
 // invoke already expanded arguments with temporary positional parameters and a
@@ -435,6 +464,10 @@ int ShellScriptInterpreter::execute_function_call(
         ++shared_function_depth_;
     } else {
         variable_manager.push_scope(config::is_ksh_mode());
+        if (config::is_zsh_mode() || config::is_ksh_mode()) {
+            variable_manager.set_local_variable("OPTIND", "1");
+            (void)cjsh_env::set_shell_variable_value("GETOPTS_POS", "1");
+        }
     }
     const size_t active_func_depth = variable_manager.function_scope_depth();
     const std::string call_source =
@@ -459,19 +492,36 @@ int ShellScriptInterpreter::execute_function_call(
 
     int exit_code;
     {
+        const flags::ScopedParameterZero parameter_zero(
+            function->first,
+            (config::is_ksh_mode() && !shared) ||
+                (config::is_zsh_mode() && shell->get_shell_option(ShellOption::FunctionArgZero)));
         flags::ScopedPositionalParameters positional_params(std::move(parameters));
-        exit_code =
-            execute_tree_list(*function_definition->tree_list, *function_definition->tree_source, 0,
-                              function_definition->tree_line);
+        const auto& definition = *function_definition;
+        const auto& tree = *definition.tree_list;
+        const auto& body = tree.items.front().and_or.pipelines.front().commands.front();
+        // The braces that define a Zsh function do not run an extra DEBUG trap.
+        const bool group = config::is_zsh_mode() && body.kind == syntax::CommandKind::Group &&
+                           body.redirections.empty();
+        exit_code = execute_tree_list(group ? body.lists.front() : tree, *definition.tree_source, 0,
+                                      config::is_zsh_mode() || config::is_dash_mode()
+                                          ? definition.header_lines
+                                          : definition.tree_line);
 
         if (auto returned = control_flow.consume_return()) {
             exit_code = *returned;
+            pipeline_status_utils::set_explicit_return(true);
         }
         (void)set_last_status(exit_code);
         // As in Bash, the action reads the parameters and local variables of the function.
         if (trap_manager_has_active_return_trap()) {
             trap_manager_execute_return_trap(exit_code, false, active_func_depth);
         }
+    }
+
+    if (config::is_dash_mode() && std::exchange(dash_local_failure_pending_, false) &&
+        !cjsh_env::exit_requested()) {
+        exit_code = cjsh_env::posix_line_error_exit(2);
     }
 
     return set_last_status(exit_code);
@@ -492,7 +542,7 @@ int ShellScriptInterpreter::invoke_function(const std::vector<std::string>& args
 
 int ShellScriptInterpreter::assign_array_values(
     const std::string& name, const std::vector<VariableManager::ArrayElement>& elements,
-    bool append) {
+    bool append, bool force_global) {
     const int status = pending_assignment_exit_status.value_or(0);
     pending_assignment_exit_status.reset();
     const bool subscript = config::is_zsh_mode() && name.find('[') != std::string::npos;
@@ -506,7 +556,7 @@ int ShellScriptInterpreter::assign_array_values(
         throw InterpreterError(name + ": cannot assign list to array member",
                                InterpreterError::Kind::ListAbort);
     }
-    if (!variable_manager.assign_array_literal(name, elements, append)) {
+    if (!variable_manager.assign_array_literal(name, elements, append, force_global)) {
         print_error({ErrorType::INVALID_ARGUMENT,
                      "assignment",
                      "invalid array assignment for '" + name + "'",
@@ -583,7 +633,7 @@ int ShellScriptInterpreter::dispatch_arguments(Command command) {
     cjsh_env::PreparedCommand prepared;
     const size_t first = command.collect_env_assignments(prepared.assignments);
     if (!cjsh_env::remove_readonly_assignments(prepared.assignments, first < args.size())) {
-        return set_last_status(cjsh_env::readonly_assignment_exit());
+        return set_last_status(cjsh_env::readonly_assignment_exit(args, first));
     }
     if (first < args.size()) {
         const std::string& program = args[first];
@@ -797,7 +847,7 @@ bool ShellScriptInterpreter::should_interpret_as_cjsh_script(const std::string& 
 
 // wire arithmetic reads and writes to live variable scope. assignments update an
 // existing local binding first; POSIX readonly failures become expansion errors.
-std::string ShellScriptInterpreter::format_decimal(double value, bool fixed) {
+std::string ShellScriptInterpreter::format_decimal(double value, bool fixed, int precision) {
     const bool zsh = config::is_zsh_mode();
     if (std::isnan(value)) {
         return zsh ? "NaN" : "nan";
@@ -808,9 +858,11 @@ std::string ShellScriptInterpreter::format_decimal(double value, bool fixed) {
     std::ostringstream stream;
     stream.imbue(std::locale::classic());
     if (fixed) {
-        stream << std::fixed << std::setprecision(10);
+        stream << std::fixed << std::setprecision(precision >= 0 ? precision : 10);
+    } else if (zsh && precision >= 0) {
+        stream << std::scientific << std::setprecision(precision > 0 ? precision - 1 : 9);
     } else {
-        stream << std::setprecision(zsh ? 17 : 15);
+        stream << std::setprecision(precision >= 0 ? precision : (zsh ? 17 : 15));
     }
     stream << value;
     auto text = stream.str();
@@ -829,12 +881,23 @@ long long ShellScriptInterpreter::evaluate_arithmetic_expression(std::string_vie
         const std::string name(name_view);
         std::string_view var_value;
         bool known_set = false;
+        const bool require_value =
+            (shell && shell->get_shell_option(ShellOption::Nounset) && !config::is_dash_mode()) ||
+            (config::is_ksh_mode() && self->arithmetic_recursion_depth_ != 0);
         // ArithmeticEvaluator only forwards identifiers or ident[subscript].
-        if (!name_view.empty() && name_view.back() != ']') {
+        const auto& variables = self->variable_manager;
+        const bool bare = !name_view.empty() && name_view.back() != ']';
+        if (bare) {
+            if (decimal) {
+                if (const auto number = variables.get_float_value(name)) {
+                    *decimal = *number;
+                    return 0;
+                }
+            }
             const auto lookup = self->variable_manager.find_plain_scalar_ptr(name);
             if (lookup.resolved) {
                 if (lookup.value == nullptr) {
-                    if (shell && shell->get_shell_option(ShellOption::Nounset)) {
+                    if (require_value) {
                         throw InterpreterError(name + ": parameter not set",
                                                InterpreterError::Kind::Nounset);
                     }
@@ -886,13 +949,12 @@ long long ShellScriptInterpreter::evaluate_arithmetic_expression(std::string_vie
         }
         std::string value_storage;
         if (!known_set) {
-            value_storage = self->variable_manager.get_variable_value(name);
+            value_storage = variables.get_variable_value(name);
             var_value = value_storage;
             if (var_value.empty()) {
                 // Bash accepts a missing element of an array that has a value.
                 const std::string base = name.substr(0, name.find('['));
-                if (shell && shell->get_shell_option(ShellOption::Nounset) &&
-                    !self->variable_manager.variable_is_set(name) &&
+                if (require_value && !self->variable_manager.variable_is_set(name) &&
                     (base == name || !self->variable_manager.variable_is_set(base + "[@]"))) {
                     throw InterpreterError(base + ": parameter not set",
                                            InterpreterError::Kind::Nounset);
@@ -921,6 +983,16 @@ long long ShellScriptInterpreter::evaluate_arithmetic_expression(std::string_vie
         }
         var_value =
             var_value.substr(value_begin, var_value.find_last_not_of(spaces) + 1 - value_begin);
+        if (config::is_dash_mode()) {
+            const std::string value(var_value);
+            char* end = nullptr;
+            errno = 0;
+            const long long integer = std::strtoll(value.c_str(), &end, 0);
+            if (end != value.c_str() && end == value.c_str() + value.size() && errno != ERANGE) {
+                return integer;
+            }
+            throw ArithmeticError(name + ": Illegal number: " + value);
+        }
         if (self->arithmetic_recursion_depth_ >= 1024) {
             throw ArithmeticError(name + ": expression recursion level exceeded");
         }
@@ -1169,6 +1241,23 @@ std::string ShellScriptInterpreter::expand_parameter_expression(
     } scope(active_param_context_, &context);
 
     if (elements != nullptr) {
+        const std::string_view parameter_name = std::string_view(param_expr).substr(0, name_end);
+        const std::string_view operation = std::string_view(param_expr).substr(name_end);
+        const size_t subscript = parameter_name.rfind('[');
+        const bool zsh_star_transform =
+            config::is_zsh_mode() && subscript != std::string_view::npos &&
+            parameter_name.substr(subscript) == "[*]" &&
+            is_valid_identifier(parameter_name.substr(0, subscript)) && !operation.empty() &&
+            std::string_view("#%/").find(operation.front()) != std::string_view::npos;
+        if (zsh_star_transform && !elements->empty()) {
+            std::string ifs_storage;
+            const auto separator =
+                string_utils::first_character(cjsh_env::get_ifs_delimiters_view(ifs_storage));
+            elements->assign(1, string_utils::join_strings(*elements, separator));
+            context.element = &elements->front();
+            elements->front() = param_evaluator_->expand(param_expr, name_end);
+            return {};
+        }
         for (auto& value : *elements) {
             context.element = &value;
             value = param_evaluator_->expand(param_expr, name_end);

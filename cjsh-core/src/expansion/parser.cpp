@@ -82,6 +82,7 @@ int CommandRedirection::destination_fd() const {
         case CommandRedirectionType::BothOutput:
             return STDOUT_FILENO;
         case CommandRedirectionType::Append:
+        case CommandRedirectionType::ForceAppend:
         case CommandRedirectionType::ForceOutput:
             return fd >= 0 ? fd : STDOUT_FILENO;
         case CommandRedirectionType::StderrOutput:
@@ -845,10 +846,9 @@ std::string Parser::expand_aliases(const std::string& source, bool require_optio
         (require_option && shell && !shell->get_shell_option(ShellOption::ExpandAliases))) {
         return source;
     }
-    // Bash reads the body of a command substitution again when the body runs, so the bash
-    // dialect expands the aliases of a body then. POSIX mode does the same.
+    // The compatibility dialects read aliases in substitutions when the body runs.
     return AliasExpander(aliases, syntax::current_grammar_rules(),
-                         !config::is_bash_mode() && !config::is_posix_mode())
+                         config::shell_dialect() == config::ShellDialect::Cjsh)
         .run(source);
 }
 

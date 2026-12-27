@@ -40,9 +40,11 @@ class InterpreterError : public std::runtime_error {
         Runtime,
         Nounset,
         Parameter,
+        InputAbort,
         Nesting,
-        Redirect,
+        Command,
         ListAbort,
+        ShellExit,
         GlobNoMatch,
         Arithmetic,
         SignalExit

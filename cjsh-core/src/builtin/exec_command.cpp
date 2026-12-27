@@ -156,7 +156,7 @@ int exec_replacing_shell(const std::vector<std::string>& exec_args, const ExecOp
             0;
     const int status = bad_interpreter ? 126 : exec_utils::exec_failure_exit_code(saved_errno);
     print_exec_runtime_error(launch_args[0] + ": " + std::strerror(saved_errno));
-    if (!config::interactive_mode && (config::is_posix_mode() || config::is_bash_mode()) &&
+    if (!config::interactive_mode && config::shell_dialect() != config::ShellDialect::Cjsh &&
         !shell->get_shell_option(ShellOption::Execfail)) {
         cjsh_env::request_exit();
         cjsh_env::set_exit_code(status);
@@ -179,13 +179,17 @@ int exec_command(const std::vector<std::string>& args) {
     ExecOptions options;
     size_t first = 1;
     std::vector<BuiltinParsedShortOption> parsed_options;
-    if (!builtin_parse_short_options_ex(
-            args, first, "exec",
-            [](char option) {
-                return !config::is_posix_mode() &&
-                       (option == 'a' || option == 'c' || option == 'l');
-            },
-            [](char option) { return option == 'a'; }, parsed_options)) {
+    if (!config::is_dash_mode() && !builtin_parse_short_options_ex(
+                                       args, first, "exec",
+                                       [](char option) {
+                                           return !config::is_posix_mode() &&
+                                                  (option == 'a' || option == 'c' ||
+                                                   (option == 'l' && !config::is_ksh_mode()));
+                                       },
+                                       [](char option) { return option == 'a'; }, parsed_options)) {
+        if (config::is_zsh_mode() || (config::is_ksh_mode() && special_builtin_error_is_fatal())) {
+            return cjsh_env::script_error_exit(config::is_zsh_mode() ? 1 : 2);
+        }
         return posix_special_builtin_error(2);
     }
     for (const auto& parsed : parsed_options) {
@@ -196,6 +200,13 @@ int exec_command(const std::vector<std::string>& args) {
         } else {
             options.login_name = true;
         }
+    }
+    if (config::is_zsh_mode() && first < args.size() && args[first] == "-") {
+        options.login_name = true;
+        ++first;
+    } else if (config::is_zsh_mode() && first > 1 && first == args.size()) {
+        print_exec_runtime_error("exec requires a command");
+        return cjsh_env::script_error_exit(1);
     }
     if (args.size() <= first) {
         return 0;

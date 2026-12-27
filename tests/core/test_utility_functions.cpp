@@ -156,6 +156,8 @@ int main() {
 
     expect(wait_status_utils::to_exit_code(7 << 8) == 7, "normal process exit");
     expect(wait_status_utils::to_exit_code(SIGTERM) == 128 + SIGTERM, "signal termination");
+    expect(wait_status_utils::to_exit_code(SIGTERM, 1, 256) == 256 + SIGTERM,
+           "ksh93 signal termination");
     expect(wait_status_utils::to_exit_code((SIGSTOP << 8) | 0x7f, 9) == 9,
            "stopped process fallback");
 

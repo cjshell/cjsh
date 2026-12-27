@@ -207,6 +207,7 @@ int exception_exit_status() noexcept;
 // child's copy of the parent's stack. Flush the output and exit with
 // exception_exit_status().
 [[noreturn]] void exit_child_after_exception() noexcept;
+[[noreturn]] void exit_child_with_status(int status) noexcept;
 
 // The process environment as NAME=value strings. Take it on the main thread.
 std::vector<std::string> environment_snapshot();

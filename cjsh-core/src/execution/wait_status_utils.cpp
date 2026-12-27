@@ -58,12 +58,12 @@ std::string signal_message(int status) {
     return message;
 }
 
-int to_exit_code(int status, int fallback) {
+int to_exit_code(int status, int fallback, int signal_base) {
     if (WIFEXITED(status)) {
         return WEXITSTATUS(status);
     }
     if (WIFSIGNALED(status)) {
-        return 128 + WTERMSIG(status);
+        return signal_base + WTERMSIG(status);
     }
     return fallback;
 }

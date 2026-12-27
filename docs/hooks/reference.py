@@ -53,10 +53,19 @@ def builtin_help(builtins):
 
     for alias, name in {".": "source", "bye": "exit", "quit": "exit", "typeset": "declare",
                         "abbreviate": "abbr", "unabbreviate": "unabbr",
-                        "readarray": "mapfile"}.items():
+                        "readarray": "mapfile", "chdir": "cd"}.items():
         help_text[alias] = help_text[name].replace("Usage: " + name, "Usage: " + alias, 1)
 
     # These commands construct their help at runtime or treat --help as an operand.
+    help_text["float"] = "Usage: float NAME[=VALUE] ...\nDeclare floating-point variables in ksh93 or Zsh mode."
+    help_text["integer"] = "Usage: integer NAME[=VALUE] ...\nDeclare integer variables in ksh93 or Zsh mode."
+    help_text["nameref"] = "Usage: nameref NAME=TARGET ...\nRefer to another variable or array element in ksh93 mode."
+    help_text["whence"] = """Usage: whence [-afpv] NAME ...
+Show how ksh93 or Zsh resolves each name.
+  -a  List all matches.
+  -f  Skip functions in ksh93. Print function bodies in Zsh.
+  -p  Search PATH for executables.
+  -v  Describe each match."""
     selectors = re.findall(r'''CJSH_ULIMIT_SUPPORTED\(\w+,\s*'(.)',\s*"([^"]+)",\s*"([^"]+)"''',
                            (BUILTINS / "ulimit_command.cpp").read_text())
     for flag, option, description in selectors:

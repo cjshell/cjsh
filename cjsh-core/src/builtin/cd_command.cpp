@@ -29,6 +29,7 @@
 #include "cd_command.h"
 
 #include <unistd.h>
+#include <cstddef>
 
 #include <cstdlib>
 #include <exception>
@@ -41,6 +42,7 @@
 
 #include "builtin_help.h"
 #include "cjsh_filesystem.h"
+#include "directory_stack_commands.h"
 #include "error_out.h"
 #include "parser_utils.h"
 #include "shell.h"
@@ -102,6 +104,7 @@ int cd_command(const std::vector<std::string>& args, std::string& current_direct
     }
 
     bool logical_mode = shell == nullptr || !shell->get_shell_option(ShellOption::Physical);
+    const bool zsh = config::is_zsh_mode();
     bool check_physical_path = false;
     size_t operand_index = 1;
 
@@ -136,7 +139,9 @@ int cd_command(const std::vector<std::string>& args, std::string& current_direct
                     logical_mode = true;
                 } else if (token[i] == 'P') {
                     logical_mode = false;
-                } else if (token[i] == 'e') {
+                } else if (zsh && token[i] == 'q') {
+                    continue;
+                } else if (!zsh && token[i] == 'e') {
                     check_physical_path = true;
                 } else {
                     valid = false;
@@ -150,7 +155,7 @@ int cd_command(const std::vector<std::string>& args, std::string& current_direct
             }
         }
 
-        if (!token.empty() && token[0] == '-') {
+        if (!zsh && !token.empty() && token[0] == '-') {
             print_error({ErrorType::UNKNOWN_ERROR,
                          ErrorSeverity::INFO,
                          "cd",
@@ -162,18 +167,53 @@ int cd_command(const std::vector<std::string>& args, std::string& current_direct
         break;
     }
 
-    if (args.size() > operand_index + 1) {
+    if (zsh && args.size() == operand_index + 2) {
+        const auto& old = args[operand_index];
+        const auto pos = current_directory.find(old);
+        if (pos == std::string::npos) {
+            print_error({ErrorType::INVALID_ARGUMENT, args[0], "string not in PWD: " + old, {}});
+            return 1;
+        }
+        auto target = current_directory;
+        target.replace(pos, old.size(), args.back());
+        return change_directory(target, current_directory, previous_directory, shell, logical_mode);
+    }
+    if (!config::is_dash_mode() && args.size() > operand_index + 1) {
         ErrorInfo error = {ErrorType::INVALID_ARGUMENT,
                            "cd",
                            "too many arguments",
                            {"Usage: cd [-L|-P] [-e] [directory]"}};
         print_error(error);
-        return 2;
+        return zsh ? 1 : 2;
     }
 
     const bool require_physical_path = check_physical_path && !logical_mode;
-    const int error_status = require_physical_path ? 2 : 1;
+    const int error_status = config::is_dash_mode() || require_physical_path ? 2 : 1;
     const std::string operand = args.size() > operand_index ? args[operand_index] : "";
+    if (zsh && shell != nullptr) {
+        if (const auto number = directory_stack_number(operand)) {
+            auto& stack = shell->get_directory_stack();
+            if (*number > stack.size()) {
+                print_error(
+                    {ErrorType::INVALID_ARGUMENT, "cd", "directory stack index out of range", {}});
+                return 1;
+            }
+            const size_t index = operand.front() == '+' ? stack.size() - *number : *number;
+            if (index == stack.size()) {
+                if (!stack.empty()) {
+                    stack.pop_back();
+                }
+                return change_directory(current_directory, current_directory, previous_directory,
+                                        shell, logical_mode);
+            }
+            const int status = change_directory(stack[index], current_directory, previous_directory,
+                                                shell, logical_mode);
+            if (status == 0) {
+                stack.erase(stack.begin() + static_cast<std::ptrdiff_t>(index));
+            }
+            return status;
+        }
+    }
     if (args.size() > operand_index && operand.empty()) {
         print_error({ErrorType::INVALID_ARGUMENT, "cd", "empty directory operand", {}});
         return error_status;
@@ -192,6 +232,9 @@ int cd_command(const std::vector<std::string>& args, std::string& current_direct
     if (operand == "-") {
         target = cjsh_env::get_shell_variable_value("OLDPWD");
         if (target.empty()) {
+            if (config::is_dash_mode()) {
+                return 0;
+            }
             print_error({ErrorType::RUNTIME_ERROR, "cd", "OLDPWD is empty or unset", {}});
             return error_status;
         }
@@ -229,9 +272,10 @@ int cd_command(const std::vector<std::string>& args, std::string& current_direct
              {}});
         return 1;
     }
-    if (from_variable) {
+    if (from_variable && !zsh) {
         std::cout << target << '\n';
-    } else if (!physical_path_error && (operand == "-" || !cdpath_target.empty())) {
+    } else if ((!zsh || (shell && shell->get_interactive_mode())) && !physical_path_error &&
+               (operand == "-" || !cdpath_target.empty())) {
         std::cout << current_directory << '\n';
     }
     return 0;
@@ -279,6 +323,7 @@ bool logical_components_exist(const std::filesystem::path& path) {
 int change_directory(const std::string& dir, std::string& current_directory,
                      std::string& previous_directory, Shell* shell, bool logical_mode,
                      std::error_code* physical_path_error) {
+    const int failure_status = config::is_dash_mode() ? 2 : 1;
     std::string target_dir = dir;
     std::string requested_dir = dir;
 
@@ -287,7 +332,7 @@ int change_directory(const std::string& dir, std::string& current_directory,
             ErrorInfo error = {
                 ErrorType::RUNTIME_ERROR, "cd", "HOME environment variable is not set", {}};
             print_error(error);
-            return 1;
+            return failure_status;
         }
         target_dir = "~";
         requested_dir = "~";
@@ -296,13 +341,13 @@ int change_directory(const std::string& dir, std::string& current_directory,
     if ((target_dir == "-") && previous_directory.empty()) {
         ErrorInfo error = {ErrorType::RUNTIME_ERROR, "cd", "No previous directory", {}};
         print_error(error);
-        return 1;
+        return failure_status;
     }
 
     if (target_dir.rfind("-/", 0) == 0 && previous_directory.empty()) {
         ErrorInfo error = {ErrorType::RUNTIME_ERROR, "cd", "No previous directory", {}};
         print_error(error);
-        return 1;
+        return failure_status;
     }
 
     std::filesystem::path dir_path;
@@ -314,9 +359,12 @@ int change_directory(const std::string& dir, std::string& current_directory,
             ErrorInfo error = {
                 ErrorType::FILE_NOT_FOUND, "cd", requested_dir + ": no such file or directory", {}};
             print_error(error);
-            return 1;
+            return failure_status;
         }
 
+        if (logical_mode && config::is_dash_mode()) {
+            dir_path = normalize_logical_directory(dir_path);
+        }
         if (logical_mode && !logical_components_exist(dir_path)) {
             std::vector<std::string> suggestions;
             if (shell && shell->get_interactive_mode() && config::smart_cd_enabled() &&
@@ -327,10 +375,10 @@ int change_directory(const std::string& dir, std::string& current_directory,
             }
             print_error({ErrorType::FILE_NOT_FOUND, "cd",
                          requested_dir + ": no such file or directory", suggestions});
-            return 1;
+            return failure_status;
         }
 
-        if (logical_mode) {
+        if (logical_mode && !config::is_dash_mode()) {
             dir_path = normalize_logical_directory(dir_path);
         }
 
@@ -342,7 +390,7 @@ int change_directory(const std::string& dir, std::string& current_directory,
                          "cd",
                          requested_dir + ": " + status_error.message(),
                          {}});
-            return 1;
+            return failure_status;
         }
 
         if (!std::filesystem::exists(status)) {
@@ -355,21 +403,21 @@ int change_directory(const std::string& dir, std::string& current_directory,
             }
             print_error({ErrorType::FILE_NOT_FOUND, "cd",
                          requested_dir + ": no such file or directory", suggestions});
-            return 1;
+            return failure_status;
         }
 
         if (!std::filesystem::is_directory(status)) {
             ErrorInfo error = {
                 ErrorType::INVALID_ARGUMENT, "cd", requested_dir + ": not a directory", {}};
             print_error(error);
-            return 1;
+            return failure_status;
         }
 
         std::string old_directory = current_directory;
 
         if (chdir(dir_path.c_str()) != 0) {
             print_error_errno({ErrorType::UNKNOWN_ERROR, "cd", requested_dir, {}});
-            return 1;
+            return failure_status;
         }
 
         std::string next_directory;
@@ -399,15 +447,15 @@ int change_directory(const std::string& dir, std::string& current_directory,
             shell->execute_hooks(HookType::Chpwd);
         }
 
-        return (pwd_set && oldpwd_set) ? 0 : 1;
+        return (pwd_set && oldpwd_set) ? 0 : failure_status;
     } catch (const std::filesystem::filesystem_error& e) {
         ErrorInfo error = {ErrorType::RUNTIME_ERROR, "cd", std::string(e.what()), {}};
         print_error(error);
-        return 1;
+        return failure_status;
     } catch (const std::exception& e) {
         ErrorInfo error = {
             ErrorType::RUNTIME_ERROR, "cd", "unexpected error: " + std::string(e.what()), {}};
         print_error(error);
-        return 1;
+        return failure_status;
     }
 }

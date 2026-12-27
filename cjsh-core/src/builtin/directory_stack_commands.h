@@ -29,10 +29,15 @@
 #ifndef CJSH_CORE_SRC_BUILTIN_DIRECTORY_STACK_COMMANDS_H
 #define CJSH_CORE_SRC_BUILTIN_DIRECTORY_STACK_COMMANDS_H
 
+#include <cstddef>
+#include <optional>
 #include <string>
+#include <string_view>
 #include <vector>
 
 class Shell;
+
+std::optional<size_t> directory_stack_number(std::string_view arg);
 
 int dirs_command(const std::vector<std::string>& args, const std::string& current_directory,
                  Shell* shell = nullptr);

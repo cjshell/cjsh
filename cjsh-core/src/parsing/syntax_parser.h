@@ -49,6 +49,13 @@
 
 namespace syntax {
 
+struct ArrayElementKey {
+    size_t close;   // the offset of ]
+    size_t equals;  // the offset of =
+};
+
+std::optional<ArrayElementKey> array_element_key(const Word& element, std::string_view source);
+
 // Copy the word parts before the source offset. Gaps between parts contain line continuations.
 std::string join_word_prefix(const Word& word, std::string_view source, size_t end);
 
@@ -325,6 +332,7 @@ class Parser {
     GrammarRules rules_;
     bool in_double_bracket_ = false;
     bool expect_test_pattern_ = false;
+    bool allow_zsh_glob_word_ = false;
     bool in_regex_group_ = false;  // # is text inside the parentheses of a regular expression
     bool allow_assignment_subscript_spaces_ = false;
     bool array_element_ = false;  // the next word is an element of an array literal
@@ -375,7 +383,7 @@ class Parser {
     // The first one ended at the end of the source, and the others have no body yet.
     std::vector<HereDocument> open_bodies_;
     std::optional<std::string> open_body_line_;
-    size_t continuation_end_ = 0;          // the offset after the last line continuation
+    mutable size_t continuation_end_ = 0;  // the offset after the last line continuation
     std::optional<size_t> newline_error_;  // the offset of an unexpected newline
 };
 

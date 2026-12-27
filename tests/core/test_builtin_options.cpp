@@ -41,6 +41,7 @@
 #include "command_command.h"
 #include "directory_stack_commands.h"
 #include "eval_command.h"
+#include "loop_control_commands.h"
 #include "readonly_command.h"
 #include "runtime_commands.h"
 #include "shell.h"
@@ -95,6 +96,10 @@ static void test_null_shell_builtin_guards(test_support::Counts& counts) {
                      diagnostic ==
                          "cjsh: " + name + ": fatal error: shell not initialized properly\n");
     };
+    check("break", [] {
+        config::set_shell_dialect(config::ShellDialect::Zsh);
+        return break_command({"break", "level+1"});
+    });
     check("command", [] { return command_command({"command", "echo"}, nullptr); });
     check("eval", [] { return eval_command({"eval", "echo"}, nullptr); });
     check("source", [] { return source_command({"source", "file"}); });

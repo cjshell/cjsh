@@ -171,7 +171,7 @@ class ShellScriptInterpreter {
 
     long long evaluate_arithmetic_expression(std::string_view expr,
                                              std::optional<double>* real = nullptr);
-    static std::string format_decimal(double value, bool fixed);
+    static std::string format_decimal(double value, bool fixed, int precision = -1);
     // Evaluate the subscript of an indexed array. Errors throw SubscriptError.
     long long evaluate_subscript(std::string_view expr);
     long long evaluate_value_subscript(std::string_view expr);
@@ -184,6 +184,9 @@ class ShellScriptInterpreter {
     bool unset_local_variable(const std::string& name);
     void mark_local_as_exported(const std::string& name);
     bool in_function_scope() const;
+    void defer_dash_local_failure() {
+        dash_local_failure_pending_ = true;
+    }
     bool in_function_call() const {
         return in_function_scope() || shared_function_depth_ != 0;
     }
@@ -226,20 +229,24 @@ class ShellScriptInterpreter {
         return loop_depth;
     }
     // Skip the rest of the line that runs now, as Bash does after some usage errors.
-    // Expand the text ( ... ) that a declaration utility got as the value of an array.
-    std::vector<VariableManager::ArrayElement> expand_array_text(const std::string& text,
-                                                                 const std::string& name);
     void drop_line() {
         list_abort_ = true;
     }
+    // Assign the array literal that a declaration utility received as text.
+    bool assign_array_text(const std::string& text, const std::string& name, bool append,
+                           bool force_global, bool associative_declaration);
     // Stop the commands of the input line after a fatal error.
     void abandon_line();
+    int stop_failed_expansion();
     // True after an error stopped the commands of the line.
     bool line_stopped() const {
         return list_abort_ || parameter_expansion_failed();
     }
 
     VariableManager& get_variable_manager();
+    void set_ksh_match(std::vector<std::string> matches) {
+        ksh_match_ = std::move(matches);
+    }
 
    private:
     class LoopScope {
@@ -296,8 +303,8 @@ class ShellScriptInterpreter {
     int execute_function_call(function_evaluator::FunctionMap::const_iterator function,
                               std::vector<std::string> parameters);
     int assign_array_values(const std::string& name,
-                            const std::vector<VariableManager::ArrayElement>& elements,
-                            bool append);
+                            const std::vector<VariableManager::ArrayElement>& elements, bool append,
+                            bool force_global = false);
     int handle_env_assignment(const std::vector<std::string>& expanded_args,
                               int default_status = 0);
     int dispatch_arguments(Command command);
@@ -322,7 +329,8 @@ class ShellScriptInterpreter {
     int run_substitution_body(const syntax::List& body, std::string_view source, size_t begin,
                               size_t line, std::string_view text);
     int execute_expanded_pipeline(const syntax::Pipeline& pipeline, std::string_view source,
-                                  std::string_view terminator, size_t pipeline_line);
+                                  std::string_view terminator, size_t pipeline_line,
+                                  bool ksh_input);
     // The words of a simple command that expand_arguments expands.
     enum class ArgumentPhase : std::uint8_t {
         All,
@@ -361,7 +369,8 @@ class ShellScriptInterpreter {
         ShellScriptInterpreter& interpreter_;
         std::string saved_;
     };
-    int execute_compound(const syntax::Command& command, std::string_view source, size_t line);
+    int execute_compound(const syntax::Command& command, std::string_view source, size_t line,
+                         bool ksh_input = false);
     // text is the source of the subshell, for the message after a signal ends it.
     int execute_subshell_body(cjsh::FunctionRef<int()> body, bool job_child, std::string_view text);
     // Read $(< file) or $(< <(cmd)) directly in non-POSIX modes without an external cat.
@@ -378,7 +387,7 @@ class ShellScriptInterpreter {
     // Expand word parts after begin without field splitting or pathname expansion.
     // Return false when the tree does not support a part.
     std::string expand_match_word(const syntax::Word& word, std::string_view source, bool pattern,
-                                  bool expand_tilde = false);
+                                  bool expand_tilde = false, bool escape_slash = false);
     // Expand the operand of a redirection to one word. Throw when it gives another count.
     std::string expand_redirection_target(const syntax::Word& target, std::string_view source,
                                           std::string_view op);
@@ -429,7 +438,7 @@ class ShellScriptInterpreter {
                                   long long& out, bool trace = false,
                                   std::string* decimal = nullptr);
     bool expand_value_part(const syntax::WordPart& part, std::string_view source, bool quoted,
-                           std::string& out);
+                           std::string& out, bool escape_slash = false);
     std::optional<int> try_tree_assignments(const syntax::Command& command, std::string_view source,
                                             bool redirections_applied = false,
                                             int default_status = 0);
@@ -455,9 +464,14 @@ class ShellScriptInterpreter {
     void expand_complex_word(const syntax::Word& word, std::string_view source,
                              std::vector<std::string>& out,
                              std::vector<ProcessSubstitution>* substitutions, Pathnames pathnames);
-    std::vector<VariableManager::ArrayElement> expand_array_elements(const syntax::WordPart& array,
-                                                                     std::string_view source,
-                                                                     const std::string& name);
+    struct ArrayExpansionResult {
+        std::vector<VariableManager::ArrayElement> elements;
+        std::optional<int> assignment_status;
+    };
+    ArrayExpansionResult expand_array_assignment(const syntax::WordPart& array,
+                                                 std::string_view source, const std::string& name,
+                                                 bool append, bool force_global = false,
+                                                 bool associative_declaration = false);
     void trace_array_assignment(const std::string& target, const syntax::WordPart& array,
                                 std::string_view source,
                                 const std::vector<VariableManager::ArrayElement>& elements,
@@ -490,7 +504,9 @@ class ShellScriptInterpreter {
     // The depth of the last block that errexit or a syntax error ended. The tree
     // path stops the rest of its input only after a block that it called itself.
     int input_stop_depth = 0;
+    int active_input_depth_ = 0;
     int arithmetic_recursion_depth_ = 0;
+    std::vector<std::string> ksh_match_;
     std::optional<int> pending_assignment_exit_status;
     ControlFlowState control_flow;
     PatternMatcher pattern_matcher;
@@ -500,9 +516,11 @@ class ShellScriptInterpreter {
     // True after run_tree_node ran a compound command other than a subshell. Its
     // commands applied errexit and the ERR trap, so the status does not again.
     bool tree_status_exempt = false;
+    bool zsh_err_handled_ = false;
     bool compound_header_failed_ = false;
     bool list_abort_ = false;
     bool arithmetic_abort_ = false;  // an arithmetic error set list_abort_
+    bool dash_local_failure_pending_ = false;
     static int block_depth();
 };
 

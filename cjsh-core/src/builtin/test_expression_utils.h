@@ -33,7 +33,12 @@
 #include <string>
 #include <string_view>
 
+class ShellScriptInterpreter;
+
 namespace test_expression_utils {
+
+bool evaluate_arithmetic_comparison(ShellScriptInterpreter& interpreter, std::string_view left,
+                                    std::string_view op, std::string_view right);
 
 bool is_unary_operator(const std::string& op);
 bool evaluate_unary_operator(const std::string& op, const std::string& arg);

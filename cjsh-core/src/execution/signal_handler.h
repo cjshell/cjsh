@@ -225,10 +225,9 @@ class SignalHandler {
     friend class ForegroundWait;
 };
 
-// Decision D6: while a non-interactive shell waits for a foreground child, it holds
-// an untrapped SIGINT. After the wait, the shell exits by SIGINT only if the child
-// also died from SIGINT. A child that handles SIGINT lets the script continue.
-// POSIX mode exits by SIGINT after the wait in each case.
+// A script defers an untrapped SIGINT until the foreground child exits.
+// Native and Bash modes continue if the child survived the interrupt.
+// In POSIX, dash, ksh93 and Zsh modes the interrupt always ends the script.
 class ForegroundWait {
    public:
     ForegroundWait();

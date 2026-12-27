@@ -33,6 +33,7 @@
 #include <algorithm>
 #include <cstddef>
 #include <cstdlib>
+#include <optional>
 #include <sstream>
 #include <string>
 #include <string_view>
@@ -44,6 +45,7 @@
 #include "shell.h"
 #include "shell_dialect.h"
 #include "shell_env.h"
+#include "shopt_command.h"
 #include "usage.h"
 
 // translate the invocation into startup configuration before a Shell exists.
@@ -182,6 +184,15 @@ ParseResult parse_arguments(int argc, char* argv[]) {
         config::set_shell_dialect(selected_dialect);
         print_error(error);
     };
+    const auto add_option = [&](ShellOption option, bool enabled) {
+        const auto& descriptor = get_shell_option_descriptors()[static_cast<size_t>(option)];
+        result.shell_options.emplace_back(descriptor.name, enabled);
+        if (option == ShellOption::Noexec) {
+            config::no_exec = enabled;
+        } else if (option == ShellOption::Rcs && !enabled) {
+            config::no_config = true;
+        }
+    };
     bool read_stdin = false;
     bool has_c_option = false;
 
@@ -240,7 +251,12 @@ ParseResult parse_arguments(int argc, char* argv[]) {
                 const bool enable = arg[0] == '-';
                 for (std::size_t j = 1; j < arg.size(); ++j) {
                     const char flag = arg[j];
-                    if (flag == 'c') {
+                    const bool zsh = selected_dialect == config::ShellDialect::Zsh;
+                    const bool ksh = selected_dialect == config::ShellDialect::Ksh93;
+                    const auto mapped = zsh ? zsh_option(flag) : std::nullopt;
+                    if (mapped) {
+                        add_option(mapped->option, enable != mapped->inverted);
+                    } else if (flag == 'c') {
                         if (!enable) {
                             parse_error({ErrorType::INVALID_ARGUMENT,
                                          "startup",
@@ -277,24 +293,29 @@ ParseResult parse_arguments(int argc, char* argv[]) {
                             result.exit_code = 2;
                             return result;
                         }
-                        if (auto option = flag == 'O' ? parse_shopt_option(operand)
-                                                      : parse_shell_option(operand);
-                            option) {
-                            result.shell_options.emplace_back(operand, enable);
-                            // mirror noexec into startup configuration too; system
-                            // PATH and startup-file gates consult this flag directly.
-                            if (*option == ShellOption::Noexec) {
-                                config::no_exec = enable;
+                        bool value = enable;
+                        std::optional<ShellOption> option;
+                        if (flag == 'O') {
+                            option = parse_shopt_option(operand);
+                        } else if (zsh) {
+                            if (auto entry = zsh_option(operand)) {
+                                option = entry->option;
+                                value = enable != entry->inverted;
                             }
                         } else {
+                            option = ksh ? parse_ksh_option(operand, value)
+                                         : parse_shell_option(operand);
+                        }
+                        if (!option) {
                             parse_error({ErrorType::INVALID_ARGUMENT,
                                          "startup",
                                          "invalid shell option: " + operand,
                                          {}});
                             result.should_exit = true;
-                            result.exit_code = 2;
+                            result.exit_code = zsh ? 1 : 2;
                             return result;
                         }
+                        add_option(*option, value);
                         break;
                     } else if (flag == 'i') {
                         config::force_interactive = enable;
@@ -314,15 +335,9 @@ ParseResult parse_arguments(int argc, char* argv[]) {
                         } else {
                             config::login_mode = true;
                         }
-                    } else if (auto option = parse_shell_option_short(flag)) {
-                        for (const auto& descriptor : get_shell_option_descriptors()) {
-                            if (descriptor.option == *option) {
-                                result.shell_options.emplace_back(descriptor.name, enable);
-                            }
-                        }
-                        if (flag == 'n') {
-                            config::no_exec = enable;
-                        }
+                    } else if (auto option = parse_shell_option_short(flag);
+                               option && (!ksh || flag != 'T')) {
+                        add_option(*option, enable);
                     } else if (flag == 'L') {
                         config::show_title_line = !enable;
                     } else if (flag == 'U') {
@@ -531,6 +546,7 @@ ParseResult parse_arguments(int argc, char* argv[]) {
     }
 
     config::commands_from_stdin = !config::execute_command && !result.script_file;
+    config::command_has_argv0 = config::execute_command && result.script_file.has_value();
 
     // --secure wins over options in any order: no history expansion and no
     // interpreter chosen from a file extension.
@@ -592,6 +608,7 @@ ParseResult parse_arguments(int argc, char* argv[]) {
         if ((config::is_posix_mode() &&
              (option || name == "braceexpand" || name == "histexpand" || name == "errtrace")) ||
             (!config::is_bash_mode() && option &&
+             (!config::is_zsh_mode() || *option != ShellOption::CdableVars) &&
              get_shell_option_descriptors()[static_cast<size_t>(*option)].bash_only) ||
             (!config::is_zsh_mode() && option &&
              get_shell_option_descriptors()[static_cast<size_t>(*option)].zsh_only)) {
@@ -625,16 +642,35 @@ void compact_positional_parameters() {
 
 }  // namespace
 
+GetoptsPosition& dash_getopts() {
+    static GetoptsPosition position;
+    return position;
+}
+
 void set_positional_parameters(const std::vector<std::string>& params) {
+    dash_getopts() = {};
     positional_parameters = params;
     positional_offset = 0;
     positional_assigned = true;
 }
 
+ScopedParameterZero::ScopedParameterZero(const std::string& name, bool replace) {
+    if (replace) {
+        saved_ = std::exchange(cjsh_env::env_vars()["0"], name);
+    }
+}
+
+ScopedParameterZero::~ScopedParameterZero() {
+    if (saved_) {
+        cjsh_env::env_vars()["0"] = std::move(*saved_);
+    }
+}
+
 ScopedPositionalParameters::ScopedPositionalParameters(std::vector<std::string> params)
     : saved_(std::move(params)),
       saved_offset_(positional_offset),
-      saved_assigned_(positional_assigned) {
+      saved_assigned_(positional_assigned),
+      saved_getopts_(std::exchange(dash_getopts(), {})) {
     positional_parameters.swap(saved_);
     positional_offset = 0;
     positional_assigned = false;
@@ -652,23 +688,26 @@ ScopedPositionalParameters::~ScopedPositionalParameters() {
     positional_parameters.swap(saved_);
     positional_offset = saved_offset_;
     positional_assigned = saved_assigned_;
+    dash_getopts() = saved_getopts_;
 }
 
-// discard leading positional arguments without changing $0. this storage helper
-// clears the list for counts at or beyond its size; builtin policy is handled by
-// the caller before reaching this mutation.
-int shift_positional_parameters(int count) {
-    if (count < 0) {
+// Reject invalid counts before changing either the arguments or the getopts cursor.
+int shift_positional_parameters(size_t count, bool from_end) {
+    const size_t available = get_positional_parameter_count();
+    if (count > available) {
         return 1;
     }
-
-    if (static_cast<std::size_t>(count) >= get_positional_parameter_count()) {
+    dash_getopts() = {};
+    if (count == available) {
         positional_parameters.clear();
         positional_offset = 0;
         return 0;
     }
-
-    positional_offset += static_cast<std::size_t>(count);
+    if (from_end) {
+        positional_parameters.resize(positional_parameters.size() - count);
+        return 0;
+    }
+    positional_offset += count;
     // compact once the dead prefix fills half the storage, so each shift is amortized O(count).
     if (positional_offset * 2 >= positional_parameters.size()) {
         compact_positional_parameters();

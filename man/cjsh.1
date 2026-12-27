@@ -293,16 +293,38 @@ to restore shell options when a function returns.
 .B dash
 Experimental mode for dash scripts.
 This mode uses the POSIX grammar and lets local variables inherit outer values.
+Use
+.B chdir
+as a synonym for
+.BR cd .
+The
+.B read
+command requires a variable name.
 .TP
 .B ksh93
 Experimental mode for KornShell scripts.
 This mode supports separate scopes for functions that start with
 .BR function ,
 decimal arithmetic, and indexed arrays.
+Use
+.BR integer ,
+.BR float ,
+and
+.B nameref
+to declare typed variables and references.
+For a command that a signal ends, the shell sets
+.B $?
+to 256 plus the signal number.
 .TP
 .B zsh
 Experimental mode for Zsh scripts.
 Array indexes start at one.
+Read
+.B $pipestatus
+for the status of each command in the last pipeline.
+Use
+.B typeset -U
+to remove duplicate array elements.
 Use
 .B setopt
 and

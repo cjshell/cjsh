@@ -43,6 +43,15 @@ date where available and the tag date otherwise, in the tag's local time zone.
 
 - Add experimental `dash`, `ksh93`, and `zsh` script dialects. Select one with `--dialect`, `cjshopt dialect`, or the corresponding invocation name.
 - Support `local -` in the Bash and dash dialects. Support the Bash options `localvar_inherit` and `localvar_unset`.
+- Add `chdir` in dash mode and `nameref` in ksh93 mode.
+- Support `integer` and `float` in ksh93 and Zsh modes. Keep numeric precision during arithmetic.
+- Support Zsh array modifiers, `typeset -U`, recursive globs, and regular expression captures.
+
+### Changed
+
+- Match the script dialects more closely for command lookup, field splitting, arithmetic, input, traps, and exit statuses.
+- Keep the selected dialect when a conformance test starts a child shell.
+- Compare standard output and exit status with installed shells in optional Oils runs.
 
 ### Fixed
 

@@ -45,8 +45,9 @@ int eval_command(const std::vector<std::string>& args, Shell* shell) {
                    "Join STRING operands with spaces and evaluate them in the current shell."})) {
         return 0;
     }
-    // POSIX: eval accepts "--", and eval with no operands succeeds.
-    const size_t first = (args.size() > 1 && args[1] == "--") ? 2 : 1;
+    // POSIX eval accepts "--". Dash treats it as command text.
+    const bool dash_mode = config::is_dash_mode();
+    const size_t first = !dash_mode && args.size() > 1 && args[1] == "--" ? 2 : 1;
     if (args.size() <= first) {
         return 0;
     }

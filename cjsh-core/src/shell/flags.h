@@ -54,10 +54,29 @@ void save_startup_arguments(int argc, char* argv[]);
 std::vector<std::string>& startup_args();
 
 void set_positional_parameters(const std::vector<std::string>& params);
-int shift_positional_parameters(int count = 1);
+int shift_positional_parameters(size_t count, bool from_end = false);
 const std::vector<std::string>& get_positional_parameters();
 std::string get_positional_parameter(size_t index);
 size_t get_positional_parameter_count();
+
+// dash keeps the option cursor with the positional parameters. OPTIND reports its position.
+struct GetoptsPosition {
+    int argument = 1;
+    int character = 1;
+};
+GetoptsPosition& dash_getopts();
+
+// A function or a sourced file can change $0 without replacing the other parameters.
+class ScopedParameterZero {
+   public:
+    ScopedParameterZero(const std::string& name, bool replace);
+    ScopedParameterZero(const ScopedParameterZero&) = delete;
+    ScopedParameterZero& operator=(const ScopedParameterZero&) = delete;
+    ~ScopedParameterZero();
+
+   private:
+    std::optional<std::string> saved_;
+};
 
 class ScopedPositionalParameters {
    public:
@@ -73,6 +92,7 @@ class ScopedPositionalParameters {
     std::vector<std::string> saved_;
     size_t saved_offset_;
     bool saved_assigned_;
+    GetoptsPosition saved_getopts_;
     bool keep_ = false;
 };
 

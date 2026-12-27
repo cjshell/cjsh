@@ -99,6 +99,7 @@ bool interactive_mode = true;
 bool force_interactive = false;
 bool execute_command = false;
 bool commands_from_stdin = false;
+bool command_has_argv0 = false;
 std::string cmd_to_execute;
 bool no_exec = false;
 bool no_config = false;
@@ -304,7 +305,11 @@ bool g_exit_flag = false;
 std::uint64_t g_special_var_epoch = 1;
 }  // namespace detail
 
-void set_underscore_variable(std::string_view value) {
+void set_underscore_variable(std::string_view value, bool ksh_input) {
+    if (config::is_dash_mode() ||
+        (config::is_ksh_mode() && !ksh_input && !config::interactive_mode)) {
+        return;
+    }
     static std::uint64_t cached_epoch = 0;
     static std::string* cached_slot = nullptr;
     const std::uint64_t epoch = detail::g_special_var_epoch;
@@ -394,7 +399,11 @@ void setup_environment_variables(const char* argv0) {
     }
 
     (void)cjsh_env::set_process_env("SHELL", shell_value.c_str(), 1);
-    (void)cjsh_env::set_process_env("_", shell_value.c_str(), 1);
+    if (config::is_zsh_mode()) {
+        env_vars().insert_or_assign("_", "");
+    } else if (!config::is_dash_mode() && !config::is_ksh_mode()) {
+        (void)cjsh_env::set_process_env("_", shell_value.c_str(), 1);
+    }
 
     const std::string parent_pid = std::to_string(getppid());
     if (getenv("PPID") != nullptr) {
@@ -402,9 +411,13 @@ void setup_environment_variables(const char* argv0) {
     } else {
         env_vars().insert_or_assign("PPID", parent_pid);
     }
-    if (!config::is_posix_mode()) {
+    if (!config::is_posix_mode() && !config::is_ksh_mode()) {
         env_vars().insert_or_assign("UID", std::to_string(getuid()));
         env_vars().insert_or_assign("EUID", std::to_string(geteuid()));
+        if (config::is_zsh_mode()) {
+            env_vars().insert_or_assign("GID", std::to_string(getgid()));
+            env_vars().insert_or_assign("EGID", std::to_string(getegid()));
+        }
 
         struct utsname uts{};
         std::string hosttype = "unknown";
@@ -423,14 +436,14 @@ void setup_environment_variables(const char* argv0) {
             machtype = hosttype + "-unknown-" + ostype;
 #endif
         }
-        if (getenv("HOSTTYPE") == nullptr) {
+        if (!config::is_zsh_mode() && getenv("HOSTTYPE") == nullptr) {
             env_vars().insert_or_assign("HOSTTYPE", hosttype);
         }
-        if (getenv("OSTYPE") == nullptr) {
+        if (config::is_zsh_mode() || getenv("OSTYPE") == nullptr) {
             env_vars().insert_or_assign("OSTYPE", ostype);
         }
-        if (getenv("MACHTYPE") == nullptr) {
-            env_vars().insert_or_assign("MACHTYPE", machtype);
+        if (config::is_zsh_mode() || getenv("MACHTYPE") == nullptr) {
+            env_vars().insert_or_assign("MACHTYPE", config::is_zsh_mode() ? hosttype : machtype);
         }
         if (config::is_bash_mode() && getenv("COMP_WORDBREAKS") == nullptr) {
             env_vars().insert_or_assign("COMP_WORDBREAKS", " \t\n\"'><=;|&(:");
@@ -440,6 +453,9 @@ void setup_environment_variables(const char* argv0) {
     // dash do. The value is a shell variable, so commands do not inherit it.
     if (getenv("PATH") == nullptr) {
         env_vars().insert_or_assign("PATH", cjsh_filesystem::default_utility_path());
+    }
+    if (config::is_zsh_mode() && getenv("OPTARG") == nullptr) {
+        env_vars().insert_or_assign("OPTARG", "");
     }
     // POSIX: OPTIND is 1 when the shell starts, whatever the environment held.
     if (getenv("OPTIND") != nullptr) {
@@ -529,13 +545,17 @@ void variable_changed(std::string_view name) {
     if (!variable_has_effect(name)) {
         return;
     }
-    if (name == "GLOBIGNORE" && !config::is_posix_mode() && shell) {
+    if (name == "GLOBIGNORE" && shell) {
         // Patterns turn dotglob on. Only the removal of the variable turns it off, as in Bash.
         const bool is_set = shell_variable_is_set("GLOBIGNORE");
         g_globignore = is_set ? get_shell_variable_value("GLOBIGNORE") : std::string();
         if (!is_set || g_globignore.find_first_not_of(':') != std::string::npos) {
-            shell->set_shell_option(ShellOption::Dotglob, is_set);
+            shell->set_globignore_dotglob(is_set);
         }
+        return;
+    }
+    if (config::is_dash_mode()) {
+        // dash keeps the process locale that it selected at startup.
         return;
     }
     auto lookup_nonempty = [](const char* var_name) -> std::optional<std::string> {
@@ -830,6 +850,17 @@ std::string quote_reusable_value(std::string_view value) {
     return std::string(value);
 }
 
+std::string quote_ksh_value(std::string_view value) {
+    if (value.find('\'') != std::string_view::npos || value_needs_ansi_quote(value)) {
+        return quote_ansi_value(value);
+    }
+    if (value.empty() || value.front() == '=' ||
+        value.find_first_of(" \"#$&()*;<>?[\\]`{|}~") != std::string_view::npos) {
+        return quote_shell_value(std::string(value));
+    }
+    return std::string(value);
+}
+
 std::string quote_trace_value(std::string_view value) {
     if (!config::is_posix_mode()) {
         return quote_reusable_value(value);
@@ -847,15 +878,34 @@ std::string quote_backslash_value(std::string_view value) {
     if (value.empty()) {
         return "''";
     }
-    if (value_needs_ansi_quote(value)) {
+    const bool zsh = config::is_zsh_mode();
+    if (!zsh && value_needs_ansi_quote(value)) {
         return quote_ansi_value(value);
     }
     std::string result;
     for (size_t i = 0; i < value.size(); ++i) {
         const char c = value[i];
-        if (std::string_view(" \t\n!\"$&'()*,;<>?[\\]^`{|}").find(c) != std::string_view::npos ||
-            (c == '#' && i == 0) ||
-            (c == '~' && (i == 0 || value[i - 1] == ':' || value[i - 1] == '='))) {
+        if (zsh) {
+            if (c == '\0') {
+                result += "$'\\0'";
+                continue;
+            }
+            const size_t length = printable_length(value, i);
+            if (length == 0) {
+                result += quote_ansi_value(value.substr(i, 1));
+                continue;
+            }
+            if (length > 1) {
+                result.append(value, i, length);
+                i += length - 1;
+                continue;
+            }
+        }
+        const bool extra = zsh ? (c == '#' || (c == '=' && i == 0))
+                               : (c == '!' || c == ',' || (c == '#' && i == 0));
+        if (extra ||
+            std::string_view(" \t\n\"$&'()*;<>?[\\]^`{|}").find(c) != std::string_view::npos ||
+            (c == '~' && (i == 0 || (!zsh && (value[i - 1] == ':' || value[i - 1] == '='))))) {
             result.push_back('\\');
         }
         result.push_back(c);
@@ -1020,8 +1070,11 @@ void setup_path_variables(const std::string& paths_file, const std::string& path
 
 namespace {
 
-// return identity and shell defaults for the caller to publish, while installing
-// some bootstrap values such as PWD, SHLVL, and prompts directly in process state.
+std::string_view default_ifs() {
+    return config::is_zsh_mode() ? std::string_view(" \t\n\0", 4) : " \t\n";
+}
+
+// Return the shell defaults. Set PWD, SHLVL, and the prompts in the process environment.
 std::vector<std::pair<std::string, std::string>> setup_user_system_vars(
     const struct passwd* pw, const std::string& directory) {
     std::vector<std::pair<std::string, std::string>> env_vars;
@@ -1049,8 +1102,10 @@ std::vector<std::pair<std::string, std::string>> setup_user_system_vars(
 
     // a truncated name need not end in a zero byte, so keep one in reserve.
     char hostname[256] = {0};
-    if (getenv("HOSTNAME") == nullptr && gethostname(hostname, sizeof(hostname) - 1) == 0) {
-        cjsh_env::env_vars().insert_or_assign("HOSTNAME", hostname);
+    const char* host_name = config::is_zsh_mode() ? "HOST" : "HOSTNAME";
+    if (!config::is_dash_mode() && !config::is_ksh_mode() && getenv(host_name) == nullptr &&
+        gethostname(hostname, sizeof(hostname) - 1) == 0) {
+        cjsh_env::env_vars().insert_or_assign(host_name, hostname);
     }
 
     std::string current_path =
@@ -1066,10 +1121,18 @@ std::vector<std::pair<std::string, std::string>> setup_user_system_vars(
     (void)cjsh_env::set_process_env("PWD", current_path.c_str(), 1);
     // Like Bash, OLDPWD has the export attribute before its first value.
     cjsh_env::mark_exported("OLDPWD");
+    if (config::is_zsh_mode()) {
+        for (const auto* name : {"LINES", "COLUMNS"}) {
+            if (getenv(name) == nullptr) {
+                cjsh_env::env_vars().try_emplace(name, "0");
+            }
+        }
+    }
+    const std::string ifs(default_ifs());
     if (getenv("IFS") != nullptr) {
-        (void)env_vars.emplace_back("IFS", " \t\n");
+        (void)env_vars.emplace_back("IFS", ifs);
     } else {
-        cjsh_env::env_vars().insert_or_assign("IFS", " \t\n");
+        cjsh_env::env_vars().insert_or_assign("IFS", ifs);
     }
 
     int shlvl = 1;
@@ -1136,22 +1199,21 @@ bool is_valid_env_name(const std::string& name) {
 // the shell's default whitespace delimiters.
 std::string_view get_ifs_delimiters_view(std::string& storage) {
     static const std::string kIfsName = "IFS";
-    static constexpr std::string_view kDefaultIfs = " \t\n";
     if (shell) {
         if (auto* interpreter = shell->get_interpreter()) {
             const auto lookup = interpreter->get_variable_manager().find_plain_scalar_ptr(kIfsName);
             if (lookup.resolved) {
-                return lookup.value != nullptr ? std::string_view(*lookup.value) : kDefaultIfs;
+                return lookup.value != nullptr ? std::string_view(*lookup.value) : default_ifs();
             }
             if (auto value = interpreter->get_variable_manager().get_variable_if_set(kIfsName)) {
                 storage = std::move(*value);
                 return storage;
             }
-            return kDefaultIfs;
+            return default_ifs();
         }
     }
     const char* value = getenv("IFS");
-    return value != nullptr ? std::string_view(value) : kDefaultIfs;
+    return value != nullptr ? std::string_view(value) : default_ifs();
 }
 
 std::string get_ifs_delimiters() {
@@ -1328,6 +1390,13 @@ TemporaryEnvAssignmentScope::TemporaryEnvAssignmentScope(
                           ? nullptr
                           : &shell_->get_interpreter()->get_variable_manager();
     saved_exports_ = variables == nullptr ? 0 : variables->saved_export_count();
+    if (persist && config::is_dash_mode() && variables != nullptr) {
+        // In dash, a persistent assignment keeps the variable's export attribute.
+        for (const auto& [name, value] : assignments) {
+            (void)variables->assign_variable(name, value);
+        }
+        return;
+    }
     if (!persist) {
         // repeated assignments to one name must restore its value from before
         // the entire prefix, not an intermediate value from another assignment.
@@ -1566,11 +1635,50 @@ int posix_line_error_exit(int status) {
     return script_error_exit(status);
 }
 
-int readonly_assignment_exit() {
-    if (config::is_ksh_mode() || config::is_zsh_mode()) {
+int readonly_assignment_exit(const std::vector<std::string>& args, size_t first) {
+    if (!config::is_ksh_mode() && !config::is_zsh_mode()) {
+        return config::is_posix_mode() ? posix_line_error_exit(2) : 1;
+    }
+    auto* interpreter = shell ? shell->get_interpreter() : nullptr;
+    if (!interpreter) {
         return script_error_exit(1);
     }
-    return config::is_posix_mode() ? posix_line_error_exit(2) : 1;
+    // A failed prefix prevents an external command from starting. The shell can continue.
+    if (first < args.size() && !interpreter->has_function(args[first])) {
+        const auto& command = args[first];
+        if (config::is_ksh_mode()) {
+            if (!is_posix_special_builtin(command) && command != "typeset") {
+                return 1;
+            }
+        } else if (command == "command") {
+            // Only command -v and -V use a Zsh builtin.
+            for (++first; first < args.size(); ++first) {
+                const auto& option = args[first];
+                if (option == "--") {
+                    return first + 1 == args.size() ? 0 : 1;
+                }
+                if (option.empty() || option.front() != '-') {
+                    return 1;
+                }
+                if (option.find_first_of("vV") != std::string::npos) {
+                    break;
+                }
+            }
+            if (first == args.size()) {
+                return 0;
+            }
+        } else {
+            if (command == "builtin" && first + 1 < args.size()) {
+                ++first;
+            }
+            const auto* builtins = shell->get_builtins();
+            if (!builtins || !builtins->has_builtin_entry(args[first]) ||
+                builtins->is_builtin_disabled(args[first])) {
+                return 1;
+            }
+        }
+    }
+    return interpreter->stop_failed_expansion();
 }
 
 // replacing this shell via exec should not add a nesting level if the replacement

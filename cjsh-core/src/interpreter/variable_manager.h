@@ -58,10 +58,16 @@ class VariableManager {
     using NamerefMap = std::unordered_map<std::string, std::string>;
     using NamerefStack = std::vector<NamerefMap>;
     using ExportedLocalsStack = std::vector<std::vector<std::string>>;
-    using AttributeMap = std::unordered_map<std::string, std::uint8_t>;
+    using AttributeMap = std::unordered_map<std::string, std::uint16_t>;
     using AttributeStack = std::vector<AttributeMap>;
+    struct FloatState {
+        int precision = 10;
+        std::optional<double> number;
+    };
+    using FloatPrecisionMap = std::unordered_map<std::string, FloatState>;
+    using FloatPrecisionStack = std::vector<FloatPrecisionMap>;
 
-    enum VariableAttr : std::uint8_t {
+    enum VariableAttr : std::uint16_t {
         AttrNone = 0,
         AttrInteger = 1U << 0U,
         AttrLowercase = 1U << 1U,
@@ -69,6 +75,9 @@ class VariableManager {
         AttrUnassigned = 1U << 3U,  // an array that a declaration made and nothing assigned
         AttrCapitalize = 1U << 4U,
         AttrFloat = 1U << 5U,
+        AttrExponent = 1U << 6U,
+        AttrUnique = 1U << 7U,
+        AttrCompound = 1U << 8U,
     };
 
     // One element of an array literal. The key is the expanded text of [key]= or [key]+=.
@@ -99,9 +108,13 @@ class VariableManager {
     // Declare a global scalar slot without assigning a value, keeping any existing value.
     void declare_global_unset(const std::string& name);
     bool is_declared_unset(const std::string& name, bool force_global = false) const;
-    void set_variable_attribute(const std::string& name, std::uint8_t mask, bool enable,
+    void set_variable_attribute(const std::string& name, std::uint16_t mask, bool enable,
                                 bool local_scope, bool force_global);
-    std::uint8_t get_variable_attributes(const std::string& name) const;
+    std::uint16_t get_variable_attributes(const std::string& name) const;
+    void set_float_precision(const std::string& name, int precision, bool local_scope,
+                             bool force_global);
+    int get_float_precision(const std::string& name) const;
+    std::optional<double> get_float_value(const std::string& name) const;
     bool is_global_indexed_array(const std::string& name) const;
     bool is_global_associative_array(const std::string& name) const;
     bool has_global_value(const std::string& name) const;
@@ -127,7 +140,8 @@ class VariableManager {
     void restore_temporary_scalar(const TempScalarSnapshot& snapshot);
     void set_environment_variable(const std::string& name, const std::string& value);
     void set_pipeline_status_array(const std::vector<int>& statuses);
-    bool assign_variable(const std::string& target, const std::string& value, bool append = false);
+    bool assign_variable(const std::string& target, const std::string& value, bool append = false,
+                         bool expand_subscript = true);
     // Append suffix to the scalar value of target, as assign_variable with append.
     // A global scalar grows in place, so the time does not depend on its length.
     bool append_to_variable(const std::string& target, std::string_view suffix);
@@ -138,6 +152,7 @@ class VariableManager {
     // Assign the elements of name=( ... ). An associative array keeps its type.
     bool assign_array_literal(const std::string& name, const std::vector<ArrayElement>& elements,
                               bool append, bool force_global = false);
+    bool clear_for_array_assignment(const std::string& name, bool force_global = false);
     // Assign elements 0..N-1 as an indexed array.
     bool set_indexed_array_elements(const std::string& name,
                                     const std::vector<std::string>& elements,
@@ -162,6 +177,7 @@ class VariableManager {
     bool unset_nameref(const std::string& name);
     bool is_indexed_array(const std::string& name) const;
     bool is_associative_array(const std::string& name) const;
+    const AssociativeArray* get_associative_array(const std::string& name) const;
     bool has_any_nameref() const;
     std::string quote_associative_subscript(std::string reference) const;
     std::vector<std::pair<std::string, std::string>> get_array_entries(
@@ -180,7 +196,8 @@ class VariableManager {
     // attributes that the name has in the previous scope.
     void declare_local(const std::string& name, bool inherit);
     bool unset_local_variable(const std::string& name);
-    bool unset_variable(const std::string& target, bool* invalid_subscript = nullptr);
+    bool unset_variable(const std::string& target, bool* invalid_subscript = nullptr,
+                        bool expand_subscript = true);
     void mark_local_as_exported(const std::string& name);
     // The number of environment values that the current function scope restores at its end.
     size_t saved_export_count() const;
@@ -263,7 +280,9 @@ class VariableManager {
     AssociativeArrayMap global_associative_array_variables;
     NamerefStack local_nameref_stack;
     AttributeStack local_attribute_stack;
+    FloatPrecisionStack local_float_precision_stack;
     AttributeMap global_variable_attributes;
+    FloatPrecisionMap global_float_precision;
     std::unordered_set<std::string> global_declared_unset;
     std::vector<std::vector<std::string>> local_readonly_stack;
     mutable size_t lookup_depth_ = 0;
@@ -297,10 +316,15 @@ class VariableManager {
 
     size_t find_local_frame(const std::string& name) const;
     size_t find_local_frame(const std::string& name, size_t limit) const;
-    std::uint8_t attributes_for_frame(const std::string& name, size_t frame) const;
+    std::uint16_t attributes_for_frame(const std::string& name, size_t frame) const;
+    FloatState float_state(const std::string& name, size_t frame) const;
+    std::string transform_scalar(const std::string& name, size_t frame, const std::string& current,
+                                 const std::string& value, bool append);
     std::string transform_assigned_value(const std::string& name, size_t frame,
                                          const std::string& current, const std::string& value,
-                                         bool append) const;
+                                         bool append,
+                                         std::optional<double>* scalar = nullptr) const;
+    void store_global_scalar(const std::string& name, const std::string& stored);
     bool is_dynamic_bash_scalar(std::string_view name) const;
     // True for a dynamic scalar that an assignment changes and that unset removes.
     bool is_assignable_dynamic_scalar(std::string_view name) const;
@@ -327,15 +351,18 @@ class VariableManager {
     IndexedArray& prepare_indexed_array(const std::string& name, bool local_scope,
                                         bool keep_existing_values);
     bool assign_array_element_value(const std::string& name, const std::string& index_expr,
-                                    const std::string& value, bool append, bool local_scope);
+                                    const std::string& value, bool append, bool local_scope,
+                                    bool expand_subscript = true);
     bool assign_zsh_range(const std::string& name, std::string_view subscript,
                           const std::vector<ArrayElement>& elements, bool append, bool local_scope);
     void assign_indexed_elements(const std::string& name, size_t frame, IndexedArray& array,
                                  const std::vector<ArrayElement>& elements);
+    void normalize_unique_indexed_array(const std::string& name, size_t frame,
+                                        IndexedArray& array) const;
     void assign_associative_elements(const std::string& name, size_t frame, AssociativeArray& array,
                                      const std::vector<ArrayElement>& elements);
     void set_unassigned_attribute(const std::string& name, size_t frame, bool enable);
-    std::string normalize_associative_key(std::string_view key) const;
+    std::string normalize_associative_key(std::string_view key, bool expand = true) const;
     bool has_global_scalar_binding(const std::string& name) const;
     std::string get_global_scalar_value(const std::string& name) const;
     // A new local variable is exported when the variable that it hides is exported.

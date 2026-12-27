@@ -106,6 +106,11 @@ SignalHandler* SignalHandler::instance() {
 // specific action, such as child reaping, for its owning waiter.
 namespace {
 volatile sig_atomic_t substitution_owner = 0;
+
+bool uses_posix_signal_defaults() {
+    const auto mode = config::shell_dialect();
+    return mode != config::ShellDialect::Cjsh && mode != config::ShellDialect::Bash;
+}
 }  // namespace
 
 volatile sig_atomic_t SignalHandler::s_substitution_pid = 0;
@@ -480,8 +485,7 @@ void ForegroundWait::child_finished(int status) {
         return;
     }
     SignalHandler::s_sigint_received = 0;
-    // POSIX mode takes the default action after the wait, as dash, ksh, and yash do.
-    if (config::is_posix_mode() || (WIFSIGNALED(status) && WTERMSIG(status) == SIGINT)) {
+    if (uses_posix_signal_defaults() || (WIFSIGNALED(status) && WTERMSIG(status) == SIGINT)) {
         if (SignalHandler::s_termination_signal == 0) {
             SignalHandler::s_termination_signal = SIGINT;
         }
@@ -993,7 +997,7 @@ bool SignalHandler::startup_interrupted() {
 void SignalHandler::prepare_substitution_child() {
     SignalMask mask({SIGHUP, SIGTERM});
     enter_subshell();
-    trap_manager_enter_subshell();
+    trap_manager_enter_subshell(TrapSubshell::Substitution);
     // The parent owns the jobs that existed before the fork.
     shell->executor->abandon_all_child_processes();
     s_substitution_pid = getpid();
@@ -1143,8 +1147,8 @@ void SignalHandler::signal_handler(int signum) {
     }
 
     bool is_observed = is_signal_observed(signum);
-    if (signum == SIGTERM && !is_observed && config::interactive_mode && config::is_posix_mode() &&
-        !is_forked_child()) {
+    if (signum == SIGTERM && !is_observed && config::interactive_mode &&
+        uses_posix_signal_defaults() && !is_forked_child()) {
         return;
     }
     if ((signum == SIGHUP || signum == SIGTERM) && shutting_down()) {

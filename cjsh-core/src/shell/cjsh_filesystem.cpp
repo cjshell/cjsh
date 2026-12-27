@@ -1280,6 +1280,11 @@ void safe_close(int fd) {
 
 // install a file on the target descriptor, closing only the temporary open fd.
 // restoration of an earlier target belongs to the caller's redirection scope.
+static bool protected_by_noclobber(const struct stat& file) {
+    return S_ISREG(file.st_mode) && !(file.st_size == 0 && config::is_zsh_mode() && shell &&
+                                      shell->get_shell_option(ShellOption::ClobberEmpty));
+}
+
 Result<void> redirect_fd(const std::string& file, int target_fd, int flags, bool force_overwrite) {
     const bool noclobber = !force_overwrite && (flags & O_TRUNC) && shell &&
                            shell->get_shell_option(ShellOption::Noclobber);
@@ -1290,7 +1295,7 @@ Result<void> redirect_fd(const std::string& file, int target_fd, int flags, bool
         fd = open(file.c_str(), (flags & ~O_TRUNC) | O_CREAT | O_EXCL, 0666);
     } else if (noclobber && fd >= 0) {
         struct stat opened{};
-        if (fstat(fd, &opened) == -1 || S_ISREG(opened.st_mode)) {
+        if (fstat(fd, &opened) == -1 || protected_by_noclobber(opened)) {
             safe_close(fd);
             errno = EEXIST;
             return Result<void>::error(file +
@@ -1523,7 +1528,7 @@ bool should_noclobber_prevent_overwrite(const std::string& filename, bool force_
     }
 
     struct stat file_stat{};
-    return stat(filename.c_str(), &file_stat) == 0 && S_ISREG(file_stat.st_mode);
+    return stat(filename.c_str(), &file_stat) == 0 && protected_by_noclobber(file_stat);
 }
 
 // explicit paths only require existence here. callers needing execute permission

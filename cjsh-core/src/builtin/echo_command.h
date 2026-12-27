@@ -30,6 +30,7 @@
 #define CJSH_CORE_SRC_BUILTIN_ECHO_COMMAND_H
 
 #include <string>
+#include <string_view>
 #include <vector>
 
 int print_command(const std::vector<std::string>& args);
@@ -37,5 +38,7 @@ int echo_command(const std::vector<std::string>& args);
 
 // Return the text that echo_command writes for args.
 std::string format_echo(const std::vector<std::string>& args);
+// Return false when \c stops the output.
+bool append_echo_escapes(std::string& out, std::string_view input, bool print = false);
 
 #endif  // CJSH_CORE_SRC_BUILTIN_ECHO_COMMAND_H

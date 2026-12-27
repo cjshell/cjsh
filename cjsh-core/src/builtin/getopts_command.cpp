@@ -77,10 +77,6 @@ void unset_special_var(Shell* shell, const std::string& key) {
     }
 }
 
-void set_getopts_pos(int value) {
-    (void)cjsh_env::set_shell_variable_value("GETOPTS_POS", std::to_string(value));
-}
-
 }  // namespace
 
 int getopts_parse(const std::vector<std::string>& args, Shell* shell);
@@ -132,132 +128,139 @@ int getopts_parse(const std::vector<std::string>& args, Shell* shell) {
         return explicit_args ? args[index + 3] : flags::get_positional_parameter(index);
     };
 
-    int optind = 1;
-    std::string optind_source;
-    if (auto* interpreter = shell->get_interpreter()) {
-        optind_source = interpreter->get_variable_value("OPTIND");
-    }
-    if (optind_source.empty() && cjsh_env::shell_variable_is_set("OPTIND")) {
-        optind_source = cjsh_env::get_shell_variable_value("OPTIND");
-    }
-    if (!numeric_utils::parse_int_strict(optind_source, optind)) {
-        optind = 1;
-    }
-
-    if (optind <= 0) {
-        optind = 1;
-    }
-
-    const size_t index = static_cast<size_t>(optind - 1);
-    const std::string current_arg = argv_at(index);
-    if (current_arg.size() < 2 || current_arg.front() != '-' || current_arg == "--") {
-        // An index after the last argument moves back to the end of the list.
-        const int end_index = static_cast<int>(argv_count) + 1;
-        set_special_var(shell, "OPTIND",
-                        current_arg == "--" ? optind + 1 : std::min(optind, end_index));
-        set_getopts_pos(1);
-        unset_special_var(shell, "OPTARG");
-        set_special_var(shell, name, "?", true);
+    const bool dash = config::is_dash_mode();
+    const bool ksh = config::is_ksh_mode();
+    const bool zsh = config::is_zsh_mode();
+    if (ksh && !is_valid_identifier(name)) {
+        g_invalid_destination = true;
         return 1;
     }
-
-    int char_index = 1;
-    if (cjsh_env::shell_variable_is_set("GETOPTS_POS")) {
+    flags::GetoptsPosition position;
+    int& optind = position.argument;
+    int& char_index = position.character;
+    auto* interpreter = shell->get_interpreter();
+    if (dash) {
+        if (interpreter && interpreter->get_variable_manager().variable_is_set("OPTIND")) {
+            position = flags::dash_getopts();
+        }
+    } else {
+        const auto index = interpreter ? interpreter->get_variable_value("OPTIND")
+                                       : cjsh_env::get_shell_variable_value("OPTIND");
+        if (!numeric_utils::parse_int_strict(index, optind) || optind < 1) {
+            optind = 1;
+        }
         if (!numeric_utils::parse_int_strict(cjsh_env::get_shell_variable_value("GETOPTS_POS"),
-                                             char_index)) {
+                                             char_index) ||
+            char_index < 1) {
             char_index = 1;
         }
     }
-    if (char_index < 1) {
+    const auto save = [&] {
+        if (dash) {
+            flags::dash_getopts() = position;
+            set_special_var(shell, "OPTIND", optind + (char_index > 1));
+        } else {
+            set_special_var(shell, "OPTIND", optind);
+            (void)cjsh_env::set_shell_variable_value("GETOPTS_POS", std::to_string(char_index));
+        }
+    };
+
+    std::string current_arg = argv_at(static_cast<size_t>(optind - 1));
+    // Zsh advances past a completed flag group on the next call.
+    if (char_index > 1 && !current_arg.empty() &&
+        static_cast<size_t>(char_index) >= current_arg.size()) {
+        current_arg = argv_at(static_cast<size_t>(optind));
+        ++optind;
         char_index = 1;
     }
-
-    if (char_index >= static_cast<int>(current_arg.size())) {
-        optind++;
-        set_special_var(shell, "OPTIND", optind);
-        (void)cjsh_env::set_shell_variable_value("GETOPTS_POS", "1");
-        return getopts_parse(args, shell);
+    const bool plus = zsh && !current_arg.empty() && current_arg.front() == '+';
+    if (current_arg.size() < 2 || (current_arg.front() != '-' && !plus) || current_arg == "--") {
+        if (current_arg == "--") {
+            ++optind;
+        } else if (!ksh && !zsh) {
+            optind = std::min(optind, static_cast<int>(argv_count) + 1);
+        }
+        char_index = 1;
+        save();
+        if (!dash && !zsh) {
+            unset_special_var(shell, "OPTARG");
+        }
+        if (!zsh) {
+            set_special_var(shell, name, "?", true);
+        }
+        return 1;
     }
 
-    char opt = current_arg[static_cast<size_t>(char_index)];
-    char_index++;
-
+    const char opt = current_arg[static_cast<size_t>(char_index++)];
+    std::string opt_val(1, opt);
+    if (plus) {
+        opt_val.insert(opt_val.begin(), '+');
+    }
+    const bool optarg_set =
+        !zsh || (interpreter && interpreter->get_variable_manager().variable_is_set("OPTARG"));
+    const auto set_arg = [&](const std::string& value) {
+        if (optarg_set) {
+            set_special_var(shell, "OPTARG", value);
+        }
+    };
+    const auto clear_arg = [&](bool valid) {
+        if (zsh || (dash && valid)) {
+            set_arg("");
+        } else {
+            unset_special_var(shell, "OPTARG");
+        }
+    };
+    const auto finish_flag = [&] {
+        if (!zsh && static_cast<size_t>(char_index) >= current_arg.size()) {
+            ++optind;
+            char_index = 1;
+        }
+        save();
+        return 0;
+    };
     const bool silent_errors = !optstring.empty() && optstring.front() == ':';
     const auto report = [&](const std::string& message) {
         // OPTERR is a Bash variable. POSIX mode ignores it.
-        if (config::is_posix_mode() || cjsh_env::get_shell_variable_value("OPTERR") != "0") {
+        if (config::is_posix_mode() || ksh || zsh ||
+            cjsh_env::get_shell_variable_value("OPTERR") != "0") {
             print_error({ErrorType::INVALID_ARGUMENT, "getopts", message + opt, {}});
         }
     };
     const size_t opt_pos = opt == ':' ? std::string::npos : optstring.find(opt);
     if (opt_pos == std::string::npos) {
         set_special_var(shell, name, "?", true);
-
         if (silent_errors) {
-            set_special_var(shell, "OPTARG", std::string(1, opt));
+            set_arg(opt_val);
         } else {
-            unset_special_var(shell, "OPTARG");
+            clear_arg(false);
+            report("illegal option -- ");
         }
-
-        if (char_index >= static_cast<int>(current_arg.size())) {
-            optind++;
-            char_index = 1;
-        }
-        set_special_var(shell, "OPTIND", optind);
-        set_getopts_pos(char_index);
-
-        if (silent_errors) {
-            set_special_var(shell, name, "?", true);
-            return 0;
-        }
-
-        report("illegal option -- ");
-        return 0;
+        return finish_flag();
     }
-
-    std::string opt_val(1, opt);
     set_special_var(shell, name, opt_val, true);
-
-    if (opt_pos + 1 < optstring.size() && optstring[opt_pos + 1] == ':') {
-        std::string optarg;
-
-        if (char_index < static_cast<int>(current_arg.size())) {
-            optarg = current_arg.substr(static_cast<size_t>(char_index));
-            optind++;
-            char_index = 1;
-        } else {
-            optind++;
-            if (optind <= static_cast<int>(argv_count)) {
-                optarg = argv_at(static_cast<size_t>(optind - 1));
-                optind++;
-            } else {
-                if (silent_errors) {
-                    set_special_var(shell, name, ":", true);
-                    set_special_var(shell, "OPTARG", opt_val);
-                } else {
-                    report("option requires an argument -- ");
-                    set_special_var(shell, name, "?", true);
-                    unset_special_var(shell, "OPTARG");
-                }
-                set_special_var(shell, "OPTIND", optind);
-                (void)cjsh_env::set_shell_variable_value("GETOPTS_POS", "1");
-                return 0;
-            }
-            char_index = 1;
-        }
-
-        set_special_var(shell, "OPTARG", optarg);
-    } else {
-        unset_special_var(shell, "OPTARG");
-
-        if (char_index >= static_cast<int>(current_arg.size())) {
-            optind++;
-            char_index = 1;
-        }
+    if (opt_pos + 1 >= optstring.size() || optstring[opt_pos + 1] != ':') {
+        clear_arg(true);
+        return finish_flag();
     }
 
-    set_special_var(shell, "OPTIND", optind);
-    set_getopts_pos(char_index);
-
+    if (static_cast<size_t>(char_index) < current_arg.size()) {
+        set_arg(current_arg.substr(static_cast<size_t>(char_index)));
+        ++optind;
+    } else if (static_cast<size_t>(optind) < argv_count) {
+        set_arg(argv_at(static_cast<size_t>(optind)));
+        optind += 2;
+    } else {
+        if (silent_errors) {
+            set_special_var(shell, name, ":", true);
+            set_arg(opt_val);
+        } else {
+            report("option requires an argument -- ");
+            set_special_var(shell, name, "?", true);
+            clear_arg(false);
+        }
+        return finish_flag();
+    }
+    char_index = 1;
+    save();
     return 0;
 }

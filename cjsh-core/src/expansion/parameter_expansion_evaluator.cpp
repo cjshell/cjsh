@@ -54,6 +54,10 @@
 #include <vector>
 
 namespace {
+bool nounset_exempt(std::string_view name) {
+    return name == "@" || name == "*" || name == "-" || (name == "_" && config::is_ksh_mode());
+}
+
 constexpr auto kPatternMetaFlags = [] {
     std::array<std::uint8_t, 256> flags{};
     for (const char ch : {'*', '?', '[', '\\', '"', '\'', '(', ')', '|'}) {
@@ -160,7 +164,7 @@ std::string ParameterExpansionEvaluator::expand(const std::string& param_expr, s
                 // The order of the letters is the order that Bash uses.
                 auto collect_attributes = [&](const std::string& var_name) {
                     std::string attrs;
-                    std::uint8_t flags = 0;
+                    std::uint16_t flags = 0;
                     auto* interpreter = shell != nullptr ? shell->get_interpreter() : nullptr;
                     if (interpreter != nullptr) {
                         const auto& manager = interpreter->get_variable_manager();
@@ -257,6 +261,9 @@ std::string ParameterExpansionEvaluator::expand(const std::string& param_expr, s
         posix || param_expr[0] == '#' ? posix_parameter_name_end(param_expr) : std::string::npos;
     const bool length = param_expr[0] == '#' && param_expr.size() > 1 && end != 1;
     if (posix && end == std::string::npos) {
+        if (config::is_dash_mode()) {
+            throw InterpreterError("bad substitution", InterpreterError::Kind::Parameter);
+        }
         throw InterpreterError(
             "parameter expansion error: ${" + param_expr + "} is disabled in POSIX mode",
             InterpreterError::Kind::Parameter);
@@ -264,7 +271,7 @@ std::string ParameterExpansionEvaluator::expand(const std::string& param_expr, s
     if ((posix || length) && end == param_expr.size() && shell &&
         shell->get_shell_option(ShellOption::Nounset)) {
         const std::string name = param_expr.substr(length ? 1 : 0);
-        if (name != "@" && name != "*" && !is_variable_set(name)) {
+        if (!nounset_exempt(name) && !is_variable_set(name)) {
             throw InterpreterError(name + ": parameter not set", InterpreterError::Kind::Nounset);
         }
     }
@@ -318,40 +325,43 @@ std::string ParameterExpansionEvaluator::expand(const std::string& param_expr, s
             }
         }
 
-        size_t ref_end = 1;
-        if (ref_end < param_expr.size()) {
-            if (is_valid_identifier_start(param_expr[ref_end])) {
-                while (ref_end < param_expr.size() &&
-                       is_valid_identifier_char(param_expr[ref_end])) {
+        if (!config::is_ksh_mode()) {
+            size_t ref_end = 1;
+            if (ref_end < param_expr.size()) {
+                if (is_valid_identifier_start(param_expr[ref_end])) {
+                    while (ref_end < param_expr.size() &&
+                           is_valid_identifier_char(param_expr[ref_end])) {
+                        ++ref_end;
+                    }
+                } else if (std::isdigit(static_cast<unsigned char>(param_expr[ref_end])) != 0) {
+                    while (ref_end < param_expr.size() &&
+                           std::isdigit(static_cast<unsigned char>(param_expr[ref_end])) != 0) {
+                        ++ref_end;
+                    }
+                } else {
                     ++ref_end;
                 }
-            } else if (std::isdigit(static_cast<unsigned char>(param_expr[ref_end])) != 0) {
-                while (ref_end < param_expr.size() &&
-                       std::isdigit(static_cast<unsigned char>(param_expr[ref_end])) != 0) {
-                    ++ref_end;
+            }
+
+            if (ref_end < param_expr.size() &&
+                std::string_view(":#%/^,-=?+@").find(param_expr[ref_end]) !=
+                    std::string_view::npos) {
+                const std::string ref_name = param_expr.substr(1, ref_end - 1);
+                const std::string suffix = param_expr.substr(ref_end);
+                const std::string target_name = read_variable(ref_name);
+                if (target_name.empty()) {
+                    return expand(param_expr, ref_end);
                 }
-            } else {
-                ++ref_end;
+                return expand(target_name + suffix, target_name.size());
             }
-        }
 
-        if (ref_end < param_expr.size() &&
-            std::string_view(":#%/^,-=?+@").find(param_expr[ref_end]) != std::string_view::npos) {
-            const std::string ref_name = param_expr.substr(1, ref_end - 1);
-            const std::string suffix = param_expr.substr(ref_end);
-            const std::string target_name = read_variable(ref_name);
-            if (target_name.empty()) {
-                return expand(param_expr, ref_end);
+            std::string var_name = param_expr.substr(1);
+            if (read_indirect) {
+                return read_indirect(var_name);
             }
-            return expand(target_name + suffix, target_name.size());
+            std::string indirect_name = read_variable(var_name);
+            return read_variable(indirect_name);
         }
-
-        std::string var_name = param_expr.substr(1);
-        if (read_indirect) {
-            return read_indirect(var_name);
-        }
-        std::string indirect_name = read_variable(var_name);
-        return read_variable(indirect_name);
     }
 
     if (length) {
@@ -515,20 +525,37 @@ std::string ParameterExpansionEvaluator::expand(const std::string& param_expr, s
         op_pos = std::string::npos;
     }
 
+    const bool ksh_reference_name = config::is_ksh_mode() && param_expr[0] == '!';
     std::string var_name = param_expr.substr(0, op_pos);
-    std::string var_value = read_variable(var_name);
+    if (ksh_reference_name) {
+        var_name.erase(0, 1);
+    }
+    const auto var_is_set = [&] { return ksh_reference_name || is_variable_set(var_name); };
+    std::string var_value = ksh_reference_name ? var_name : read_variable(var_name);
+    if (ksh_reference_name && shell != nullptr && shell->get_interpreter() != nullptr) {
+        const auto& variables = shell->get_interpreter()->get_variable_manager();
+        if (variables.is_nameref(var_name)) {
+            var_value = variables.get_nameref_target(var_name);
+        }
+    }
 
     // The operators after Plus read the value. The others test it first.
     if (op == ParamOp::None || op > ParamOp::Plus) {
         const bool array_join =
             var_name.size() >= 3 && (var_name.compare(var_name.size() - 3, 3, "[@]") == 0 ||
                                      var_name.compare(var_name.size() - 3, 3, "[*]") == 0);
-        if (shell && shell->get_shell_option(ShellOption::Nounset) && var_name != "@" &&
-            var_name != "*" && var_name != "-" && !array_join && !is_variable_set(var_name)) {
+        if (shell && shell->get_shell_option(ShellOption::Nounset) && !nounset_exempt(var_name) &&
+            !array_join && !var_is_set()) {
             throw InterpreterError("parameter expansion error: " + var_name + ": parameter not set",
                                    InterpreterError::Kind::Nounset);
         }
         if (op == ParamOp::None) {
+            if (ksh_reference_name && shell && shell->get_shell_option(ShellOption::Nounset) &&
+                !is_variable_set(var_name)) {
+                throw InterpreterError(
+                    "parameter expansion error: " + var_name + ": parameter not set",
+                    InterpreterError::Kind::Nounset);
+            }
             return var_value;
         }
     }
@@ -545,25 +572,25 @@ std::string ParameterExpansionEvaluator::expand(const std::string& param_expr, s
 
     switch (op) {
         case ParamOp::ColonMinus:
-            return (is_variable_set(var_name) && !var_value.empty()) ? var_value : expand_operand();
+            return (var_is_set() && !var_value.empty()) ? var_value : expand_operand();
         case ParamOp::Minus:
-            return is_variable_set(var_name) ? var_value : expand_operand();
+            return var_is_set() ? var_value : expand_operand();
         case ParamOp::ColonAssign:
-            if (!is_variable_set(var_name) || var_value.empty()) {
+            if (!var_is_set() || var_value.empty()) {
                 std::string expanded_operand = expand_operand();
                 write_variable(var_name, expanded_operand);
                 return expanded_operand;
             }
             return var_value;
         case ParamOp::Assign:
-            if (!is_variable_set(var_name)) {
+            if (!var_is_set()) {
                 std::string expanded_operand = expand_operand();
                 write_variable(var_name, expanded_operand);
                 return expanded_operand;
             }
             return var_value;
         case ParamOp::ColonError:
-            if (!is_variable_set(var_name) || var_value.empty()) {
+            if (!var_is_set() || var_value.empty()) {
                 const std::string operand = make_operand();
                 std::string expanded_operand =
                     operand.empty() ? operand : (expand_word ? expand_word(operand) : operand);
@@ -576,7 +603,7 @@ std::string ParameterExpansionEvaluator::expand(const std::string& param_expr, s
             }
             return var_value;
         case ParamOp::Error:
-            if (!is_variable_set(var_name)) {
+            if (!var_is_set()) {
                 const std::string operand = make_operand();
                 std::string expanded_operand =
                     operand.empty() ? operand : (expand_word ? expand_word(operand) : operand);
@@ -589,10 +616,9 @@ std::string ParameterExpansionEvaluator::expand(const std::string& param_expr, s
             }
             return var_value;
         case ParamOp::ColonPlus:
-            return (is_variable_set(var_name) && !var_value.empty()) ? expand_operand()
-                                                                     : std::string{};
+            return (var_is_set() && !var_value.empty()) ? expand_operand() : std::string{};
         case ParamOp::Plus:
-            return is_variable_set(var_name) ? expand_operand() : std::string{};
+            return var_is_set() ? expand_operand() : std::string{};
         case ParamOp::PrefixShort:
             return pattern_match_prefix(var_value, expand_operand(true), false);
         case ParamOp::PrefixLong:
@@ -604,7 +630,7 @@ std::string ParameterExpansionEvaluator::expand(const std::string& param_expr, s
         case ParamOp::ReplaceFirst:
         case ParamOp::ReplaceAll:
             // An empty value can match, but an unset parameter has no value.
-            return var_value.empty() && !is_variable_set(var_name)
+            return var_value.empty() && !var_is_set()
                        ? var_value
                        : pattern_substitute(var_value, make_operand(), op == ParamOp::ReplaceAll);
         case ParamOp::UpperFirst:
@@ -763,16 +789,22 @@ std::string ParameterExpansionEvaluator::pattern_substitute(const std::string& v
     char quote = '\0';  // The quote character, or $ for $'...'.
     size_t parentheses = 0;
     size_t braces = 0;
-    // In ${x////y}, the slash after // is the pattern.
-    for (size_t i = global && replacement_expr[0] == '/' ? 1 : 0; i < replacement_expr.size();
-         ++i) {
+    const bool zsh = config::is_zsh_mode();
+    const bool ksh = config::is_ksh_mode();
+    // A slash after // separates an empty pattern from its replacement in ksh93 and Zsh.
+    const size_t scan_start = global && replacement_expr[0] == '/' && !ksh && !zsh ? 1 : 0;
+    for (size_t i = scan_start; i < replacement_expr.size(); ++i) {
         const char ch = replacement_expr[i];
         if (escaped) {
             escaped = false;
             continue;
         }
+        if (zsh && ch == '/' && parentheses == 0 && braces == 0) {
+            slash_pos = i;
+            break;
+        }
         const bool after_dollar = std::exchange(dollar, ch == '$' && !dollar);
-        if (ch == '\\' && quote != '\'') {
+        if (ch == '\\' && (quote != '\'' || zsh)) {
             escaped = true;
             continue;
         }
@@ -853,7 +885,7 @@ std::string ParameterExpansionEvaluator::pattern_substitute(const std::string& v
         }
     }
 
-    if (pattern.empty()) {
+    if (pattern.empty() && !ksh && !zsh) {
         return value;
     }
 
@@ -875,19 +907,33 @@ std::string ParameterExpansionEvaluator::pattern_substitute(const std::string& v
     }
     if (pattern.empty()) {
         const std::string rendered = render_patsub_replacement(replacement, "", patsub_enabled);
-        if (anchor_prefix) {
-            return rendered + value;
-        }
         if (anchor_suffix) {
             return value + rendered;
         }
-        return value;
+        if (anchor_prefix || ((ksh || zsh) && (!global || value.empty()))) {
+            return rendered + value;
+        }
+        if ((!ksh && !zsh) || rendered.empty()) {
+            return value;
+        }
+        // Both shells insert before each character. Only ksh93 also inserts at the end.
+        std::string result;
+        const auto offsets = string_utils::character_offsets(value);
+        for (size_t i = 0; i + 1 < offsets.size(); ++i) {
+            result += rendered;
+            result.append(value, offsets[i], offsets[i + 1] - offsets[i]);
+        }
+        if (ksh) {
+            result += rendered;
+        }
+        return result;
     }
 
     const std::string match_value = nocasematch ? string_utils::to_lower_copy(value) : value;
     const std::string match_pattern = nocasematch ? string_utils::to_lower_copy(pattern) : pattern;
     const bool literal_pattern = is_literal_pattern(match_pattern);
-    if (!literal_pattern && !::PatternMatcher::can_match_substitution(match_pattern)) {
+    if (!literal_pattern && !::PatternMatcher::can_match_substitution(match_pattern) &&
+        !config::is_ksh_mode()) {
         return value;
     }
 
@@ -1061,8 +1107,8 @@ bool ParameterExpansionEvaluator::try_evaluate_substring(const std::string& para
     const bool array_join =
         var_name.size() >= 3 && (var_name.compare(var_name.size() - 3, 3, "[@]") == 0 ||
                                  var_name.compare(var_name.size() - 3, 3, "[*]") == 0);
-    if (shell && shell->get_shell_option(ShellOption::Nounset) && var_name != "@" &&
-        var_name != "*" && var_name != "-" && !array_join && !is_variable_set(var_name)) {
+    if (shell && shell->get_shell_option(ShellOption::Nounset) && !nounset_exempt(var_name) &&
+        !array_join && !is_variable_set(var_name)) {
         throw InterpreterError("parameter expansion error: " + var_name + ": parameter not set",
                                InterpreterError::Kind::Nounset);
     }

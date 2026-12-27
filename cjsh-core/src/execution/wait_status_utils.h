@@ -39,7 +39,7 @@ std::string signal_text(int signal_number);
 // The text for a process that a signal ended. Empty for SIGINT, SIGPIPE, and other statuses.
 std::string signal_message(int status);
 
-int to_exit_code(int status, int fallback = 1);
+int to_exit_code(int status, int fallback = 1, int signal_base = 128);
 
 }  // namespace wait_status_utils
 

@@ -35,6 +35,7 @@
 
 class Shell;
 
+int coprocess_input_fd();
 int coproc_command(const std::vector<std::string>& args, Shell* shell);
 int run_coprocess(const std::string& name, const std::string& display, Shell* shell,
                   const std::function<int()>& child);

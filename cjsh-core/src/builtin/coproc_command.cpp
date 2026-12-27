@@ -189,6 +189,10 @@ bool check_coprocess_support() {
 
 }  // namespace
 
+int coprocess_input_fd() {
+    return coprocess_read_fd;
+}
+
 int run_coprocess(const std::string& name, const std::string& display, Shell* shell,
                   const std::function<int()>& child) {
     return check_coprocess_support() ? launch_coprocess(name, display, shell, child) : 1;

@@ -43,6 +43,7 @@
 #include "shell.h"
 #include "shell_dialect.h"
 #include "shell_env.h"
+#include "shopt_command.h"
 #include "string_utils.h"
 
 namespace parameter_utils {
@@ -118,6 +119,9 @@ std::string get_special_parameter_value(const std::string& var_name, const Shell
         owner = shell.get();
     }
     if (var_name == "-") {
+        if (config::is_zsh_mode() && owner) {
+            return zsh_option_flags(*owner);
+        }
         std::string flags;
         auto append_flag = [&](char flag, bool enabled) {
             if (enabled && flags.find(flag) == std::string::npos) {
@@ -134,7 +138,9 @@ std::string get_special_parameter_value(const std::string& var_name, const Shell
             append_flag('i', owner->get_interactive_mode());
             append_flag('m', owner->get_shell_option(ShellOption::Monitor));
             for (const auto& descriptor : get_shell_option_descriptors()) {
-                if (descriptor.short_flag == 0) {
+                if (descriptor.short_flag == 0 ||
+                    (config::is_ksh_mode() && (descriptor.option == ShellOption::Functrace ||
+                                               descriptor.option == ShellOption::Errtrace))) {
                     continue;
                 }
                 append_flag(descriptor.short_flag, owner->get_shell_option(descriptor.option));
@@ -150,12 +156,20 @@ std::string get_special_parameter_value(const std::string& var_name, const Shell
             }
             return ordered;
         }
+        if (config::is_ksh_mode()) {
+            append_flag('s', config::commands_from_stdin ||
+                                 (config::execute_command && !config::command_has_argv0));
+        }
         // The order of Bash: lowercase flags, uppercase flags, and the source of the input.
         std::sort(flags.begin(), flags.end(), [](unsigned char left, unsigned char right) {
             return std::make_pair(std::isupper(left) != 0, left) <
                    std::make_pair(std::isupper(right) != 0, right);
         });
-        append_flag('c', !config::is_posix_mode() && config::execute_command);
+        if (config::is_ksh_mode() && config::execute_command) {
+            flags.insert(flags.begin(), 'c');
+        } else {
+            append_flag('c', !config::is_posix_mode() && config::execute_command);
+        }
         append_flag('s', config::commands_from_stdin);
         return flags;
     }

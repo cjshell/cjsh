@@ -52,6 +52,7 @@ struct GrammarRules {
     // POSIX reads "a &> b" as "a &" and "> b". A syntax check reports the operator.
     bool ampersand_ends_command = false;
     bool process_substitution = false;                // <( list ) and >( list )
+    bool case_fallthrough = false;                    // ;& (POSIX.1-2024)
     bool case_continue_matching = false;              // ;;& (;& is in POSIX.1-2024)
     bool arithmetic_subshell_with_separator = false;  // $(( list; )) runs a subshell
     bool background_separator = false;  // an optional semicolon after a background operator
@@ -62,6 +63,7 @@ struct GrammarRules {
     bool array_literal_operand = false;
     // ${a[0]}, ${x:1:2}, ${x/a/b}, ${!x}, ${x^^}, ${x,,}, and ${x@Q}
     bool bash_parameter_operators = false;
+    bool check_zsh_substitutions = false;
     bool repeated_bang = false;            // ! ! pipeline
     bool any_function_name = false;        // name-with-dashes() ... (POSIX requires a name)
     bool reject_in_loop_variable = false;  // for in in words: a likely typo
@@ -90,6 +92,8 @@ GrammarRules with_runtime_extensions(GrammarRules rules);
 // The rules for the current dialect and extglob option.
 GrammarRules current_grammar_rules();
 bool is_zsh_glob_qualifier(std::string_view suffix);
+bool has_zsh_ksh_glob_operator(std::string_view text);
+bool has_zsh_unclosed_glob_bracket(std::string_view text);
 
 // The reserved words of the grammar. Use this list for parsing, alias expansion, and type.
 // The operators of a [[ ]] command.

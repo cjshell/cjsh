@@ -52,6 +52,10 @@ const char* shell_dialect_name();
 constexpr bool uses_posix_grammar(ShellDialect dialect) {
     return dialect == ShellDialect::Posix || dialect == ShellDialect::Dash;
 }
+constexpr bool supplies_pipestatus(ShellDialect dialect) {
+    return dialect == ShellDialect::Cjsh || dialect == ShellDialect::Bash ||
+           dialect == ShellDialect::Posix;
+}
 constexpr bool rejects_local_option(ShellDialect dialect, std::string_view operand) {
     if (dialect == ShellDialect::Dash && operand == "-") {
         return false;
@@ -63,10 +67,16 @@ bool is_posix_mode();
 bool is_dash_mode();
 bool is_ksh_mode();
 bool is_zsh_mode();
+int syntax_error_status(bool sourced_file = false);
 bool is_bash_mode();
 bool uses_bash_variables();
-inline bool is_readonly_bash_variable(std::string_view name) {
-    return ((name == "SHELLOPTS" || name == "BASHOPTS" || name == "BASH_VERSINFO") &&
+inline bool is_zsh_dimension(std::string_view name) {
+    return (name == "LINES" || name == "COLUMNS") && is_zsh_mode();
+}
+inline bool is_readonly_dialect_variable(std::string_view name) {
+    return ((name == "UID" || name == "EUID") && !is_posix_mode() && !is_ksh_mode()) ||
+           ((name == "GID" || name == "EGID" || name == "ZSH_SUBSHELL") && is_zsh_mode()) ||
+           ((name == "SHELLOPTS" || name == "BASHOPTS" || name == "BASH_VERSINFO") &&
             uses_bash_variables()) ||
            (name == "PPID" && is_bash_mode());
 }

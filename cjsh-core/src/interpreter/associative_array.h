@@ -41,6 +41,8 @@ class AssociativeArray {
    public:
     // Return the value of KEY. Insert an empty value if there is none.
     std::string& operator[](const std::string& key);
+    void set_empty_compound(const std::string& key);
+    bool is_compound(const std::string& key) const;
     const std::string* find(const std::string& key) const;
     bool erase(const std::string& key);
     void clear() {
@@ -60,6 +62,7 @@ class AssociativeArray {
     struct Item {
         std::string value;
         std::uint64_t insertion = 0;
+        bool compound = false;
     };
     std::map<std::string, Item> items_;
     std::uint64_t insertions_ = 0;
