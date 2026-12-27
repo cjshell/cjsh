@@ -40,7 +40,6 @@
 #include <cctype>
 #include <cerrno>
 #include <cstdio>
-#include <stdexcept>
 #include <string>
 #include <unordered_map>
 #include <utility>
@@ -48,6 +47,7 @@
 
 #include "error_out.h"
 #include "exec.h"
+#include "interpreter_error.h"
 #include "isocline.h"
 #include "job_control.h"
 #include "numeric_utils.h"
@@ -918,7 +918,8 @@ void SignalHandler::process_trapped_signal(int signum) {
     }
     // dash and Bash crash when the actions nest without end.
     if (cjsh_env::stack_nearly_exhausted()) {
-        throw std::runtime_error("trap: maximum nesting depth exceeded");
+        throw InterpreterError("trap: maximum nesting depth exceeded",
+                               InterpreterError::Kind::Nesting);
     }
     const int saved_status =
         numeric_utils::parse_exit_status_or(cjsh_env::get_shell_variable_value("?"), 0);

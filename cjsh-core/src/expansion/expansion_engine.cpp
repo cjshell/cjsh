@@ -42,7 +42,6 @@
 #include <limits>
 #include <memory>
 #include <optional>
-#include <stdexcept>
 #include <string>
 #include <string_view>
 #include <system_error>
@@ -50,6 +49,7 @@
 #include <utility>
 #include <vector>
 
+#include "interpreter_error.h"
 #include "pattern_matcher.h"
 #include "quote_info.h"
 #include "shell.h"
@@ -847,7 +847,7 @@ std::vector<std::string> ExpansionEngine::expand_wildcards(const std::string& pa
 
     auto finish_no_match = [&]() -> std::vector<std::string> {
         if (failglob_enabled) {
-            throw std::runtime_error("no match: " + unescaped);
+            throw InterpreterError("no match: " + unescaped, InterpreterError::Kind::GlobNoMatch);
         }
         if (nullglob_enabled) {
             return {};

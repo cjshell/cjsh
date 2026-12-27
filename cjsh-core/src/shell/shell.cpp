@@ -46,7 +46,6 @@
 #include <memory>
 #include <optional>
 #include <sstream>
-#include <stdexcept>
 #include <string>
 #include <string_view>
 #include <system_error>
@@ -63,6 +62,7 @@
 #include "flags.h"
 #include "grammar_rules.h"
 #include "interpreter.h"
+#include "interpreter_error.h"
 #include "interpreter_utils.h"
 #include "isocline.h"
 #include "job_control.h"
@@ -556,7 +556,8 @@ int Shell::execute_script_file(const std::filesystem::path& path, bool optional)
         print_error({ErrorType::FATAL_ERROR, "", "shell not initialized properly", {}});
     }
     if (cjsh_env::stack_nearly_exhausted()) {
-        throw std::runtime_error("source: maximum nesting depth exceeded");
+        throw InterpreterError("source: maximum nesting depth exceeded",
+                               InterpreterError::Kind::Nesting);
     }
 
     // Keep symlink and parent components together so the OS resolves them in order.

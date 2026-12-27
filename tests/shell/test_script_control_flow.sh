@@ -58,7 +58,7 @@ WATCHDOG='$SIG{INT} = $SIG{QUIT} = "DEFAULT"; alarm 10; exec @ARGV'
 
 # check DIALECT DESCRIPTION SCRIPT STATUS STDOUT [STDERR [FILES [C_STATUS]]]
 # An empty STDERR requires empty stderr. '*' accepts any stderr. Otherwise stderr
-# must contain STDERR.
+# must contain STDERR. For "line " diagnostics, also check the source name.
 # FILES, when given, is the sorted list of new files in the work directory.
 check() {
     CASES=$((CASES + 1))
@@ -98,6 +98,10 @@ run_check() {
             :
         elif [ -z "$expected_error" ]; then
             [ -z "$diagnostic" ] || ok=false
+        elif [ "${expected_error#line }" != "$expected_error" ]; then
+            source_name=${CJSH_PATH##*/}
+            [ "$mode" = file ] && source_name=$job/script
+            [ "$diagnostic" = "$source_name: $expected_error" ] || ok=false
         else
             case $diagnostic in
                 *"$expected_error"*) ;;
@@ -254,6 +258,61 @@ echo NO' 1 ''
         unset_status=1 unset_c_status=127
     else
         unset_status=2 unset_c_status=2
+    fi
+    check "$dialect" 'arithmetic preserves the nounset location and context' \
+        '{ unset x; set -u
+echo "$((x))"; }; echo after' "$unset_status" '' \
+        'line 2: runtime error: x: parameter not set while evaluating $((x))' '' "$unset_c_status"
+    check "$dialect" 'parameter errors retain the command location' \
+        '{ unset x
+echo "${x?boom}"; }; echo after' "$unset_status" '' \
+        'line 2: runtime error: parameter expansion error: x: boom in ${x?boom}' '' "$unset_c_status"
+    check "$dialect" 'the function nesting limit stops the script' \
+        'f() {
+f; }; f; echo after' "$unset_status" '' \
+        'line 2: runtime error: f: maximum nesting depth exceeded' '' "$unset_c_status"
+    check "$dialect" 'the eval nesting limit stops the script' \
+        'e="eval \"\$e\""; eval "$e"; echo after' "$unset_status" '' \
+        'eval: maximum nesting depth exceeded' '' "$unset_c_status"
+    check "$dialect" 'the source nesting limit stops the script' \
+        'printf ". ./loop.sh\n" > loop.sh; . ./loop.sh; echo after' "$unset_status" '' \
+        'source: maximum nesting depth exceeded' '' "$unset_c_status"
+    check "$dialect" 'TERM interrupts assignment expansion without a diagnostic' \
+        'echo before; x=$(kill -TERM $$); echo after' 143 before
+    check "$dialect" 'interrupted argument expansion preserves the trap exit status' \
+        'trap "exit 37" TERM; echo before; echo "$(kill -TERM $$)"; echo after' 37 before
+    if [ "$dialect" = native ]; then
+        check native 'redirect target text cannot trigger a nesting failure' \
+            'echo 2>&"x: maximum nesting depth exceeded"; echo "next $?"' 0 'next 1' \
+            'x: maximum nesting depth exceeded: ambiguous redirect'
+        check native 'redirect target text cannot trigger a parameter failure' \
+            'echo 2>&"parameter expansion error: boom"; echo "next $?"' 0 'next 1' \
+            'parameter expansion error: boom: ambiguous redirect'
+        check native 'redirect target text cannot trigger a nounset failure' \
+            'set -u; echo 2>&"x: parameter not set"; echo "next $?"' 0 'next 1' \
+            'x: parameter not set: ambiguous redirect'
+        check native 'arithmetic text cannot trigger a parameter failure' \
+            'echo "$((1 + parameter expansion error:))"
+echo "next $?"' 0 'next 1' 'while evaluating $((1 + parameter expansion error:))'
+        check native 'arithmetic text cannot trigger a nesting failure' \
+            'echo "$((1 + x: maximum nesting depth exceeded))"
+echo "next $?"' 0 'next 1' 'while evaluating $((1 + x: maximum nesting depth exceeded))'
+        check native 'arithmetic text cannot trigger a nounset failure' \
+            'set -u; x=1; echo "$((1 + x: parameter not set))"
+echo "next $?"' 0 'next 1' 'while evaluating $((1 + x: parameter not set))'
+        check native 'failglob pattern text cannot trigger a parameter failure' \
+            'shopt -s failglob; echo "parameter expansion error: "*; echo "next $?"' 0 'next 1' \
+            'no match: parameter expansion error: *'
+        check native 'failglob pattern text cannot trigger a list abort' \
+            'shopt -s failglob; echo *"cjsh_missing_glob: bad substitution"; echo "same $?"' 0 \
+            'same 1' 'no match: *cjsh_missing_glob: bad substitution'
+        check native 'integer assignment preserves nounset failure' \
+            'set -u; declare -i n; n=unset_var; echo after' "$unset_status" '' \
+            'unset_var: parameter not set while evaluating $((unset_var))' '' "$unset_c_status"
+    else
+        check posix 'descriptor text cannot downgrade a POSIX redirect failure' \
+            'echo 2>&"x: ambiguous redirect"; echo "next $?"' 2 '' \
+            'invalid file descriptor: x: ambiguous redirect'
     fi
     check "$dialect" 'set -u stops the script' \
         'set -u; echo before; echo $x; echo after' "$unset_status" before 'x: parameter not set' '' \

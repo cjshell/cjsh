@@ -71,6 +71,7 @@
 #include "function_ref.h"
 #include "grammar_rules.h"
 #include "interpreter.h"
+#include "interpreter_error.h"
 #include "interpreter_utils.h"
 #include "numeric_utils.h"
 #include "parameter_utils.h"
@@ -222,7 +223,7 @@ CommandRedirectionType tree_redirection_type(const syntax::Redirection& redirect
     if (redirect.op == ">&" || redirect.op == "<&") {
         return Type::Duplicate;
     }
-    throw std::runtime_error("unsupported redirection: " + redirect.op);
+    throw InterpreterError("unsupported redirection: " + redirect.op);
 }
 
 // These commands apply errexit and ERR while executing their bodies.
@@ -1752,7 +1753,7 @@ int ShellScriptInterpreter::execute_expanded_pipeline(const syntax::Pipeline& pi
                     }
                     ++candidate;
                 }
-                throw std::runtime_error("unable to allocate file descriptor");
+                throw InterpreterError("unable to allocate file descriptor");
             };
             for (const auto& redirect : stage.redirections) {
                 auto type = tree_redirection_type(redirect);
@@ -1787,8 +1788,8 @@ int ShellScriptInterpreter::execute_expanded_pipeline(const syntax::Pipeline& pi
                         int close_fd = -1;
                         if (!existing || existing->empty() ||
                             !numeric_utils::parse_int_strict(*existing, close_fd) || close_fd < 0) {
-                            throw std::runtime_error("invalid file descriptor: " +
-                                                     redirect.fd_variable);
+                            throw InterpreterError("invalid file descriptor: " +
+                                                   redirect.fd_variable);
                         }
                         prepared.add_redirection(CommandRedirectionType::Close, "", close_fd, -1);
                         continue;
@@ -1796,8 +1797,9 @@ int ShellScriptInterpreter::execute_expanded_pipeline(const syntax::Pipeline& pi
                     const auto name =
                         redirect.fd_variable.substr(0, redirect.fd_variable.find('['));
                     if (!variable_manager.writable(name, "redirection")) {
-                        throw std::runtime_error(redirect.fd_variable +
-                                                 ": cannot assign file descriptor");
+                        throw InterpreterError(
+                            redirect.fd_variable + ": cannot assign file descriptor",
+                            InterpreterError::Kind::Redirect);
                     }
                     const int allocated_fd = allocate_named_fd();
                     const auto prior = variable_manager.get_variable_if_set(redirect.fd_variable);
@@ -1805,8 +1807,9 @@ int ShellScriptInterpreter::execute_expanded_pipeline(const syntax::Pipeline& pi
                         {redirect.fd_variable, prior.has_value(), prior.value_or("")});
                     if (!variable_manager.assign_variable(redirect.fd_variable,
                                                           std::to_string(allocated_fd), false)) {
-                        throw std::runtime_error(redirect.fd_variable +
-                                                 ": cannot assign file descriptor");
+                        throw InterpreterError(
+                            redirect.fd_variable + ": cannot assign file descriptor",
+                            InterpreterError::Kind::Redirect);
                     }
                     fd = allocated_fd;
                     if (type == CommandRedirectionType::Input) {
@@ -1839,9 +1842,10 @@ int ShellScriptInterpreter::execute_expanded_pipeline(const syntax::Pipeline& pi
                                redirect.fd_variable.empty() && !config::is_posix_mode()) {
                         type = CommandRedirectionType::BothOutput;
                     } else if (config::is_posix_mode()) {
-                        throw std::runtime_error("invalid file descriptor: " + value);
+                        throw InterpreterError("invalid file descriptor: " + value);
                     } else {
-                        throw std::runtime_error(value + ": ambiguous redirect");
+                        throw InterpreterError(value + ": ambiguous redirect",
+                                               InterpreterError::Kind::Redirect);
                     }
                 } else if (type == CommandRedirectionType::ReadWrite && fd < 0) {
                     fd = STDIN_FILENO;
@@ -2815,7 +2819,8 @@ std::optional<std::string> ShellScriptInterpreter::expand_line_as_word(std::stri
 
 int ShellScriptInterpreter::execute_eval(const std::string& source) {
     if (cjsh_env::stack_nearly_exhausted()) {
-        throw std::runtime_error("eval: maximum nesting depth exceeded");
+        throw InterpreterError("eval: maximum nesting depth exceeded",
+                               InterpreterError::Kind::Nesting);
     }
     ++eval_execution_depth;
     struct EvalScope {
@@ -3562,8 +3567,10 @@ size_t parameter_end(std::string_view expr, size_t subscript_end) {
     if (end == 0 || end == std::string_view::npos || !parameter_operation_at(expr, end)) {
         // Bash also ends the shell for an unknown transformation.
         const bool transformation = end < expr.size() && end > 0 && expr[end] == '@';
-        throw std::runtime_error((transformation ? "parameter expansion error: ${" : "${") +
-                                 std::string(expr) + "}: bad substitution");
+        throw InterpreterError(
+            (transformation ? "parameter expansion error: ${" : "${") + std::string(expr) +
+                "}: bad substitution",
+            transformation ? InterpreterError::Kind::Parameter : InterpreterError::Kind::ListAbort);
     }
     return end;
 }
@@ -4007,7 +4014,8 @@ void check_parameter_set(std::string_view name) {
     if (name != "PPID" && name != "OPTIND" && name != "LINENO" && is_bash_dynamic_variable(name)) {
         return;
     }
-    throw std::runtime_error(std::string(name) + ": parameter not set");
+    throw InterpreterError(std::string(name) + ": parameter not set",
+                           InterpreterError::Kind::Nounset);
 }
 
 }  // namespace
@@ -4049,7 +4057,7 @@ void ShellScriptInterpreter::expand_here_document(std::string& body, std::string
             if (parameter_expansion_failed()) {
                 return;
             }
-            throw std::runtime_error("invalid here-document expansion");
+            throw InterpreterError("invalid here-document expansion");
         }
     }
     body = std::move(expanded);
@@ -4077,7 +4085,8 @@ std::string ShellScriptInterpreter::expand_tree_parameter(
         if (const auto lookup = variable_manager.find_plain_scalar_ptr(name); lookup.resolved) {
             if (lookup.value == nullptr) {
                 if (shell && shell->get_shell_option(ShellOption::Nounset)) {
-                    throw std::runtime_error(name + ": parameter not set");
+                    throw InterpreterError(name + ": parameter not set",
+                                           InterpreterError::Kind::Nounset);
                 }
                 return "0";
             }
@@ -4115,8 +4124,9 @@ std::string ShellScriptInterpreter::expand_tree_parameter(
                     if (lookup.resolved) {
                         if (lookup.value == nullptr) {
                             if (shell && shell->get_shell_option(ShellOption::Nounset)) {
-                                throw std::runtime_error("parameter expansion error: " + name +
-                                                         ": parameter not set");
+                                throw InterpreterError(
+                                    "parameter expansion error: " + name + ": parameter not set",
+                                    InterpreterError::Kind::Nounset);
                             }
                             return {};
                         }
@@ -4177,8 +4187,9 @@ std::string ShellScriptInterpreter::expand_tree_parameter(
                         if (lookup.resolved) {
                             if (lookup.value == nullptr) {
                                 if (shell && shell->get_shell_option(ShellOption::Nounset)) {
-                                    throw std::runtime_error("parameter expansion error: " + name +
-                                                             ": parameter not set");
+                                    throw InterpreterError("parameter expansion error: " + name +
+                                                               ": parameter not set",
+                                                           InterpreterError::Kind::Nounset);
                                 }
                                 return {};
                             }
@@ -4248,8 +4259,9 @@ std::string ShellScriptInterpreter::expand_tree_parameter(
                             if (val_lookup.resolved) {
                                 if (val_lookup.value == nullptr) {
                                     if (shell && shell->get_shell_option(ShellOption::Nounset)) {
-                                        throw std::runtime_error("parameter expansion error: " +
-                                                                 name + ": parameter not set");
+                                        throw InterpreterError("parameter expansion error: " +
+                                                                   name + ": parameter not set",
+                                                               InterpreterError::Kind::Nounset);
                                     }
                                     return {};
                                 }
@@ -4333,13 +4345,15 @@ std::string ShellScriptInterpreter::expand_tree_parameter(
         }
         if (symbol < expr.size() && expr[symbol] == '=') {
             if (parameter->name.empty()) {
-                throw std::runtime_error(parameter->label + ": invalid indirect expansion");
+                throw InterpreterError(parameter->label + ": invalid indirect expansion",
+                                       InterpreterError::Kind::ListAbort);
             }
             if (!is_valid_identifier(parameter->name)) {
                 // Only an assignment needs a name. A present value stays.
                 const auto value = variable_manager.get_variable_if_set(parameter->name);
                 if (!value || (symbol != op && value->empty())) {
-                    throw std::runtime_error(parameter->name + ": invalid variable name");
+                    throw InterpreterError(parameter->name + ": invalid variable name",
+                                           InterpreterError::Kind::ListAbort);
                 }
             }
             return expand_resolved(parameter->name);
@@ -4389,7 +4403,8 @@ std::string ShellScriptInterpreter::expand_parameter_name(const syntax::WordPart
                 const auto entries =
                     variable_manager.get_array_entries(resolved.substr(1, resolved.size() - 2));
                 if (entries.empty() || std::stoll(entries.back().first) + index < -1) {
-                    throw std::runtime_error("[" + key + "]: bad array subscript");
+                    throw InterpreterError("[" + key + "]: bad array subscript",
+                                           InterpreterError::Kind::ListAbort);
                 }
             }
         }
@@ -4409,11 +4424,13 @@ std::string ShellScriptInterpreter::expand_subscript(std::string_view text, bool
         if (!quoted) {
             return std::string(text);
         }
-        throw std::runtime_error("[" + std::string(text) + "]: bad array subscript");
+        throw InterpreterError("[" + std::string(text) + "]: bad array subscript",
+                               InterpreterError::Kind::ListAbort);
     }
     if (contains_command(reference->part())) {
-        throw std::runtime_error(std::string(text) +
-                                 ": a subscript from a value cannot run a command");
+        throw InterpreterError(
+            std::string(text) + ": a subscript from a value cannot run a command",
+            InterpreterError::Kind::ListAbort);
     }
     return expand_parameter_operand(reference->part(), reference->source, quoted,
                                     reference->subscript, {});
@@ -4452,7 +4469,8 @@ std::optional<ShellScriptInterpreter::IndirectParameter> ShellScriptInterpreter:
             !variable_manager.is_associative_array(reference)) {
             const auto exported = cjsh_env::exported_variable_names();
             if (!std::binary_search(exported.begin(), exported.end(), reference)) {
-                throw std::runtime_error(reference + ": invalid indirect expansion");
+                throw InterpreterError(reference + ": invalid indirect expansion",
+                                       InterpreterError::Kind::ListAbort);
             }
         }
     }
@@ -4464,7 +4482,8 @@ std::optional<ShellScriptInterpreter::IndirectParameter> ShellScriptInterpreter:
                          (reference.compare(reference.size() - 3, 3, "[@]") == 0 ||
                           reference.compare(reference.size() - 3, 3, "[*]") == 0);
         if (all) {
-            throw std::runtime_error(reference + ": invalid indirect expansion");
+            throw InterpreterError(reference + ": invalid indirect expansion",
+                                   InterpreterError::Kind::ListAbort);
         }
         return result;
     }
@@ -4479,11 +4498,13 @@ std::optional<ShellScriptInterpreter::IndirectParameter> ShellScriptInterpreter:
     }
     const auto target = parse_element_reference(result.name);
     if (!target) {
-        throw std::runtime_error(result.name + ": invalid variable name");
+        throw InterpreterError(result.name + ": invalid variable name",
+                               InterpreterError::Kind::ListAbort);
     }
     if (contains_command(target->part())) {
         // Bash runs the command. The value is data, so this shell does not.
-        throw std::runtime_error(result.name + ": a subscript from a value cannot run a command");
+        throw InterpreterError(result.name + ": a subscript from a value cannot run a command",
+                               InterpreterError::Kind::ListAbort);
     }
     result.name =
         expand_parameter_name(target->part(), target->source, target->subscript, result.name);
@@ -4553,10 +4574,12 @@ std::optional<syntax::Span> ShellScriptInterpreter::apply_array_operation(
     std::string name = positional ? array.name : array.name + (array.star ? "[*]" : "[@]");
     if (symbol == '=') {
         if (parameter != nullptr) {
-            throw std::runtime_error(name + ": invalid variable name");
+            throw InterpreterError(name + ": invalid variable name",
+                                   InterpreterError::Kind::ListAbort);
         }
-        throw std::runtime_error(positional ? "$" + name + ": cannot assign in this way"
-                                            : name + ": bad array subscript");
+        throw InterpreterError(positional ? "$" + name + ": cannot assign in this way"
+                                          : name + ": bad array subscript",
+                               InterpreterError::Kind::ListAbort);
     }
     if (parameter != nullptr) {
         name = parameter->label;
@@ -4565,7 +4588,8 @@ std::optional<syntax::Span> ShellScriptInterpreter::apply_array_operation(
     if (message.empty()) {
         message = check_null ? "parameter null or not set" : "parameter not set";
     }
-    throw std::runtime_error("parameter expansion error: " + name + ": " + message);
+    throw InterpreterError("parameter expansion error: " + name + ": " + message,
+                           InterpreterError::Kind::Parameter);
 }
 
 void ShellScriptInterpreter::transform_array_fields(const syntax::WordPart& part,
@@ -4747,7 +4771,7 @@ std::string ShellScriptInterpreter::expand_parameter_operand(
     while (pos < end) {
         if (child != children.end() && child->span.begin == pos) {
             if (child->span.end > end) {
-                throw std::runtime_error("invalid parameter operand");
+                throw InterpreterError("invalid parameter operand");
             }
             word.parts.push_back(*child);
             if (quoted && !unescape_all_backslashes &&
@@ -5465,8 +5489,13 @@ bool ShellScriptInterpreter::evaluate_arithmetic_part(const syntax::WordPart& pa
         throw ArithmeticError(describe(error));
     } catch (const SubscriptError& error) {
         throw SubscriptError(describe(error));
+    } catch (const InterpreterError& error) {
+        if (error.kind == InterpreterError::Kind::SignalExit) {
+            throw;
+        }
+        throw InterpreterError(describe(error), error.kind);
     } catch (const std::runtime_error& error) {
-        throw std::runtime_error(describe(error));
+        throw InterpreterError(describe(error));
     }
     return true;
 }
@@ -5509,7 +5538,7 @@ int ShellScriptInterpreter::execute_nofork_substitution(
     char path[] = "/tmp/cjsh_nofork_XXXXXX";
     const int file = mkstemp(path);
     if (file < 0) {
-        throw std::runtime_error("failed to create temporary file for command substitution");
+        throw InterpreterError("failed to create temporary file for command substitution");
     }
     (void)unlink(path);
     std::cout.flush();
@@ -5521,7 +5550,7 @@ int ShellScriptInterpreter::execute_nofork_substitution(
     cjsh_filesystem::safe_close(file);
     if (capture < 0) {
         cjsh_filesystem::safe_close(saved_stdout);
-        throw std::runtime_error("failed to redirect stdout for command substitution");
+        throw InterpreterError("failed to redirect stdout for command substitution");
     }
     struct Capture {
         int file;
@@ -5544,7 +5573,7 @@ int ShellScriptInterpreter::execute_nofork_substitution(
         }
     } guard{capture, saved_stdout};
     if (dup2(capture, STDOUT_FILENO) < 0) {
-        throw std::runtime_error("failed to redirect stdout for command substitution");
+        throw InterpreterError("failed to redirect stdout for command substitution");
     }
     const int status = run_body();
     guard.file = -1;
@@ -5801,9 +5830,10 @@ std::string ShellScriptInterpreter::expand_redirection_target(const syntax::Word
         return std::move(fields.front());
     }
     if (!parameter_expansion_failed()) {
-        throw std::runtime_error(
+        throw InterpreterError(
             std::string(source.substr(target.span.begin, target.span.end - target.span.begin)) +
-            ": ambiguous redirect");
+                ": ambiguous redirect",
+            InterpreterError::Kind::Redirect);
     }
     return {};
 }
@@ -6300,7 +6330,8 @@ std::optional<int> ShellScriptInterpreter::try_tree_assignments(const syntax::Co
         if (normalized_target.size() == name.size() + 2 && !config::is_posix_mode()) {
             // An expansion can give an empty subscript, which is element 0.
             if (!dynamic_targets[i] || variable_manager.is_associative_array(name)) {
-                throw std::runtime_error(normalized_target + ": bad array subscript");
+                throw InterpreterError(normalized_target + ": bad array subscript",
+                                       InterpreterError::Kind::ListAbort);
             }
             normalized_target.insert(normalized_target.size() - 1, 1, '0');
         }
@@ -6982,18 +7013,21 @@ std::vector<VariableManager::ArrayElement> ShellScriptInterpreter::expand_array_
         list = syntax::parse_program(
             source, syntax::with_runtime_extensions(syntax::current_grammar_rules()));
     } catch (const syntax::SyntaxError& error) {
-        throw std::runtime_error(name + ": " + error.what() + ": array declaration failed");
+        throw InterpreterError(name + ": " + error.what() + ": array declaration failed",
+                               InterpreterError::Kind::ListAbort);
     }
     const syntax::WordPart* array = single_array_assignment(*list, source.size());
     if (array == nullptr) {
-        throw std::runtime_error(name + ": syntax error: array declaration failed");
+        throw InterpreterError(name + ": syntax error: array declaration failed",
+                               InterpreterError::Kind::ListAbort);
     }
     // The text can come from data, so it cannot run a command.
     for (const auto& word : std::get<syntax::WordPart::Elements>(array->payload)) {
         if (std::any_of(word.parts.begin(), word.parts.end(),
                         [&](const auto& part) { return part_runs_command(part, source); })) {
-            throw std::runtime_error(
-                name + ": an array value cannot run a command: " + "array declaration failed");
+            throw InterpreterError(
+                name + ": an array value cannot run a command: array declaration failed",
+                InterpreterError::Kind::ListAbort);
         }
     }
     return expand_array_elements(*array, source, name);
@@ -7067,7 +7101,7 @@ void ShellScriptInterpreter::assign_declaration_array(const std::string& utility
     }
     if (is_valid_identifier(name)) {
         if (readonly_manager_is(name)) {
-            throw std::runtime_error(name + ": readonly variable");
+            throw InterpreterError(name + ": readonly variable", InterpreterError::Kind::ListAbort);
         }
         const bool global = flags.find('g') != std::string::npos || !in_function_scope();
         const bool associative = flags.find('A') != std::string::npos;
@@ -7092,22 +7126,25 @@ void ShellScriptInterpreter::assign_declaration_array(const std::string& utility
                                            : variable_manager.is_global_associative_array(name));
             if (!keeps_type &&
                 !variable_manager.declare_array_attribute(name, associative, local, !local)) {
-                throw std::runtime_error(
+                throw InterpreterError(
                     name + ": cannot convert " +
-                    (associative ? "indexed to associative" : "associative to indexed") +
-                    " array: array declaration failed");
+                        (associative ? "indexed to associative" : "associative to indexed") +
+                        " array: array declaration failed",
+                    InterpreterError::Kind::ListAbort);
             }
         }
         const auto elements = expand_array_elements(array, source, name);
         trace_array_assignment(text, array, source, elements, true);
         if (!variable_manager.assign_array_literal(name, elements, append, makes_local && global)) {
-            throw std::runtime_error(name + ": array declaration failed");
+            throw InterpreterError(name + ": array declaration failed",
+                                   InterpreterError::Kind::ListAbort);
         }
         return;
     }
-    throw std::runtime_error(is_valid_identifier(assignment_target_base_name(name))
-                                 ? name + ": cannot assign list to array member"
-                                 : name + ": array declaration failed");
+    throw InterpreterError(is_valid_identifier(assignment_target_base_name(name))
+                               ? name + ": cannot assign list to array member"
+                               : name + ": array declaration failed",
+                           InterpreterError::Kind::ListAbort);
 }
 
 std::vector<std::string> ShellScriptInterpreter::expand_word_list(std::string text) {
@@ -7226,8 +7263,9 @@ bool ShellScriptInterpreter::expand_single_part_word(const syntax::Word& word,
                 if (lookup.resolved) {
                     if (lookup.value == nullptr) {
                         if (shell->get_shell_option(ShellOption::Nounset)) {
-                            throw std::runtime_error("parameter expansion error: " + var_name +
-                                                     ": parameter not set");
+                            throw InterpreterError(
+                                "parameter expansion error: " + var_name + ": parameter not set",
+                                InterpreterError::Kind::Nounset);
                         }
                         out.emplace_back();
                         return true;
@@ -7270,8 +7308,9 @@ bool ShellScriptInterpreter::expand_single_part_word(const syntax::Word& word,
             if (lookup.resolved) {
                 if (lookup.value == nullptr) {
                     if (shell->get_shell_option(ShellOption::Nounset)) {
-                        throw std::runtime_error("parameter expansion error: " + var_name +
-                                                 ": parameter not set");
+                        throw InterpreterError(
+                            "parameter expansion error: " + var_name + ": parameter not set",
+                            InterpreterError::Kind::Nounset);
                     }
                     return true;
                 }
