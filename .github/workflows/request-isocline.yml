@@ -43,6 +43,8 @@ jobs:
         with:
           repository: cjshell/isocline
           ref: main
+          # A retry must verify that the previous request is an ancestor of main.
+          fetch-depth: 0
           ssh-key: ${{ secrets.ISOCLINE_DEPLOY_KEY }}
       - name: Request the standalone release from Isocline main
         env:
