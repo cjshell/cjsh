@@ -35,14 +35,20 @@
 #include <cstdlib>
 #include <filesystem>
 #include <fstream>
+#include <iostream>
 #include <memory>
+#include <sstream>
+#include <stdexcept>
 #include <string>
 #include <string_view>
 #include <system_error>
 #include <vector>
 
+#include "arithmetic_evaluator.h"
 #include "cjsh_filesystem.h"
 #include "exec.h"
+#include "interpreter.h"
+#include "interpreter_error.h"
 #include "parser.h"
 #include "pipeline_status_utils.h"
 #include "script_dispatch.h"
@@ -327,6 +333,101 @@ int main() {
         fs::current_path(saved_cwd);
         std::error_code ec;
         fs::remove_all(scratch, ec);
+    }
+
+    {
+        ShellScriptInterpreter* interpreter = shell->get_interpreter();
+        auto reset_interpreter = [&] {
+            cjsh_env::clear_exit_request();
+            cjsh_env::clear_exit_code();
+            shell->set_shell_option(ShellOption::Nounset, false);
+            config::set_shell_dialect(config::ShellDialect::Cjsh);
+            (void)shell->execute(":");
+        };
+        auto handle_capturing_stderr = [&](const std::runtime_error& error, std::string& diag) {
+            std::ostringstream captured;
+            std::streambuf* const saved_buf = std::cerr.rdbuf(captured.rdbuf());
+            const int status = interpreter->handle_runtime_exception(error);
+            std::cerr.rdbuf(saved_buf);
+            diag = captured.str();
+            return status;
+        };
+
+        reset_interpreter();
+        std::string diag;
+        (void)cjsh_env::set_shell_variable_value("?", "0");
+        const int signal_status = handle_capturing_stderr(InterpreterError(143), diag);
+        check(signal_status == 143 && diag.empty() && !interpreter->line_stopped() &&
+                  pipeline_status_utils::last_status() == 0,
+              "structured signal exit unwinds silently with its exit status");
+
+        reset_interpreter();
+        shell->set_shell_option(ShellOption::Nounset, true);
+        for (const char* spoofed :
+             {"__CJSH_SIGNAL_EXIT__:42", "parameter expansion error: fake",
+              "x: maximum nesting depth exceeded", "x: parameter not set", "x: ambiguous redirect",
+              "x: bad substitution", "no match: *"}) {
+            const int status = handle_capturing_stderr(std::runtime_error(spoofed), diag);
+            check(status == 2 && !diag.empty() && !interpreter->line_stopped() &&
+                      !cjsh_env::exit_requested(),
+                  "plain runtime_error text cannot select a non-runtime exit policy");
+            reset_interpreter();
+            shell->set_shell_option(ShellOption::Nounset, true);
+        }
+
+        for (const auto kind : {InterpreterError::Kind::Nounset, InterpreterError::Kind::Parameter,
+                                InterpreterError::Kind::Nesting}) {
+            reset_interpreter();
+            const int status = handle_capturing_stderr(InterpreterError("fatal", kind), diag);
+            check(status == 1 && interpreter->line_stopped() && cjsh_env::exit_requested(),
+                  "structured fatal error kinds request script exit and stop the line");
+        }
+
+        reset_interpreter();
+        check(handle_capturing_stderr(
+                  InterpreterError("redirect", InterpreterError::Kind::Redirect), diag) == 1 &&
+                  !interpreter->line_stopped() && !cjsh_env::exit_requested(),
+              "structured redirect error returns status 1 without stopping the line");
+
+        reset_interpreter();
+        check(handle_capturing_stderr(InterpreterError("list", InterpreterError::Kind::ListAbort),
+                                      diag) == 1 &&
+                  interpreter->line_stopped() && !cjsh_env::exit_requested(),
+              "structured list-abort error returns status 1 and stops the line");
+
+        reset_interpreter();
+        config::set_shell_dialect(config::ShellDialect::Posix);
+        check(handle_capturing_stderr(InterpreterError("list", InterpreterError::Kind::ListAbort),
+                                      diag) == 2 &&
+                  cjsh_env::exit_requested(),
+              "structured list-abort error requests POSIX exit with status 2");
+
+        reset_interpreter();
+        check(
+            handle_capturing_stderr(
+                InterpreterError("no match: *", InterpreterError::Kind::GlobNoMatch), diag) == 1 &&
+                !interpreter->line_stopped(),
+            "structured failglob error keeps the line running in native mode");
+
+        reset_interpreter();
+        config::set_shell_dialect(config::ShellDialect::Bash);
+        check(
+            handle_capturing_stderr(
+                InterpreterError("no match: *", InterpreterError::Kind::GlobNoMatch), diag) == 1 &&
+                interpreter->line_stopped(),
+            "structured failglob error stops the line in Bash mode");
+
+        reset_interpreter();
+        check(handle_capturing_stderr(ArithmeticError("arith"), diag) == 1 &&
+                  interpreter->line_stopped() && !cjsh_env::exit_requested(),
+              "ArithmeticError returns status 1 and stops the line in native mode");
+
+        reset_interpreter();
+        check(handle_capturing_stderr(SubscriptError("sub"), diag) == 1 &&
+                  interpreter->line_stopped() && !cjsh_env::exit_requested(),
+              "SubscriptError returns status 1 and stops the line in native mode");
+
+        reset_interpreter();
     }
 
     shell.reset();

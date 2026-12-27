@@ -29,6 +29,7 @@
 #include "parameter_expansion_evaluator.h"
 #include "arithmetic_evaluator.h"
 #include "interpreter.h"
+#include "interpreter_error.h"
 #include "parser_utils.h"
 #include "pattern_matcher.h"
 #include "prompt.h"
@@ -47,7 +48,6 @@
 #include <cwchar>
 #include <cwctype>
 #include <optional>
-#include <stdexcept>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -204,7 +204,8 @@ std::string ParameterExpansionEvaluator::expand(const std::string& param_expr, s
                 if (transform == 'a') {
                     if (!is_variable_set(name) && shell &&
                         shell->get_shell_option(ShellOption::Nounset)) {
-                        throw std::runtime_error(name + ": parameter not set");
+                        throw InterpreterError(name + ": parameter not set",
+                                               InterpreterError::Kind::Nounset);
                     }
                     return is_valid_identifier(base) ? collect_attributes(base) : std::string{};
                 }
@@ -241,12 +242,14 @@ std::string ParameterExpansionEvaluator::expand(const std::string& param_expr, s
                     }
                 }
                 if (shell && shell->get_shell_option(ShellOption::Nounset)) {
-                    throw std::runtime_error(name + ": parameter not set");
+                    throw InterpreterError(name + ": parameter not set",
+                                           InterpreterError::Kind::Nounset);
                 }
                 return {};
             }
-            throw std::runtime_error("parameter expansion error: unsupported transformation: ${" +
-                                     param_expr + "}");
+            throw InterpreterError(
+                "parameter expansion error: unsupported transformation: ${" + param_expr + "}",
+                InterpreterError::Kind::Parameter);
         }
     }
 
@@ -254,14 +257,15 @@ std::string ParameterExpansionEvaluator::expand(const std::string& param_expr, s
         posix || param_expr[0] == '#' ? posix_parameter_name_end(param_expr) : std::string::npos;
     const bool length = param_expr[0] == '#' && param_expr.size() > 1 && end != 1;
     if (posix && end == std::string::npos) {
-        throw std::runtime_error("parameter expansion error: ${" + param_expr +
-                                 "} is disabled in POSIX mode");
+        throw InterpreterError(
+            "parameter expansion error: ${" + param_expr + "} is disabled in POSIX mode",
+            InterpreterError::Kind::Parameter);
     }
     if ((posix || length) && end == param_expr.size() && shell &&
         shell->get_shell_option(ShellOption::Nounset)) {
         const std::string name = param_expr.substr(length ? 1 : 0);
         if (name != "@" && name != "*" && !is_variable_set(name)) {
-            throw std::runtime_error(name + ": parameter not set");
+            throw InterpreterError(name + ": parameter not set", InterpreterError::Kind::Nounset);
         }
     }
     if (posix && param_expr.size() == 1) {
@@ -390,8 +394,9 @@ std::string ParameterExpansionEvaluator::expand(const std::string& param_expr, s
             }
         }
         if (!valid_length_target) {
-            throw std::runtime_error("parameter expansion error: bad substitution: ${" +
-                                     param_expr + "}");
+            throw InterpreterError(
+                "parameter expansion error: bad substitution: ${" + param_expr + "}",
+                InterpreterError::Kind::Parameter);
         }
         if (read_array_length) {
             std::optional<size_t> array_length = read_array_length(var_name);
@@ -520,8 +525,8 @@ std::string ParameterExpansionEvaluator::expand(const std::string& param_expr, s
                                      var_name.compare(var_name.size() - 3, 3, "[*]") == 0);
         if (shell && shell->get_shell_option(ShellOption::Nounset) && var_name != "@" &&
             var_name != "*" && var_name != "-" && !array_join && !is_variable_set(var_name)) {
-            throw std::runtime_error("parameter expansion error: " + var_name +
-                                     ": parameter not set");
+            throw InterpreterError("parameter expansion error: " + var_name + ": parameter not set",
+                                   InterpreterError::Kind::Nounset);
         }
         if (op == ParamOp::None) {
             return var_value;
@@ -565,8 +570,9 @@ std::string ParameterExpansionEvaluator::expand(const std::string& param_expr, s
                 std::string error_msg =
                     var_name + ": " +
                     (expanded_operand.empty() ? "parameter null or not set" : expanded_operand);
-                throw std::runtime_error("parameter expansion error: " + error_msg + " in ${" +
-                                         var_name + ":?" + operand + "}");
+                throw InterpreterError("parameter expansion error: " + error_msg + " in ${" +
+                                           var_name + ":?" + operand + "}",
+                                       InterpreterError::Kind::Parameter);
             }
             return var_value;
         case ParamOp::Error:
@@ -577,8 +583,9 @@ std::string ParameterExpansionEvaluator::expand(const std::string& param_expr, s
                 std::string error_msg =
                     var_name + ": " +
                     (expanded_operand.empty() ? "parameter not set" : expanded_operand);
-                throw std::runtime_error("parameter expansion error: " + error_msg + " in ${" +
-                                         var_name + "?" + operand + "}");
+                throw InterpreterError("parameter expansion error: " + error_msg + " in ${" +
+                                           var_name + "?" + operand + "}",
+                                       InterpreterError::Kind::Parameter);
             }
             return var_value;
         case ParamOp::ColonPlus:
@@ -1056,7 +1063,8 @@ bool ParameterExpansionEvaluator::try_evaluate_substring(const std::string& para
                                  var_name.compare(var_name.size() - 3, 3, "[*]") == 0);
     if (shell && shell->get_shell_option(ShellOption::Nounset) && var_name != "@" &&
         var_name != "*" && var_name != "-" && !array_join && !is_variable_set(var_name)) {
-        throw std::runtime_error("parameter expansion error: " + var_name + ": parameter not set");
+        throw InterpreterError("parameter expansion error: " + var_name + ": parameter not set",
+                               InterpreterError::Kind::Nounset);
     }
     std::string var_value = read_variable(var_name);
 
