@@ -39,6 +39,8 @@ date where available and the tag date otherwise, in the tag's local time zone.
 
 ## [Unreleased]
 
+## [2.1.0] - 2026-12-26
+
 ### Added
 
 - Add experimental `dash`, `ksh93`, and `zsh` script dialects. Select one with `--dialect`, `cjshopt dialect`, or the corresponding invocation name.
@@ -48,6 +50,8 @@ date where available and the tag date otherwise, in the tag's local time zone.
 - Add the opt-in `vi` key binding profile for modal Vi editing with insert and normal modes. The `emacs` and `vim` profiles keep their existing behavior.
 - Measure a compound command or a whole pipeline with the `time` keyword: a group, a subshell, a loop, or a function call. `time` gave an error for a compound command.
 - Format the `time` report with `TIMEFORMAT`, as Bash does.
+- Install the `cjsh(1)` manual page with the shell.
+- Publish signed packages for Debian, Ubuntu, Fedora, and Alpine. See the [installation guide](https://cjshell.github.io/cjsh/how-to/install/).
 
 ### Changed
 
@@ -113,6 +117,9 @@ date where available and the tag date otherwise, in the tag's local time zone.
 
 ### Fixed
 
+- On a Linux terminal without the line editor, react to each Ctrl-C at the prompt. In rare cases, the shell did not react until the next Enter key.
+- On a terminal without the line editor, print a job notice after the input line when the job ends during the prompt. The notice could split the line.
+- On macOS, start each command when job control is on. In rare cases on a busy computer, a command failed with `Operation not permitted`, because the shell and the new process set the process group at the same time.
 - cjsh turns off bracketed paste before it runs a command. Before, a program that asked for a password
   or a token, such as `gh secret set`, could save parts of the paste markers with the text.
 - `type`, `command -v`, `hash`, completion, and highlighting read an empty `PATH` entry as the
@@ -1695,7 +1702,8 @@ The v1.5.11 release did not complete. This release includes all changes since v1
 - Included JSON prompt themes, a shared-library plugin engine, and an optional built-in AI assistant.
 - Included CMake builds, installation helpers, and shell compatibility tests.
 
-[Unreleased]: https://github.com/cjshell/cjsh/compare/v2.0.3...HEAD
+[Unreleased]: https://github.com/cjshell/cjsh/compare/v2.1.0...HEAD
+[2.1.0]: https://github.com/cjshell/cjsh/compare/v2.0.3...v2.1.0
 [2.0.3]: https://github.com/cjshell/cjsh/compare/v2.0.2...v2.0.3
 [2.0.2]: https://github.com/cjshell/cjsh/compare/v2.0.1...v2.0.2
 [2.0.1]: https://github.com/cjshell/cjsh/compare/v2.0.0...v2.0.1

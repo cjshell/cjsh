@@ -278,26 +278,6 @@ bool try_write_inline_pipe_stage(int write_fd, std::string_view payload) {
     return true;
 }
 
-int set_process_group(pid_t pid, pid_t pgid) {
-    // parent and child both establish the job's group. on macOS their concurrent
-    // calls can report EPERM before or after the requested group is in place, so
-    // check the group and try once more before reporting the failure.
-    const pid_t target_pgid = pgid == 0 ? (pid == 0 ? getpid() : pid) : pgid;
-    for (int attempt = 0;; ++attempt) {
-        if (setpgid(pid, pgid) == 0) {
-            return 0;
-        }
-        const int saved_errno = errno;
-        if (saved_errno == EPERM && getpgid(pid) == target_pgid) {
-            return 0;
-        }
-        if (saved_errno != EPERM || attempt > 0) {
-            errno = saved_errno;
-            return -1;
-        }
-    }
-}
-
 std::string join_arguments(const std::vector<std::string>& args) {
     return string_utils::join_strings(args, " ");
 }
@@ -677,7 +657,7 @@ void prepare_single_command_child(bool monitor_mode, const std::array<int, 2>& l
                                   const std::optional<PtyPair>& output_pty,
                                   std::string_view command_name) {
     const pid_t child_pid = getpid();
-    if (monitor_mode && set_process_group(child_pid, child_pid) < 0) {
+    if (monitor_mode && exec_utils::set_process_group(child_pid, child_pid) < 0) {
         child_exit_with_error(
             ErrorType::RUNTIME_ERROR, std::string(command_name),
             std::string("setpgid: failed to set process group ID in child: ") + strerror(errno));
@@ -2122,7 +2102,7 @@ int Exec::execute_prepared_command_sync(cjsh_env::PreparedCommand command) {
         return exit_code;
     }
 
-    if (monitor_mode && set_process_group(pid, pid) < 0) {
+    if (monitor_mode && exec_utils::set_process_group(pid, pid) < 0) {
         warn_parent_setpgid_failure();
     }
 
@@ -2513,7 +2493,7 @@ int Exec::execute_pipeline(const std::vector<Command>& input_commands) {
             return finalize_exit(exit_code);
         }
 
-        if (set_process_group(pid, pid) < 0) {
+        if (exec_utils::set_process_group(pid, pid) < 0) {
             warn_parent_setpgid_failure();
         }
         auto job = make_single_process_job(pid, cmd.args[0], false, cmd.auto_background_on_stop,
@@ -2714,7 +2694,7 @@ int Exec::execute_pipeline(const std::vector<Command>& input_commands) {
                     pgid = getpid();
                 }
 
-                if (monitor_mode && set_process_group(0, pgid) < 0) {
+                if (monitor_mode && exec_utils::set_process_group(0, pgid) < 0) {
                     const int saved_errno = errno;
                     child_error(ErrorType::RUNTIME_ERROR, "failed to set process group in child: " +
                                                               std::string(strerror(saved_errno)));
@@ -2863,7 +2843,7 @@ int Exec::execute_pipeline(const std::vector<Command>& input_commands) {
                 pgid = pid;
             }
 
-            if (monitor_mode && set_process_group(pid, pgid) < 0) {
+            if (monitor_mode && exec_utils::set_process_group(pid, pgid) < 0) {
                 if (errno != EACCES && errno != EPERM) {
                     set_error(ErrorType::RUNTIME_ERROR, "setpgid",
                               "failed to set process group ID in pipeline parent: " +

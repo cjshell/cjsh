@@ -191,6 +191,10 @@ CommandOutput execute_with_stdout_capture(const std::function<int()>& child_exec
 void exit_if_capture_parent_gone();
 bool is_capture_child();
 
+// Put a process in a group, as setpgid() does. Use it when another process can change the group
+// of the same process at the same time.
+int set_process_group(pid_t pid, pid_t pgid);
+
 // Wait for a child of a foreground command. Retry after a signal, but return -1 with
 // errno EINTR when an untrapped signal ends the shell.
 pid_t wait_for_child(pid_t pid, int* status);
