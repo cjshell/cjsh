@@ -70,29 +70,32 @@ static ic_readline_disposition_t plain_read_event(ic_env_t* env) {
     return IC_READLINE_DISPOSITION_SUBMIT;
 }
 
-// Read a block from a FIFO without a wait. Return -1 when there is no input, or no FIFO.
-// macOS reports the end of a FIFO to pselect() only one time, and a command can take that report.
-// A read still returns 0 then. Commands share the descriptor, so its flags change only here.
-static ssize_t plain_read_fifo(ic_env_t* env) {
-    struct stat status;
+// Read a block without a wait. Commands share the descriptor, so its flags change only here,
+// while the caller blocks all signals.
+static ssize_t plain_read_now(ic_env_t* env) {
     const int flags = fcntl(STDIN_FILENO, F_GETFL);
-    if (flags < 0 || fstat(STDIN_FILENO, &status) != 0 || !S_ISFIFO(status.st_mode) ||
-        fcntl(STDIN_FILENO, F_SETFL, flags | O_NONBLOCK) != 0) {
+    if (flags < 0 || fcntl(STDIN_FILENO, F_SETFL, flags | O_NONBLOCK) != 0) {
         return -1;
     }
     const ssize_t count = read(STDIN_FILENO, env->plain_input, sizeof(env->plain_input));
+    const int read_errno = errno;
     (void)fcntl(STDIN_FILENO, F_SETFL, flags);
+    errno = read_errno;
     return count;
 }
 
-// Wait for input, and read a block of it. The caller blocks all signals. Only pselect() and read()
-// use the WAITING mask, so a signal that comes after the event check ends the wait.
+// Wait for input, and read a block of it. The caller blocks all signals. Only pselect() uses the
+// WAITING mask, so a signal that comes after the event check ends the wait.
 static ic_readline_disposition_t plain_read_block(ic_env_t* env, const sigset_t* waiting) {
     const ic_readline_disposition_t disposition = plain_read_event(env);
     if (disposition != IC_READLINE_DISPOSITION_SUBMIT) {
         return disposition;
     }
-    ssize_t count = plain_read_fifo(env);
+    // macOS reports the end of a FIFO to pselect() only one time, and a command can take that
+    // report. A read still returns 0 then.
+    struct stat status;
+    const bool is_fifo = fstat(STDIN_FILENO, &status) == 0 && S_ISFIFO(status.st_mode);
+    ssize_t count = (is_fifo ? plain_read_now(env) : -1);
     bool ended = (count == 0);
     if (count < 0) {
         fd_set input;
@@ -101,12 +104,21 @@ static ic_readline_disposition_t plain_read_block(ic_env_t* env, const sigset_t*
         if (pselect(STDIN_FILENO + 1, &input, NULL, NULL, NULL, waiting) < 0 && errno == EINTR) {
             return IC_READLINE_DISPOSITION_SUBMIT;
         }
-        // Another process can take the input after the wait. A signal must end the read then.
-        sigset_t blocked;
-        (void)pthread_sigmask(SIG_SETMASK, waiting, &blocked);
-        count = read(STDIN_FILENO, env->plain_input, sizeof(env->plain_input));
-        ended = (count == 0 || (count < 0 && errno != EINTR));
-        (void)pthread_sigmask(SIG_SETMASK, &blocked, NULL);
+        // The input can disappear after the wait. Another process can take it, and Linux discards
+        // the input of a terminal for Ctrl-C. A read that waits then would miss that signal.
+        count = plain_read_now(env);
+        if (count < 0 && (errno == EAGAIN || errno == EWOULDBLOCK || errno == EINTR)) {
+            return IC_READLINE_DISPOSITION_SUBMIT;
+        }
+        if (count < 0) {
+            // A background process gets an error while it blocks SIGTTIN. Let the signal stop it.
+            sigset_t blocked;
+            (void)pthread_sigmask(SIG_SETMASK, waiting, &blocked);
+            count = read(STDIN_FILENO, env->plain_input, sizeof(env->plain_input));
+            ended = (count < 0 && errno != EINTR);
+            (void)pthread_sigmask(SIG_SETMASK, &blocked, NULL);
+        }
+        ended = ended || count == 0;
     }
     env->plain_input_next = 0;
     env->plain_input_length = (count > 0 ? count : 0);
