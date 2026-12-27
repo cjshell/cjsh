@@ -39,10 +39,12 @@ jobs:
             --jq 'select(.draft == false and .prerelease == false) | .tag_name')
           [[ $published == "$tag" ]]
           echo "tag=$tag" >> "$GITHUB_OUTPUT"
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: cjshell/isocline
           ref: main
+          # A retry must verify that the previous request is an ancestor of main.
+          fetch-depth: 0
           ssh-key: ${{ secrets.ISOCLINE_DEPLOY_KEY }}
       - name: Request the standalone release from Isocline main
         env:

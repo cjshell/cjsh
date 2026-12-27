@@ -63,8 +63,8 @@
 #include "flags.h"
 #include "function_evaluator.h"
 #include "function_ref.h"
+#include "interpreter_error.h"
 #include "interpreter_utils.h"
-#include "numeric_utils.h"
 #include "parameter_expansion_evaluator.h"
 #include "parameter_utils.h"
 #include "parser.h"
@@ -96,26 +96,6 @@ namespace {
 bool g_parameter_expansion_fatal_error = false;
 // Level one runs a command from a script, a command string, or standard input.
 int g_block_depth = 0;
-
-constexpr std::string_view kSignalExitExceptionPrefix = "__CJSH_SIGNAL_EXIT__:";
-
-// string-returning expansion paths use an internal exception to unwind on signal
-// exit. the runtime-error boundary recognizes it without emitting a syntax error.
-std::runtime_error make_signal_exit_exception(int exit_code) {
-    return std::runtime_error(std::string(kSignalExitExceptionPrefix) + std::to_string(exit_code));
-}
-
-std::optional<int> parse_signal_exit_exception(std::string_view message) {
-    if (message.rfind(kSignalExitExceptionPrefix, 0) != 0) {
-        return std::nullopt;
-    }
-
-    int code = 0;
-    if (!numeric_utils::parse_int_strict(message.substr(kSignalExitExceptionPrefix.size()), code)) {
-        return std::nullopt;
-    }
-    return code;
-}
 
 struct ParsedAssignmentToken {
     std::string lhs;
@@ -235,65 +215,56 @@ std::string strip_cjsh_prefix(std::string message) {
 
 void ShellScriptInterpreter::check_expansion_signals() {
     if (auto signal = shell_script_interpreter::detail::collect_expansion_signal_exit_code()) {
-        throw make_signal_exit_exception(*signal);
+        throw InterpreterError(*signal);
     }
     if (SignalHandler::startup_interrupted() && !SignalHandler::executing_trap()) {
-        throw make_signal_exit_exception(128 + SIGINT);
+        throw InterpreterError(128 + SIGINT);
     }
 }
 
 // Translate expansion and evaluation failures into shell diagnostics and statuses.
-// preserve signal-unwind results before classifying ordinary runtime messages.
-int ShellScriptInterpreter::handle_runtime_exception(const std::runtime_error& e) {
-    const std::string raw_message = e.what() ? std::string(e.what()) : "runtime error";
-
-    if (auto signal_exit = parse_signal_exit_exception(raw_message)) {
-        return *signal_exit;
-    }
-
-    std::string message = strip_cjsh_prefix(raw_message);
-    const auto ends_with = [&message](std::string_view suffix) {
-        return message.size() >= suffix.size() &&
-               message.compare(message.size() - suffix.size(), suffix.size(), suffix) == 0;
-    };
-    arithmetic_abort_ = dynamic_cast<const ArithmeticError*>(&e) != nullptr ||
-                        dynamic_cast<const SubscriptError*>(&e) != nullptr;
+int ShellScriptInterpreter::handle_runtime_exception(const std::runtime_error& error) {
+    const auto* failure = dynamic_cast<const InterpreterError*>(&error);
+    const auto kind = failure != nullptr ? failure->kind : InterpreterError::Kind::Runtime;
     int status = 2;
-    // too deep a nesting aborts the whole command, as in bash and zsh.
-    if (message.find("parameter expansion error:") != std::string::npos ||
-        message.find(": maximum nesting depth exceeded") != std::string::npos ||
-        (shell && shell->get_shell_option(ShellOption::Nounset) &&
-         message.find(": parameter not set") != std::string::npos)) {
-        status = cjsh_env::parameter_error_exit();
-        abandon_line();
-    } else if (ends_with(": ambiguous redirect") || ends_with(": cannot assign file descriptor")) {
-        status = 1;
-    } else if (!config::is_posix_mode() && ends_with(": bad substitution")) {
-        status = 1;
-        list_abort_ = true;
-    } else if (!config::is_posix_mode() &&
-               (ends_with(": invalid indirect expansion") || ends_with(": invalid variable name") ||
-                ends_with(": bad array subscript") || ends_with(": cannot assign in this way") ||
-                ends_with(": cannot assign to non-numeric index") ||
-                ends_with(": cannot assign list to array member") ||
-                ends_with(": must use subscript when assigning associative array") ||
-                ends_with(": array declaration failed") || ends_with(": readonly variable") ||
-                ends_with(": a subscript from a value cannot run a command"))) {
-        status = 1;
-        list_abort_ = true;
-    } else if (message.rfind("no match:", 0) == 0) {
-        status = 1;
-        if (config::is_bash_mode()) {
-            list_abort_ = true;
-        }
-    } else if (!config::is_posix_mode() && arithmetic_abort_) {
-        status = 1;
-        list_abort_ = true;
-    } else if (config::is_posix_mode()) {
-        (void)cjsh_env::posix_line_error_exit(2);
+    bool is_arithmetic = false;
+    switch (kind) {
+        case InterpreterError::Kind::SignalExit:
+            return failure->signal_status;
+        case InterpreterError::Kind::Nounset:
+        case InterpreterError::Kind::Parameter:
+        case InterpreterError::Kind::Nesting:
+            status = cjsh_env::parameter_error_exit();
+            abandon_line();
+            break;
+        case InterpreterError::Kind::Redirect:
+            status = 1;
+            break;
+        case InterpreterError::Kind::Arithmetic:
+            is_arithmetic = true;
+            [[fallthrough]];
+        case InterpreterError::Kind::ListAbort:
+            if (!config::is_posix_mode()) {
+                status = 1;
+                list_abort_ = true;
+            } else {
+                status = cjsh_env::posix_line_error_exit(2);
+            }
+            break;
+        case InterpreterError::Kind::GlobNoMatch:
+            status = 1;
+            if (config::is_bash_mode()) {
+                list_abort_ = true;
+            }
+            break;
+        case InterpreterError::Kind::Runtime:
+            status = cjsh_env::posix_line_error_exit(2);
+            break;
     }
+    arithmetic_abort_ = is_arithmetic;
 
-    print_error({ErrorType::RUNTIME_ERROR, ErrorSeverity::ERROR, "", message, {}});
+    print_error(
+        {ErrorType::RUNTIME_ERROR, ErrorSeverity::ERROR, "", strip_cjsh_prefix(error.what()), {}});
     pipeline_status_utils::set_last_status_env(status);
     return status;
 }
@@ -435,7 +406,8 @@ int ShellScriptInterpreter::execute_function_call(
     function_evaluator::FunctionMap::const_iterator function, std::vector<std::string> parameters) {
     // stop runaway recursion before it overflows the stack, as zsh's FUNCNEST does.
     if (cjsh_env::stack_nearly_exhausted()) {
-        throw std::runtime_error(function->first + ": maximum nesting depth exceeded");
+        throw InterpreterError(function->first + ": maximum nesting depth exceeded",
+                               InterpreterError::Kind::Nesting);
     }
 
     // keep the active definition alive if the body unsets or redefines itself.
@@ -510,7 +482,8 @@ int ShellScriptInterpreter::assign_array_values(
         return 1;
     }
     if (!is_valid_identifier(name)) {
-        throw std::runtime_error(name + ": cannot assign list to array member");
+        throw InterpreterError(name + ": cannot assign list to array member",
+                               InterpreterError::Kind::ListAbort);
     }
     if (!variable_manager.assign_array_literal(name, elements, append)) {
         print_error({ErrorType::INVALID_ARGUMENT,
@@ -816,7 +789,8 @@ long long ShellScriptInterpreter::evaluate_arithmetic_expression(std::string_vie
             if (lookup.resolved) {
                 if (lookup.value == nullptr) {
                     if (shell && shell->get_shell_option(ShellOption::Nounset)) {
-                        throw std::runtime_error(name + ": parameter not set");
+                        throw InterpreterError(name + ": parameter not set",
+                                               InterpreterError::Kind::Nounset);
                     }
                     return 0;
                 }
@@ -874,7 +848,8 @@ long long ShellScriptInterpreter::evaluate_arithmetic_expression(std::string_vie
                 if (shell && shell->get_shell_option(ShellOption::Nounset) &&
                     !self->variable_manager.variable_is_set(name) &&
                     (base == name || !self->variable_manager.variable_is_set(base + "[@]"))) {
-                    throw std::runtime_error(base + ": parameter not set");
+                    throw InterpreterError(base + ": parameter not set",
+                                           InterpreterError::Kind::Nounset);
                 }
                 return 0;
             }
@@ -917,8 +892,8 @@ long long ShellScriptInterpreter::evaluate_arithmetic_expression(std::string_vie
         const std::string name(name_view);
         if (readonly_manager_is(name)) {
             if (config::is_posix_mode()) {
-                throw std::runtime_error("parameter expansion error: " + name +
-                                         ": readonly variable");
+                throw InterpreterError("parameter expansion error: " + name + ": readonly variable",
+                                       InterpreterError::Kind::Parameter);
             }
             throw ArithmeticError(name + ": readonly variable");
         }
@@ -1014,7 +989,8 @@ std::string ShellScriptInterpreter::expand_parameter_expression(
         };
         auto var_writer = [this](const std::string& name, const std::string& value) {
             if (readonly_manager_is(name)) {
-                throw std::runtime_error(name + ": readonly variable");
+                throw InterpreterError(name + ": readonly variable",
+                                       InterpreterError::Kind::ListAbort);
             }
 
             (void)variable_manager.assign_variable(name, value, false);
