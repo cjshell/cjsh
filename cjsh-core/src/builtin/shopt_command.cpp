@@ -40,6 +40,7 @@
 #include "builtin_help.h"
 #include "shell.h"
 #include "shell_dialect.h"
+#include "string_utils.h"
 
 int shopt_command(const std::vector<std::string>& args, Shell* shell) {
     if (builtin_handle_help(
@@ -111,7 +112,8 @@ int shopt_command(const std::vector<std::string>& args, Shell* shell) {
     std::vector<SelectedOption> selected;
     const auto available = [set_options](const ShellOptionDescriptor& descriptor) {
         return descriptor.shopt == !set_options &&
-               (!descriptor.bash_only || config::is_bash_mode());
+               (!descriptor.bash_only || config::is_bash_mode()) &&
+               (!descriptor.zsh_only || config::is_zsh_mode());
     };
     int status = 0;
     if (first == args.size()) {
@@ -169,6 +171,75 @@ int shopt_command(const std::vector<std::string>& args, Shell* shell) {
             status = 1;
         }
         print_option_line(entry.name, enabled);
+    }
+    return status;
+}
+
+namespace {
+struct ZshOption {
+    std::string_view name;
+    ShellOption option;
+    bool inverted = false;
+};
+
+constexpr ZshOption zsh_options[] = {
+    {"aliases", ShellOption::ExpandAliases},   {"allexport", ShellOption::Allexport},
+    {"autocd", ShellOption::Autocd},           {"caseglob", ShellOption::Nocaseglob, true},
+    {"clobber", ShellOption::Noclobber, true}, {"errexit", ShellOption::Errexit},
+    {"extendedglob", ShellOption::Extglob},    {"glob", ShellOption::Noglob, true},
+    {"globdots", ShellOption::Dotglob},        {"globsubst", ShellOption::GlobSubst},
+    {"ksharrays", ShellOption::KshArrays},     {"nomatch", ShellOption::Failglob},
+    {"nullglob", ShellOption::Nullglob},       {"pipefail", ShellOption::Pipefail},
+    {"shwordsplit", ShellOption::ShWordSplit}, {"unset", ShellOption::Nounset, true},
+    {"verbose", ShellOption::Verbose},         {"xtrace", ShellOption::Xtrace}};
+
+std::optional<ZshOption> zsh_option(const std::string& name) {
+    auto key = string_utils::to_lower_copy(name);
+    key.erase(std::remove(key.begin(), key.end(), '_'), key.end());
+    for (auto entry : zsh_options) {
+        if (key == entry.name) {
+            return entry;
+        }
+        if (key.size() == entry.name.size() + 2 && key.compare(0, 2, "no") == 0 &&
+            std::string_view(key).substr(2) == entry.name) {
+            entry.inverted = !entry.inverted;
+            return entry;
+        }
+    }
+    return std::nullopt;
+}
+}  // namespace
+
+bool zsh_option_enabled(const std::string& name, Shell* shell) {
+    const auto entry = zsh_option(name);
+    return entry && shell && shell->get_shell_option(entry->option) != entry->inverted;
+}
+
+int setopt_command(const std::vector<std::string>& args, Shell* shell) {
+    const bool enable = args.front() == "setopt";
+    if ((enable && builtin_handle_help(
+                       args, {"Usage: setopt [OPTION ...]",
+                              "Enable Zsh options. Without operands, list enabled options."})) ||
+        (!enable && builtin_handle_help(
+                        args, {"Usage: unsetopt [OPTION ...]",
+                               "Disable Zsh options. Without operands, list disabled options."}))) {
+        return 0;
+    }
+    if (args.size() == 1) {
+        for (const auto& entry : zsh_options) {
+            if (shell->get_shell_option(entry.option) == (enable != entry.inverted)) {
+                std::cout << entry.name << '\n';
+            }
+        }
+    }
+    int status = 0;
+    for (size_t i = 1; i < args.size(); ++i) {
+        if (const auto entry = zsh_option(args[i])) {
+            shell->set_shell_option(entry->option, enable != entry->inverted);
+        } else {
+            std::cerr << "cjsh: " << args.front() << ": no such option: " << args[i] << '\n';
+            status = 1;
+        }
     }
     return status;
 }

@@ -34,6 +34,7 @@
 #include <cctype>
 #include <cstddef>
 #include <string>
+#include <string_view>
 #include <utility>
 
 #include "flags.h"
@@ -138,6 +139,16 @@ std::string get_special_parameter_value(const std::string& var_name, const Shell
                 }
                 append_flag(descriptor.short_flag, owner->get_shell_option(descriptor.option));
             }
+        }
+        if (config::is_dash_mode()) {
+            append_flag('s', config::commands_from_stdin);
+            std::string ordered;
+            for (const char flag : std::string_view("ubaCvxsnmife")) {
+                if (flags.find(flag) != std::string::npos) {
+                    ordered.push_back(flag);
+                }
+            }
+            return ordered;
         }
         // The order of Bash: lowercase flags, uppercase flags, and the source of the input.
         std::sort(flags.begin(), flags.end(), [](unsigned char left, unsigned char right) {

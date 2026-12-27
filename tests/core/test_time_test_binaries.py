@@ -105,9 +105,10 @@ class TimeTestDialectTests(unittest.TestCase):
                             "--runs", "3", "--csv", str(path)])
             with path.open() as stream:
                 rows = list(csv.DictReader(stream))
-        self.assertEqual(timed.call_count, 16)
-        self.assertEqual(commands[4:8], commands[1:4] + commands[:1])
-        self.assertEqual(len(rows), 12)
+        width = len(timer.CJSH_DIALECTS) + 1
+        self.assertEqual(timed.call_count, 4 * width)
+        self.assertEqual(commands[width:2 * width], commands[1:width] + commands[:1])
+        self.assertEqual(len(rows), 3 * width)
         self.assertEqual({row["workload"] for row in rows}, {"exit"})
         self.assertEqual({row["shell"] for row in rows},
                          {"bash", *(f"./cjsh --dialect {d}" for d in timer.CJSH_DIALECTS)})
@@ -133,13 +134,13 @@ class TimeTestDialectTests(unittest.TestCase):
 
     def test_every_dialect_runs_every_workload(self):
         os.chdir(ROOT)
-        self.assertEqual(timer.CJSH_DIALECTS, ["cjsh", "posix", "bash"])
+        self.assertEqual(timer.CJSH_DIALECTS, ["cjsh", "posix", "bash", "dash", "ksh93", "zsh"])
         for spec in timer.COMMAND_PLAN:
             for dialect in timer.CJSH_DIALECTS:
                 key = spec["key"]
                 with self.subTest(workload=key, dialect=dialect):
                     command = timer.get_shell_command(f"./cjsh --dialect {dialect}", key)
-                    if key == "vampire_numbers" and dialect == "posix":
+                    if key == "vampire_numbers" and dialect in {"posix", "dash", "ksh93"}:
                         self.assertIsNone(command)
                         continue
                     self.assertTrue(command.startswith(f"--dialect {dialect} "))

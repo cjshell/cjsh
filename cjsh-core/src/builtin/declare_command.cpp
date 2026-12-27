@@ -64,6 +64,7 @@ struct DeclareOptions {
     AttributeAction array_action = AttributeAction::NoChange;
     AttributeAction associative_action = AttributeAction::NoChange;
     AttributeAction nameref_action = AttributeAction::NoChange;
+    AttributeAction float_action = AttributeAction::NoChange;
     AttributeAction integer_action = AttributeAction::NoChange;
     AttributeAction lowercase_action = AttributeAction::NoChange;
     AttributeAction uppercase_action = AttributeAction::NoChange;
@@ -108,6 +109,10 @@ bool apply_option_char(char prefix, char option, const std::string& command_name
             opts.function_mode = true;
             return true;
         case 'F':
+            if (command_name == "typeset" && (config::is_ksh_mode() || config::is_zsh_mode())) {
+                opts.float_action = (prefix == '-') ? AttributeAction::Set : AttributeAction::Clear;
+                return true;
+            }
             if (prefix == '+') {
                 return print_invalid_option(command_name, prefix, option);
             }
@@ -363,6 +368,10 @@ bool variable_matches_print_filter(const std::string& name, const DeclareOptions
         return false;
     }
     const std::uint8_t var_attrs = variables.get_variable_attributes(name);
+    if (opts.float_action == AttributeAction::Set &&
+        (var_attrs & VariableManager::AttrFloat) == 0) {
+        return false;
+    }
     if (opts.integer_action == AttributeAction::Set &&
         (var_attrs & VariableManager::AttrInteger) == 0) {
         return false;
@@ -395,6 +404,9 @@ void print_variable_declaration(const std::string& name, ShellScriptInterpreter*
         attrs.push_back('A');
     } else if (is_indexed) {
         attrs.push_back('a');
+    }
+    if ((var_attrs & VariableManager::AttrFloat) != 0) {
+        attrs.push_back('F');
     }
     if ((var_attrs & VariableManager::AttrInteger) != 0) {
         attrs.push_back('i');
@@ -606,6 +618,11 @@ int declare_command(const std::vector<std::string>& args, Shell* shell) {
     auto& variable_manager = interpreter->get_variable_manager();
 
     for (size_t i = operand_start; i < args.size(); ++i) {
+        if (command_name == "local" && args[i] == "-" &&
+            (config::is_bash_mode() || config::is_dash_mode())) {
+            variable_manager.save_local_options();
+            continue;
+        }
         AssignmentOperand operand;
         (void)parse_assignment_operand(args[i], operand, false);
 
@@ -644,7 +661,7 @@ int declare_command(const std::vector<std::string>& args, Shell* shell) {
         const bool creates_local =
             local_scope && !variable_manager.is_current_local_variable(base_name);
         if (creates_local && opts.nameref_action != AttributeAction::Set) {
-            variable_manager.declare_local(base_name, opts.inherit);
+            variable_manager.declare_local(base_name, opts.inherit || config::is_dash_mode());
             if (const auto value =
                     cjsh_env::TemporaryEnvAssignmentScope::value_for_local(base_name)) {
                 variable_manager.set_local_variable(base_name, *value);
@@ -665,6 +682,7 @@ int declare_command(const std::vector<std::string>& args, Shell* shell) {
 
         for (const auto [action, attribute] :
              {std::pair{opts.integer_action, VariableManager::AttrInteger},
+              std::pair{opts.float_action, VariableManager::AttrFloat},
               std::pair{opts.lowercase_action, VariableManager::AttrLowercase},
               std::pair{opts.uppercase_action, VariableManager::AttrUppercase},
               std::pair{opts.capitalize_action, VariableManager::AttrCapitalize}}) {
@@ -714,7 +732,12 @@ int declare_command(const std::vector<std::string>& args, Shell* shell) {
                 continue;
             }
             if (!operand.has_assignment) {
-                if (!local_scope) {
+                if (opts.float_action == AttributeAction::Set && !is_array() &&
+                    (config::is_zsh_mode() || variable_manager.variable_is_set(base_name))) {
+                    assignment_ok = assign_value_for_scope(
+                        variable_manager, force_global_scope, normalized_target,
+                        variable_manager.get_variable_value(base_name), false);
+                } else if (!local_scope) {
                     variable_manager.declare_global_unset(base_name);
                 }
             } else if (operand.value.size() > 1 && operand.value.front() == '(' &&

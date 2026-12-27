@@ -59,7 +59,7 @@ Run the manual timing scripts on an idle machine.
 Run `python3 tests/time_startup_binaries.py --external` to measure elapsed time from launch to the first prompt input marker.
 The timer sends `exit 42` at the marker and checks the exit status.
 
-Run `python3 tests/time_test_binaries.py` to compare the release build in all three dialects with available shells on `PATH`.
+Run `python3 tests/time_test_binaries.py` to compare the release build in all six dialects with available shells on `PATH`.
 Use `--help` to list the shell and workload names.
 For example, compare noninteractive startup and pipelines with Bash and Dash.
 
@@ -81,7 +81,7 @@ StdDev shows the population standard deviation of wall time.
 The CSV file contains one row per measured run for each shell that completed the workload.
 
 The `vampire_numbers` workload uses CJsh, Bash 4 or later, Zsh, and OSH to find vampire numbers up to 125460.
-It skips the cjsh `posix` dialect because that dialect rejects `[[` conditionals.
+It skips the POSIX, dash, and ksh93 dialects because the script needs both `[[` and `local`.
 
 ## README measurements
 
@@ -353,6 +353,17 @@ The other `bash.*` terminal tests run the installed tools in a temporary home di
 They check each tool separately and each prompt with zoxide.
 Install `starship`, `oh-my-posh`, and `zoxide` on `PATH` to run all combinations.
 CTest reports a skip for each missing prerequisite.
+
+The `shell_dialect_tests` suite checks invocation names, runtime switches, and script behavior.
+It checks recorded results from dash 0.5.13.6, ksh 93u+m/1.0.10, and Zsh 5.9 across five input methods.
+Set the reference paths to check the recordings with those shells during the same run.
+
+```sh
+CJSH_DASH_REFERENCE=/opt/homebrew/bin/dash \
+CJSH_KSH93_REFERENCE=/opt/homebrew/bin/ksh \
+CJSH_ZSH_REFERENCE=/bin/zsh \
+ctest --preset release -R '^shell_dialect_tests$' -j 2 --output-on-failure
+```
 
 The original native and POSIX pass lists come from the audit of commit `535b97aa` and hold only cases that pass on
 every run. A run on another machine can pass a few more cases that depend on the file system or on the

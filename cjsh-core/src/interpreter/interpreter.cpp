@@ -39,15 +39,19 @@
 #include <cctype>
 #include <cerrno>
 #include <charconv>
+#include <cmath>
 #include <csignal>
 #include <cstddef>
 #include <cstdio>
 #include <cstdlib>
 #include <ctime>
 #include <functional>
+#include <iomanip>
 #include <iostream>
+#include <locale>
 #include <memory>
 #include <optional>
+#include <sstream>
 #include <stdexcept>
 #include <string>
 #include <string_view>
@@ -255,6 +259,9 @@ int ShellScriptInterpreter::handle_runtime_exception(const std::runtime_error& e
             status = 1;
             if (config::is_bash_mode()) {
                 list_abort_ = true;
+            } else if (config::is_zsh_mode()) {
+                status = cjsh_env::script_error_exit(1);
+                abandon_line();
             }
             break;
         case InterpreterError::Kind::Runtime:
@@ -422,7 +429,13 @@ int ShellScriptInterpreter::execute_function_call(
         }
     } restore_loop_depth{loop_depth, std::exchange(loop_depth, 0)};
 
-    variable_manager.push_scope();
+    // KornShell shares the caller's scope for f() and isolates a function keyword definition.
+    const bool shared = config::is_ksh_mode() && !function_definition->function_keyword;
+    if (shared) {
+        ++shared_function_depth_;
+    } else {
+        variable_manager.push_scope(config::is_ksh_mode());
+    }
     const size_t active_func_depth = variable_manager.function_scope_depth();
     const std::string call_source =
         !function_definition->defined_source.empty()
@@ -431,10 +444,18 @@ int ShellScriptInterpreter::execute_function_call(
     push_call_frame(function->first, call_source, ActiveLineScope::current_line());
     struct PopCallFrame {
         ShellScriptInterpreter& interp;
+        bool shared;
+        bool tail_exec;
         ~PopCallFrame() {
+            if (shared) {
+                --interp.shared_function_depth_;
+            } else {
+                interp.variable_manager.pop_scope();
+            }
+            interp.subshell_tail_exec_allowed_ = tail_exec;
             interp.pop_call_frame();
         }
-    } pop_call_frame_guard{*this};
+    } pop_call_frame_guard{*this, shared, saved_tail_exec};
 
     int exit_code;
     {
@@ -452,9 +473,6 @@ int ShellScriptInterpreter::execute_function_call(
             trap_manager_execute_return_trap(exit_code, false, active_func_depth);
         }
     }
-
-    variable_manager.pop_scope();
-    subshell_tail_exec_allowed_ = saved_tail_exec;
 
     return set_last_status(exit_code);
 }
@@ -477,11 +495,14 @@ int ShellScriptInterpreter::assign_array_values(
     bool append) {
     const int status = pending_assignment_exit_status.value_or(0);
     pending_assignment_exit_status.reset();
-    if (!readonly_manager_can_assign(name, "assignment")) {
+    const bool subscript = config::is_zsh_mode() && name.find('[') != std::string::npos;
+    if (!readonly_manager_can_assign(name, "assignment") ||
+        (subscript &&
+         !readonly_manager_can_assign(variable_manager.write_target_name(name), "assignment"))) {
         list_abort_ = list_abort_ || config::is_bash_mode();
-        return 1;
+        return cjsh_env::readonly_assignment_exit();
     }
-    if (!is_valid_identifier(name)) {
+    if (!subscript && !is_valid_identifier(name)) {
         throw InterpreterError(name + ": cannot assign list to array member",
                                InterpreterError::Kind::ListAbort);
     }
@@ -776,9 +797,34 @@ bool ShellScriptInterpreter::should_interpret_as_cjsh_script(const std::string& 
 
 // wire arithmetic reads and writes to live variable scope. assignments update an
 // existing local binding first; POSIX readonly failures become expansion errors.
-long long ShellScriptInterpreter::evaluate_arithmetic_expression(std::string_view expr) {
+std::string ShellScriptInterpreter::format_decimal(double value, bool fixed) {
+    const bool zsh = config::is_zsh_mode();
+    if (std::isnan(value)) {
+        return zsh ? "NaN" : "nan";
+    }
+    if (std::isinf(value)) {
+        return std::string(std::signbit(value) ? "-" : "") + (zsh ? "Inf" : "inf");
+    }
+    std::ostringstream stream;
+    stream.imbue(std::locale::classic());
+    if (fixed) {
+        stream << std::fixed << std::setprecision(10);
+    } else {
+        stream << std::setprecision(zsh ? 17 : 15);
+    }
+    stream << value;
+    auto text = stream.str();
+    if (zsh && text.find_first_of(".eE") == std::string::npos) {
+        text += '.';
+    }
+    return text;
+}
+
+long long ShellScriptInterpreter::evaluate_arithmetic_expression(std::string_view expr,
+                                                                 std::optional<double>* real) {
     // A variable's value is itself an expression, as in bash: x=1+2; $((x*2)) is 6.
-    auto read_var = [](void* context, std::string_view name_view) -> long long {
+    static const auto read_value = [](void* context, std::string_view name_view,
+                                      std::optional<double>* decimal) -> long long {
         auto* self = static_cast<ShellScriptInterpreter*>(context);
         const std::string name(name_view);
         std::string_view var_value;
@@ -884,7 +930,10 @@ long long ShellScriptInterpreter::evaluate_arithmetic_expression(std::string_vie
                 --value;
             }
         } scope{++self->arithmetic_recursion_depth_};
-        return self->evaluate_arithmetic_expression(var_value);
+        return self->evaluate_arithmetic_expression(var_value, decimal);
+    };
+    auto read_var = [](void* context, std::string_view name) {
+        return read_value(context, name, nullptr);
     };
 
     auto write_var = [](void* context, std::string_view name_view, long long value) {
@@ -922,7 +971,36 @@ long long ShellScriptInterpreter::evaluate_arithmetic_expression(std::string_vie
     };
 
     ArithmeticEvaluator evaluator(this, read_var, write_var, resolve_target);
-    return evaluator.evaluate(expr);
+    if (!config::is_ksh_mode() && !config::is_zsh_mode()) {
+        return evaluator.evaluate(expr, nullptr, config::is_dash_mode());
+    }
+    ArithmeticEvaluator::FloatingPoint floating;
+    floating.zsh = config::is_zsh_mode();
+    floating.read = [this](std::string_view name, std::optional<double>& number) {
+        return read_value(this, name, &number);
+    };
+    floating.write = [this](std::string_view name, double value) {
+        const std::string target(name);
+        if (readonly_manager_is(target)) {
+            throw ArithmeticError(target + ": readonly variable");
+        }
+        if (config::is_zsh_mode() && is_valid_identifier(target) &&
+            !variable_manager.variable_is_set(target)) {
+            variable_manager.set_variable_attribute(target, VariableManager::AttrFloat, true,
+                                                    variable_manager.is_local_variable(target),
+                                                    false);
+        }
+        if (!variable_manager.assign_variable(target, format_decimal(value, false))) {
+            throw ArithmeticError(target + ": cannot assign a value");
+        }
+    };
+    const auto result = evaluator.evaluate(expr, &floating);
+    if (real) {
+        *real = floating.result;
+    } else if (floating.result) {
+        return ArithmeticEvaluator::integer(*floating.result);
+    }
+    return result;
 }
 
 long long ShellScriptInterpreter::evaluate_subscript(std::string_view expr) {
@@ -945,6 +1023,24 @@ long long ShellScriptInterpreter::evaluate_value_subscript(std::string_view expr
     return evaluate_subscript(expr.find_first_of("$`") == std::string_view::npos
                                   ? std::string(expr)
                                   : expand_subscript(expr, true));
+}
+
+// Return zero-based, inclusive endpoints. A single subscript evaluates only once.
+std::pair<long long, long long> ShellScriptInterpreter::zsh_subscript(std::string_view expr,
+                                                                      long long size,
+                                                                      bool assignment) {
+    const auto evaluate = [&](std::string_view part) {
+        return assignment ? evaluate_value_subscript(part) : evaluate_subscript(part);
+    };
+    const auto comma = expr.find(',');
+    const auto start = evaluate(expr.substr(0, comma));
+    const auto end = comma == std::string_view::npos ? start : evaluate(expr.substr(comma + 1));
+    const bool ksh = shell->get_shell_option(ShellOption::KshArrays);
+    if (assignment && !ksh && start == 0 && end == 0) {
+        throw InterpreterError("invalid subscript range", InterpreterError::Kind::Parameter);
+    }
+    const auto index = [&](long long n) { return n < 0 ? size + n : n - (ksh ? 0 : 1); };
+    return {start == 0 && end != 0 ? 0 : index(start), index(end)};
 }
 
 // publish scalar status together with the executor's most recent pipeline vector.
@@ -1095,6 +1191,11 @@ std::string ShellScriptInterpreter::function_location(const std::string& name) c
     return it == functions.end()
                ? std::string()
                : std::to_string(it->second->tree_line + 1) + ' ' + it->second->defined_source;
+}
+
+std::string ShellScriptInterpreter::function_source(const std::string& name) const {
+    const auto it = functions.find(name);
+    return it == functions.end() ? std::string{} : it->second->defined_source;
 }
 
 bool ShellScriptInterpreter::has_function(const std::string& name) const {

@@ -31,5 +31,7 @@
 #include <string>
 #include <vector>
 class Shell;
+bool zsh_option_enabled(const std::string& name, Shell* shell);
+int setopt_command(const std::vector<std::string>& args, Shell* shell);
 int shopt_command(const std::vector<std::string>& args, Shell* shell);
 #endif

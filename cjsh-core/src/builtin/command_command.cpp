@@ -47,7 +47,15 @@
 #include "shell_env.h"
 
 int command_command(const std::vector<std::string>& args, Shell* shell) {
-    if (builtin_handle_help(args, {"Usage: command [-pVv] COMMAND [ARG ...]",
+    const bool whence = !args.empty() && args.front() == "whence";
+    if (whence &&
+        builtin_handle_help(
+            args, {"Usage: whence [-vp] NAME ...", "Show how the shell resolves each name.",
+                   "Use -v for descriptions. Use -p to search PATH only."})) {
+        return 0;
+    }
+    if (!whence &&
+        builtin_handle_help(args, {"Usage: command [-pVv] COMMAND [ARG ...]",
                                    "Execute COMMAND with arguments, bypassing shell functions.", "",
                                    "Options:", "  -p    Use a default PATH value",
                                    "  -v    Print a description of COMMAND (similar to type)",
@@ -56,12 +64,23 @@ int command_command(const std::vector<std::string>& args, Shell* shell) {
     }
 
     bool use_default_path = false;
-    bool describe_command = false;
+    bool describe_command = whence;
+    bool path_only = false;
     bool verbose_description = false;
     size_t start_index = 1;
 
-    const bool options_ok =
-        builtin_parse_short_options(args, start_index, "command", [&](char option) {
+    const bool options_ok = builtin_parse_short_options(
+        args, start_index, whence ? "whence" : "command", [&](char option) {
+            if (whence) {
+                if (option == 'p') {
+                    path_only = true;
+                } else if (option == 'v') {
+                    verbose_description = true;
+                } else {
+                    return false;
+                }
+                return true;
+            }
             switch (option) {
                 case 'p':
                     use_default_path = true;
@@ -76,12 +95,20 @@ int command_command(const std::vector<std::string>& args, Shell* shell) {
                     return false;
             }
         });
+    const bool zsh = whence && config::is_zsh_mode();
+    const bool ksh = whence && config::is_ksh_mode();
     if (!options_ok) {
-        return 2;
+        return zsh ? 1 : 2;
     }
-
     if (start_index >= args.size()) {
-        return 0;
+        if (ksh) {
+            print_error({ErrorType::INVALID_ARGUMENT, "whence", "expected a command name", {}});
+            return 2;
+        }
+        return zsh ? 1 : 0;
+    }
+    if (ksh && path_only) {
+        verbose_description = false;
     }
 
     if (describe_command || verbose_description) {
@@ -97,20 +124,42 @@ int command_command(const std::vector<std::string>& args, Shell* shell) {
                 kind = "function";
             } else if (resolution.is_builtin) {
                 // POSIX requires that the text identifies a special built-in utility.
-                kind = config::is_posix_mode() && is_posix_special_builtin(command_name)
+                kind = (config::is_posix_mode() || ksh) && is_posix_special_builtin(command_name)
                            ? "special shell builtin"
                            : "shell builtin";
             } else if (resolution.is_keyword) {
-                kind = "shell keyword";
+                kind = zsh ? "reserved word" : (ksh ? "keyword" : "shell keyword");
             }
-            if (kind != nullptr) {
-                if (verbose_description) {
+            if (kind != nullptr && !path_only) {
+                if (whence && resolution.has_alias) {
+                    if (verbose_description) {
+                        std::cout << command_name << " is an alias for ";
+                    }
+                    std::cout << (ksh ? cjsh_env::quote_reusable_value(resolution.alias_value)
+                                      : resolution.alias_value)
+                              << '\n';
+                } else if (zsh && verbose_description && resolution.has_function) {
+                    auto* interpreter = shell->get_interpreter();
+                    auto origin = interpreter->function_source(command_name);
+                    if (origin == interpreter->get_variable_value("0")) {
+                        if (config::execute_command) {
+                            origin = "zsh";
+                        } else if (config::commands_from_stdin) {
+                            origin.clear();
+                        }
+                    }
+                    std::cout << command_name << " is a shell function";
+                    if (!origin.empty()) {
+                        std::cout << " from " << origin;
+                    }
+                    std::cout << '\n';
+                } else if (verbose_description) {
                     if (resolution.has_alias) {
                         std::cout << command_name << " is aliased to `" << resolution.alias_value
                                   << "'\n";
                     } else {
                         std::cout << command_name << " is a " << kind << '\n';
-                        if (resolution.has_function && !config::is_posix_mode()) {
+                        if (!whence && resolution.has_function && !config::is_posix_mode()) {
                             std::cout << shell->get_interpreter()
                                              ->get_function_definition_text(command_name)
                                              .value_or("")
@@ -136,15 +185,21 @@ int command_command(const std::vector<std::string>& args, Shell* shell) {
             }
             if (full_path.empty()) {
                 status = 1;
-                if (verbose_description) {
+                if (verbose_description && zsh) {
+                    std::cout << command_name << " not found\n";
+                } else if (verbose_description) {
                     print_error({ErrorType::UNKNOWN_ERROR,
                                  ErrorSeverity::ERROR,
-                                 "command",
+                                 whence ? "whence" : "command",
                                  command_name + ": not found",
                                  {}});
                 }
             } else if (verbose_description) {
-                std::cout << command_name << " is " << full_path << '\n';
+                std::cout << command_name << " is ";
+                if (ksh && command_name.find('/') == std::string::npos) {
+                    std::cout << "a tracked alias for ";
+                }
+                std::cout << full_path << '\n';
                 any_found = true;
             } else {
                 std::cout << full_path << '\n';

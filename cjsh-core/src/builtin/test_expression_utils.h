@@ -31,6 +31,7 @@
 
 #include <optional>
 #include <string>
+#include <string_view>
 
 namespace test_expression_utils {
 
@@ -39,8 +40,25 @@ bool evaluate_unary_operator(const std::string& op, const std::string& arg);
 std::optional<bool> evaluate_file_comparison(const std::string& left, const std::string& op,
                                              const std::string& right);
 
-std::optional<bool> evaluate_numeric_comparison(const std::string& left, const std::string& op,
-                                                const std::string& right);
+template <typename Number>
+bool evaluate_numeric_comparison(Number left_val, std::string_view op, Number right_val) {
+    if (op == "-eq") {
+        return left_val == right_val;
+    }
+    if (op == "-ne") {
+        return left_val != right_val;
+    }
+    if (op == "-lt") {
+        return left_val < right_val;
+    }
+    if (op == "-le") {
+        return left_val <= right_val;
+    }
+    if (op == "-gt") {
+        return left_val > right_val;
+    }
+    return op == "-ge" && left_val >= right_val;
+}
 
 }  // namespace test_expression_utils
 

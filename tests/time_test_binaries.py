@@ -132,7 +132,7 @@ COMMAND_PLAN = [
 ]
 BASELINE_SHELLS = ["cjsh", "bash", "zsh", "ksh", "fish", "nu", "osh", "yash", "dash", "elvish", "ion", "shed"]
 CJSH_BINARY = "./build/release/cjsh"
-CJSH_DIALECTS = ["cjsh", "posix", "bash"]
+CJSH_DIALECTS = ["cjsh", "posix", "bash", "dash", "ksh93", "zsh"]
 
 NATIVE = "./cjsh --dialect cjsh"
 
@@ -272,9 +272,13 @@ def run_command_with_timing(shell_cmd: str, command: str) -> RunMetrics:
 def get_shell_command(shell: str, command_key: str) -> Optional[str]:
     if shell.startswith("./cjsh --dialect "):
         dialect_args = shell.removeprefix("./cjsh ")
-        # POSIX mode rejects the [[ conditionals that the vampire script uses.
-        if command_key == "vampire_numbers" and dialect_args == "--dialect posix":
+        # This script uses [[ and local. Its reference shells are Bash and Zsh.
+        if command_key == "vampire_numbers" and dialect_args in {
+            "--dialect posix", "--dialect dash", "--dialect ksh93"
+        }:
             return None
+        if command_key == "prime_sieve" and dialect_args == "--dialect zsh":
+            dialect_args += " -O shwordsplit"
         command = get_shell_command("./cjsh", command_key)
         return command and f"{dialect_args} {command}"
     if command_key == "vampire_numbers":
@@ -379,7 +383,7 @@ def main(argv: Optional[List[str]] = None) -> None:
     parser.add_argument("--warmup", type=int, default=1,
                         help="Discard this many runs after validation (default: %(default)s)")
     parser.add_argument("--shell", action="append", choices=BASELINE_SHELLS,
-                        help="Compare a shell with all three cjsh dialects. Repeat to select more shells.")
+                        help="Compare a shell with all cjsh dialects. Repeat to select more shells.")
     parser.add_argument("--workload", action="append", choices=descriptions,
                         help="Select a workload. Repeat to select more workloads.")
     parser.add_argument("--csv", type=os.path.abspath, metavar="FILE",

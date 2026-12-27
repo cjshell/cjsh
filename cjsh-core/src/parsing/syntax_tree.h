@@ -141,7 +141,8 @@ struct CaseItem {
 struct Command {
     CommandKind kind = CommandKind::Simple;
     Span span;
-    std::string name;     // loop variable or function name
+    std::string name;  // loop variable or function name
+    bool function_keyword = false;
     bool has_in = false;  // for and select: the words come from an in clause
     std::vector<Word> assignments;
     std::vector<Word> words;

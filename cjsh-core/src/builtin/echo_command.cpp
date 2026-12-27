@@ -35,6 +35,8 @@
 #include <string>
 #include <vector>
 
+#include "builtin_help.h"
+#include "builtin_option_parser.h"
 #include "parser_utils.h"
 #include "shell.h"
 #include "shell_dialect.h"
@@ -111,7 +113,7 @@ bool parse_hex_byte(const std::string& text, size_t& i, unsigned int& value) {
     return true;
 }
 
-bool append_with_escapes(std::string& out, const std::string& input) {
+bool append_with_escapes(std::string& out, const std::string& input, bool echo = false) {
     size_t i = 0;
     while (i < input.length()) {
         if (input[i] != '\\') {
@@ -141,7 +143,7 @@ bool append_with_escapes(std::string& out, const std::string& input) {
                 out += '\x1B';
                 break;
             case 'E':
-                out += config::is_posix_mode() ? "\\E" : "\x1B";
+                out += config::is_posix_mode() || (echo && config::is_zsh_mode()) ? "\\E" : "\x1B";
                 break;
             case 'f':
                 out += '\f';
@@ -229,7 +231,7 @@ bool append_with_escapes(std::string& out, const std::string& input) {
 std::string format_echo(const std::vector<std::string>& args) {
     static const std::string kPosixlyCorrect = "POSIXLY_CORRECT";
     bool append_newline = true;
-    bool interpret_escapes = false;
+    bool interpret_escapes = config::is_zsh_mode();
     bool posixly_correct = cjsh_env::shell_variable_is_set(kPosixlyCorrect);
     if (shell && shell->get_shell_option(ShellOption::XpgEcho)) {
         interpret_escapes = true;
@@ -239,7 +241,13 @@ std::string format_echo(const std::vector<std::string>& args) {
         !escapes_only && (!posixly_correct || (args.size() > 1 && args[1] == "-n"));
 
     size_t arg_idx = 1;
-    if (allow_options) {
+    if (config::is_dash_mode()) {
+        interpret_escapes = true;
+        if (args.size() > 1 && args[1] == "-n") {
+            append_newline = false;
+            ++arg_idx;
+        }
+    } else if (allow_options) {
         while (arg_idx < args.size() && is_valid_echo_option(args[arg_idx])) {
             apply_echo_option(args[arg_idx], interpret_escapes, append_newline);
             ++arg_idx;
@@ -259,7 +267,7 @@ std::string format_echo(const std::vector<std::string>& args) {
         }
         if (!interpret_escapes) {
             out += args[i];
-        } else if (!append_with_escapes(out, args[i])) {
+        } else if (!append_with_escapes(out, args[i], true)) {
             return out;
         }
     }
@@ -269,9 +277,58 @@ std::string format_echo(const std::vector<std::string>& args) {
     return out;
 }
 
-int echo_command(const std::vector<std::string>& args) {
-    const std::string out = format_echo(args);
+static int write_output(const std::string& out) {
     const size_t written = std::fwrite(out.data(), 1, out.size(), stdout);
     // A pipe reader can wait for these bytes before it sends the shell more input.
     return std::fflush(stdout) == 0 && written == out.size() ? 0 : 1;
+}
+
+int echo_command(const std::vector<std::string>& args) {
+    return write_output(format_echo(args));
+}
+
+int print_command(const std::vector<std::string>& args) {
+    if (builtin_handle_help(args, {"Usage: print [-enr] [-l] [--] [STRING ...]",
+                                   "Write the strings with spaces between them.",
+                                   "Use -r for literal text. In ksh93 mode, -e enables escapes.",
+                                   "Use -n to omit the final newline. In Zsh mode, -l separates "
+                                   "strings with newlines."})) {
+        return 0;
+    }
+    bool raw = false;
+    bool newline = true;
+    char separator = ' ';
+    size_t first = 1;
+    if (!builtin_parse_short_options(args, first, "print", [&](char flag) {
+            if (flag == 'n') {
+                newline = false;
+            } else if (flag == 'r' || (flag == 'e' && config::is_ksh_mode())) {
+                raw = flag == 'r';
+            } else if (flag == 'l' && config::is_zsh_mode()) {
+                separator = '\n';
+            } else {
+                return false;
+            }
+            return true;
+        })) {
+        return config::is_zsh_mode() ? 1 : 2;
+    }
+    std::string out;
+    for (size_t i = first; i < args.size(); ++i) {
+        if (i != first) {
+            out += separator;
+        }
+        if (raw) {
+            out += args[i];
+        } else if (!append_with_escapes(out, args[i])) {
+            if (config::is_ksh_mode() && i + 1 < args.size()) {
+                out += separator;
+            }
+            return write_output(out);
+        }
+    }
+    if (newline) {
+        out += '\n';
+    }
+    return write_output(out);
 }
