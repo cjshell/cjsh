@@ -39,6 +39,8 @@ date where available and the tag date otherwise, in the tag's local time zone.
 
 ## [Unreleased]
 
+## [2.1.0] - 2026-12-26
+
 ### Added
 
 - Support Bash initialization scripts for Starship, Oh My Posh, and zoxide in the experimental `bash` dialect.
@@ -1693,7 +1695,8 @@ The v1.5.11 release did not complete. This release includes all changes since v1
 - Included JSON prompt themes, a shared-library plugin engine, and an optional built-in AI assistant.
 - Included CMake builds, installation helpers, and shell compatibility tests.
 
-[Unreleased]: https://github.com/cjshell/cjsh/compare/v2.0.3...HEAD
+[Unreleased]: https://github.com/cjshell/cjsh/compare/v2.1.0...HEAD
+[2.1.0]: https://github.com/cjshell/cjsh/compare/v2.0.3...v2.1.0
 [2.0.3]: https://github.com/cjshell/cjsh/compare/v2.0.2...v2.0.3
 [2.0.2]: https://github.com/cjshell/cjsh/compare/v2.0.1...v2.0.2
 [2.0.1]: https://github.com/cjshell/cjsh/compare/v2.0.0...v2.0.1

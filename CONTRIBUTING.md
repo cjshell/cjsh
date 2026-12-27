@@ -362,11 +362,20 @@ before it publishes the release. The workflow preserves existing published relea
 
 ### Update the packages
 
-After the release workflow publishes a stable release, update each package that the project owns:
+Each package repository looks for a new stable release every hour. It checks the signature of the
+release checksums, updates its recipes, and tests the packages before it publishes them.
 
-1. In [homebrew-tap](https://github.com/cjshell/homebrew-tap), run `ruby update_cjsh_formula.rb`. Open a pull request with the result.
-2. In [packaging](https://github.com/cjshell/packaging), follow the release steps in the README for Linux, Arch Linux, and Nix.
-3. Publish the Arch Linux recipe to the [AUR package](https://aur.archlinux.org/packages/cjsh).
+After a release, do these steps:
+
+1. Start both updates, so that you do not wait for the schedule:
+
+   ```bash
+   gh workflow run update.yml -R cjshell/homebrew-tap
+   gh workflow run update.yml -R cjshell/packaging
+   ```
+
+2. Check that both workflows pass. [packaging](https://github.com/cjshell/packaging#releases) publishes the Debian, Fedora, and Alpine packages and updates the Nix and Arch Linux recipes.
+3. Copy the updated Arch Linux recipe to the [AUR package](https://aur.archlinux.org/packages/cjsh).
 
 [PACKAGING.md](PACKAGING.md) contains the instructions for people who maintain packages elsewhere.
 
