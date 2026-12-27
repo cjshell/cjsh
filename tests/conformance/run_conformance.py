@@ -116,7 +116,7 @@ def rerun_oils_regressions(run_spec, env, specs, out_json, label, baseline):
     fails both runs.
     """
     results = json.load(open(out_json))
-    base = {line for line in open(baseline).read().split('\n') if line}
+    base = {line.partition('\tmatch=')[0] for line in open(baseline).read().split('\n') if line}
     failed = {key: case for key, case in results.items()
               if case['shells'][label]['verdict'] != 'PASS'
               and '%s#%d\t%s' % (case['spec'], case['line'], case['desc']) in base}

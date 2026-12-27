@@ -252,8 +252,9 @@ Use these measurements to compare runs with the same coverage toolchain and simi
 CI rejects increases to ceilings and removals of ceilings from the base commit.
 CI fails if a measurement or ceiling is missing.
 When a workload exceeds an existing ceiling, CI compares both commits on the same runner.
-CI times each commit five times and compares the fastest runs.
-CI fails if the current workload takes more than 1.25 times the base time.
+CI times five pairs of runs and alternates which commit runs first.
+For each pair, CI divides the current time by the base time.
+CI fails if the median ratio exceeds 1.25.
 New workloads and workloads with tighter ceilings must meet their absolute ceilings.
 Add any new timing suite to `TIMING_SUITES` in [coverage.py](coverage.py) to enable the comparison.
 
@@ -342,6 +343,13 @@ annotation for the reference shell. An annotation can give the output, the statu
 An exception replaces each other accepted result. A comment gives the evidence for each one.
 Add an exception only when the live reference shell differs from the annotation, or when a cjsh
 document describes the difference.
+
+The runner records the matching rule in `oils.json`. The default takes precedence when two rules match.
+`OILS_MATCHES` separates default results, reference annotations, and exceptions.
+`OILS_REFERENCE` shows the count for each annotation, including `BUG` and `N-I`.
+The pass list adds a third field such as `match=bash:OK` or `match=exception` for a result that differs from the default.
+If the matching rule changes, the check reports `MATCH_CHANGED` and fails even when both rules accept the result.
+Review the behavior before you change that field. The update script refuses to change an existing rule.
 
 Run `tests/conformance/update_baseline.sh <build-dir> <oils-dir>` to update only the Bash pass list.
 The `bash.differential` suite returns 77 if `CJSH_BASH_REFERENCE` does not name a GNU Bash 5.3 executable.

@@ -83,6 +83,8 @@ The Oils comparison used cjsh at [`a3d85dd7`](https://github.com/cjshell/cjsh/co
 The [macOS test run for PR #105](https://github.com/cjshell/cjsh/actions/runs/51997529346/job/160769856912) supplies the yash results. Each yash rate excludes 14 skipped cases.
 
 The release tests require native, POSIX, and Bash modes to keep passing the cases on their [pass lists](https://github.com/cjshell/cjsh/tree/master/tests/conformance/baseline).
+The Oils report separates default results, reference annotations, and project exceptions.
+The check also fails if a listed case changes from one accepted rule to another.
 If a listed case fails, the test runner repeats its file once in isolation.
 The suite fails if the same case fails again. A new pass can extend the list.
 The [test guide](https://github.com/cjshell/cjsh/blob/master/tests/README.md#conformance-corpus-and-crash-matrix-tests) explains how to reproduce the checks.

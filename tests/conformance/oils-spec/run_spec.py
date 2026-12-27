@@ -82,12 +82,15 @@ EXCEPTIONS = {
 
 
 def accepted_results(case, spec, label):
-    """Return each stdout, stderr, and status combination that passes `case`."""
+    """Name each accepted result. Prefer the default when two rules match."""
     exception = EXCEPTIONS[label].get((spec, case['line']))
     if exception is not None:
-        return [{**case['expect'], **exception}]
-    variants = case['variants'].get(REFERENCE_SHELL[label], {}).values()
-    return [case['expect'], *({**case['expect'], **variant} for variant in variants)]
+        return {'exception': {**case['expect'], **exception}}
+    reference = REFERENCE_SHELL[label]
+    results = {'default': case['expect']}
+    for rule, variant in case['variants'].get(reference, {}).items():
+        results[f'{reference}:{rule}'] = {**case['expect'], **variant}
+    return results
 
 
 def matches(expected, status, out, err):
@@ -187,7 +190,8 @@ def run_case(sh_label, argv, case, idx, spec, tmp_root, home, path_env):
         # Both type cases need three executables. POSIX shells keep the fixture braces literal.
         code = code.replace('/tmp/{mv,tar,grep}', '"$TMP/mv" "$TMP/tar" "$TMP/grep"')
         code = code.replace('PATH=/tmp:$PATH', 'PATH="$TMP:$PATH"')
-        accepted = [{**expected, 'stdout': expected['stdout'].replace('/tmp/', d + '/')} for expected in accepted]
+        accepted = {rule: {**expected, 'stdout': expected['stdout'].replace('/tmp/', d + '/')}
+                    for rule, expected in accepted.items()}
     run_argv, stdin_data = argv, code.encode('utf-8', 'surrogateescape')
     if os.environ.get('MODE') == 'file':
         # Some cases list the files of their directory. Keep the script in another one.
@@ -202,11 +206,12 @@ def run_case(sh_label, argv, case, idx, spec, tmp_root, home, path_env):
         status = p.returncode
     except subprocess.TimeoutExpired:
         return 'TIMEOUT', None
-    ok = any(matches(expected, status, out, err) for expected in accepted)
+    match = next((rule for rule, expected in accepted.items() if matches(expected, status, out, err)), None)
     # A case can expect that a signal ends the shell, as for "ulimit -f 1".
-    if status < 0 and not ok:
+    if status < 0 and match is None:
         return 'CRASH', {'status': status, 'stdout': out[-300:], 'stderr': err[-300:]}
-    return ('PASS' if ok else 'FAIL'), {'status': status, 'stdout': out[-400:], 'stderr': err[-300:]}
+    return ('PASS' if match else 'FAIL'), {'status': status, 'stdout': out[-400:],
+                                           'stderr': err[-300:], 'match': match}
 
 
 def main():

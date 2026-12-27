@@ -331,6 +331,15 @@ def main():
            'printenv POSIXLY_CORRECT; cjshopt dialect bash; printenv POSIXLY_CORRECT', "1\noriginal\n")
     native("Bash accepts set -o posix", "set -o posix; set +o posix; [[ a == a ]] && echo kept", "kept\n",
            flags=bash)
+    # Oils builtin-special#30 enables POSIX mode only for a shell named exactly "bash".
+    native("Bash prefix assignment before and after POSIX mode",
+           'unset foo; foo=first :; echo "before=$foo"; set -o posix; foo=second :; echo "after=$foo"',
+           "before=\nafter=second\n", flags=bash)
+    # Oils builtin-type-bash#27 expects a keyword. POSIX mode uses the external time utility.
+    for dialect, kind in (("bash", "keyword"), ("posix", "file")):
+        native(dialect + " identifies time among keywords",
+               'touch time && chmod +x time && PATH=$PWD && type -t for time ! fi do {',
+               f"keyword\n{kind}\nkeyword\nkeyword\nkeyword\nkeyword\n", flags=("--dialect", dialect))
     for option in ("set -o invalid", "set -z", "shopt -z",
                    "set -o errexit_severity critical", "set --errexit-severity=critical"):
         native("Bash rejects " + option, option, "", 2, bash)

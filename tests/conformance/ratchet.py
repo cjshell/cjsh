@@ -37,6 +37,7 @@ Usage:
 
 Use --report-only in place of BASELINE_TXT to report outcomes on another platform.
 """
+from collections import Counter
 import glob
 import json
 import os
@@ -44,10 +45,26 @@ import re
 import sys
 
 
-def oils_results(results, label):
-    passes = ['%s#%d\t%s' % (v['spec'], v['line'], v['desc'])
-              for v in results.values() if v['shells'][label]['verdict'] == 'PASS']
-    return set(passes), len(passes), len(results) - len(passes), 0, 0
+def oils_matches(details):
+    matches = {case: result['detail']['match'] for case, result in details.items()
+               if result['verdict'] == 'PASS'}
+    counts = Counter(matches.values())
+    default = counts.pop('default', 0)
+    exception = counts.pop('exception', 0)
+    print(f'OILS_MATCHES default={default} reference={sum(counts.values())} exception={exception}')
+    if counts:
+        print('OILS_REFERENCE ' + ' '.join(f'{rule}={counts[rule]}' for rule in sorted(counts)))
+    return matches
+
+
+def oils_baseline(lines):
+    rules = {}
+    for line in lines:
+        case, _, rule = line.partition('\tmatch=')
+        if case in rules:
+            sys.exit(f'Duplicate Oils case {case}')
+        rules[case] = rule or 'default'
+    return rules
 
 
 def yash_results(reports):
@@ -90,13 +107,16 @@ def main():
         del args[i:i + 2]
     incomplete = 0
     details = {}
+    changes = []
     if args[0] == 'oils':
         _, results, label, baseline = args
         with open(results) as stream:
             cases = json.load(stream)
         details = {'%s#%d\t%s' % (case['spec'], case['line'], case['desc']): case['shells'][label]
                    for case in cases.values()}
-        now, passed, failed, skipped, interrupted = oils_results(cases, label)
+        matches = oils_matches(details)
+        now = set(matches)
+        passed, failed, skipped, interrupted = len(now), len(cases) - len(now), 0, 0
         if baseline == '--report-only':
             incomplete = sum(case['shells'][label]['verdict'] in ('CRASH', 'TIMEOUT')
                              for case in cases.values())
@@ -115,9 +135,16 @@ def main():
                      f'{passed + failed + skipped} total cases')
         return
     base = {l for l in open(baseline).read().split('\n') if l}
+    if args[0] == 'oils':
+        previous = oils_baseline(base)
+        base = set(previous)
+        changes = sorted(case for case in base & now if previous[case] != matches[case])
     lost = sorted(base - now)
     gained = sorted(now - base)
-    print('baseline=%d now=%d regressions=%d new_passes=%d' % (len(base), len(now), len(lost), len(gained)))
+    regressions = len(lost) + len(changes)
+    print('baseline=%d now=%d regressions=%d new_passes=%d' % (len(base), len(now), regressions, len(gained)))
+    for case in changes:
+        print(f'MATCH_CHANGED\t{case}\t{previous[case]} -> {matches[case]}')
     for l in lost:
         print('REGRESSION\t' + l)
         if l in details:
@@ -126,12 +153,16 @@ def main():
     for l in gained:
         print('NEW_PASS\t' + l)
     if write_new:
-        if lost:
+        if regressions:
             sys.exit('refusing to write a new baseline while regressions exist')
-        open(write_new, 'w').write('\n'.join(sorted(base | now)) + '\n')
+        rows = sorted(now)
+        if args[0] == 'oils':
+            rows = [case if matches[case] == 'default' else f'{case}\tmatch={matches[case]}'
+                    for case in rows]
+        open(write_new, 'w').write('\n'.join(rows) + '\n')
     print(f'CJSH_TEST_COUNTS passed={passed} failed={failed} skipped={skipped} '
-          f'regressions={len(lost)} interrupted={interrupted}')
-    sys.exit(1 if lost else 0)
+          f'regressions={regressions} interrupted={interrupted}')
+    sys.exit(1 if regressions else 0)
 
 
 if __name__ == '__main__':

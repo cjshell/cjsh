@@ -127,7 +127,7 @@ from-bash
 ## N-I zsh stdout: from-zsh
 """
 
-    def verdict(self, label: str, result: str, status: int, spec: str = "runner", line: int = 1) -> str:
+    def outcome(self, label: str, result: str, status: int, spec: str = "runner", line: int = 1):
         with tempfile.TemporaryDirectory(prefix="cjsh-oils-rule-") as work, mock.patch.dict(
             os.environ, {"OILS_ROOT": work}
         ):
@@ -138,7 +138,22 @@ from-bash
             case["code"] = f"RESULT={result} RESULT_STATUS={status}\n" + case["code"]
             return run_spec.run_case(
                 label, ["/bin/sh"], case, 0, spec, work, work, "/usr/bin:/bin"
-            )[0]
+            )
+
+    def verdict(self, *args) -> str:
+        return self.outcome(*args)[0]
+
+    def test_pass_records_the_matching_rule(self) -> None:
+        for label, output, status, rule in (
+            ("cjsh", "default", 0, "default"),
+            ("cjsh_bash", "from-bash", 0, "bash:OK"),
+            ("cjsh", "other-bash", 3, "bash:OK-2"),
+            ("cjsh_posix", "from-dash", 0, "dash:BUG"),
+            ("cjsh_posix", "default", 2, "dash:OK"),
+        ):
+            with self.subTest(label=label, rule=rule):
+                verdict, detail = self.outcome(label, output, status)
+                self.assertEqual((verdict, detail.get("match")), ("PASS", rule))
 
     def test_a_case_passes_with_the_default_or_one_annotation_of_the_reference_shell(self) -> None:
         passes = {
@@ -159,7 +174,8 @@ from-bash
         spec, line = "runner", 7
         exceptions = {"cjsh": {(spec, line): {"stdout": "live\n", "status": 4}}}
         with mock.patch.object(run_spec, "EXCEPTIONS", exceptions):
-            self.assertEqual(self.verdict("cjsh", "live", 4, spec, line), "PASS")
+            verdict, detail = self.outcome("cjsh", "live", 4, spec, line)
+            self.assertEqual((verdict, detail.get("match")), ("PASS", "exception"))
             for result, status in (("default", 0), ("from-bash", 0), ("live", 0)):
                 with self.subTest(result=result, status=status):
                     self.assertEqual(self.verdict("cjsh", result, status, spec, line), "FAIL")
