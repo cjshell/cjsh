@@ -844,6 +844,25 @@ bool test_parser_delimiter_helpers() {
                     "\a\b\f\v\x1c\xe2\x82\xac\xf0\x9f\x98\x80\\xZZ",
                 "Dollar quotes decode controls and multibyte Unicode") &&
          ok;
+    ok = expect(strip_inline_comment("echo plain") == "echo plain",
+                "Input without # returns unchanged") &&
+         ok;
+    const std::string hashes = R"(echo 'a # b' "c # d" \# $# foo#bar \ # keep ${value:-a # b} )";
+    ok = expect(strip_inline_comment(hashes + "# ignored") == hashes,
+                "Quotes, escapes, words, and parameters protect # characters") &&
+         ok;
+    ok = expect(strip_inline_comment("echo a;# comment") == "echo a;",
+                "A # after a shell operator starts a comment") &&
+         ok;
+    ok = expect(strip_inline_comment("# first\n") == "       \n",
+                "A comment-only line preserves its trailing newline offset") &&
+         ok;
+    const std::string commented_group = "(echo one # )\n# two\necho three)";
+    ok = expect(strip_inline_comment(commented_group) == "(echo one    \n     \necho three)" &&
+                    find_matching_paren(commented_group, 0) == commented_group.size() - 1 &&
+                    parser_find_keyword_token("echo # fi\nfi", "fi") == 10,
+                "Inline comments preserve line offsets, parentheses, and keywords") &&
+         ok;
     return ok;
 }
 
