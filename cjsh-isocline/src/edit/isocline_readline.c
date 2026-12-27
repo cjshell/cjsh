@@ -126,21 +126,18 @@ static ic_readline_disposition_t plain_read_block(ic_env_t* env, const sigset_t*
 }
 
 // Read one line without the editor. The result is the line, the token of an interrupt or
-// of the end of the input, or NULL.
+// of the end of the input, or NULL. The caller holds SIGCHLD.
 static char* ic_getline(ic_env_t* env, ic_readline_disposition_t* disposition) {
     stringbuf_t* sb = sbuf_new(env->mem);
     sigset_t blocked;
     sigset_t previous;
     (void)sigfillset(&blocked);
     (void)pthread_sigmask(SIG_SETMASK, &blocked, &previous);
-    // The event callback prints job notices. Hold SIGCHLD, so that no notice splits the line.
-    sigset_t waiting = previous;
-    (void)sigaddset(&waiting, SIGCHLD);
     // The shell can hold an event that came before this read, as it can for the editor.
     *disposition = plain_read_event(env);
     while (*disposition == IC_READLINE_DISPOSITION_SUBMIT) {
         if (env->plain_input_next == env->plain_input_length) {
-            *disposition = plain_read_block(env, &waiting);
+            *disposition = plain_read_block(env, &previous);
             continue;
         }
         const char c = env->plain_input[env->plain_input_next++];
@@ -225,6 +222,13 @@ static ic_readline_result_t ic_readline_with_status_impl(const char* prompt_text
         return result;
     }
 
+    // The event callback prints job notices. Hold SIGCHLD from the prompt to the end of the
+    // command, so that no notice splits a line.
+    sigset_t child_signal;
+    sigset_t previous_signals;
+    (void)sigemptyset(&child_signal);
+    (void)sigaddset(&child_signal, SIGCHLD);
+    (void)pthread_sigmask(SIG_BLOCK, &child_signal, &previous_signals);
     if (env->tty != NULL && env->term != NULL) {
         term_start_raw(env->term);
         ic_term_mark_prompt_start(env, false);
@@ -280,6 +284,7 @@ static ic_readline_result_t ic_readline_with_status_impl(const char* prompt_text
             result.disposition = IC_READLINE_DISPOSITION_ERROR;
         }
     }
+    (void)pthread_sigmask(SIG_SETMASK, &previous_signals, NULL);
     if (result.disposition == IC_READLINE_DISPOSITION_INTERRUPT && env->tty != NULL &&
         env->term != NULL) {
         // The terminal shows the interrupt character and stays on the line of the prompt.
