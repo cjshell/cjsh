@@ -48,6 +48,8 @@ date where available and the tag date otherwise, in the tag's local time zone.
 - Add the opt-in `vi` key binding profile for modal Vi editing with insert and normal modes. The `emacs` and `vim` profiles keep their existing behavior.
 - Measure a compound command or a whole pipeline with the `time` keyword: a group, a subshell, a loop, or a function call. `time` gave an error for a compound command.
 - Format the `time` report with `TIMEFORMAT`, as Bash does.
+- Install the `cjsh(1)` manual page with the shell.
+- Publish signed packages for Debian, Ubuntu, Fedora, and Alpine. See the [installation guide](https://cjshell.github.io/cjsh/how-to/install/).
 
 ### Changed
 
