@@ -39,12 +39,15 @@ date where available and the tag date otherwise, in the tag's local time zone.
 
 ## [Unreleased]
 
-## [2.1.0] - 2026-12-26
-
 ### Added
 
 - Add experimental `dash`, `ksh93`, and `zsh` script dialects. Select one with `--dialect`, `cjshopt dialect`, or the corresponding invocation name.
 - Support `local -` in the Bash and dash dialects. Support the Bash options `localvar_inherit` and `localvar_unset`.
+
+## [2.1.0] - 2026-12-26
+
+### Added
+
 - Support Bash initialization scripts for Starship, Oh My Posh, and zoxide in the experimental `bash` dialect.
 - Add the experimental `bash` dialect for GNU Bash 5.3 scripts. Select it with `--dialect bash`, `cjshopt dialect bash`, or the invocation name `bash`. The `sh` alias selects `posix`.
 - Add the opt-in `vi` key binding profile for modal Vi editing with insert and normal modes. The `emacs` and `vim` profiles keep their existing behavior.
