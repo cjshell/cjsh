@@ -28,15 +28,11 @@
 
 #include "interpreter_utils.h"
 
-#include <algorithm>
-#include <cctype>
 #include <csignal>
-#include <cstddef>
 #include <optional>
 #include <string>
 
 #include "exec.h"
-#include "parser_utils.h"
 #include "shell.h"
 #include "shell_env.h"
 #include "signal_handler.h"
@@ -47,78 +43,6 @@ namespace shell_script_interpreter::detail {
 
 std::string trim(const std::string& s) {
     return string_utils::trim_ascii_whitespace_copy(s);
-}
-
-namespace {
-
-size_t find_inline_comment_start(const std::string& s, size_t start, size_t end) {
-    if (start >= s.size()) {
-        return std::string::npos;
-    }
-    end = std::min(end, s.size());
-
-    bool in_quotes = false;
-    bool in_brace_expansion = false;
-    char quote = '\0';
-
-    for (size_t i = start; i < end; ++i) {
-        char c = s[i];
-
-        if (!in_quotes && c == '$' && i + 1 < end && s[i + 1] == '{') {
-            in_brace_expansion = true;
-        } else if (in_brace_expansion && c == '}') {
-            in_brace_expansion = false;
-        }
-
-        if (!in_quotes && !in_brace_expansion && c == '$' && i + 1 < end) {
-            char next = s[i + 1];
-            if (next == '#' || next == '?' || next == '$' || next == '*' || next == '@' ||
-                next == '!' || (std::isdigit(static_cast<unsigned char>(next)) != 0)) {
-                ++i;
-                continue;
-            }
-        }
-
-        if (c == '"' || c == '\'') {
-            if (!is_char_escaped(s, i)) {
-                if (!in_quotes) {
-                    in_quotes = true;
-                    quote = c;
-                } else if (quote == c) {
-                    in_quotes = false;
-                    quote = '\0';
-                }
-            }
-        } else if (!in_quotes && !in_brace_expansion && c == '#' && !is_char_escaped(s, i) &&
-                   (i == start ||
-                    (!is_char_escaped(s, i - 1) &&
-                     (std::isspace(static_cast<unsigned char>(s[i - 1])) ||
-                      std::string_view(";&|()<>").find(s[i - 1]) != std::string_view::npos)))) {
-            return i;
-        }
-    }
-    return std::string::npos;
-}
-
-}  // namespace
-
-std::string strip_inline_comment(const std::string& s) {
-    if (s.find('#') == std::string::npos) {
-        return s;
-    }
-    std::string result = s;
-    size_t comment_start = find_inline_comment_start(result, 0, std::string::npos);
-    while (comment_start != std::string::npos) {
-        const size_t newline = result.find('\n', comment_start);
-        if (newline == std::string::npos) {
-            result.erase(comment_start);
-            break;
-        }
-        // Keep offsets and later lines intact when the input contains a whole group.
-        result.replace(comment_start, newline - comment_start, newline - comment_start, ' ');
-        comment_start = find_inline_comment_start(result, newline + 1, std::string::npos);
-    }
-    return result;
 }
 
 // run the ERR trap for a failed command in a context where errexit would apply.
