@@ -54,6 +54,7 @@
 #include "error_out.h"
 #include "flags.h"
 #include "interpreter.h"
+#include "interpreter_error.h"
 #include "numeric_utils.h"
 #include "parameter_utils.h"
 #include "parser_utils.h"
@@ -407,12 +408,27 @@ std::string VariableManager::transform_assigned_value(const std::string& name, s
             if (text.empty()) {
                 return 0;
             }
+            const auto describe = [&](const std::runtime_error& error) {
+                return std::string(error.what()) + " while evaluating $((" + text + "))";
+            };
             try {
                 return shell->get_interpreter()->evaluate_arithmetic_expression(text);
+            } catch (const ArithmeticError& error) {
+                throw ArithmeticError(describe(error));
+            } catch (const SubscriptError& error) {
+                throw SubscriptError(describe(error));
+            } catch (const InterpreterError& error) {
+                if (error.kind == InterpreterError::Kind::SignalExit) {
+                    throw;
+                }
+                if (error.kind == InterpreterError::Kind::Runtime) {
+                    // The type tells the interpreter to drop the rest of the line, as in Bash.
+                    throw ArithmeticError(describe(error));
+                }
+                throw InterpreterError(describe(error), error.kind);
             } catch (const std::runtime_error& error) {
                 // The type tells the interpreter to drop the rest of the line, as in Bash.
-                throw ArithmeticError(std::string(error.what()) + " while evaluating $((" + text +
-                                      "))");
+                throw ArithmeticError(describe(error));
             }
         };
         const long long rhs = evaluate(value);
@@ -989,8 +1005,9 @@ void VariableManager::assign_associative_elements(const std::string& name, size_
     for (size_t i = 0; i < elements.size(); ++i) {
         const ArrayElement& element = elements[i];
         if (!pairs && !element.key) {
-            throw std::runtime_error(name + ": " + element.value +
-                                     ": must use subscript when assigning associative array");
+            throw InterpreterError(name + ": " + element.value +
+                                       ": must use subscript when assigning associative array",
+                                   InterpreterError::Kind::ListAbort);
         }
         const std::string& key = pairs ? element.value : *element.key;
         const std::string value = !pairs                    ? element.value
@@ -998,7 +1015,8 @@ void VariableManager::assign_associative_elements(const std::string& name, size_
                                                             : std::string();
         if (key.empty()) {
             if (!pairs) {
-                throw std::runtime_error(array_element_text(element) + ": bad array subscript");
+                throw InterpreterError(array_element_text(element) + ": bad array subscript",
+                                       InterpreterError::Kind::ListAbort);
             }
             print_error({ErrorType::INVALID_ARGUMENT, name, "\"\": bad array subscript", {}});
             continue;
@@ -1334,15 +1352,17 @@ void VariableManager::assign_indexed_elements(const std::string& name, size_t fr
         std::optional<long long> index = next;
         if (element.key) {
             if (is_array_join_index(*element.key)) {
-                throw std::runtime_error(array_element_text(element) +
-                                         ": cannot assign to non-numeric index");
+                throw InterpreterError(
+                    array_element_text(element) + ": cannot assign to non-numeric index",
+                    InterpreterError::Kind::ListAbort);
             }
             index = trim_ascii_view(*element.key).empty()
                         ? std::nullopt
                         : evaluate_array_index_expression(*element.key, &array);
         }
         if (!index) {
-            throw std::runtime_error(array_element_text(element) + ": bad array subscript");
+            throw InterpreterError(array_element_text(element) + ": bad array subscript",
+                                   InterpreterError::Kind::ListAbort);
         }
         std::string& slot = array[*index];
         slot = transform_assigned_value(name, frame, slot, element.value, element.append);
@@ -2522,7 +2542,8 @@ bool VariableManager::assign_array_element_value(const std::string& name,
     }
 
     const auto bad_subscript = [&] {
-        return std::runtime_error(name + "[" + index_expr + "]: bad array subscript");
+        return InterpreterError(name + "[" + index_expr + "]: bad array subscript",
+                                InterpreterError::Kind::ListAbort);
     };
     if (name == "DIRSTACK" && is_dynamic_bash_array(name)) {
         // An assignment changes an existing entry. Only cd changes entry 0.

@@ -97,6 +97,7 @@ bool is_hex_digit(char c);
 int from_hex_digit(char c);
 
 bool is_char_escaped(const std::string& str, size_t pos);
+std::string strip_inline_comment(const std::string& s);
 
 bool parser_starts_with_keyword_token(std::string_view text, std::string_view keyword,
                                       bool allow_open_paren_boundary = false);

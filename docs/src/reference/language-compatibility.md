@@ -39,19 +39,47 @@ cjsh supports three dialects. All three use the same parser, executor, and built
 cjsh does not claim POSIX certification or full Bash compatibility.
 See [known boundaries](#known-boundaries) before you migrate a script.
 
+## Measured results
+
+The README badges use the results below. Each percentage excludes skipped cases.
+The Bash comparison checks standard output and exit status for each script in five contexts.
+It runs each script as a command, a file, standard input, an argument to `eval`, and a sourced file.
+The full test also checks diagnostics and file contents.
+
+<!-- README measurements -->
+
+A speedup of 2× means the other shell took twice as long as native cjsh on average across these tasks.
+A value below 1× favors the other shell.
+For each task, divide the other shell's median time by the cjsh median.
+Take the geometric mean of those ratios. Each task has equal weight.
+
+The runner checks output before timing. It discards five warmups and measures 50 runs per shell and task.
+It rotates the shell order and runs one process at a time.
+Each time includes noninteractive startup. These measurements do not predict how quickly the first interactive prompt appears.
+Fish uses its own syntax for the same tasks. The comparison excludes `vampire_numbers` because dash and fish lack that workload.
+
+To reproduce the report on macOS, use the commit above.
+Follow the [test guide](https://github.com/cjshell/cjsh/blob/master/tests/README.md#readme-measurements).
+
 ## Conformance tests
 
-The release tests compare each dialect with its own list of passing cases from [pinned versions of Oils and yash](https://github.com/cjshell/cjsh/blob/master/tests/conformance/PINS).
-The table shows the number of required passes in the [baseline at commit `8a8b8a68`](https://github.com/cjshell/cjsh/tree/8a8b8a6819ac6bd0aef384ca12ef54cb8bb857f2/tests/conformance/baseline).
+The table below records an earlier comparison with reference shells.
+The [test runner](https://github.com/cjshell/cjsh/blob/a3d85dd7e19c9de068c95537d83c8b7d7a07d772/tests/conformance/oils-spec/run_spec.py) applies the same expectations to both shells in each row.
 
-| Dialect | Oils shell specifications | yash POSIX tests |
-| --- | ---: | ---: |
-| Native | 2,030 | 10,443 |
-| POSIX | 1,181 | 11,054 |
-| Bash | 2,065 | No yash suite |
+| Dialect | cjsh on Oils | Reference shell on Oils | cjsh on yash POSIX tests |
+| --- | ---: | ---: | ---: |
+| Native | 2,284 / 2,469 (92.5%) | Bash · 2,302 / 2,469 (93.2%) | 10,446 / 11,071 (94.4%) |
+| POSIX | 1,484 / 2,469 (60.1%) | dash · 1,475 / 2,469 (59.7%) | 11,054 / 11,071 (99.8%) |
+| Bash (experimental) | 2,323 / 2,469 (94.1%) | Bash · 2,305 / 2,469 (93.4%) | No yash suite |
 
-A case can appear in several dialects. The counts measure regression coverage. They do not measure the percentage of a standard that cjsh implements.
+Oils includes extensions beyond POSIX. These percentages describe the test cases that passed. They do not measure how much of a language cjsh implements.
+The runner accepts the default result or an annotated result for the reference shell, with [documented exceptions](https://github.com/cjshell/cjsh/blob/master/tests/README.md#conformance-corpus-and-crash-matrix-tests).
+Bash mode and native mode expect different results for three cases. Bash passes those three cases under the Bash mode rules.
 
+The Oils comparison used cjsh at [`a3d85dd7`](https://github.com/cjshell/cjsh/commit/a3d85dd7e19c9de068c95537d83c8b7d7a07d772), Bash 5.3.20, and dash 0.5.13.6 on macOS.
+The [macOS test run for PR #105](https://github.com/cjshell/cjsh/actions/runs/51997529346/job/160769856912) supplies the yash results. Each yash rate excludes 14 skipped cases.
+
+The release tests require each dialect to keep passing the cases on its [pass lists](https://github.com/cjshell/cjsh/tree/master/tests/conformance/baseline).
 If a listed case fails, the test runner repeats its file once in isolation.
 The suite fails if the same case fails again. A new pass can extend the list.
 The [test guide](https://github.com/cjshell/cjsh/blob/master/tests/README.md#conformance-corpus-and-crash-matrix-tests) explains how to reproduce the checks.

@@ -39,7 +39,6 @@
 #include <string>
 #include <vector>
 
-using shell_script_interpreter::detail::strip_inline_comment;
 using shell_script_interpreter::detail::trim;
 namespace validation_internal = shell_validation::internal;
 

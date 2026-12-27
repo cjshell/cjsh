@@ -50,6 +50,32 @@ recordings = {Path(tag["data-recording"]).name for tag in home.select("[data-rec
 assets = {path.name for path in Path("docs/src/demos").glob("*.svg")}
 assert recordings == assets, recordings ^ assets
 
+
+def pass_rate(score):
+    match = re.search(r"(\d+) / (\d+) \((\d+\.\d%)\)$", score.replace(",", ""))
+    assert match, score
+    passed, total, rate = match.groups()
+    assert rate == f"{int(passed) / int(total):.1%}", score
+    return rate
+
+
+compatibility = pages[root / "reference/language-compatibility/index.html"]
+scores = compatibility.find(id="conformance-tests").find_next("table")
+readme = unquote(Path("README.md").read_text())
+for row in scores.select("tbody tr"):
+    dialect, oils, reference, yash = [cell.get_text(strip=True) for cell in row.select("td")]
+    pass_rate(oils)
+    pass_rate(reference)
+    if yash != "No yash suite":
+        pass_rate(yash)
+
+for name in ("posix", "bash", "native", "bash-match", "vs-bash", "vs-zsh", "vs-dash", "vs-fish"):
+    endpoint = f"{base}metrics/{name}.json"
+    assert f"img.shields.io/endpoint?url={endpoint}" in readme, name
+    if (root / "metrics").exists():
+        badge = json.loads((root / "metrics" / f"{name}.json").read_text())
+        assert badge["schemaVersion"] == 1 and badge["message"] in compatibility.get_text(), name
+
 index = json.loads((root / "search/search_index.json").read_text())
 locations = {doc["location"] for doc in index["docs"]}
 for name in ("builtins", "cjshopt"):
