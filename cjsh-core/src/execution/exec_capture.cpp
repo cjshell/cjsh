@@ -63,6 +63,7 @@
 #include "exec_internal.h"
 #include "job_control.h"
 #include "parser.h"
+#include "pipeline_status_utils.h"
 #include "read_command.h"
 #include "shell.h"
 #include "shell_dialect.h"
@@ -222,7 +223,7 @@ CommandOutput execute_with_stdout_capture_impl(const std::function<int()>& child
         if (const int signum = SignalHandler::termination_signal()) {
             SignalHandler::terminate_by_signal(signum);
         }
-        _exit(exit_code);
+        exit_child_with_status(exit_code);
     }
 
     // keep the executor and any descendants in a private process group so a
@@ -446,6 +447,14 @@ int exception_exit_status() noexcept {
     } catch (...) {
     }
     return status;
+}
+
+void exit_child_with_status(int status) noexcept {
+    // An eight-bit process status would lose the distinction between a signal and a normal exit.
+    if (const int signal = pipeline_status_utils::ksh_signal_number(status)) {
+        SignalHandler::terminate_by_signal(signal);
+    }
+    _exit(status);
 }
 
 void exit_child_after_exception() noexcept {

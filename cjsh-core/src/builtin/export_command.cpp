@@ -45,6 +45,7 @@
 
 #include "error_out.h"
 #include "interpreter.h"
+#include "interpreter_error.h"
 #include "parameter_utils.h"
 #include "parser_utils.h"
 #include "readonly_command.h"
@@ -128,13 +129,15 @@ int export_command(const std::vector<std::string>& args, Shell* shell) {
     }
     bool unexport_mode = false;
     bool functions = false;
+    bool print_mode = false;
     size_t start_index = 1;
     const bool options_ok =
         builtin_parse_short_options(args, start_index, "export", [&](char option) {
             if (option == 'p') {
+                print_mode = true;
                 return true;
             }
-            if (option == 'n' && !config::is_posix_mode()) {
+            if (option == 'n' && !config::is_posix_mode() && !config::is_zsh_mode()) {
                 unexport_mode = true;
                 return true;
             }
@@ -145,7 +148,7 @@ int export_command(const std::vector<std::string>& args, Shell* shell) {
             return false;
         });
     if (!options_ok) {
-        return 2;
+        return config::is_zsh_mode() ? 1 : 2;
     }
 
     if (functions) {
@@ -157,7 +160,7 @@ int export_command(const std::vector<std::string>& args, Shell* shell) {
     if (start_index >= args.size() && config::is_bash_mode()) {
         return declare_command({"declare", "-x"}, shell);
     }
-    if (start_index >= args.size()) {
+    if (start_index >= args.size() || (config::is_dash_mode() && print_mode)) {
         for (const auto& name : cjsh_env::exported_variable_names()) {
             if (!cjsh_env::is_valid_env_name(name)) {
                 continue;
@@ -176,9 +179,7 @@ int export_command(const std::vector<std::string>& args, Shell* shell) {
     auto& env_vars = cjsh_env::env_vars();
 
     for (size_t i = start_index; i < args.size(); ++i) {
-        AssignmentOperand operand;
-        (void)parse_assignment_operand(args[i], operand);
-
+        const auto operand = parse_assignment_operand(args[i], "export");
         bool append = false;
         std::string name = operand.name;
         if (!config::is_posix_mode() && operand.has_assignment && !name.empty() &&
@@ -195,6 +196,9 @@ int export_command(const std::vector<std::string>& args, Shell* shell) {
             const std::string message =
                 is_readonly ? name + ": readonly variable" : name + ": invalid identifier";
             print_error({ErrorType::INVALID_ARGUMENT, "export", message, {}});
+            if (is_readonly && (config::is_ksh_mode() || config::is_zsh_mode())) {
+                return cjsh_env::readonly_assignment_exit();
+            }
             all_successful = false;
             continue;
         }
@@ -291,7 +295,7 @@ int export_command(const std::vector<std::string>& args, Shell* shell) {
         }
     }
 
-    return all_successful ? 0 : 1;
+    return all_successful ? 0 : config::is_dash_mode() ? 2 : 1;
 }
 
 int unset_command(const std::vector<std::string>& args, Shell* shell) {
@@ -351,6 +355,11 @@ int unset_command(const std::vector<std::string>& args, Shell* shell) {
             }
             continue;
         }
+        if (config::is_dash_mode() && name.find_first_of("[]") != std::string::npos) {
+            print_error({ErrorType::INVALID_ARGUMENT, "unset", "invalid name: " + name, {}});
+            success = false;
+            continue;
+        }
         std::string base_name;
         bool has_index = false;
 
@@ -363,6 +372,10 @@ int unset_command(const std::vector<std::string>& args, Shell* shell) {
             continue;
         }
 
+        if (config::is_zsh_mode() && readonly_manager_is(base_name)) {
+            throw InterpreterError(base_name + ": readonly variable",
+                                   InterpreterError::Kind::InputAbort);
+        }
         if (!readonly_manager_can_assign(base_name, "unset")) {
             success = false;
             continue;
@@ -380,7 +393,8 @@ int unset_command(const std::vector<std::string>& args, Shell* shell) {
                 continue;
             }
             bool invalid_subscript = false;
-            removed = interpreter->get_variable_manager().unset_variable(name, &invalid_subscript);
+            removed = interpreter->get_variable_manager().unset_variable(name, &invalid_subscript,
+                                                                         !config::is_zsh_mode());
             if (invalid_subscript) {
                 success = false;
                 continue;
@@ -416,5 +430,5 @@ int unset_command(const std::vector<std::string>& args, Shell* shell) {
         }
     }
 
-    return success ? 0 : 1;
+    return success ? 0 : (config::is_dash_mode() ? 2 : 1);
 }

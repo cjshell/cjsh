@@ -37,6 +37,7 @@
 #include <vector>
 
 #include "parser_utils.h"
+#include "shell_dialect.h"
 #include "syntax_tree.h"
 
 namespace syntax {
@@ -49,15 +50,20 @@ class Printer {
    public:
     // An inline printer writes a command substitution: it starts at the left margin and
     // separates commands with "; ".
-    Printer(std::string_view source, bool inline_text) : source_(source), inline_(inline_text) {
+    Printer(std::string_view source, bool inline_text)
+        : source_(source), inline_(inline_text), zsh_(!inline_text && config::is_zsh_mode()) {
     }
 
     void function(const std::string& name, const Command& body) {
-        out_ += name + " () \n";
         const bool was_inline = inline_;
         inline_ = false;
-        indent();
-        out_ += "{ \n";
+        if (zsh_) {
+            out_ += name + " () {\n";
+        } else {
+            out_ += name + " () \n";
+            indent();
+            out_ += "{ \n";
+        }
         indent_ += kIndentWidth;
         indent();
         if (body.kind == CommandKind::Group) {
@@ -134,7 +140,11 @@ class Printer {
 
    private:
     void indent() {
-        out_.append(indent_, ' ');
+        if (zsh_) {
+            out_.append(indent_ / kIndentWidth, '\t');
+        } else {
+            out_.append(indent_, ' ');
+        }
     }
 
     // Write the here-documents that wait for the end of the line.
@@ -176,7 +186,7 @@ class Printer {
             return;
         }
         if (!has_documents) {
-            if (!after_document_) {
+            if (!after_document_ && !zsh_) {
                 out_ += ';';
             }
             after_document_ = false;
@@ -574,6 +584,7 @@ class Printer {
     std::vector<const HereDocument*> documents_;
     size_t indent_ = 0;
     bool inline_ = false;
+    bool zsh_ = false;
     bool after_document_ = false;
 };
 
@@ -604,6 +615,12 @@ std::string print_loop_expression(const Word& expression, std::string_view sourc
 std::string print_function(const std::string& name, const Command& body, std::string_view source) {
     Printer printer(source, false);
     printer.function(name, body);
+    return printer.finish();
+}
+
+std::string print_list(const List& list, std::string_view source) {
+    Printer printer(source, false);
+    printer.list(list);
     return printer.finish();
 }
 

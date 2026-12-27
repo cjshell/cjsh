@@ -88,7 +88,11 @@ void enforce_history_limit() {
 
     const auto& path = cjsh_filesystem::g_cjsh_history_path();
     ic_set_history_file_limit(*g_applied_file_limit);
-    ic_set_history(path.c_str(), g_history_max_entries_value);
+    if (cjsh_filesystem::has_custom_history_path()) {
+        ic_set_shared_history(path.c_str(), g_history_max_entries_value);
+    } else {
+        ic_set_history(path.c_str(), g_history_max_entries_value);
+    }
     g_loaded_editor_history_path = path;
 }
 

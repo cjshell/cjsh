@@ -80,7 +80,7 @@ for ((fang_min = 1; fang_min <= limit / 10 / fang_min; fang_min *= 10)); do
         done
     done
 
-    if [ -n "${ZSH_VERSION-}" ]; then
+    if [ -n "${ZSH_VERSION-}" ] || { [ -n "${CJSH_VERSION-}" ] && [ "$(cjshopt dialect)" = zsh ]; }; then
         products=("${(k)matches[@]}")
     else
         products=("${!matches[@]}")

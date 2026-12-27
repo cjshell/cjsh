@@ -43,9 +43,22 @@ date where available and the tag date otherwise, in the tag's local time zone.
 
 - Add experimental `dash`, `ksh93`, and `zsh` script dialects. Select one with `--dialect`, `cjshopt dialect`, or the corresponding invocation name.
 - Support `local -` in the Bash and dash dialects. Support the Bash options `localvar_inherit` and `localvar_unset`.
+- Add `chdir` in dash mode and `nameref` in ksh93 mode.
+- Support `integer` and `float` in ksh93 and Zsh modes. Keep numeric precision during arithmetic.
+- Support Zsh array modifiers, `typeset -U`, recursive globs, and regular expression captures.
+
+### Changed
+
+- Match the script dialects more closely for command lookup, field splitting, arithmetic, input, traps, and exit statuses.
+- Keep the selected dialect when a conformance test starts a child shell.
+- Compare standard output and exit status with installed shells in optional Oils runs.
 
 ### Fixed
 
+- End `mapfile`, `$(<file)`, and a script that comes from a pipe when `SIGTERM`, `SIGHUP`, or Ctrl-C arrives. They continued to wait for input.
+- End each wait for input when a signal arrives immediately before the wait starts. In rare cases, `read`, `source`, and a shell that reads commands from standard input missed the signal.
+- Keep the whole record when `read` gets a trapped signal during a long line of a file. In rare cases, `read` gave only the first part of the line with status 0.
+- Print no error when a signal ends `read`. When a trapped signal ends `read -t`, the status is 1 and not the status of a timeout.
 - Restore the 63 Isocline functions that 2.1.0 removed, including `ic_readline`, `ic_add_completion`, and `ic_async_stop`.
   Restore the two callback types, `IC_VERSION`, and the key aliases from 2.0.3.
 - Allow Isocline programs to reuse marker and prompt strings when they change the corresponding settings.

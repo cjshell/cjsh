@@ -257,11 +257,19 @@ int history_command(const std::vector<std::string>& args) {
                             {ErrorType::INVALID_ARGUMENT, "history", "too many arguments", {}});
                         return 2;
                     }
-                    ic_history_clear();
                     if (config::history_enabled && config::history_persistence_enabled &&
                         !cjsh_filesystem::g_user_home_path().empty()) {
                         const auto& path = cjsh_filesystem::g_cjsh_history_path();
-                        (void)write_history_file(path.string(), "");
+                        const bool loaded = completion_history::is_editor_history_loaded_for(path);
+                        if (!ic_history_clear_file(loaded ? nullptr : path.c_str())) {
+                            print_error({ErrorType::RUNTIME_ERROR,
+                                         "history",
+                                         "cannot clear the history file " + path.string(),
+                                         {}});
+                            return 1;
+                        }
+                    } else {
+                        ic_history_clear();
                     }
                     return 0;
                 }

@@ -29,11 +29,15 @@
 #ifndef CJSH_CORE_SRC_BUILTIN_TYPE_WHICH_COMMAND_H
 #define CJSH_CORE_SRC_BUILTIN_TYPE_WHICH_COMMAND_H
 
+#include <cstddef>
+#include <set>
 #include <string>
 #include <vector>
 
 class Shell;
 
+int describe_commands(const std::vector<std::string>& args, Shell* shell, size_t first,
+                      const std::set<char>& flags);
 int type_command(const std::vector<std::string>& args, Shell* shell);
 int which_command(const std::vector<std::string>& args, Shell* shell);
 

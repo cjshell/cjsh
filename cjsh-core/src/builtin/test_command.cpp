@@ -29,6 +29,8 @@
 #include "test_command.h"
 #include "double_bracket_command.h"
 #include "error_out.h"
+#include "interpreter_error.h"
+#include "shell.h"
 #include "shell_dialect.h"
 #include "test_expression_utils.h"
 
@@ -90,7 +92,14 @@ long long parse_required_integer(const std::string& text) {
 
     size_t begin = text.find_first_not_of(" \t\n\v\f\r");
     const size_t end = text.find_last_not_of(" \t\n\v\f\r");
-    if (begin == std::string::npos) {
+    if (config::is_zsh_mode()) {
+        if (begin == std::string::npos || text.substr(begin) == "+" || text.substr(begin) == "-") {
+            return 0;
+        }
+        if (end + 1 != text.size()) {
+            throw TestSyntaxError(text + ": integer expression expected");
+        }
+    } else if (begin == std::string::npos) {
         throw TestSyntaxError(text + ": integer expression expected");
     }
     const bool negative = text[begin] == '-';
@@ -120,6 +129,9 @@ bool evaluate_binary(TestContext& ctx);
 
 bool evaluate_unary_op(const std::string& op, const std::string& arg) {
     if (op == "-t") {
+        if (config::is_ksh_mode() || config::is_zsh_mode()) {
+            return test_expression_utils::evaluate_unary_operator(op, arg);
+        }
         const long long fd = parse_required_integer(arg);
         if (fd < 0 || fd > INT_MAX) {
             return false;
@@ -174,24 +186,21 @@ bool evaluate_binary_op(const std::string& left, const std::string& op, const st
     if (op.size() == 3 && op[0] == '-') {
         if (op == "-eq" || op == "-ne" || op == "-lt" || op == "-le" || op == "-gt" ||
             op == "-ge") {
+            if (config::is_ksh_mode() && shell && shell->get_interpreter()) {
+                try {
+                    return test_expression_utils::evaluate_arithmetic_comparison(
+                        *shell->get_interpreter(), left, op, right);
+                } catch (const InterpreterError& error) {
+                    if (error.kind != InterpreterError::Kind::Arithmetic &&
+                        error.kind != InterpreterError::Kind::Nounset) {
+                        throw;
+                    }
+                    throw TestSyntaxError(error.what());
+                }
+            }
             const long long lhs = parse_required_integer(left);
             const long long rhs = parse_required_integer(right);
-            if (op == "-eq") {
-                return lhs == rhs;
-            }
-            if (op == "-ne") {
-                return lhs != rhs;
-            }
-            if (op == "-lt") {
-                return lhs < rhs;
-            }
-            if (op == "-le") {
-                return lhs <= rhs;
-            }
-            if (op == "-gt") {
-                return lhs > rhs;
-            }
-            return lhs >= rhs;
+            return test_expression_utils::evaluate_numeric_comparison(lhs, op, rhs);
         }
         if (auto file_result = test_expression_utils::evaluate_file_comparison(left, op, right)) {
             return *file_result;
@@ -231,6 +240,10 @@ bool is_binary_op(const std::string& s) {
 }
 
 bool is_unary_op(const std::string& s) {
+    if ((config::is_dash_mode() && (s == "-a" || s == "-N")) ||
+        (config::is_zsh_mode() && (s == "-a" || s == "-o" || s == "-R"))) {
+        return false;
+    }
     if (!config::is_posix_mode() && (s == "-v" || s == "-o" || s == "-R")) {
         return true;
     }
@@ -267,7 +280,9 @@ bool evaluate_term(TestContext& ctx) {
         result = evaluate_binary(ctx);
     }
 
-    else if (is_unary_op(ctx.current())) {
+    else if (is_unary_op(ctx.current()) &&
+             (ctx.remaining() > 1 ||
+              !(config::is_dash_mode() || config::is_ksh_mode() || config::is_zsh_mode()))) {
         result = evaluate_unary(ctx);
     }
 
@@ -319,6 +334,9 @@ bool evaluate_args(const std::vector<std::string>& a, size_t begin, size_t end) 
         case 0:
             return false;
         case 1:
+            if (at(0) == "-t" && config::is_zsh_mode()) {
+                return isatty(STDOUT_FILENO) != 0;
+            }
             return !at(0).empty();
         case 2:
             if (at(0) == "!") {
@@ -331,6 +349,18 @@ bool evaluate_args(const std::vector<std::string>& a, size_t begin, size_t end) 
         case 3:
             if (is_binary_op(at(1))) {
                 return evaluate_binary_op(at(0), at(1), at(2));
+            }
+            if ((config::is_dash_mode() || config::is_ksh_mode()) && at(0) == "!") {
+                return !evaluate_args(a, begin + 1, end);
+            }
+            if (config::is_dash_mode() && is_unary_op(at(0))) {
+                break;
+            }
+            if (config::is_ksh_mode() && is_unary_op(at(0))) {
+                if ((at(1) == "-a" || at(1) == "-o") && (at(2) == "-a" || at(2) == "-o")) {
+                    throw TestSyntaxError(at(2) + ": argument expected");
+                }
+                return evaluate_unary_op(at(0), at(1));
             }
             if (at(1) == "-a" || at(1) == "-o") {
                 return at(1) == "-a" ? (!at(0).empty() && !at(2).empty())
@@ -356,7 +386,7 @@ bool evaluate_args(const std::vector<std::string>& a, size_t begin, size_t end) 
     }
     TestContext ctx(a, begin, end);
     const bool result = evaluate_expression(ctx);
-    if (ctx.has_more()) {
+    if (ctx.has_more() && !(config::is_ksh_mode() && is_unary_op(at(0)))) {
         throw TestSyntaxError(ctx.current() + ": unexpected token");
     }
     return result;
@@ -375,7 +405,8 @@ int test_command(const std::vector<std::string>& args) {
     const size_t begin = args.empty() ? 0 : 1;
     const size_t end = (!args.empty() && args[0] == "[") ? args.size() - 1 : args.size();
 
-    if (config::is_posix_mode() && end - begin == 3 && args[begin + 1] == "==") {
+    if (config::is_posix_mode() && !config::is_dash_mode() && end - begin == 3 &&
+        args[begin + 1] == "==") {
         print_error(
             {ErrorType::SYNTAX_ERROR, command_name, "'==' is disabled in POSIX mode; use '='", {}});
         return 2;

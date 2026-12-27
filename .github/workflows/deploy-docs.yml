@@ -73,7 +73,7 @@ jobs:
              ! git cat-file -e FETCH_HEAD:metrics/report.txt; then
             echo refresh=true >> "$GITHUB_OUTPUT"
           fi
-      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6.3.0
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: '3.13'
           cache: pip
@@ -85,7 +85,7 @@ jobs:
         run: bash .github/scripts/playground/build.sh
       - run: mkdocs build --strict --config-file docs/mkdocs.yml
       - run: python tests/docs/check.py
-      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: '24'
           cache: npm
@@ -112,7 +112,7 @@ jobs:
         with:
           ref: ${{ inputs.source_ref || github.sha }}
           persist-credentials: false
-      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6.3.0
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: '3.13'
       - run: brew install bash dash-shell fish
@@ -149,7 +149,7 @@ jobs:
       - name: Keep the previous release measurements
         if: needs.metrics.result == 'skipped'
         run: git archive origin/gh-pages metrics | tar -x -C docs/src
-      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6.3.0
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: '3.13'
           cache: pip

@@ -60,6 +60,7 @@ struct FunctionDefinition {
     std::shared_ptr<const syntax::List> tree_list;
     bool function_keyword = false;
     size_t tree_line = 0;
+    size_t header_lines = 0;
     std::string defined_source;
 };
 

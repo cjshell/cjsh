@@ -189,9 +189,14 @@ class CTestSummaryTests(unittest.TestCase):
         self.assertIn("Suites without complete individual results: 2", output)
 
     def test_platform_report_counts_failures_without_a_pass_list(self):
-        self.add_suite("conformance.oils.posix", "CJSH_TEST_COUNTS passed=4 failed=2 skipped=1")
+        self.add_suite("conformance.oils.posix",
+                       "OILS_MATCHES default=1 reference=2 exception=1\n"
+                       "OILS_REFERENCE dash:BUG=1 dash:N-I=1\n"
+                       "CJSH_TEST_COUNTS passed=4 failed=2 skipped=1")
         output = self.run_ctest()
         self.assertIn("Suite conformance.oils.posix (CTest passed): passed=4 failed=2 skipped=1", output)
+        self.assertIn("OILS_MATCHES default=1 reference=2 exception=1", output)
+        self.assertIn("OILS_REFERENCE dash:BUG=1 dash:N-I=1", output)
         self.assertIn("Conformance case failures (included above): 2", output)
         self.assertNotIn("Conformance regressions:", output)
 
@@ -234,6 +239,44 @@ class CTestSummaryTests(unittest.TestCase):
         self.assertIn("%%% ERROR[FAILED]", (results / "repeat-p.trs").read_text())
         self.assertIn("%%% ERROR[FAILED]", (results / "short-p.trs").read_text())
 
+    def test_oils_reports_and_protects_each_passing_rule(self):
+        baseline = self.build / "pass.txt"
+        oils = self.build / "oils.json"
+        ratchet = self.runner.parent / "conformance/ratchet.py"
+        rules = ["default", "bash:OK", "bash:BUG", "bash:N-I", "exception"]
+
+        def compare(*args):
+            results = {
+                str(i): {"spec": "s", "line": i, "desc": "test",
+                         "shells": {"cjsh": {"verdict": "PASS", "detail": {"match": rule}}}}
+                for i, rule in enumerate(rules)
+            }
+            oils.write_text(json.dumps(results))
+            return subprocess.run(
+                [sys.executable, str(ratchet), "oils", str(oils), "cjsh", *args],
+                capture_output=True, text=True,
+            )
+
+        baseline.write_text("s#0\ttest\n")
+        result = compare(baseline, "--write-new", baseline)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        original = baseline.read_text()
+        self.assertIn("s#1\ttest\tmatch=bash:OK\n", original)
+        self.assertIn("s#4\ttest\tmatch=exception\n", original)
+        result = compare(baseline)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("OILS_MATCHES default=1 reference=3 exception=1", result.stdout)
+        rules[:] = ["bash:BUG", "bash:OK-2", "default", "bash:N-I", "exception"]
+        result = compare(baseline, "--write-new", baseline)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("regressions=3 new_passes=0", result.stdout)
+        self.assertIn("MATCH_CHANGED\ts#0\ttest\tdefault -> bash:BUG", result.stdout)
+        self.assertEqual(baseline.read_text(), original)
+        result = compare("--report-only")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("OILS_MATCHES default=1 reference=3 exception=1", result.stdout)
+        self.assertIn("passed=5 failed=0 skipped=0", result.stdout)
+
     def test_ratchet_counts_raw_outcomes_independently_of_the_pass_list(self):
         baseline = self.build / "baseline"
         ratchet = self.runner.parent / "conformance/ratchet.py"
@@ -246,7 +289,8 @@ class CTestSummaryTests(unittest.TestCase):
         oils = self.build / "oils.json"
         verdicts = ["PASS", "FAIL", "TIMEOUT", "CRASH"]
         results = {
-            str(i): {"spec": "s", "line": i, "desc": str(i), "shells": {"cjsh": {"verdict": verdict}}}
+            str(i): {"spec": "s", "line": i, "desc": str(i),
+                     "shells": {"cjsh": {"verdict": verdict, "detail": {"match": "default"}}}}
             for i, verdict in enumerate(verdicts)
         }
         oils.write_text(json.dumps(results))

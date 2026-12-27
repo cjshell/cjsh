@@ -46,6 +46,7 @@ enum class CommandRedirectionType : std::uint8_t {
     ReadWrite,
     Output,
     Append,
+    ForceAppend,
     ForceOutput,
     StderrOutput,
     Duplicate,

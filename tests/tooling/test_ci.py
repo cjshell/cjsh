@@ -56,11 +56,11 @@ class WorkflowTests(unittest.TestCase):
         self.assertIn("if: &extra ${{ !cancelled() && !inputs.source_ref && github.event_name != 'pull_request' }}", ci)
         self.assertIn("github.event_name == 'pull_request' && '120' || '600'", ci)
         for target, condition in (
-            ("macos-x86_64", "&platform"),
-            ("macos-arm64", "*platform"),
+            ("macos-x86_64", "&extra"),
+            ("macos-arm64", "&platform"),
             ("linux-gnu-x86_64", "*platform"),
             ("linux-musl-x86_64", "*platform"),
-            ("macos-universal2", "&extra"),
+            ("macos-universal2", "*extra"),
             ("linux-gnu-arm64", "*extra"),
             ("linux-musl-arm64", "*extra"),
             ("windows-wsl2-ubuntu-24.04-x86_64", "github.event_name != 'pull_request'"),
@@ -87,6 +87,13 @@ class WorkflowTests(unittest.TestCase):
         self.assertIn("  push:\n    branches: [master]", smoke)
         self.assertIn("--target cjsh cjsh_test_runner", smoke)
         self.assertIn("ctest --preset release-artifact --no-tests=error", smoke)
+
+    def test_copyright_year_schedule(self):
+        workflow = (ROOT / ".github/workflows/copyright-year.yml").read_text(encoding="utf-8")
+        self.assertIn("    - cron: '15 0 1 1 *'", workflow)
+        self.assertIn("  workflow_dispatch:", workflow)
+        self.assertIn("python3 .github/scripts/update-copyright-year.py", workflow)
+        self.assertIn("gh pr create", workflow)
 
     def test_docs_only(self):
         with tempfile.TemporaryDirectory() as directory:

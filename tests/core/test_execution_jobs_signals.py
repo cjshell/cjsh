@@ -121,6 +121,42 @@ echo survived
         self.assert_result("f() { echo func; }; f > g & wait; cat g", "func\n")
         self.assert_result("f() { echo func; }; f & wait", "func\n")
 
+    def test_script_dialects_keep_interrupts_from_a_foreground_child(self) -> None:
+        child = """/bin/sh -c 'kill -s INT "$PPID"'"""
+        for name in ("dash", "ksh93", "zsh"):
+            args = ["--dialect", name]
+            with self.subTest(name=name):
+                result, _ = self.run_shell(child + "; echo survived", args)
+                self.assertEqual((result.returncode, result.stdout), (-signal.SIGINT, ""))
+                result, _ = self.run_shell("trap 'echo caught' INT; " + child + "; echo after", args)
+                self.assertEqual((result.returncode, result.stdout), (0, "caught\nafter\n"))
+                result, _ = self.run_shell("trap '' INT; " + child + "; echo after", args)
+                self.assertEqual((result.returncode, result.stdout), (0, "after\n"))
+
+    def test_ksh93_distinguishes_signals_from_normal_exit_statuses(self) -> None:
+        args = ["--dialect", "ksh93"]
+        child = "/bin/sh -c 'kill -TERM $$'"
+        for command in (child, "(" + child + ")", "a=$(" + child + ")",
+                        "true | " + child, child + ' & pid=$!; wait "$pid"'):
+            with self.subTest(command=command):
+                result, _ = self.run_shell(command + '; echo "$?"; /bin/sh -c "exit 143"; echo "$?"', args)
+                self.assertEqual((result.returncode, result.stdout), (0, "271\n143\n"))
+        for suffix, expected in (("", 143), ("; exit", 15), ('; exit "$?"', 15)):
+            with self.subTest(suffix=suffix):
+                result, _ = self.run_shell(child + ' & pid=$!; wait "$pid"' + suffix, args)
+                self.assertEqual(result.returncode, expected)
+        for tail, expected in (("", 15), ("; " + child + ' & pid=$!; wait "$pid"', 143)):
+            with self.subTest(tail=tail):
+                result, _ = self.run_shell("f() { return 271; }; f" + tail, args)
+                self.assertEqual(result.returncode, expected)
+
+    def test_script_dialects_ignore_interactive_term_until_a_trap(self) -> None:
+        script = "kill -s TERM $$; echo alive; trap 'echo caught' TERM; kill -s TERM $$"
+        for name in ("dash", "ksh93", "zsh"):
+            with self.subTest(name=name):
+                result, _ = self.run_shell(script, ["--dialect", name, "-i"])
+                self.assertEqual((result.returncode, result.stdout), (0, "alive\ncaught\n"))
+
     def test_background_subshell_keeps_redirections(self) -> None:
         self.assert_result("(echo sub) > log 2>&1 & wait; cat log", "sub\n")
 
@@ -200,6 +236,47 @@ echo survived
                     self.assertEqual((result.stdout, result.stderr, result.returncode),
                                      (expected, "", 0))
                     self.assertLess(elapsed, 1.5)
+
+    def test_signal_ends_a_wait_for_input(self) -> None:
+        fifo = self.root / "fifo"
+        os.mkfifo(fifo)
+        # Both ends stay open, so a read of the FIFO waits.
+        writer = os.open(fifo, os.O_RDWR)
+        self.addCleanup(os.close, writer)
+        env = dict(os.environ, HOME=str(self.root))
+        for arguments in (["-c", "echo ready; read x; echo after"],
+                          ["-c", "echo ready; read -t 30 x; echo after"],
+                          ["-c", "echo ready; mapfile x; echo after"],
+                          ["-c", "echo ready; x=$(<fifo); echo after"],
+                          ["-c", "echo ready; . ./fifo; echo after"],
+                          ["./fifo"]):
+            for sig in (signal.SIGTERM, signal.SIGHUP, signal.SIGINT):
+                with self.subTest(arguments=arguments, signal=sig):
+                    process = subprocess.Popen(
+                        [self.binary, *arguments], stdin=writer, stdout=subprocess.PIPE,
+                        stderr=subprocess.PIPE, cwd=self.root, env=env, text=True)
+                    try:
+                        if arguments[0] == "-c":
+                            self.assertEqual(process.stdout.readline(), "ready\n")
+                        time.sleep(0.3)
+                        process.send_signal(sig)
+                        self.assertEqual(process.wait(timeout=5), -sig)
+                    finally:
+                        process.kill()
+                        output = process.communicate()
+                    self.assertEqual(output, ("", ""))
+
+    def test_trapped_signal_keeps_the_input_of_mapfile(self) -> None:
+        script = "trap 'echo trap' TERM; echo ready; mapfile -t x; echo \"$? ${x[*]}\""
+        process = subprocess.Popen([self.binary, "-c", script], stdin=subprocess.PIPE,
+                                   stdout=subprocess.PIPE, text=True, cwd=self.root,
+                                   env=dict(os.environ, HOME=str(self.root)))
+        self.assertEqual(process.stdout.readline(), "ready\n")
+        time.sleep(0.3)
+        process.send_signal(signal.SIGTERM)
+        time.sleep(0.1)
+        output, _ = process.communicate("one\ntwo\n", timeout=5)
+        self.assertEqual((output, process.returncode), ("trap\n0 one two\n", 0))
 
     def test_wait_ends_quietly_after_sigint(self) -> None:
         for dialect in DIALECTS:

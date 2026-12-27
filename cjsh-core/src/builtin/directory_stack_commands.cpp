@@ -30,9 +30,14 @@
 
 #include <algorithm>
 #include <cctype>
+#include <charconv>
 #include <cstddef>
 #include <iostream>
+#include <limits>
+#include <optional>
 #include <string>
+#include <string_view>
+#include <system_error>
 #include <utility>
 #include <vector>
 
@@ -40,6 +45,7 @@
 #include "cd_command.h"
 #include "error_out.h"
 #include "shell.h"
+#include "shell_dialect.h"
 #include "shell_env.h"
 
 int dirs_command(const std::vector<std::string>& args, const std::string& current_directory,
@@ -61,12 +67,19 @@ int dirs_command(const std::vector<std::string>& args, const std::string& curren
     bool from_right = false;
     size_t requested_index = 0;
 
+    const bool zsh = config::is_zsh_mode();
+    size_t replacement = args.size();
     bool parsing_options = true;
     for (size_t i = 1; i < args.size(); ++i) {
         const std::string& arg = args[i];
-        if (parsing_options && arg == "--") {
+        if (parsing_options && (arg == "--" || (zsh && arg == "-"))) {
             parsing_options = false;
             continue;
+        }
+        if (zsh && (!parsing_options || arg.empty() || arg.front() != '-' ||
+                    std::isdigit(static_cast<unsigned char>(arg[1])))) {
+            replacement = i;
+            break;
         }
         if (arg.size() >= 2 && (arg[0] == '+' || arg[0] == '-') &&
             std::all_of(arg.begin() + 1, arg.end(),
@@ -107,7 +120,7 @@ int dirs_command(const std::vector<std::string>& args, const std::string& curren
                                            std::string("invalid option: -") + arg[j],
                                            {"Usage: dirs [-clpv] [+N] [-N]"}};
                         print_error(error);
-                        return 2;
+                        return zsh ? 1 : 2;
                     }
                 }
             }
@@ -128,7 +141,12 @@ int dirs_command(const std::vector<std::string>& args, const std::string& curren
     }
 
     auto& stack = shell->get_directory_stack();
-    if (clear_stack) {
+    if (zsh && !one_per_line && replacement < args.size()) {
+        stack.assign(args.rbegin(),
+                     args.rbegin() + static_cast<std::ptrdiff_t>(args.size() - replacement));
+        return 0;
+    }
+    if (clear_stack && !(zsh && one_per_line)) {
         stack.clear();
         return 0;
     }
@@ -173,7 +191,11 @@ int dirs_command(const std::vector<std::string>& args, const std::string& curren
     if (one_per_line) {
         for (size_t i = 0; i < entries.size(); ++i) {
             if (numbered_lines) {
-                std::cout << ' ' << i << "  ";
+                if (zsh) {
+                    std::cout << i << '\t';
+                } else {
+                    std::cout << ' ' << i << "  ";
+                }
             }
             std::cout << format_dir(entries[i]) << '\n';
         }
@@ -190,9 +212,21 @@ int dirs_command(const std::vector<std::string>& args, const std::string& curren
     return 0;
 }
 
+std::optional<size_t> directory_stack_number(std::string_view arg) {
+    if (arg.size() < 2 || (arg.front() != '+' && arg.front() != '-')) {
+        return std::nullopt;
+    }
+    size_t number = 0;
+    const auto end = arg.data() + arg.size();
+    const auto result = std::from_chars(arg.data() + 1, end, number);
+    if (result.ptr != end) {
+        return std::nullopt;
+    }
+    return result.ec == std::errc{} ? number : std::numeric_limits<size_t>::max();
+}
+
 namespace {
 
-// The operands of pushd and popd, read the way Bash reads them.
 struct StackOperands {
     bool no_cd = false;
     bool has_number = false;
@@ -211,6 +245,28 @@ StackOperands read_stack_operands(const std::vector<std::string>& args, bool dir
         operands.status = 2;
     };
     size_t i = 1;
+    if (config::is_zsh_mode()) {
+        const auto* options = directory_allowed ? "qLP" : "q";
+        while (i < args.size() && args[i].size() > 1 && args[i][0] == '-' &&
+               args[i].find_first_not_of(options, 1) == std::string::npos) {
+            ++i;
+        }
+        if (i < args.size() && args[i] == "--") {
+            ++i;
+        }
+        operands.next = i;
+        if (i + 1 == args.size()) {
+            if (const auto number = directory_stack_number(args[i])) {
+                operands.has_number = true;
+                operands.direction = args[i][0];
+                operands.number = *number;
+            }
+        } else if (!directory_allowed && i < args.size()) {
+            usage_error("too many arguments");
+            operands.status = 1;
+        }
+        return operands;
+    }
     for (; i < args.size(); ++i) {
         const std::string& arg = args[i];
         if (arg == "-n") {
@@ -272,9 +328,28 @@ int pushd_command(const std::vector<std::string>& args, std::string& current_dir
     }
 
     auto& stack = shell->get_directory_stack();
-    const auto print_stack = [&] { return dirs_command({"dirs"}, current_directory, shell); };
+    const bool zsh = config::is_zsh_mode();
+    const auto print_stack = [&] {
+        return zsh && (!shell->get_interactive_mode() ||
+                       shell->get_shell_option(ShellOption::PushdSilent))
+                   ? 0
+                   : dirs_command({"dirs"}, current_directory, shell);
+    };
+    const StackOperands operands = read_stack_operands(args, true);
+    if (operands.status != 0) {
+        return operands.status;
+    }
+    if (zsh && !operands.has_number && (stack.empty() || operands.next < args.size())) {
+        const std::string saved = current_directory;
+        const int status = cd_command(args, current_directory, previous_directory, shell);
+        if (status != 0) {
+            return status;
+        }
+        stack.push_back(saved);
+        return print_stack();
+    }
 
-    if (args.size() == 1) {
+    if (args.size() == 1 || (zsh && operands.next == args.size())) {
         if (stack.empty()) {
             ErrorInfo error = {ErrorType::RUNTIME_ERROR, "pushd", "no other directory", {}};
             print_error(error);
@@ -288,11 +363,6 @@ int pushd_command(const std::vector<std::string>& args, std::string& current_dir
             return status;
         }
         return print_stack();
-    }
-
-    const StackOperands operands = read_stack_operands(args, true);
-    if (operands.status != 0) {
-        return operands.status;
     }
 
     if (operands.has_number) {
@@ -364,6 +434,10 @@ int popd_command(const std::vector<std::string>& args, std::string& current_dire
     if (operands.status != 0) {
         return operands.status;
     }
+    const bool zsh = config::is_zsh_mode();
+    if (zsh && !operands.has_number && operands.next < args.size()) {
+        return change_directory(current_directory, current_directory, previous_directory, shell);
+    }
 
     if (!shell) {
         ErrorInfo error = {ErrorType::RUNTIME_ERROR, "popd", "directory stack unavailable", {}};
@@ -381,6 +455,11 @@ int popd_command(const std::vector<std::string>& args, std::string& current_dire
     if (!top) {
         const size_t index = operands.direction == '+' ? count - operands.number : operands.number;
         (void)stack.erase(stack.begin() + static_cast<std::ptrdiff_t>(index));
+        // Zsh selects the current directory again, which also updates OLDPWD.
+        if (zsh) {
+            return change_directory(current_directory, current_directory, previous_directory,
+                                    shell);
+        }
     } else if (operands.no_cd) {
         stack.pop_back();
     } else {
@@ -388,9 +467,14 @@ int popd_command(const std::vector<std::string>& args, std::string& current_dire
         stack.pop_back();
         const int status = change_directory(target, current_directory, previous_directory, shell);
         if (status != 0) {
-            stack.push_back(target);
+            if (!zsh) {
+                stack.push_back(target);
+            }
             return status;
         }
     }
-    return dirs_command({"dirs"}, current_directory, shell);
+    return zsh && (!shell->get_interactive_mode() ||
+                   shell->get_shell_option(ShellOption::PushdSilent))
+               ? 0
+               : dirs_command({"dirs"}, current_directory, shell);
 }

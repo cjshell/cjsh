@@ -46,6 +46,37 @@
 
 namespace {
 
+void print_named_entry(const std::string& command, const std::string& name,
+                       const std::string& value, bool omit_prefix) {
+    if (!omit_prefix) {
+        std::cout << command << ' ';
+    } else if (config::is_dash_mode()) {
+        std::cout << cjsh_env::quote_shell_value(name + "=" + value) << '\n';
+        return;
+    }
+    std::cout << name << '=';
+    if (command == "alias" && config::is_ksh_mode()) {
+        std::cout << cjsh_env::quote_ksh_value(value);
+    } else if (command == "alias" && config::is_zsh_mode()) {
+        if (!value.empty() &&
+            value.find_first_of(" \t\n\"#$&'()*;<=>?[\\]^`{|}~") == std::string::npos) {
+            std::cout << value;
+        } else {
+            auto text = cjsh_env::quote_shell_value(value);
+            if (!value.empty() && value.front() == '\'') {
+                text.erase(0, 2);
+            }
+            if (!value.empty() && value.back() == '\'') {
+                text.resize(text.size() - 2);
+            }
+            std::cout << text;
+        }
+    } else {
+        std::cout << cjsh_env::quote_shell_value(value);
+    }
+    std::cout << '\n';
+}
+
 template <typename Mapping>
 void print_named_mapping(const Mapping& mapping, const std::string& command_name,
                          const std::string& empty_message, bool omit_prefix = false) {
@@ -60,10 +91,7 @@ void print_named_mapping(const Mapping& mapping, const std::string& command_name
     std::sort(entries.begin(), entries.end(),
               [](const auto& lhs, const auto& rhs) { return lhs.first < rhs.first; });
     for (const auto& [name, value] : entries) {
-        if (!omit_prefix) {
-            std::cout << command_name << " ";
-        }
-        std::cout << name << "=" << cjsh_env::quote_shell_value(value) << '\n';
+        print_named_entry(command_name, name, value, omit_prefix);
     }
 }
 
@@ -73,11 +101,15 @@ bool assign_or_print_named_entries(const std::vector<std::string>& args, size_t 
                                    const std::vector<std::string>& not_found_hints,
                                    NameValidator&& validate_name, bool omit_prefix = false) {
     bool all_successful = true;
-
+    const bool ksh = command_name == "alias" && config::is_ksh_mode();
+    const bool zsh = command_name == "alias" && config::is_zsh_mode();
+    const bool list_only = (ksh || zsh) && !omit_prefix;
+    bool define_only = ksh && !list_only && start_index > 1;
     for (size_t i = start_index; i < args.size(); ++i) {
         std::string name;
         std::string value;
-        if (parse_assignment(args[i], name, value, true)) {
+        if (!list_only && parse_assignment(args[i], name, value, !ksh && !zsh)) {
+            define_only = ksh;
             if (!validate_name(name)) {
                 all_successful = false;
                 continue;
@@ -86,15 +118,17 @@ bool assign_or_print_named_entries(const std::vector<std::string>& args, size_t 
             continue;
         }
 
-        auto it = mapping.find(args[i]);
+        if (define_only) {
+            continue;
+        }
+        const auto it = mapping.find(args[i]);
         if (it != mapping.end()) {
-            if (!omit_prefix) {
-                std::cout << command_name << " ";
-            }
-            std::cout << it->first << "=" << cjsh_env::quote_shell_value(it->second) << '\n';
+            print_named_entry(command_name, it->first, it->second, omit_prefix);
         } else {
-            print_error(
-                {ErrorType::UNKNOWN_ERROR, command_name, args[i] + ": not found", not_found_hints});
+            if (!zsh) {
+                print_error({ErrorType::UNKNOWN_ERROR, command_name, args[i] + ": not found",
+                             not_found_hints});
+            }
             all_successful = false;
         }
     }
@@ -132,15 +166,16 @@ int alias_command(const std::vector<std::string>& args, Shell* shell) {
     bool print_mode = false;
     size_t start_index = 1;
     const bool options_ok =
+        config::is_dash_mode() ||
         builtin_parse_short_options(args, start_index, "alias", [&](char option) {
-            if (option == 'p') {
+            if (option == (config::is_zsh_mode() ? 'L' : 'p')) {
                 print_mode = true;
                 return true;
             }
             return false;
         });
     if (!options_ok) {
-        return 2;
+        return config::is_zsh_mode() ? 1 : 2;
     }
 
     if (shell == nullptr) {
@@ -148,15 +183,13 @@ int alias_command(const std::vector<std::string>& args, Shell* shell) {
         return 1;
     }
 
-    const bool posix_format = config::is_posix_mode() && !print_mode;
-
-    if (print_mode || start_index >= args.size()) {
-        auto& aliases = shell->get_aliases();
-        print_named_mapping(aliases, "alias", "", posix_format);
+    const bool named_listing = config::is_ksh_mode() || config::is_zsh_mode();
+    const bool omit_prefix = (config::is_posix_mode() || named_listing) && !print_mode;
+    auto& aliases = shell->get_aliases();
+    if ((print_mode && !named_listing) || start_index >= args.size()) {
+        print_named_mapping(aliases, "alias", "", omit_prefix);
         return 0;
     }
-
-    auto& aliases = shell->get_aliases();
 
     // A word with one of these characters is not a command name, so no alias has such a name.
     // Bash also rejects a slash.
@@ -170,7 +203,7 @@ int alias_command(const std::vector<std::string>& args, Shell* shell) {
         return false;
     };
     bool all_successful = assign_or_print_named_entries(args, start_index, aliases, "alias", {},
-                                                        valid_name, posix_format);
+                                                        valid_name, omit_prefix);
 
     return all_successful ? 0 : 1;
 }
@@ -201,9 +234,8 @@ int unalias_command(const std::vector<std::string>& args, Shell* shell) {
     }
 
     if (remove_all) {
-        // As in dash and Bash, operands after -a have no effect in POSIX mode and the bash
-        // dialect. The native dialect reports them.
-        if (start_index < args.size() && !config::is_posix_mode() && !config::is_bash_mode()) {
+        if (start_index < args.size() &&
+            (config::shell_dialect() == config::ShellDialect::Cjsh || config::is_zsh_mode())) {
             print_error({ErrorType::INVALID_ARGUMENT,
                          "unalias",
                          "unalias -a does not accept additional operands",
@@ -215,8 +247,11 @@ int unalias_command(const std::vector<std::string>& args, Shell* shell) {
     }
 
     if (start_index >= args.size()) {
+        if (config::is_dash_mode()) {
+            return 0;
+        }
         print_error({ErrorType::INVALID_ARGUMENT, "unalias", "not enough arguments", {}});
-        return 2;
+        return config::is_zsh_mode() ? 1 : 2;
     }
 
     auto& aliases = shell->get_aliases();

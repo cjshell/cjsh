@@ -149,6 +149,9 @@ void close_pipe(int pipe_fds[2]);
 // dot-dot component and names the current directory. POSIX accepts only such a value of PWD.
 bool names_current_directory(const std::string& path);
 
+// Append the input of FD to OUTPUT up to the end. A signal that ends the shell or the command
+// also ends a wait for a pipe or a terminal. The call then fails with EINTR.
+bool read_to_end(int fd, std::string& output);
 Result<std::string> read_file_content(const std::string& path, bool require_regular_file = false);
 Result<void> write_all(int fd, std::string_view data);
 Result<void> setup_here_document_stdin(std::string_view content, int target_fd);
@@ -193,6 +196,7 @@ const std::filesystem::path& g_cjsh_source_alt_path();
 const std::filesystem::path& g_cjsh_logout_alt_path();
 
 const std::filesystem::path& g_cjsh_history_path();
+bool has_custom_history_path();
 void finalize_history_path();
 
 const std::filesystem::path& g_cjsh_first_boot_path();

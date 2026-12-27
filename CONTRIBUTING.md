@@ -279,15 +279,15 @@ Do not use public issues for sensitive vulnerability details.
 
 ### CI schedule
 
-- For code changes, pull requests test Intel and ARM64 macOS and x86-64 Linux with glibc and musl.
+- For code changes, pull requests test ARM64 macOS and x86-64 Linux with glibc and musl.
   CI also checks the minimal build, lint, coverage, sanitizers, conformance, and four fuzz targets.
   Each fuzzer runs for two minutes.
 - After a merge, a Linux smoke test checks pipelines, POSIX arithmetic, and command substitution on `master`.
-- Daily at 06:37 UTC and on manual runs, CI also tests ARM64 Linux with both libraries and Ubuntu 24.04 under WSL 2.
+- Daily at 06:37 UTC and on manual runs, CI also tests Intel macOS, ARM64 Linux with both libraries, and Ubuntu 24.04 under WSL 2.
   It verifies both slices of the Universal2 binary. Each fuzzer runs for ten minutes.
 - Before release, the release workflow tests the seven archive targets. It calls CI for the remaining checks on the same commit.
 
-GitHub reports the four deferred platform checks as skipped on pull requests.
+GitHub reports the five deferred platform checks as skipped on pull requests.
 To test all platforms before a merge, run **CI Build and Test** manually on the branch.
 
 WSL 2 tests use a regular Linux user and four test workers on Windows 2025.

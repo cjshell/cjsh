@@ -51,6 +51,35 @@
 
 namespace syntax {
 
+// Find the unquoted [key]= or [key]+= that starts an array element.
+std::optional<ArrayElementKey> array_element_key(const Word& element, std::string_view source) {
+    if (element.parts.empty() || element.parts.front().kind != WordPartKind::Literal ||
+        source.substr(element.span.begin, 1) != "[") {
+        return std::nullopt;
+    }
+    size_t depth = 0;
+    for (const auto& part : element.parts) {
+        if (part.kind != WordPartKind::Literal) {
+            continue;
+        }
+        for (size_t pos = part.span.begin; pos < part.span.end; ++pos) {
+            if (source[pos] == '[') {
+                ++depth;
+            } else if (source[pos] == ']' && --depth == 0) {
+                const auto rest = source.substr(pos + 1, part.span.end - pos - 1);
+                if (rest.substr(0, 1) == "=") {
+                    return ArrayElementKey{pos, pos + 1};
+                }
+                if (rest.substr(0, 2) == "+=") {
+                    return ArrayElementKey{pos, pos + 2};
+                }
+                return std::nullopt;
+            }
+        }
+    }
+    return std::nullopt;
+}
+
 std::string join_word_prefix(const Word& word, std::string_view source, size_t end) {
     std::string prefix;
     for (const auto& part : word.parts) {
@@ -157,9 +186,9 @@ bool is_redirection_operator(std::string_view op) {
             return op.size() == 1 || op == "<&" || op == "<>" || op == "<<" || op == "<<-" ||
                    op == "<<<";
         case '>':
-            return op.size() == 1 || op == ">>" || op == ">&" || op == ">|";
+            return op.size() == 1 || op == ">>" || op == ">&" || op == ">|" || op == ">>|";
         case '&':
-            return op == "&>" || op == "&>>";
+            return op == "&>" || op == "&>>" || op == "&>|" || op == "&>>|";
         default:
             return false;
     }
@@ -266,12 +295,19 @@ bool is_special_builtin(std::string_view name) {
 }
 
 // The commands whose arguments can assign arrays: declare a=(1 2).
-bool is_declaration_command(const Word& word, std::string_view source) {
+bool is_declaration_command(const Word& word, std::string_view source,
+                            config::ShellDialect dialect) {
     if (word.parts.size() != 1 || word.parts.front().kind != WordPartKind::Literal) {
         return false;
     }
     const Span span = word.parts.front().span;
     const std::string_view name = source.substr(span.begin, span.end - span.begin);
+    if (dialect == config::ShellDialect::Ksh93) {
+        return is_one_of(name, {"typeset", "readonly", "export", "integer", "float", "nameref"});
+    }
+    if (dialect == config::ShellDialect::Zsh && (name == "integer" || name == "float")) {
+        return true;
+    }
     if (name.size() < 3 || name.size() > 8) {
         return false;
     }
@@ -556,8 +592,12 @@ void Parser::skip_blanks() {
 size_t Parser::skip_continuations(size_t pos) const {
     const char* const data = source_.data();
     const size_t size = source_.size();
+    const size_t begin = pos;
     while (pos + 1 < size && data[pos] == '\\' && data[pos + 1] == '\n') {
         pos += 2;
+    }
+    if (pos == size && pos != begin) {
+        continuation_end_ = pos;
     }
     return pos;
 }
@@ -585,6 +625,31 @@ std::string_view Parser::match_operator(size_t& end) {
         not_available("'" + std::string(op) + "'", pos_);
     };
 
+    // Normalize the Zsh append and clobber operators before parsing their targets.
+    const auto output_operator = [&](std::string_view op, size_t after) -> std::string_view {
+        end = after;
+        if (rules_.dialect != config::ShellDialect::Zsh) {
+            return op;
+        }
+        size_t next = next_pos(end);
+        if (op == ">>" && next < size && data[next] == '&') {
+            op = "&>>";
+            end = next + 1;
+            next = next_pos(end);
+        }
+        if (next < size && (data[next] == '!' || data[next] == '|')) {
+            end = next + 1;
+            if (op == ">") {
+                return ">|";
+            }
+            if (op == ">>") {
+                return ">>|";
+            }
+            return op == "&>>" ? "&>>|" : "&>|";
+        }
+        return op;
+    };
+
     const size_t p0 = next_pos(pos_);
     if (p0 >= size) {
         return {};
@@ -609,6 +674,9 @@ std::string_view Parser::match_operator(size_t& end) {
                     return ";;";
                 }
                 if (data[p1] == '&') {
+                    if (!rules_.case_fallthrough) {
+                        not_available(";&", p0);
+                    }
                     end = p1 + 1;
                     return ";&";
                 }
@@ -663,20 +731,17 @@ std::string_view Parser::match_operator(size_t& end) {
             const size_t p1 = next_pos(p0 + 1);
             if (p1 < size) {
                 if (data[p1] == '>') {
-                    end = p1 + 1;
-                    return ">>";
+                    return output_operator(">>", p1 + 1);
                 }
                 if (data[p1] == '&') {
-                    end = p1 + 1;
-                    return ">&";
+                    return output_operator(">&", p1 + 1);
                 }
                 if (data[p1] == '|') {
                     end = p1 + 1;
                     return ">|";
                 }
             }
-            end = p0 + 1;
-            return ">";
+            return output_operator(">", p0 + 1);
         }
         case '&': {
             const size_t p1 = next_pos(p0 + 1);
@@ -684,11 +749,14 @@ std::string_view Parser::match_operator(size_t& end) {
                 if (data[p1] == '>' && !rules_.ampersand_ends_command) {
                     const size_t p2 = next_pos(p1 + 1);
                     if (p2 < size && data[p2] == '>' &&
-                        accept_gated("&>>", rules_.redirect_output_and_error, p2 + 1)) {
-                        return "&>>";
+                        accept_gated("&>>",
+                                     rules_.redirect_output_and_error &&
+                                         rules_.dialect != config::ShellDialect::Ksh93,
+                                     p2 + 1)) {
+                        return output_operator("&>>", p2 + 1);
                     }
                     if (accept_gated("&>", rules_.redirect_output_and_error, p1 + 1)) {
-                        return "&>";
+                        return output_operator("&>", p1 + 1);
                     }
                 } else if (data[p1] == '^') {
                     const size_t p2 = next_pos(p1 + 1);
@@ -763,7 +831,11 @@ Parser::Token Parser::lex() {
         not_available("process substitution", pos_);
     }
     // A tolerant POSIX scan reads <( as two operators, as the POSIX grammar does.
-    if (is_metachar(ch) && (!process_substitution || !rules_.process_substitution)) {
+    const bool zsh_glob_group =
+        rules_.dialect == config::ShellDialect::Zsh && ch == '(' &&
+        (allow_zsh_glob_word_ || (in_double_bracket_ && expect_test_pattern_));
+    if (is_metachar(ch) &&
+        ((!process_substitution || !rules_.process_substitution) && !zsh_glob_group)) {
         size_t end = 0;
         const std::string_view op = match_operator(end);
         if (!op.empty()) {
@@ -970,7 +1042,8 @@ std::optional<size_t> Parser::find_subscript_close(size_t open_bracket, bool arr
             ++i;
             continue;
         }
-        if (ch == '\n' && !array_element) {
+        if (!array_element && (ch == '\n' || (rules_.dialect == config::ShellDialect::Zsh &&
+                                              (ch == ' ' || ch == '\t')))) {
             return std::nullopt;
         }
         if (ch == '[') {
@@ -1051,6 +1124,11 @@ Word Parser::scan_word() {
                     word.parts.push_back(scan_array_literal(pos_));
                     continue;
                 }
+            }
+            if (allow_zsh_glob_word_ || (rules_.dialect == config::ShellDialect::Zsh &&
+                                         in_double_bracket_ && expect_test_pattern_)) {
+                word.parts.push_back(scan_extended_glob(pos_));
+                continue;
             }
             break;
         }
@@ -1391,6 +1469,27 @@ std::optional<WordPart> Parser::scan_dollar(bool in_double_quotes) {
     }
     const char ch = source_[after];
     WordPart part;
+    constexpr std::string_view ksh_match_name = ".sh.match";
+    if (rules_.dialect == config::ShellDialect::Ksh93 &&
+        source_.compare(after, ksh_match_name.size(), ksh_match_name) == 0 &&
+        (after + ksh_match_name.size() == source_.size() ||
+         !is_valid_identifier_char(source_[after + ksh_match_name.size()]))) {
+        pos_ = after + ksh_match_name.size();
+        if (pos_ < source_.size() && source_[pos_] == '[') {
+            if (const auto close = find_subscript_close(pos_, true)) {
+                auto& parts = std::get<WordPart::Parts>(part.payload);
+                ++pos_;
+                while (pos_ < *close) {
+                    scan_nested_construct(parts, true);
+                }
+                pos_ = *close + 1;
+            }
+        }
+        part.kind = WordPartKind::Parameter;
+        part.span = {begin, pos_};
+        record(RegionKind::Parameter, part.span);
+        return part;
+    }
     if (ch == '(') {
         const size_t second = skip_continuations(after + 1);
         if (second < source_.size() && source_[second] == '(') {
@@ -1401,6 +1500,9 @@ std::optional<WordPart> Parser::scan_dollar(bool in_double_quotes) {
                 part.span = {begin, pos_};
                 record(RegionKind::Arithmetic, part.span);
                 return part;
+            }
+            if (rules_.dialect == config::ShellDialect::Dash) {
+                fail("invalid arithmetic expression", begin);
             }
             // Not arithmetic: read $( ( ... ) ... ) again as a command substitution.
             WordPart substitution =
@@ -1552,6 +1654,13 @@ WordPart Parser::scan_braced_parameter(size_t begin, size_t body, bool in_double
         } else if (ch == ']' && subscript_depth != 0 && --subscript_depth == 0) {
             op = skip_continuations(pos_ + 1);
         } else if (pos_ == op) {
+            if (scan_ == nullptr && source_[body] != '(' &&
+                ((rules_.dialect == config::ShellDialect::Ksh93 &&
+                  std::string_view("^,~").find(ch) != std::string_view::npos) ||
+                 (rules_.check_zsh_substitutions &&
+                  std::string_view("^,~@").find(ch) != std::string_view::npos))) {
+                fail("bad substitution", begin);
+            }
             pattern = ch == '#' || ch == '%' ||
                       (rules_.bash_parameter_operators &&
                        std::string_view("/^,~").find(ch) != std::string_view::npos);
@@ -1635,6 +1744,10 @@ bool Parser::scan_arithmetic(std::vector<WordPart>* parts, bool substitution) {
     std::vector<WordPart> ignored;
     while (pos_ < source_.size()) {
         const char ch = source_[pos_];
+        if (substitution && rules_.dialect == config::ShellDialect::Dash &&
+            (ch == '\'' || ch == '"' || ch == '[')) {
+            fail("invalid arithmetic expression", pos_);
+        }
         if (ch == ';' && substitution && rules_.arithmetic_subshell_with_separator) {
             return false;
         }
@@ -1880,6 +1993,8 @@ WordPart Parser::scan_array_literal(size_t begin) {
     auto& elements = part.payload.emplace<WordPart::Elements>();
     ++pos_;
     bool closed = true;
+    const bool ksh = rules_.dialect == config::ShellDialect::Ksh93;
+    bool keyed = false;
     for (;;) {
         skip_blanks();
         if (pos_ >= source_.size()) {
@@ -1902,7 +2017,7 @@ WordPart Parser::scan_array_literal(size_t begin) {
                 break;
             }
             fail(std::string("unexpected token '") + ch + "' in array assignment", pos_);
-        } else if (discard_ast_ && ch != '[') {
+        } else if (discard_ast_ && !ksh && ch != '[') {
             Token ignored;
             scan_word_discard_ast(ignored);
         } else {
@@ -1911,6 +2026,13 @@ WordPart Parser::scan_array_literal(size_t begin) {
             elements.push_back(scan_word());
             if (scan_ == nullptr) {
                 reject_array_literal(elements.back());
+                if (ksh) {
+                    if (elements.size() == 1) {
+                        keyed = array_element_key(elements.front(), source_).has_value();
+                    } else if (keyed && !array_element_key(elements.back(), source_)) {
+                        fail("expected a subscripted array assignment", elements.back().span.begin);
+                    }
+                }
             }
         }
     }
@@ -2257,7 +2379,8 @@ bool Parser::at_redirection() {
     }
     const std::string_view text = token.text;
     if (is_digits(text)) {
-        return true;
+        return text.size() == 1 || (rules_.dialect != config::ShellDialect::Dash &&
+                                    rules_.dialect != config::ShellDialect::Ksh93);
     }
     if (!rules_.named_descriptor || text.size() <= 2 || text.front() != '{' || text.back() != '}') {
         return false;
@@ -2515,12 +2638,11 @@ Command Parser::parse_command() {
             case 'f':
                 if (word == "for") {
                     command = parse_for(CommandKind::For);
-                } else if (word == "function") {
-                    if (!rules_.function_keyword) {
-                        not_available("'function'", token.span.begin);
-                    }
+                } else if (word == "function" && rules_.function_keyword) {
                     const size_t begin = next().span.begin;
                     return parse_function(begin, next(), true);
+                } else if (word == "function" && rules_.dialect == config::ShellDialect::Posix) {
+                    not_available("'function'", token.span.begin);
                 } else if (word == "fi") {
                     unexpected(token);
                 }
@@ -2571,10 +2693,11 @@ Command Parser::parse_command() {
             }
             case '[':
                 if (word == "[[") {
-                    if (!rules_.double_bracket_test) {
+                    if (rules_.double_bracket_test) {
+                        command = parse_test();
+                    } else if (rules_.dialect == config::ShellDialect::Posix) {
                         not_available("'[['", token.span.begin);
                     }
-                    command = parse_test();
                 }
                 break;
             case '!':
@@ -2595,9 +2718,13 @@ Command Parser::parse_command() {
         }
     } else if (token.kind == TokenKind::Operator && token.text == "(") {
         if (paren_at(token.span.end) != std::string_view::npos) {
-            command = parse_arithmetic_command();
-            if (command && !rules_.arithmetic_command) {
-                not_available("the (( )) command", command->span.begin);
+            if (rules_.dialect == config::ShellDialect::Dash) {
+                command = parse_subshell();
+            } else {
+                command = parse_arithmetic_command();
+                if (command && !rules_.arithmetic_command) {
+                    not_available("the (( )) command", command->span.begin);
+                }
             }
         }
         if (!command) {
@@ -2672,8 +2799,15 @@ Command Parser::parse_simple_command(std::optional<Word> first) {
         // A completeness check jumps over the elements before the last continuation.
         command = resume_->commands[key];
     }
+    const auto command_prefix = [&] {
+        const Span span = command.words.front().span;
+        return rules_.dialect == config::ShellDialect::Ksh93 &&
+               source_.substr(span.begin, span.end - span.begin) == "command";
+    };
     bool declaration_command =
-        !command.words.empty() && is_declaration_command(command.words.front(), source_);
+        !command.words.empty() &&
+        is_declaration_command(command.words[command.words.size() > 1 && command_prefix() ? 1 : 0],
+                               source_, rules_.dialect);
     // One word can still start a function definition, so it gets no resume point.
     const auto save_command = [&] {
         if (resume_ != nullptr &&
@@ -2684,6 +2818,9 @@ Command Parser::parse_simple_command(std::optional<Word> first) {
             state.span = command.span;
             if (!command.words.empty()) {
                 state.words.push_back(command.words.front());
+                if (command.words.size() > 1 && command_prefix()) {
+                    state.words.push_back(command.words[1]);
+                }
             }
             if (!command.assignments.empty()) {
                 state.assignments.emplace_back();
@@ -2694,14 +2831,17 @@ Command Parser::parse_simple_command(std::optional<Word> first) {
             resume_->commands[key] = std::move(state);
         }
     };
-    struct SubscriptSpaceGuard {
+    struct WordContextGuard {
         bool& flag;
         bool saved;
-        ~SubscriptSpaceGuard() {
+        ~WordContextGuard() {
             flag = saved;
         }
-    } subscript_guard{allow_assignment_subscript_spaces_, allow_assignment_subscript_spaces_};
+    } subscript_guard{allow_assignment_subscript_spaces_, allow_assignment_subscript_spaces_},
+        glob_guard{allow_zsh_glob_word_, allow_zsh_glob_word_};
     for (;;) {
+        allow_zsh_glob_word_ = rules_.dialect == config::ShellDialect::Zsh &&
+                               !command.words.empty() && !declaration_command;
         allow_assignment_subscript_spaces_ = command.words.empty() && rules_.array_assignment;
         if (at_redirection()) {
             command.redirections.push_back(parse_redirection());
@@ -2734,7 +2874,8 @@ Command Parser::parse_simple_command(std::optional<Word> first) {
         if (token.kind != TokenKind::Word) {
             break;
         }
-        if (command.words.empty() && !rules_.array_assignment && !token.word.parts.empty() &&
+        if (command.words.empty() && rules_.dialect == config::ShellDialect::Posix &&
+            !rules_.array_assignment && !token.word.parts.empty() &&
             token.word.parts.front().kind == WordPartKind::Literal) {
             const Span first = token.word.parts.front().span;
             const std::string_view text = source_.substr(first.begin, first.end - first.begin);
@@ -2744,8 +2885,24 @@ Command Parser::parse_simple_command(std::optional<Word> first) {
             }
         }
         if (command.words.empty() && is_assignment(token.word)) {
+            if (rules_.dialect == config::ShellDialect::Ksh93) {
+                const std::string_view assignment = source_.substr(
+                    token.word.span.begin, token.word.span.end - token.word.span.begin);
+                const size_t bracket = assignment.find_first_of("[=");
+                if (bracket != std::string_view::npos && assignment.substr(bracket, 2) == "[]") {
+                    fail("empty subscript", token.word.span.begin + bracket);
+                }
+            }
             command.assignments.push_back(next().word);
             command.span.end = command.assignments.back().span.end;
+            if (rules_.dialect == config::ShellDialect::Ksh93 &&
+                source_[command.span.end - 1] == '=' && peek_operator("(")) {
+                const size_t begin = next().span.begin;
+                pos_ = begin;
+                command.assignments.back().parts.push_back(scan_array_literal(begin));
+                command.assignments.back().span.end = pos_;
+                command.span.end = pos_;
+            }
             save_command();
             continue;
         }
@@ -2755,12 +2912,10 @@ Command Parser::parse_simple_command(std::optional<Word> first) {
             peek_operator("(")) {
             return parse_function(word.span.begin, word, false);
         }
-        if (command.words.empty()) {
-            if (!word.literal) {
-                reject_array_literal(word.word);
-            }
-            declaration_command = is_declaration_command(word.word, source_);
-        } else if (!declaration_command && !word.literal) {
+        if (command.words.empty() || (command.words.size() == 1 && command_prefix())) {
+            declaration_command = is_declaration_command(word.word, source_, rules_.dialect);
+        }
+        if (!declaration_command && !word.literal) {
             reject_array_literal(word.word);
         }
         if (command.words.size() == 1) {
@@ -2785,7 +2940,7 @@ Command Parser::parse_simple_command(std::optional<Word> first) {
     return command;
 }
 
-// bash reads name=( words ) only where an assignment can be.
+// Only an assignment or a declaration command can introduce an array literal.
 void Parser::reject_array_literal(const Word& word) const {
     if (rules_.array_literal_operand) {
         return;
@@ -2845,12 +3000,13 @@ Command Parser::parse_function(size_t begin, const Token& name, bool keyword) {
     if (name.kind != TokenKind::Word) {
         unexpected(name, "a function name");
     }
-    if (!keyword || peek_operator("(")) {
+    const bool ksh = rules_.dialect == config::ShellDialect::Ksh93;
+    if (!keyword || (!ksh && peek_operator("("))) {
         expect_operator("(");
         expect_operator(")");
     }
     const std::string text(source_.substr(name.span.begin, name.span.end - name.span.begin));
-    if (!name.literal || is_reserved_word(name.text, rules_) ||
+    if (!name.literal || (!(ksh && keyword) && is_reserved_word(name.text, rules_)) ||
         (!rules_.any_function_name && !is_valid_identifier(name.text)) ||
         (rules_.reject_special_builtin_function && is_special_builtin(name.text))) {
         // Native mode accepts any other name, also a special builtin.
@@ -2870,7 +3026,10 @@ Command Parser::parse_function(size_t begin, const Token& name, bool keyword) {
                            (is_one_of(body.text, {"{", "if", "while", "until", "for", "case"}) ||
                             (rules_.select_loop && body.text == "select") ||
                             (rules_.double_bracket_test && body.text == "[[")));
-    if (!compound) {
+    if (ksh && keyword && !peek_keyword("{")) {
+        unexpected(body, "a brace group for the function body");
+    }
+    if (!ksh && !compound) {
         unexpected(body, "a compound command for the function body");
     }
     const bool was_compact_brace = compact_function_brace_body_;
@@ -3282,7 +3441,8 @@ Parser::Token Parser::parse_condition_term(Command& command) {
             unexpected(second, "a binary operator");
         }
         const bool regular_expression = second.text == "=~";
-        expect_test_pattern_ = second.text.find('=') != std::string_view::npos;
+        expect_test_pattern_ = second.text.find('=') != std::string_view::npos &&
+                               (!regular_expression || rules_.dialect != config::ShellDialect::Zsh);
         add_condition_word(command, std::move(second));
         second = regular_expression ? next_regular_expression() : next();
         expect_test_pattern_ = false;
@@ -3298,10 +3458,13 @@ Parser::Token Parser::parse_condition_term(Command& command) {
 // blank or an operator inside the parentheses. The text between its parts is literal.
 Parser::Token Parser::next_regular_expression() {
     Token result = next();
-    const auto starts_part = [](const Token& token) {
+    const bool zsh_regex = rules_.dialect == config::ShellDialect::Zsh;
+    const auto starts_part = [this, zsh_regex](const Token& token) {
         return token.kind == TokenKind::Word ||
                (token.kind == TokenKind::Operator &&
-                (token.text == "(" || token.text == "|" || token.text == "||"));
+                (token.text == "(" || (!zsh_regex && is_one_of(token.text, {"|", "||"})) ||
+                 (rules_.dialect == config::ShellDialect::Ksh93 &&
+                  is_one_of(token.text, {";", "&", "<", ">", "<>"}))));
     };
     if (!starts_part(result) || is_condition_end(result)) {
         return result;
@@ -3339,6 +3502,10 @@ Parser::Token Parser::next_regular_expression() {
         in_regex_group_ = false;
         if (part.kind == TokenKind::End) {
             unexpected(part, "')'");
+        }
+        if (zsh_regex && depth != 0 && part.kind == TokenKind::Operator &&
+            !is_one_of(part.text, {"(", ")", "|", "||"})) {
+            unexpected(part, "a regular expression");
         }
         if (part.kind == TokenKind::Operator && part.text == "(") {
             ++depth;
@@ -3447,7 +3614,8 @@ bool CompletenessCheck::complete(std::string_view text, const GrammarRules& rule
             fresh_parse_ = false;
             return result;
         }
-        return stays;
+        // A trailing continuation means the parser can still correct this error.
+        return stays && parser.continuation_end_ != text.size();
     }
     if (parser.open_group_) {
         return false;

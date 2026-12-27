@@ -383,19 +383,29 @@ jobs_p_option_stays_silent_when_empty() {
 # before expansion, with the quotes and the redirections.
 jobs_shows_the_command_as_given() {
     log "Test: jobs prints a simple command as the user gave it"
-    local output expected dialect
-    expected="sleep \$x '5 0' > /dev/null 2>&1"
+    local output expected dialect gate
+    gate=$(mktemp -d) || return 1
+    if ! mkfifo "$gate/input"; then
+        rmdir "$gate"
+        return 1
+    fi
+    # The FIFO keeps cat alive until jobs prints the unexpanded command.
+    expected="cat \"\$x\" '5 0' > /dev/null 2>&1"
     for dialect in "" "--posix" "--dialect bash"; do
         output=$("$CJSH_PATH" --no-config $dialect -c \
-            "x=1; sleep \$x '5 0' >/dev/null 2>&1 & jobs; kill %1; wait" 2>&1)
+            "x=\$1; cat \"\$x\" '5 0' >/dev/null 2>&1 & jobs; kill %1; wait" jobs-test "$gate/input" 2>&1)
         case $output in
-            *"[1]"*"$expected"*) ;; # sleep can end before jobs runs.
+            *"[1]"*"Running"*"$expected"*) ;;
             *)
                 echo "FAIL: jobs text (${dialect:-native}), expected '$expected', got: $output"
+                rm -f "$gate/input"
+                rmdir "$gate"
                 return 1
                 ;;
         esac
     done
+    rm -f "$gate/input"
+    rmdir "$gate"
     # Bash also prints the text of a here-document. dash and yash print one line.
     for dialect in "" "--posix" "--dialect bash"; do
         output=$("$CJSH_PATH" --no-config $dialect -c 'sleep 5 <<END >/dev/null 2>&1 & jobs

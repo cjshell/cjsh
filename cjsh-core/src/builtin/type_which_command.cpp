@@ -112,134 +112,255 @@ std::optional<std::set<char>> lookup_flags(const std::vector<std::string>& args,
 }  // namespace
 
 int type_command(const std::vector<std::string>& args, Shell* shell) {
-    if (builtin_handle_help(args, {"Usage: type [-afptP] NAME [NAME ...]",
+    const bool whence = args.front() == "whence";
+    const bool zsh = config::is_zsh_mode();
+    const bool ksh = config::is_ksh_mode();
+    const bool dash = config::is_dash_mode();
+    if (!whence && !zsh && !ksh && !dash &&
+        builtin_handle_help(args, {"Usage: type [-afptP] NAME [NAME ...]",
                                    "Display how the shell resolves each NAME."})) {
         return 0;
     }
-    // Without a name, type prints nothing and gives status 0, as in Bash and dash.
-    size_t start_index = 1;
-    const auto flags = lookup_flags(args, start_index, "type", "afptP");
-    if (!flags) {
-        return 2;
+    std::string_view allowed = "afptP";
+    if (dash) {
+        allowed = "";
+    } else if (ksh) {
+        allowed = "afpPtqv";
+    } else if (zsh) {
+        allowed = whence ? "acfpvw" : args.front() == "which" ? "apw" : "afpw";
     }
-    const bool show_all = flags->count('a') != 0;
-    const bool force_path = flags->count('P') != 0;
-    // -p and -P print only the path of a file. -p still finds the other kinds.
-    const bool path_only = force_path || flags->count('p') != 0;
-    const bool inhibit_functions = flags->count('f') != 0;
-    const bool show_type_only = flags->count('t') != 0;
+    size_t first = 1;
+    const auto flags = lookup_flags(args, first, args.front().c_str(), allowed);
+    if (!flags) {
+        return zsh ? 1 : 2;
+    }
+    return describe_commands(args, shell, first, *flags);
+}
 
-    int return_code = 0;
-
-    for (size_t i = start_index; i < args.size(); ++i) {
+int describe_commands(const std::vector<std::string>& args, Shell* shell, size_t first,
+                      const std::set<char>& flags) {
+    const auto& cmd = args.front();
+    const bool command = cmd == "command";
+    const bool whence = cmd == "whence";
+    const bool dash = config::is_dash_mode();
+    const bool ksh = config::is_ksh_mode();
+    const bool zsh = config::is_zsh_mode();
+    if (first >= args.size()) {
+        if (ksh) {
+            print_error({ErrorType::INVALID_ARGUMENT, cmd, "expected a command name", {}});
+            return 2;
+        }
+        return zsh ? 1 : 0;
+    }
+    const auto has = [&](char option) { return flags.count(option) != 0; };
+    const bool all = has('a');
+    const bool quiet = has('q');
+    const bool which = cmd == "which" || has('c');
+    const bool terse = command ? !has('V') : whence && !has('v') && !(ksh && all);
+    const bool path_only = !command && (has('P') || has('p'));
+    const bool force_path = has('P') || ((ksh || zsh) && path_only);
+    const bool default_path = command && has('p');
+    const bool verbose = !terse && (!path_only || zsh);
+    const bool display_body = zsh ? which || has('f') : !ksh && !config::is_posix_mode();
+    const size_t end = dash && command ? first + 1 : args.size();
+    int status = 0;
+    bool any_found = false;
+    for (size_t i = first; i < end; ++i) {
         const std::string& name = args[i];
+        const auto resolution = command_lookup::resolve_command(name, shell);
         bool found = false;
-        const auto entries = command_lookup::list_resolution_entries(name, shell);
 
         // Report one kind. The result is true when the search for this name stops.
-        const auto report = [&](ResolutionKind kind, const char* label, const auto& describe) {
-            if (!has_kind(entries, kind)) {
+        const auto report = [&](bool present, const char* kind, const auto& describe) {
+            if (!present) {
                 return false;
             }
-            if (show_type_only) {
-                std::cout << label << '\n';
-            } else if (!path_only) {
-                describe(value_for_kind(entries, kind));
-            }
             found = true;
-            return !show_all;
+            any_found = true;
+            if (quiet) {
+                return !all;
+            }
+            if (has('t')) {
+                std::cout << kind << '\n';
+            } else if (has('w')) {
+                std::cout << name << ": " << kind << '\n';
+            } else if (!path_only || zsh) {
+                describe();
+            }
+            return !all;
         };
         const auto report_alias = [&] {
-            return report(ResolutionKind::Alias, "alias", [&](const std::string& value) {
-                std::cout << name << " is aliased to `" << value << "'\n";
+            return report(resolution.has_alias, "alias", [&] {
+                const auto& value = resolution.alias_value;
+                if (which) {
+                    std::cout << name << ": aliased to " << value << '\n';
+                } else if (terse && command && !ksh) {
+                    std::cout << "alias ";
+                    if (dash) {
+                        std::string assignment = name;
+                        assignment += '=';
+                        assignment += value;
+                        std::cout << cjsh_env::quote_shell_value(assignment);
+                    } else {
+                        std::cout << name << "="
+                                  << (zsh ? cjsh_env::quote_reusable_value(value)
+                                          : cjsh_env::quote_shell_value(value));
+                    }
+                    std::cout << '\n';
+                } else if (ksh || zsh || dash) {
+                    if (!terse) {
+                        std::cout << name << " is an alias for ";
+                    }
+                    std::cout << (ksh ? cjsh_env::quote_reusable_value(value) : value) << '\n';
+                } else {
+                    std::cout << name << " is aliased to `" << value << "'\n";
+                }
             });
         };
         const auto report_keyword = [&] {
-            return report(ResolutionKind::Keyword, "keyword", [&](const std::string&) {
-                std::cout << name << " is a shell keyword\n";
+            const bool declaration =
+                zsh &&
+                (name == "typeset" || name == "export" || name == "readonly" || name == "local" ||
+                 name == "declare" || name == "integer" || name == "float");
+            const bool keyword = resolution.is_keyword && !(ksh && name == "coproc");
+            return report(keyword || declaration, zsh ? "reserved" : "keyword", [&] {
+                std::cout << name;
+                if (which) {
+                    std::cout << ": shell reserved word";
+                } else if (!terse) {
+                    std::cout << (zsh   ? " is a reserved word"
+                                  : ksh ? " is a keyword"
+                                        : " is a shell keyword");
+                }
+                std::cout << '\n';
             });
         };
         const auto report_function = [&] {
-            return !inhibit_functions &&
-                   report(ResolutionKind::Function, "function", [&](const std::string&) {
-                       std::cout << name << " is a function\n";
-                       if (!config::is_posix_mode() && shell != nullptr &&
-                           shell->get_interpreter() != nullptr) {
-                           if (auto body =
-                                   shell->get_interpreter()->get_function_definition_text(name)) {
-                               std::cout << *body << '\n';
-                           }
-                       }
-                   });
-        };
-        const bool special = config::is_posix_mode() && is_posix_special_builtin(name);
-        const auto report_builtin = [&] {
-            return report(ResolutionKind::Builtin, "builtin", [&](const std::string&) {
-                std::cout << name
-                          << (special ? " is a special shell builtin\n" : " is a shell builtin\n");
+            return report(resolution.has_function && (zsh || !has('f')), "function", [&] {
+                auto* interpreter = shell->get_interpreter();
+                if (zsh && !display_body && !terse) {
+                    auto origin = interpreter->function_source(name);
+                    if (origin == interpreter->get_variable_value("0")) {
+                        if (config::execute_command) {
+                            origin = "zsh";
+                        } else if (config::commands_from_stdin) {
+                            origin.clear();
+                        }
+                    }
+                    std::cout << name << " is a shell function";
+                    if (!origin.empty()) {
+                        std::cout << " from " << origin;
+                    }
+                    std::cout << '\n';
+                } else if (terse && !which && !(zsh && display_body)) {
+                    std::cout << name << '\n';
+                    return;
+                } else if (!zsh) {
+                    std::cout << name << (dash ? " is a shell function\n" : " is a function\n");
+                }
+                if (display_body) {
+                    if (auto body = interpreter->get_function_definition_text(name)) {
+                        std::cout << *body << '\n';
+                    }
+                }
             });
         };
-        // Bash finds an alias before a keyword. A POSIX shell finds the keyword first,
-        // and a special builtin before a function.
-        if (!force_path &&
-            (config::is_posix_mode()
-                 ? report_keyword() || report_alias() || (special && report_builtin()) ||
-                       report_function() || (!special && report_builtin())
-                 : report_alias() || report_keyword() || report_function() || report_builtin())) {
-            continue;
+        const bool special = ((config::is_posix_mode() || ksh) && is_posix_special_builtin(name)) ||
+                             (ksh && name == "typeset");
+        const auto report_builtin = [&] {
+            return report(resolution.is_builtin, "builtin", [&] {
+                std::cout << name;
+                if (which) {
+                    std::cout << ": shell built-in command";
+                } else if (!terse) {
+                    std::cout << (special ? " is a special shell builtin" : " is a shell builtin");
+                }
+                std::cout << '\n';
+            });
+        };
+
+        if (!force_path) {
+            if (command && !dash && !ksh && !zsh) {
+                if (report_alias() || report_function() || report_builtin() || report_keyword()) {
+                    continue;
+                }
+            } else if (config::is_posix_mode()
+                           ? report_keyword() || report_alias() || (special && report_builtin()) ||
+                                 report_function() || (!special && report_builtin())
+                           : report_alias() || report_keyword() || report_function() ||
+                                 report_builtin()) {
+                continue;
+            }
         }
 
-        const auto report_file = [&](const std::string& path) {
-            if (show_type_only) {
-                std::cout << "file\n";
-            } else if (path_only) {
-                std::cout << path << '\n';
-            } else {
-                std::cout << name << " is " << path << '\n';
+        const bool slash = name.find('/') != std::string::npos;
+        const bool tracked = dash && !default_path && !slash &&
+                             cjsh_filesystem::get_path_hash_entry(name).has_value();
+        const auto report_file = [&](std::string path) {
+            if (path.empty()) {
+                return;
+            }
+            if (ksh || (command && !zsh && !dash && !config::is_bash_mode())) {
+                path = cjsh_filesystem::absolute_command_path(path);
+            }
+            if (!quiet) {
+                if (has('t')) {
+                    std::cout << "file\n";
+                } else if (has('w')) {
+                    std::cout << name << ": command\n";
+                } else {
+                    if (verbose && !which) {
+                        std::cout << name << " is ";
+                        if (tracked || (ksh && !found && !slash)) {
+                            std::cout << "a tracked alias for ";
+                        }
+                    }
+                    std::cout << path << '\n';
+                }
             }
             found = true;
+            any_found = true;
         };
-        if (name.find('/') != std::string::npos) {
-            // PATH has no effect on a name with a slash. Print the name as given.
-            if (!cjsh_filesystem::find_executable_in_path(name).empty()) {
-                report_file(name);
-            }
-        } else if (!show_all) {
-            if (const std::string path = cjsh_filesystem::find_executable_in_path(name);
-                !path.empty()) {
-                report_file(path);
-            }
+        if (!all || slash) {
+            report_file(default_path ? cjsh_filesystem::find_executable_in_default_path(name)
+                                     : cjsh_filesystem::find_executable_in_path(name));
         } else {
             const std::string path_value = cjsh_env::get_shell_variable_value("PATH");
             size_t begin = 0;
             while (begin <= path_value.size()) {
-                const size_t end = std::min(path_value.find(':', begin), path_value.size());
-                const std::string directory = path_value.substr(begin, end - begin);
-                const std::string path = cjsh_filesystem::find_executable_in_path_string(
-                    name, directory.empty() ? "." : directory);
-                if (!path.empty()) {
-                    report_file(path);
-                }
-                begin = end + 1;
+                const size_t stop = std::min(path_value.find(':', begin), path_value.size());
+                const std::string directory = path_value.substr(begin, stop - begin);
+                report_file(cjsh_filesystem::find_executable_in_path_string(
+                    name, directory.empty() ? "." : directory));
+                begin = stop + 1;
             }
         }
-
-        if (!found) {
-            if (!show_type_only && !path_only) {
+        if (!found && !(zsh && all && any_found)) {
+            if (has('w')) {
+                std::cout << name << ": none\n";
+            } else if (dash && verbose) {
+                std::cout << name << ": not found\n";
+            } else if (zsh && (verbose || which)) {
+                std::cout << name << " not found\n";
+            } else if (verbose && !quiet && !has('t')) {
                 print_error({ErrorType::UNKNOWN_ERROR,
                              ErrorSeverity::ERROR,
-                             "type",
+                             cmd,
                              name + ": not found",
                              {}});
             }
-            return_code = 1;
+            status = dash ? 127 : 1;
         }
     }
-
-    return return_code;
+    return (command && config::is_bash_mode() && any_found) || (zsh && all && terse && any_found)
+               ? 0
+               : status;
 }
 
 int which_command(const std::vector<std::string>& args, Shell* shell) {
+    if (config::is_zsh_mode()) {
+        return type_command(args, shell);
+    }
     if (builtin_handle_help(args,
                             {"Usage: which [-as] NAME [NAME ...]",
                              "Show how commands would be resolved in the current environment."})) {

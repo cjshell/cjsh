@@ -521,13 +521,15 @@ os.unlink(sys.argv[1])
 
 
     def test_interrupt_ends_read_and_the_command_list(self) -> None:
-        start = len(self.session.output)
-        self.session.write(b"read reply; echo after-$((1 + 1))\r")
-        output_start = self.session.wait_for(b"\x1b]133;C", start)
-        self.session.write(b"\x03")
-        self.session.wait_for_prompt(output_start)
-        self.assertNotIn(b"after-2", self.session.output[output_start:])
-        self.assert_prompt_recovered()
+        for command in (b"read reply", b"mapfile lines", b"text=$(</dev/tty)", b". /dev/tty"):
+            with self.subTest(command=command):
+                start = len(self.session.output)
+                self.session.write(command + b"; echo after-$((1 + 1))\r")
+                output_start = self.session.wait_for(b"\x1b]133;C", start)
+                self.session.write(b"\x03")
+                self.session.wait_for_prompt(output_start)
+                self.assertNotIn(b"after-2", self.session.output[output_start:])
+                self.assert_prompt_recovered()
 
 
 if __name__ == "__main__":

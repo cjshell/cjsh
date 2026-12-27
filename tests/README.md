@@ -252,8 +252,9 @@ Use these measurements to compare runs with the same coverage toolchain and simi
 CI rejects increases to ceilings and removals of ceilings from the base commit.
 CI fails if a measurement or ceiling is missing.
 When a workload exceeds an existing ceiling, CI compares both commits on the same runner.
-CI times each commit five times and compares the fastest runs.
-CI fails if the current workload takes more than 1.25 times the base time.
+CI times five pairs of runs and alternates which commit runs first.
+For each pair, CI divides the current time by the base time.
+CI fails if the median ratio exceeds 1.25.
 New workloads and workloads with tighter ceilings must meet their absolute ceilings.
 Add any new timing suite to `TIMING_SUITES` in [coverage.py](coverage.py) to enable the comparison.
 
@@ -336,12 +337,21 @@ annotation for the reference shell. An annotation can give the output, the statu
 | Dialect | Reference shell |
 | --- | --- |
 | `cjsh` (native) and `bash` | Bash |
-| `posix` | dash |
+| `posix` and `dash` | dash |
+| `ksh93` | ksh |
+| `zsh` | zsh |
 
 `EXCEPTIONS` in `conformance/oils-spec/run_spec.py` holds the cases that follow a different result.
 An exception replaces each other accepted result. A comment gives the evidence for each one.
 Add an exception only when the live reference shell differs from the annotation, or when a cjsh
 document describes the difference.
+
+The runner records the matching rule in `oils.json`. The default takes precedence when two rules match.
+`OILS_MATCHES` separates default results, reference annotations, and exceptions.
+`OILS_REFERENCE` shows the count for each annotation, including `BUG` and `N-I`.
+The pass list adds a third field such as `match=bash:OK` or `match=exception` for a result that differs from the default.
+If the matching rule changes, the check reports `MATCH_CHANGED` and fails even when both rules accept the result.
+Review the behavior before you change that field. The update script refuses to change an existing rule.
 
 Run `tests/conformance/update_baseline.sh <build-dir> <oils-dir>` to update only the Bash pass list.
 The `bash.differential` suite returns 77 if `CJSH_BASH_REFERENCE` does not name a GNU Bash 5.3 executable.
@@ -364,6 +374,26 @@ CJSH_KSH93_REFERENCE=/opt/homebrew/bin/ksh \
 CJSH_ZSH_REFERENCE=/bin/zsh \
 ctest --preset release -R '^shell_dialect_tests$' -j 2 --output-on-failure
 ```
+
+To compare a script dialect directly with an installed shell, run the Oils suite with `--reference`.
+Use `--report-only` for `dash`, `ksh93`, and `zsh`.
+Give each run a separate work directory. The runner deletes its previous contents.
+
+```sh
+work=$(mktemp -d)
+JOBS=2 python3 -I tests/conformance/run_conformance.py oils \
+  --cjsh "$PWD/build/release/cjsh" --dialect ksh93 --reference /opt/homebrew/bin/ksh \
+  --suite-dir "$CJSH_OILS_SPEC_DIR" --work "$work/oils" --report-only
+CJSH_YASH_JOBS=2 python3 -I tests/conformance/run_conformance.py yash \
+  --cjsh "$PWD/build/release/cjsh" --dialect ksh93 \
+  --suite-dir "$CJSH_YASH_SRC_DIR" --work "$work/yash" --report-only
+```
+
+The Oils report gives two counts. The first counts identical standard output and exit status for each pair of runs.
+It excludes cases where the reference shell crashes or exceeds the time limit.
+The second counts passes against the Oils expectations. The counts can differ even when both shells agree.
+Inspect `oils.json` in the work directory for each result and the corresponding reference output.
+The yash suite checks POSIX behavior. Neither report changes a pass list.
 
 The original native and POSIX pass lists come from the audit of commit `535b97aa` and hold only cases that pass on
 every run. A run on another machine can pass a few more cases that depend on the file system or on the

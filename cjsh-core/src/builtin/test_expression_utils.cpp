@@ -28,13 +28,28 @@
 
 #include "test_expression_utils.h"
 
+#include "interpreter.h"
+#include "shell_dialect.h"
+
 #include <sys/stat.h>
 #include <unistd.h>
 #include <optional>
 #include <string>
+#include <string_view>
 #include <utility>
 
 namespace test_expression_utils {
+
+bool evaluate_arithmetic_comparison(ShellScriptInterpreter& interpreter, std::string_view left,
+                                    std::string_view op, std::string_view right) {
+    std::optional<double> lhs;
+    std::optional<double> rhs;
+    const auto x = interpreter.evaluate_arithmetic_expression(left, &lhs);
+    const auto y = interpreter.evaluate_arithmetic_expression(right, &rhs);
+    return lhs || rhs ? evaluate_numeric_comparison(lhs.value_or(static_cast<double>(x)), op,
+                                                    rhs.value_or(static_cast<double>(y)))
+                      : evaluate_numeric_comparison(x, op, y);
+}
 
 bool is_unary_operator(const std::string& op) {
     return op == "-z" || op == "-n" || op == "-e" || op == "-a" || op == "-f" || op == "-d" ||
@@ -106,6 +121,9 @@ bool evaluate_unary_operator(const std::string& op, const std::string& arg) {
         if (stat(arg.c_str(), &st) != 0) {
             return false;
         }
+        if (config::is_zsh_mode()) {
+            return st.st_mtime >= st.st_atime;
+        }
 #ifdef __APPLE__
         return st.st_mtime > st.st_atime ||
                (st.st_mtime == st.st_atime && st.st_mtimespec.tv_nsec > st.st_atimespec.tv_nsec);
@@ -131,10 +149,10 @@ std::optional<bool> evaluate_file_comparison(const std::string& left, const std:
     }
     struct stat left_stat{}, right_stat{};
     if (stat(left.c_str(), &left_stat) != 0) {
-        return op == "-ot" && stat(right.c_str(), &right_stat) == 0;
+        return !config::is_zsh_mode() && op == "-ot" && stat(right.c_str(), &right_stat) == 0;
     }
     if (stat(right.c_str(), &right_stat) != 0) {
-        return op == "-nt";
+        return !config::is_zsh_mode() && op == "-nt";
     }
     if (op == "-ef") {
         return left_stat.st_dev == right_stat.st_dev && left_stat.st_ino == right_stat.st_ino;

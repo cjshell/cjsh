@@ -30,6 +30,7 @@
 #define CJSH_CORE_SRC_BUILTIN_TRAP_COMMAND_H
 
 #include <cstddef>
+#include <cstdint>
 #include <optional>
 #include <string>
 #include <vector>
@@ -49,7 +50,13 @@ std::optional<int> trap_manager_active_return_status(size_t current_func_depth,
                                                      size_t current_source_depth);
 
 void trap_manager_initialize();
-void trap_manager_enter_subshell();
+enum class TrapSubshell : std::uint8_t {
+    Group,
+    Pipeline,
+    Substitution
+};
+void trap_manager_enter_subshell(TrapSubshell context = TrapSubshell::Group);
+void trap_manager_discard_inherited_listing();
 
 void trap_manager_set_shell(Shell* shell);
 
@@ -57,7 +64,7 @@ void trap_manager_execute_exit_trap();
 // True while a trap action runs.
 bool trap_manager_action_running();
 int trap_manager_execute_debug_trap();
-void trap_manager_execute_err_trap(int status);
+bool trap_manager_execute_err_trap(int status);
 void trap_manager_execute_return_trap(int status, bool from_source = false,
                                       size_t finished_func_depth = 0);
 

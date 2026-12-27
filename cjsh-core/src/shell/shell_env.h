@@ -56,6 +56,7 @@ extern bool force_interactive;
 extern bool execute_command;
 // The commands come from standard input: no -c option and no script operand.
 extern bool commands_from_stdin;
+extern bool command_has_argv0;
 extern std::string cmd_to_execute;
 extern bool no_exec;
 extern bool no_config;
@@ -132,6 +133,7 @@ std::string quote_ansi_value(std::string_view value);
 std::string quote_declared_value(std::string_view value);
 // The bare value when no character is special, or '...' text, as in the set output.
 std::string quote_reusable_value(std::string_view value);
+std::string quote_ksh_value(std::string_view value);
 // The (...) text of an array, as in the declare -p and set output. Bash writes a
 // space after each element of an associative array.
 std::string format_array_assignment(const std::vector<std::pair<std::string, std::string>>& entries,
@@ -160,7 +162,7 @@ inline void invalidate_special_var_cache() {
     ++detail::g_special_var_epoch;
 }
 
-void set_underscore_variable(std::string_view value);
+void set_underscore_variable(std::string_view value, bool ksh_input = false);
 
 // Record the main thread's stack position. Call it once, at the start of main.
 void record_stack_base(const void* base);
@@ -182,7 +184,7 @@ int posix_error_exit(int status);
 // An assignment or expansion error. An interactive POSIX shell skips the rest of the line.
 int posix_line_error_exit(int status);
 // An assignment to a readonly variable ends a noninteractive POSIX, dash, ksh93, or Zsh script.
-int readonly_assignment_exit();
+int readonly_assignment_exit(const std::vector<std::string>& args = {}, size_t first = 0);
 
 bool startup_active();
 void set_startup_active(bool value);

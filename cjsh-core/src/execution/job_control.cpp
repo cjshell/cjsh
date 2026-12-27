@@ -30,6 +30,7 @@
 
 #include "cjsh_filesystem.h"
 #include "exec.h"
+#include "exec_internal.h"
 #include "isocline.h"
 #include "numeric_utils.h"
 #include "shell.h"
@@ -202,6 +203,7 @@ std::shared_ptr<JobControlJob> resolve_job_argument(const std::vector<std::strin
     }
 
     const std::string& original_spec = args[1];
+    const bool quiet_wait = config::is_ksh_mode() && args[0] == "wait";
     std::string job_spec = string_utils::trim_ascii_whitespace_copy(original_spec);
 
     if (job_spec.empty()) {
@@ -220,6 +222,9 @@ std::shared_ptr<JobControlJob> resolve_job_argument(const std::vector<std::strin
             target_id = job_manager.get_current_job();
         }
         if (target_id < 0) {
+            if (quiet_wait) {
+                return nullptr;
+            }
             print_error(
                 {ErrorType::INVALID_ARGUMENT,
                  args[0],
@@ -304,6 +309,9 @@ std::shared_ptr<JobControlJob> resolve_job_argument(const std::vector<std::strin
         return job;
     }
 
+    if (quiet_wait && !ambiguous) {
+        return nullptr;
+    }
     if (ambiguous) {
         print_error({ErrorType::INVALID_ARGUMENT,
                      args[0],
@@ -576,11 +584,11 @@ void JobControlJob::record_wait_status(pid_t pid, int wait_status) {
     } else if (WIFEXITED(wait_status) || WIFSIGNALED(wait_status)) {
         status = wait_status;
         const size_t index = static_cast<size_t>(std::distance(pids.begin(), position));
-        pipeline_statuses[index] = wait_status_utils::to_exit_code(wait_status);
+        pipeline_statuses[index] = exec_internal::extract_exit_code(wait_status);
         if (pid == last_pid || last_pid <= 0) {
             last_status = wait_status;
             termination_signal = WIFSIGNALED(wait_status) ? WTERMSIG(wait_status) : 0;
-            exit_status = wait_status_utils::to_exit_code(wait_status);
+            exit_status = exec_internal::extract_exit_code(wait_status);
         }
         stopped_pids.erase(pid);
         remaining_pids.erase(pid);
@@ -666,6 +674,18 @@ int JobManager::add_job(pid_t pgid, const std::vector<pid_t>& pids, const std::s
 }
 
 int JobManager::add_job(const std::shared_ptr<JobControlJob>& job, const std::string& command) {
+    if (config::is_dash_mode()) {
+        for (const auto& previous : get_all_jobs()) {
+            const auto state = previous->state.load(std::memory_order_relaxed);
+            if (previous->suppress_notifications &&
+                (state == JobState::DONE || state == JobState::TERMINATED)) {
+                for (pid_t pid : previous->pids) {
+                    (void)consume_completed_pid_status(pid);
+                }
+                remove_finished_job(previous->job_id);
+            }
+        }
+    }
     // The number after the largest one in use, as in Bash.
     int job_id = 1;
     for (const auto& entry : jobs) {
@@ -933,7 +953,7 @@ void JobManager::handle_child_status(pid_t pid, int status, Exec* executor) {
         if (completed_pid_statuses.size() >= 256) {
             completed_pid_statuses.erase(completed_pid_statuses.begin());
         }
-        completed_pid_statuses[pid] = wait_status_utils::to_exit_code(status);
+        completed_pid_statuses[pid] = exec_internal::extract_exit_code(status);
     }
 
     auto job = get_job_by_pid(pid);

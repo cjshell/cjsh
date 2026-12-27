@@ -29,6 +29,7 @@
 """Check line coverage and function timings in the macOS build of cjsh."""
 
 from collections.abc import Iterable
+from statistics import median
 import json
 import math
 import os
@@ -144,9 +145,9 @@ def sample_timings(build: Path, env: dict[str, str]):
     return parse_timings(rows)
 
 
-def fastest_ratio(before: list[float], after: list[float]) -> float:
-    # Other work on the runner can only add time, so the fastest run is the most exact.
-    return min(after) / min(before)
+def median_paired_ratio(before: list[float], after: list[float]) -> float:
+    # Compare adjacent runs so each ratio reflects similar machine load.
+    return median(current / base for base, current in zip(before, after, strict=True))
 
 
 def paired_timing_ratios(base: str, keys: set[tuple[str, str]]):
@@ -177,8 +178,8 @@ def paired_timing_ratios(base: str, keys: set[tuple[str, str]]):
                 for build in (base_build, BUILD) if index % 2 == 0 else (BUILD, base_build):
                     samples[build].append(sample_timings(build, env))
             return {
-                key: fastest_ratio(*([run[key] for run in samples[build]]
-                                     for build in (base_build, BUILD)))
+                key: median_paired_ratio([run[key] for run in samples[base_build]],
+                                         [run[key] for run in samples[BUILD]])
                 for key in keys
                 if all(key in run for runs in samples.values() for run in runs)
             }
@@ -299,9 +300,11 @@ def main() -> int:
         assert timing_errors(relaxed, {key: 100}, {key: 100}, {key: 1.26}) == [
             "parse / short took 1.260 times the base time (limit 1.25)."
         ]
-        # A slow period can cover most runs of one build. A real regression slows every run.
-        assert fastest_ratio([10, 10, 10, 10, 10], [15, 16, 15, 10, 14]) == 1
-        assert fastest_ratio([10, 18, 11, 19, 12], [14, 25, 15, 26, 17]) > MAX_RETRY_RATIO
+        # A single fast sample must not hide a repeated slowdown.
+        assert median_paired_ratio([10, 10, 10, 10, 10], [15, 16, 15, 10, 14]) == 1.5
+        assert median_paired_ratio([10, 10, 10, 10, 10], [10, 15, 10, 12, 25]) == 1.2
+        assert median_paired_ratio([10, 20, 40, 80, 160], [12, 24, 90, 96, 350]) == 1.2
+        assert median_paired_ratio([10, 18, 11, 19, 12], [14, 25, 15, 26, 17]) > MAX_RETRY_RATIO
         for rows in ([], ["parse,short,nan"], ["parse,short,1", "parse,short,2"]):
             try:
                 parse_timings(rows)

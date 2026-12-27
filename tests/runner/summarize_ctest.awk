@@ -47,6 +47,7 @@ function finish_suite() {
     passed += count - failures - skipped
     if (name ~ /^conformance\./) {
         printf "Suite %s (CTest %s): passed=%d failed=%d skipped=%d\n", name, status, count - failures - skipped, failures, skipped
+        if (oils_report != "") printf "%s", oils_report
         conformance_suites++
         conformance_failed += failures
     }
@@ -83,7 +84,7 @@ BEGIN {
     sub(/^[0-9]+\/[0-9]+ Testing: /, "", name)
     count = failures = skipped = known = in_output = 0
     explicit_counts = ratchet = regressions = interrupted = missing_files = 0
-    status = ""
+    status = oils_report = ""
     next
 }
 
@@ -98,6 +99,10 @@ BEGIN {
 
 {
     gsub(ansi, "")
+    if (name ~ /^conformance\.oils\./ && $0 ~ /^OILS_(MATCHES|REFERENCE) /) {
+        oils_report = oils_report "  " $0 "\n"
+        next
+    }
     if ($0 ~ /^CJSH_REPORT_INCOMPLETE /) missing_files = 1
     if (name ~ /^conformance\.yash\./ && $0 ~ /^cjsh(_posix)? ok=[0-9]+ error=[0-9]+ skipped=[0-9]+ missing_trs=[1-9][0-9]*$/) missing_files = 1
     if ($0 ~ /^CJSH_TEST_COUNTS passed=[0-9]+ failed=[0-9]+ skipped=[0-9]+( regressions=[0-9]+( interrupted=[0-9]+)?)?$/) {

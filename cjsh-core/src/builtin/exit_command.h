@@ -29,9 +29,11 @@
 #ifndef CJSH_CORE_SRC_BUILTIN_EXIT_COMMAND_H
 #define CJSH_CORE_SRC_BUILTIN_EXIT_COMMAND_H
 
+#include <optional>
 #include <string>
 #include <vector>
 
+std::optional<int> parse_status_operand(const std::string& value, bool end_of_options);
 int exit_command(const std::vector<std::string>& args);
 
 #endif  // CJSH_CORE_SRC_BUILTIN_EXIT_COMMAND_H

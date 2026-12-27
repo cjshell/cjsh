@@ -40,6 +40,7 @@
 #include "builtin_help.h"
 #include "shell.h"
 #include "shell_dialect.h"
+#include "shell_env.h"
 #include "string_utils.h"
 
 int shopt_command(const std::vector<std::string>& args, Shell* shell) {
@@ -176,22 +177,71 @@ int shopt_command(const std::vector<std::string>& args, Shell* shell) {
 }
 
 namespace {
-struct ZshOption {
-    std::string_view name;
-    ShellOption option;
-    bool inverted = false;
-};
-
 constexpr ZshOption zsh_options[] = {
-    {"aliases", ShellOption::ExpandAliases},   {"allexport", ShellOption::Allexport},
-    {"autocd", ShellOption::Autocd},           {"caseglob", ShellOption::Nocaseglob, true},
-    {"clobber", ShellOption::Noclobber, true}, {"errexit", ShellOption::Errexit},
-    {"extendedglob", ShellOption::Extglob},    {"glob", ShellOption::Noglob, true},
-    {"globdots", ShellOption::Dotglob},        {"globsubst", ShellOption::GlobSubst},
-    {"ksharrays", ShellOption::KshArrays},     {"nomatch", ShellOption::Failglob},
-    {"nullglob", ShellOption::Nullglob},       {"pipefail", ShellOption::Pipefail},
-    {"shwordsplit", ShellOption::ShWordSplit}, {"unset", ShellOption::Nounset, true},
-    {"verbose", ShellOption::Verbose},         {"xtrace", ShellOption::Xtrace}};
+    {"aliases", ShellOption::ExpandAliases, 0, true},
+    {"allexport", ShellOption::Allexport, 'a'},
+    {"appendcreate", ShellOption::AppendCreate},
+    {"autocd", ShellOption::Autocd, 'J'},
+    {"autolist", ShellOption::AutoList, '9', true},
+    {"badpattern", ShellOption::BadPattern, '2', true, false, true},
+    {"beep", ShellOption::Beep, 'B', true, false, true},
+    {"bgnice", ShellOption::BgNice, '6', true},
+    {"caseglob", ShellOption::Nocaseglob, 0, true, true},
+    {"cdablevars", ShellOption::CdableVars, 'T'},
+    {"clobber", ShellOption::Noclobber, 'C', true, true},
+    {"clobberempty", ShellOption::ClobberEmpty},
+    {"errexit", ShellOption::Errexit, 'e'},
+    {"exec", ShellOption::Noexec, 'n', true, true},
+    {"extendedglob", ShellOption::Extglob},
+    {"functionargzero", ShellOption::FunctionArgZero, 0, true},
+    {"glob", ShellOption::Noglob, 'F', true, true},
+    {"globdots", ShellOption::Dotglob, '4'},
+    {"globsubst", ShellOption::GlobSubst},
+    {"hashcmds", ShellOption::Hashall, 0, true},
+    {"hashdirs", ShellOption::HashDirs, 0, true},
+    {"ignorebraces", ShellOption::BraceExpand, 'I', false, true, true},
+    {"ksharrays", ShellOption::KshArrays},
+    {"kshglob", ShellOption::KshGlob},
+    {"listtypes", ShellOption::ListTypes, 'X', true},
+    {"monitor", ShellOption::Monitor, 'm'},
+    {"nomatch", ShellOption::Failglob, '3', true, false, true},
+    {"notify", ShellOption::Notify, '5', true},
+    {"nullglob", ShellOption::Nullglob, 'G'},
+    {"pipefail", ShellOption::Pipefail},
+    {"pushdsilent", ShellOption::PushdSilent, 'E'},
+    {"rcs", ShellOption::Rcs, 'f', true, false, true},
+    {"shwordsplit", ShellOption::ShWordSplit, 'y'},
+    {"unset", ShellOption::Nounset, 'u', true, true},
+    {"verbose", ShellOption::Verbose, 'v'},
+    {"xtrace", ShellOption::Xtrace, 'x'}};
+}  // namespace
+
+std::optional<ZshOption> zsh_option(char flag) {
+    for (auto entry : zsh_options) {
+        if (entry.flag == flag && flag != 0) {
+            entry.inverted = entry.flag_inverted;
+            return entry;
+        }
+    }
+    return std::nullopt;
+}
+
+std::string zsh_option_flags(const Shell& owner) {
+    std::string flags;
+    for (const auto& entry : zsh_options) {
+        if (entry.flag && owner.get_shell_option(entry.option) != entry.flag_inverted) {
+            flags += entry.flag;
+        }
+    }
+    if (owner.get_interactive_mode()) {
+        flags += 'i';
+    }
+    if (config::commands_from_stdin) {
+        flags += 's';
+    }
+    std::sort(flags.begin(), flags.end());
+    return flags;
+}
 
 std::optional<ZshOption> zsh_option(const std::string& name) {
     auto key = string_utils::to_lower_copy(name);
@@ -208,7 +258,20 @@ std::optional<ZshOption> zsh_option(const std::string& name) {
     }
     return std::nullopt;
 }
-}  // namespace
+
+void print_zsh_options(const Shell& owner, bool reusable) {
+    for (const auto& entry : zsh_options) {
+        const std::string name = (entry.default_on ? "no" : "") + std::string(entry.name);
+        const bool changed =
+            (owner.get_shell_option(entry.option) != entry.inverted) != entry.default_on;
+        if (reusable) {
+            std::cout << (changed ? "set -o " : "set +o ") << name << '\n';
+        } else {
+            std::cout << name << std::string(22 - std::min(name.size(), size_t{21}), ' ')
+                      << (changed ? "on" : "off") << '\n';
+        }
+    }
+}
 
 bool zsh_option_enabled(const std::string& name, Shell* shell) {
     const auto entry = zsh_option(name);
@@ -227,8 +290,9 @@ int setopt_command(const std::vector<std::string>& args, Shell* shell) {
     }
     if (args.size() == 1) {
         for (const auto& entry : zsh_options) {
-            if (shell->get_shell_option(entry.option) == (enable != entry.inverted)) {
-                std::cout << entry.name << '\n';
+            const bool enabled = shell->get_shell_option(entry.option) != entry.inverted;
+            if ((enabled != entry.default_on) == enable) {
+                std::cout << (entry.default_on ? "no" : "") << entry.name << '\n';
             }
         }
     }

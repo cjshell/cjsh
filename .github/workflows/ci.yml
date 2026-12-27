@@ -135,7 +135,7 @@ jobs:
 
       - name: Save coverage report
         if: always()
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: macos-line-coverage
           path: |
@@ -153,7 +153,7 @@ jobs:
       - *checkout
 
       - name: Set up Python
-        uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6.3.0
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: "3.13"
 
@@ -200,7 +200,7 @@ jobs:
         run: sudo apt-get update && sudo apt-get install -y clang libclang-rt-dev ninja-build
 
       - name: Set up Python
-        uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6.3.0
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: "3.13"
 
@@ -215,7 +215,7 @@ jobs:
 
       - name: Preserve sanitizer test logs
         if: failure()
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: sanitizer-test-logs
           path: build/ci-linux-clang-debug/Testing/Temporary/
@@ -284,7 +284,7 @@ jobs:
 
       - name: Preserve fuzzing failures
         if: failure()
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: fuzz-artifacts
           path: build/fuzz-artifacts/
@@ -312,7 +312,7 @@ jobs:
       - *checkout
 
       - name: Set up Python
-        uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6.3.0
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: "3.13"
 
@@ -362,7 +362,7 @@ jobs:
     needs: changes
     name: Test macos-x86_64
     # Release builds already test all seven archive targets.
-    if: &platform ${{ !cancelled() && !inputs.source_ref && needs.changes.outputs.docs_only != 'true' }}
+    if: &extra ${{ !cancelled() && !inputs.source_ref && github.event_name != 'pull_request' }}
     runs-on: macos-15-intel
     timeout-minutes: 60
     env:
@@ -374,7 +374,7 @@ jobs:
       - *checkout
 
       - name: Set up Python
-        uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6.3.0
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: "3.13"
 
@@ -418,7 +418,7 @@ jobs:
   build-macos-arm64:
     needs: changes
     name: Test macos-arm64
-    if: *platform
+    if: &platform ${{ !cancelled() && !inputs.source_ref && needs.changes.outputs.docs_only != 'true' }}
     runs-on: macos-15
     timeout-minutes: 60
     env:
@@ -431,7 +431,7 @@ jobs:
   build-macos-universal2:
     needs: changes
     name: Test macos-universal2
-    if: &extra ${{ !cancelled() && !inputs.source_ref && github.event_name != 'pull_request' }}
+    if: *extra
     runs-on: macos-15
     timeout-minutes: 60
     env:
@@ -453,7 +453,7 @@ jobs:
       - *checkout
 
       - name: Set up Python
-        uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6.3.0
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: "3.13"
 
@@ -477,7 +477,7 @@ jobs:
 
       - name: Preserve function timings
         if: env.EXPECTED_MACHINE == 'x86_64'
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: function-timings-linux-gnu-x86_64
           path: function-timings.csv
@@ -634,7 +634,7 @@ jobs:
       - *checkout
 
       - name: Set up Python
-        uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6.3.0
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: "3.13"
 

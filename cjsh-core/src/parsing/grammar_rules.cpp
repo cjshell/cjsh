@@ -29,6 +29,7 @@
 #include "grammar_rules.h"
 
 #include <algorithm>
+#include <cstddef>
 #include <iterator>
 #include <string_view>
 
@@ -56,7 +57,7 @@ static GrammarRules enable_native_extensions(GrammarRules rules) {
     rules.auto_background =
         rules.dialect == config::ShellDialect::Cjsh || config::uses_posix_grammar(rules.dialect);
     rules.bash_parameter_operators = true;
-    rules.reject_special_builtin_function = false;
+    rules.reject_special_builtin_function = rules.dialect == config::ShellDialect::Dash;
     rules.reject_local_options = false;
     return rules;
 }
@@ -64,21 +65,27 @@ static GrammarRules enable_native_extensions(GrammarRules rules) {
 GrammarRules grammar_rules(config::ShellDialect dialect, bool extended_glob) {
     GrammarRules rules{dialect};
     rules.arithmetic_subshell_with_separator = true;
+    rules.case_fallthrough = dialect != config::ShellDialect::Dash;
     if (config::uses_posix_grammar(dialect)) {
         return rules;
     }
     rules.reject_in_loop_variable = (dialect == config::ShellDialect::Cjsh);
+    rules.check_zsh_substitutions = dialect == config::ShellDialect::Zsh;
+    // ksh93 -n permits a command operand that execution checks after alias expansion.
+    rules.array_literal_operand = dialect == config::ShellDialect::Ksh93;
     rules.extended_glob = extended_glob;
     rules.condition_extended_glob = extended_glob && dialect == config::ShellDialect::Bash;
     rules.time_keyword = true;
     rules.named_descriptor = true;
     rules.quotes_in_double_quoted_parameter = true;
-    rules.bracket_arithmetic = true;
+    rules.bracket_arithmetic = dialect != config::ShellDialect::Ksh93;
     rules.control_escape_takes_quote = false;
     return enable_native_extensions(rules);
 }
 
 GrammarRules with_runtime_extensions(GrammarRules rules) {
+    // Zsh defers bad substitutions until the command actually expands the word.
+    rules.check_zsh_substitutions = false;
     rules.arithmetic_subshell_with_separator = true;
     if (rules.dialect == config::ShellDialect::Cjsh) {
         rules.background_separator = true;
@@ -89,15 +96,20 @@ GrammarRules with_runtime_extensions(GrammarRules rules) {
     rules.extended_glob = true;
     rules = enable_native_extensions(rules);
     if (config::uses_posix_grammar(rules.dialect)) {
+        rules.double_bracket_test = rules.dialect != config::ShellDialect::Dash;
+        rules.array_assignment = rules.dialect != config::ShellDialect::Dash;
+        rules.extended_glob = rules.dialect != config::ShellDialect::Dash;
+        rules.function_keyword = rules.dialect != config::ShellDialect::Dash;
         rules.redirect_output_and_error = false;
         rules.ampersand_ends_command = true;
         rules.repeated_bang = false;
         rules.any_function_name = false;
         rules.coprocess = false;
     }
-    // Bash accepts the operand only after a declaration command or another assignment builtin.
-    rules.array_literal_operand =
-        rules.array_assignment && rules.dialect != config::ShellDialect::Bash;
+    // Bash and ksh93 require an assignment builtin before an array operand.
+    rules.array_literal_operand = rules.array_assignment &&
+                                  rules.dialect != config::ShellDialect::Bash &&
+                                  rules.dialect != config::ShellDialect::Ksh93;
     return rules;
 }
 
@@ -105,6 +117,51 @@ bool is_zsh_glob_qualifier(std::string_view suffix) {
     return suffix.size() > 2 && suffix.front() == '(' && suffix.back() == ')' &&
            suffix.substr(1, suffix.size() - 2).find_first_not_of("./@*xDN") ==
                std::string_view::npos;
+}
+
+bool has_zsh_ksh_glob_operator(std::string_view text) {
+    bool escaped = false;
+    for (size_t i = 0; i < text.size(); ++i) {
+        if (escaped) {
+            escaped = false;
+        } else if (text[i] == '\\') {
+            escaped = true;
+        } else if (i + 1 < text.size() && text[i + 1] == '(' &&
+                   std::string_view("?*+@!").find(text[i]) != std::string_view::npos &&
+                   !is_zsh_glob_qualifier(text.substr(i + 1))) {
+            return true;
+        }
+    }
+    return false;
+}
+
+bool has_zsh_unclosed_glob_bracket(std::string_view text) {
+    for (size_t i = 0; i < text.size(); ++i) {
+        if (text[i] == '\\') {
+            ++i;
+        } else if (text[i] == '[') {
+            size_t close = i + 1;
+            if (close < text.size() && (text[close] == '!' || text[close] == '^')) {
+                ++close;
+            }
+            if (close < text.size() && text[close] == ']') {
+                ++close;
+            }
+            while (close < text.size()) {
+                if (text[close] == '\\' && close + 1 < text.size()) {
+                    ++close;
+                } else if (text[close] == ']') {
+                    break;
+                }
+                ++close;
+            }
+            if (close == text.size()) {
+                return true;
+            }
+            i = close;
+        }
+    }
+    return false;
 }
 
 GrammarRules current_grammar_rules() {

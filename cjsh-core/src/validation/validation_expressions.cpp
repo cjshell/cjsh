@@ -130,7 +130,8 @@ ShellScriptInterpreter::validate_parameter_expansions(const std::vector<std::str
     return validate_char_iteration_ignore_single_quotes(lines, [&](CharIterationContext& ctx) {
         const auto& [line_errors, line, display_line, i, c, state, next_index] = ctx;
 
-        if (config::is_posix_mode() && c == '$' && i + 1 < line.size() && line[i + 1] == '{') {
+        if (config::is_posix_mode() && !config::is_dash_mode() && c == '$' && i + 1 < line.size() &&
+            line[i + 1] == '{') {
             const size_t end = find_matching_brace(line, i + 1);
             if (end != std::string::npos) {
                 const auto expression = line.substr(i + 2, end - i - 2);

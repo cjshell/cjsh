@@ -29,13 +29,17 @@
 #include <climits>
 #include <cstdio>
 #include <map>
+#include <memory>
 #include <stdexcept>
 #include <string>
 #include <string_view>
 #include <vector>
 
 #include "arithmetic_evaluator.h"
+#include "shell.h"
 #include "test_support.h"
+
+std::unique_ptr<Shell> shell;
 
 namespace {
 

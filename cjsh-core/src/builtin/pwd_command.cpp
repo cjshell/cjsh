@@ -142,7 +142,7 @@ int pwd_command(const std::vector<std::string>& args) {
     }
 
     const int saved_errno = errno != 0 ? errno : ENOENT;
-    if (logical && !config::is_posix_mode()) {
+    if (logical && (!config::is_posix_mode() || config::is_dash_mode())) {
         if (shell != nullptr && shell->get_builtins() != nullptr) {
             const std::string tracked = shell->get_builtins()->get_current_directory();
             if (!tracked.empty()) {

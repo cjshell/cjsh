@@ -41,7 +41,6 @@ namespace shell_script_interpreter::detail {
 
 std::string trim(const std::string& s);
 
-void run_err_trap(int exit_code);
 int pending_signal_exit_code(const SignalProcessingResult& result);
 std::optional<int> collect_pending_signal_exit_code_slow();
 // Dispatch pending signals at an evaluation boundary. A value means that evaluation

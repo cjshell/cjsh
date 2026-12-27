@@ -33,13 +33,18 @@
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
+#include <cwchar>
+#include <limits>
 #include <locale>
+#include <optional>
 #include <sstream>
 #include <string>
 #include <string_view>
 #include <system_error>
 #include <utility>
 
+#include "error_out.h"
+#include "interpreter_error.h"
 #include "parser_utils.h"
 
 namespace {
@@ -164,6 +169,11 @@ long long ArithmeticEvaluator::evaluate(std::string_view expr, FloatingPoint* fl
     peek_pos_ = std::string_view::npos;
     skip_ = 0;
     skip_spaces();
+    // ksh93 ignores leading plus signs and preserves an assignment target after them.
+    while (floating_ && !floating_->zsh && peek_op().op == Op::Add) {
+        ++pos_;
+        skip_spaces();
+    }
     if (pos_ >= text_.size()) {
         return 0;
     }
@@ -670,6 +680,9 @@ long long ArithmeticEvaluator::integer(double value) {
 
 ArithmeticEvaluator::Value ArithmeticEvaluator::combine(Op op, const Value& a, const Value& b) {
     if (!a.real && !b.real) {
+        if (floating_ && op == Op::Pow && b.number < 0) {
+            return {0, {}, std::pow(static_cast<double>(a.number), static_cast<double>(b.number))};
+        }
         return {apply(op, a.number, b.number), {}};
     }
     if (skip_ > 0) {
@@ -730,6 +743,7 @@ ArithmeticEvaluator::Value ArithmeticEvaluator::comma() {
     Value value = assignment();
     while (accept(Op::Comma)) {
         value = assignment();
+        value.name = {};
     }
     return value;
 }
@@ -749,7 +763,7 @@ ArithmeticEvaluator::Value ArithmeticEvaluator::assignment() {
         result = combine(tok.op, target, result);
     }
     store(target.name, result);
-    result.name = {};
+    result.name = floating_ && floating_->zsh ? target.name : std::string_view{};
     return result;
 }
 
@@ -760,13 +774,13 @@ ArithmeticEvaluator::Value ArithmeticEvaluator::conditional() {
     }
     const bool take_first = condition.truth();
     skip_ += take_first ? 0 : 1;
-    Value first = comma();
+    Value first = floating_ && floating_->zsh ? conditional() : comma();
     skip_ -= take_first ? 0 : 1;
     if (!accept(Op::Colon)) {
         fail("`:' expected for conditional expression");
     }
     skip_ += take_first ? 1 : 0;
-    Value second = conditional();
+    Value second = floating_ && !floating_->zsh ? assignment() : conditional();
     skip_ -= take_first ? 1 : 0;
     Value result = take_first ? first : second;
     result.name = {};
@@ -803,7 +817,7 @@ ArithmeticEvaluator::Value ArithmeticEvaluator::binary(int min_prec) {
         // postfix() takes ++ and -- after a variable. After another operand, bash and dash
         // read a binary sign and a unary sign, so 7--3 is 10. bash does not do this before
         // a variable.
-        if (tok.op == Op::Inc || tok.op == Op::Dec) {
+        if (!floating_ && (tok.op == Op::Inc || tok.op == Op::Dec)) {
             size_t next = pos_ + tok.len;
             while (next < text_.size() && is_ascii_space(text_[next])) {
                 ++next;
@@ -849,8 +863,11 @@ ArithmeticEvaluator::Value ArithmeticEvaluator::unary() {
         skip_spaces();
         // ++ and -- before a variable change it. Before anything else, bash reads
         // them as two signs, so ++5 is 5.
-        if (pos_ < text_.size() && is_valid_identifier_start(text_[pos_])) {
-            const Value target = primary();
+        if (floating_ || (pos_ < text_.size() && is_valid_identifier_start(text_[pos_]))) {
+            const Value target = primary(tok.op);
+            if (target.name.empty()) {
+                fail("attempted assignment to non-variable");
+            }
             if (target.real && !floating_->zsh && skip_ == 0) {
                 fail("increment requires an integer");
             }
@@ -903,7 +920,7 @@ ArithmeticEvaluator::Value ArithmeticEvaluator::postfix() {
     return value;
 }
 
-ArithmeticEvaluator::Value ArithmeticEvaluator::primary() {
+ArithmeticEvaluator::Value ArithmeticEvaluator::primary(Op prefix) {
     skip_spaces();
     if (pos_ >= text_.size()) {
         fail("syntax error: operand expected");
@@ -915,7 +932,9 @@ ArithmeticEvaluator::Value ArithmeticEvaluator::primary() {
         if (!accept(Op::RParen)) {
             fail("missing `)'");
         }
-        value.name = {};
+        if (!floating_ || !floating_->zsh) {
+            value.name = {};
+        }
         return value;
     }
     if (floating_ && (c == '.' || is_ascii_digit(c))) {
@@ -951,6 +970,38 @@ ArithmeticEvaluator::Value ArithmeticEvaluator::primary() {
     }
     if (is_ascii_digit(c)) {
         return {number_literal(), {}};
+    }
+    if (floating_ && !floating_->zsh &&
+        (c == '\'' || (c == 'L' && text_.substr(pos_, 2) == "L'"))) {
+        pos_ += c == 'L' ? 2 : 1;
+        const auto start = pos_;
+        while (pos_ < text_.size() && text_[pos_] != '\'') {
+            if (text_[pos_] == '\\' && pos_ + 1 < text_.size()) {
+                ++pos_;
+            }
+            ++pos_;
+        }
+        if (pos_ == text_.size()) {
+            fail("unterminated character constant");
+        }
+        const auto literal = text_.substr(start, pos_ - start);
+        ++pos_;
+        if (literal.empty()) {
+            return {'\'', {}};
+        }
+        const auto decoded = decode_ansi_c_escapes(literal, false);
+        if (decoded.empty()) {
+            return {};
+        }
+        if (decoded.size() == 1 || (literal.size() == 2 && literal.front() == '\\')) {
+            return {static_cast<unsigned char>(decoded.back()), {}};
+        }
+        std::mbstate_t state{};
+        wchar_t codepoint = 0;
+        if (std::mbrtowc(&codepoint, decoded.data(), decoded.size(), &state) != decoded.size()) {
+            fail("invalid character constant");
+        }
+        return {codepoint, {}};
     }
     if (!is_valid_identifier_start(c)) {
         fail("syntax error: operand expected");
@@ -989,11 +1040,59 @@ ArithmeticEvaluator::Value ArithmeticEvaluator::primary() {
     // A plain assignment does not read the previous value.
     if (floating_ && skip_ == 0 && peek_op().op != Op::Assign) {
         Value value{0, name};
-        value.number = floating_->read(name, value.real);
+        try {
+            value.number = floating_->read(name, value.real);
+        } catch (const InterpreterError& error) {
+            // Zsh updates the operand even when nounset stops the expression.
+            const auto op = prefix == Op::None ? peek_op().op : prefix;
+            if (floating_->zsh && error.kind == InterpreterError::Kind::Nounset &&
+                (op == Op::Inc || op == Op::Dec)) {
+                write(name, op == Op::Inc ? 1 : -1);
+            }
+            throw;
+        }
         return value;
     }
     const long long value = peek_op().op == Op::Assign ? 0 : read(name);
     return {value, name};
+}
+
+std::optional<unsigned long long> ArithmeticEvaluator::zsh_literal(std::string_view digits,
+                                                                   int base, bool unsigned_value) {
+    if (digits.empty()) {
+        return std::nullopt;
+    }
+    unsigned long long value = 0;
+    const auto radix = static_cast<unsigned long long>(base);
+    size_t used = 0;
+    bool overflow = false;
+    for (const char ch : digits) {
+        const int digit = digit_value(ch, base);
+        if (digit < 0) {
+            return std::nullopt;
+        }
+        const auto n = static_cast<unsigned long long>(digit);
+        if (overflow || value > (std::numeric_limits<unsigned long long>::max() - n) / radix) {
+            overflow = true;
+            continue;
+        }
+        value = value * radix + n;
+        ++used;
+    }
+    if (!unsigned_value && !overflow &&
+        value > static_cast<unsigned long long>(std::numeric_limits<long long>::max())) {
+        value /= radix;
+        --used;
+    }
+    if (used < digits.size()) {
+        print_error(
+            {ErrorType::INVALID_ARGUMENT,
+             ErrorSeverity::WARNING,
+             "",
+             "number truncated after " + std::to_string(used) + " digits: " + std::string(digits),
+             {}});
+    }
+    return value;
 }
 
 long long ArithmeticEvaluator::number_literal() {
@@ -1018,7 +1117,8 @@ long long ArithmeticEvaluator::number_literal() {
         }
         break;
     }
-    if (plain_decimal) {
+    const bool zsh = floating_ && floating_->zsh;
+    if (plain_decimal && (!zsh || pos_ - start < 19)) {
         return static_cast<long long>(decimal_value);
     }
     const std::string_view literal = text_.substr(start, pos_ - start);
@@ -1036,7 +1136,7 @@ long long ArithmeticEvaluator::number_literal() {
         for (const char d : literal.substr(0, hash)) {
             base = (is_ascii_digit(d) && base <= 64) ? base * 10 + (d - '0') : 65;
         }
-        if (base < 2 || base > 64) {
+        if (base < 2 || base > ((floating_ && floating_->zsh) ? 36 : 64)) {
             pos_ = start;
             fail("invalid arithmetic base");
         }
@@ -1045,13 +1145,24 @@ long long ArithmeticEvaluator::number_literal() {
                (literal[1] == 'x' || literal[1] == 'X')) {
         base = 16;
         digits = literal.substr(2);
-    } else if (literal.size() > 1 && literal[0] == '0') {
+    } else if (zsh && literal.size() > 1 && literal[0] == '0' &&
+               (literal[1] == 'b' || literal[1] == 'B')) {
+        base = 2;
+        digits = literal.substr(2);
+    } else if (!floating_ && literal.size() > 1 && literal[0] == '0') {
         base = 8;
         digits = literal.substr(1);
     }
     if (literal.back() == '#') {
         pos_ = start;
         fail("invalid integer constant");
+    }
+    if (zsh) {
+        if (const auto number = zsh_literal(digits, base, false)) {
+            return static_cast<long long>(*number);
+        }
+        pos_ = start;
+        fail("value too great for base");
     }
     unsigned long long value = 0;
     for (const char d : digits) {

@@ -36,14 +36,20 @@
 #include <atomic>
 #include <cstddef>
 #include <cstdint>
+#include <cstdlib>
+#include <optional>
 #include <string>
 #include <vector>
 
+#include "arithmetic_evaluator.h"
 #include "flags.h"
+#include "interpreter.h"
 #include "numeric_utils.h"
+#include "shell.h"
 #include "shell_dialect.h"
 #include "shell_env.h"
 #include "signal_handler.h"
+#include "string_utils.h"
 #include "trap_command.h"
 
 namespace {
@@ -66,6 +72,48 @@ int get_last_command_status() {
 }
 }  // namespace
 
+std::optional<int> parse_status_operand(const std::string& value, bool end_of_options) {
+    if (config::is_dash_mode()) {
+        int status = 0;
+        if (!numeric_utils::parse_int_strict(string_utils::trim_ascii_whitespace_copy(value),
+                                             status) ||
+            status < 0) {
+            return std::nullopt;
+        }
+        return status;
+    }
+    if (config::is_ksh_mode()) {
+        if (!end_of_options && value.size() > 1 && value[0] == '-' &&
+            (value[1] < '0' || value[1] > '9')) {
+            return std::nullopt;
+        }
+        // ksh93 accepts the decimal prefix and treats a missing prefix as zero.
+        return static_cast<int>(std::strtol(value.c_str(), nullptr, 10));
+    }
+    if (config::is_zsh_mode()) {
+        if (value.empty()) {
+            return 0;
+        }
+        try {
+            std::optional<double> real;
+            const auto result =
+                shell->get_interpreter()->evaluate_arithmetic_expression(value, &real);
+            return static_cast<int>(real ? ArithmeticEvaluator::integer(*real) : result);
+        } catch (const ArithmeticError& error) {
+            print_error({ErrorType::INVALID_ARGUMENT, "arithmetic", error.what(), {}});
+            return 0;
+        }
+    }
+    const size_t digits = !value.empty() && (value[0] == '+' || value[0] == '-') ? 1 : 0;
+    long status = 0;
+    if (digits == value.size() ||
+        value.find_first_not_of("0123456789", digits) != std::string::npos ||
+        !numeric_utils::parse_long_strict(value, status)) {
+        return std::nullopt;
+    }
+    return static_cast<int>(static_cast<unsigned long>(status) & 0xffUL);
+}
+
 int exit_command(const std::vector<std::string>& args) {
     const std::string command_name = args.empty() ? "exit" : args[0];
     if (builtin_handle_help(args,
@@ -79,12 +127,17 @@ int exit_command(const std::vector<std::string>& args) {
     std::vector<std::string> operands;
     bool end_of_options = false;
     for (size_t i = 1; i < args.size(); ++i) {
-        if (!end_of_options && operands.empty() && args[i] == "--") {
+        if (!config::is_dash_mode() && !end_of_options && operands.empty() && args[i] == "--") {
             end_of_options = true;
-        } else if (!end_of_options && (args[i] == "-f" || args[i] == "--force")) {
+        } else if (!end_of_options && (args[i] == "-f" || args[i] == "--force") &&
+                   (config::interactive_mode || config::uses_bash_variables() ||
+                    config::shell_dialect() == config::ShellDialect::Posix)) {
             force_exit = true;
         } else {
             operands.push_back(args[i]);
+            if (config::is_dash_mode() || config::is_ksh_mode()) {
+                break;
+            }
         }
     }
     if (operands.size() > 1) {
@@ -98,11 +151,8 @@ int exit_command(const std::vector<std::string>& args) {
     }
     if (!operands.empty()) {
         const auto& value = operands.front();
-        const size_t digits = !value.empty() && (value[0] == '+' || value[0] == '-') ? 1 : 0;
-        long status = 0;
-        if (digits == value.size() ||
-            value.find_first_not_of("0123456789", digits) != std::string::npos ||
-            !numeric_utils::parse_long_strict(value, status)) {
+        const auto status = parse_status_operand(value, end_of_options);
+        if (!status) {
             print_error({ErrorType::INVALID_ARGUMENT,
                          command_name,
                          "invalid numeric argument: " + value,
@@ -111,7 +161,11 @@ int exit_command(const std::vector<std::string>& args) {
             cjsh_env::set_exit_code(2);
             return 2;
         }
-        exit_code = static_cast<int>(static_cast<unsigned long>(status) & 0xffUL);
+        exit_code = *status;
+    }
+
+    if (config::is_ksh_mode()) {
+        exit_code &= 0xff;
     }
 
     const auto& initial_args = flags::startup_args();
