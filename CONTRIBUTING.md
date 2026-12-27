@@ -214,16 +214,19 @@ npm ci --prefix tests/docs --ignore-scripts
 bash tests/docs/run-linux.sh
 ```
 
-The playground runs the complete shell as a WebAssembly module. The repository does not contain the module.
-The documentation workflow builds it before each test run and each deployment.
-To preview or test the playground locally, build the module before you run `mkdocs`.
-The script uses Emscripten 7.0.5 from your machine. Without Emscripten, it uses Docker.
+The playground runs cjsh in a Linux guest inside a browser worker.
+The documentation workflow builds the guest before tests and deployment.
+To preview or test the playground, use Docker with support for `linux/386`.
+Run this command before you build the site.
 
 ```bash
 bash .github/scripts/playground/build.sh
 ```
 
-The files in `.github/scripts/playground/` connect the shell to the browser terminal. They replace Emscripten internals, so test the playground after you change the Emscripten version.
+The Dockerfile in `.github/scripts/playground/` builds a kernel and BusyBox. Docker caches these layers.
+The script builds cjsh from the current checkout and creates the temporary file system.
+The output in `docs/src/assets/playground/runtime/` includes source archives for the guest software.
+Run the browser tests after you change an image, the startup files, or the terminal.
 
 ## Pull Requests
 

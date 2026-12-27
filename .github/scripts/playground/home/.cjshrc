@@ -1,23 +1,2 @@
-# The browser cannot start programs. These functions replace three common programs.
-ls() {
-    for entry in "${1:-.}"/*; do
-        [ -e "$entry" ] && echo "${entry##*/}"
-    done
-}
-
-cat() {
-    for file; do
-        while IFS= read -r text || [ -n "$text" ]; do
-            printf '%s\n' "$text"
-        done < "$file"
-    done
-}
-
-clear() {
-    printf '\033[H\033[2J\033[3J'
-}
-
-# Status 127 makes the shell print its "command not found" message before it tries to start a process.
-command_not_found_handler() {
-    return 127
-}
+# Press Up for an example. Press Ctrl+R to search the command history.
+cjshopt multiline-max-lines 28

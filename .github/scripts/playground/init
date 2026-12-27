@@ -1,0 +1,20 @@
+#!/bin/sh
+set -e
+export PATH=/bin
+/bin/busybox --install -s /bin
+mount -t devtmpfs devtmpfs /dev
+mount -t proc proc /proc
+mkdir -p /dev/pts
+mount -t devpts devpts /dev/pts
+chmod 1777 /tmp
+chown -R 1000:1000 /home/web_user
+cd /home/web_user
+export TERM=xterm-256color COLORTERM=truecolor CJSH_SHOW_CREATED=1
+
+# The session leader owns the terminal and stays alive as cjsh's parent.
+setsid sh -c '
+    exec </dev/hvc0 >/dev/hvc0 2>&1
+    su web_user
+    printf x >/dev/ttyS0
+'
+poweroff -f

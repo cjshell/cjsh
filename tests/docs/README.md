@@ -12,14 +12,15 @@ bash tests/docs/run-linux.sh
 ```
 
 Rebuild the site after you change pages, hooks, or assets.
-Rebuild the playground before the site after you change the shell source. The script needs Emscripten 7.0.5 or Docker.
+Rebuild the playground before the site after you change the shell source or guest files.
+The script needs Docker with support for `linux/386`.
 Playwright serves the build at `http://127.0.0.1:4173/cjsh/` during each run.
 The container uses the same path as GitHub Pages and has no external network access.
 
 | Check | Coverage |
 | --- | --- |
 | Static | Local links, fragments, recordings, version links, generated examples, defaults, and search entries |
-| Interactions | Search, navigation, installation tabs, release history, theme persistence, recordings, reduced motion, and a playground session in Chromium, Firefox, and WebKit |
+| Interactions | Search, navigation, installation tabs, release history, theme persistence, recordings, reduced motion, and the playground in Chromium, Firefox, and WebKit. The playground tests cover history, pipelines, scripts, terminal input, and restart. |
 | Accessibility | Axe checks each page in both themes in Chromium. It also checks the open mobile drawer and recording dialog. |
 | Screenshots | Chromium compares the homepage and quick start at desktop and mobile sizes in both themes. |
 

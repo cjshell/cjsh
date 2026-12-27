@@ -1,4 +1,4 @@
-# Run this file with: source hello.sh
+#!/bin/cjsh
 greet() {
     echo "Hello, ${1:-cjsh}"
 }

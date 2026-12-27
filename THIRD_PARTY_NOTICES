@@ -82,3 +82,15 @@ Files: docs/src/assets/playground/xterm.mjs, xterm.css, addon-fit.mjs
 The playground page uses xterm.js under the MIT License. cjsh release archives
 and binaries do not contain it. The license text is in
 docs/src/assets/playground/xterm-LICENSE.
+
+Linux playground (documentation site only)
+-------------------------------------------
+The playground uses v86 0.5.530 (BSD-2-Clause with MIT components) to run
+Linux 6.18.71 (GPL-2.0-only), BusyBox 1.38.0 (GPL-2.0-only), and SeaBIOS
+1.16.2 (LGPL-3.0). The cjsh release archives do not include these components.
+
+The playground page links to the licenses, notices, and corresponding sources.
+The Dockerfile in .github/scripts/playground/ records the build steps and
+the SHA-256 checksums for the downloads.
+
+https://cjshell.github.io/cjsh/playground/#source-and-licenses

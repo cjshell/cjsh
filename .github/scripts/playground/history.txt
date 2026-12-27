@@ -1,0 +1,68 @@
+help
+
+ls -la
+
+cat hello.sh
+
+./hello.sh
+
+for name in Ada Linus; do echo "Hello, $name"; done
+
+vampire() {
+  local a b i digits
+  [[ $1 =~ ^[1-9][0-9]{3}$ ]] ||
+    return 1
+  for ((a=10; a*a<=$1; a++)); do
+    [ $(($1 % a)) -ne 0 ] &&
+      continue
+    b=$(($1 / a))
+    digits=$a$b
+    [[ $digits == ?0?0 ]] &&
+      continue
+    for i in 0 1 2 3; do
+      digits=${digits/${1:$i:1}/}
+    done
+    [ -n "$digits" ] && continue
+    echo "$1 = $a * $b"
+    return
+  done
+  echo "No match for $1"
+}
+vampire 1260
+
+fibonacci() {
+  local a=0 b=1 i next
+  local -a terms=()
+  [[ $1 =~ ^[1-9][0-9]?$ ]] &&
+    [ "$1" -le 93 ] || return 1
+  for ((i=0; i<$1; i++)); do
+    terms+=("$a")
+    next=$((a + b))
+    a=$b
+    b=$next
+  done
+  echo "${terms[*]}"
+}
+fibonacci 12
+
+primes() {
+  local n p
+  local -a found=()
+  [[ $1 =~ ^[1-9][0-9]*$ ]] ||
+    return 1
+  for ((n=2; n<=$1; n++)); do
+    for p in "${found[@]}"; do
+      [ $((p * p)) -gt "$n" ] &&
+        break
+      [ $((n % p)) -eq 0 ] &&
+        continue 2
+    done
+    found+=("$n")
+  done
+  echo "${found[*]}"
+}
+primes 50
+
+grep '^404' logs/requests.log | cut -d' ' -f2 | sort | uniq -c
+
+ls | grep '[.]sh$'

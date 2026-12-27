@@ -41,6 +41,7 @@ date where available and the tag date otherwise, in the tag's local time zone.
 
 ### Added
 
+- Run commands, pipelines, and executable scripts in the browser playground. Select **↑ Previous** to try the prime, Fibonacci, and vampire number examples.
 - Add experimental `dash`, `ksh93`, and `zsh` script dialects. Select one with `--dialect`, `cjshopt dialect`, or the corresponding invocation name.
 - Support `local -` in the Bash and dash dialects. Support the Bash options `localvar_inherit` and `localvar_unset`.
 - Add `chdir` in dash mode and `nameref` in ksh93 mode.
