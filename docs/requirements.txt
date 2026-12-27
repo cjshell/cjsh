@@ -24,7 +24,7 @@
 # OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 # SOFTWARE.
 
-mkdocs>=1.6.0,<2
+mkdocs>=1.6.1,<2
 mkdocs-material>=9.0.0
 mkdocs-mermaid2-plugin>=1.1.0
 mkdocs-glightbox>=0.3.0
