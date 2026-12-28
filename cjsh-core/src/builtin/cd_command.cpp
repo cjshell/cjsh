@@ -44,7 +44,10 @@
 #include "cjsh_filesystem.h"
 #include "directory_stack_commands.h"
 #include "error_out.h"
+#include "interpreter.h"
+#include "interpreter_error.h"
 #include "parser_utils.h"
+#include "pipeline_status_utils.h"
 #include "shell.h"
 #include "shell_dialect.h"
 #include "shell_env.h"
@@ -445,9 +448,16 @@ int change_directory(const std::string& dir, std::string& current_directory,
             (config::is_zsh_mode() ||
              (!config::is_session_posix_mode() && old_directory != current_directory))) {
             shell->execute_hooks(HookType::Chpwd);
+            const auto* interpreter = shell->get_interpreter();
+            if (cjsh_env::exit_requested() ||
+                (interpreter != nullptr && interpreter->line_stopped())) {
+                return pipeline_status_utils::last_status();
+            }
         }
 
         return (pwd_set && oldpwd_set) ? 0 : 1;
+    } catch (const InterpreterError&) {
+        throw;
     } catch (const std::filesystem::filesystem_error& e) {
         ErrorInfo error = {ErrorType::RUNTIME_ERROR, "cd", std::string(e.what()), {}};
         print_error(error);

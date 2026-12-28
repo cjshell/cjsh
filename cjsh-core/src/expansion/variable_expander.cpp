@@ -173,6 +173,22 @@ std::string VariableExpander::resolve_parameter_value(const std::string& var_nam
 
 void VariableExpander::expand_env_vars(std::string& arg, const PromptLiterals* literals,
                                        bool pattern) {
+    constexpr size_t kMaxExpansionDepth = 128;
+    if (expansion_depth_ >= kMaxExpansionDepth) {
+        throw InterpreterError("parameter expansion: maximum nesting depth exceeded",
+                               InterpreterError::Kind::Nesting);
+    }
+    struct DepthGuard {
+        size_t& depth;
+        explicit DepthGuard(size_t& value) : depth(++value) {
+        }
+        ~DepthGuard() {
+            --depth;
+        }
+        DepthGuard(const DepthGuard&) = delete;
+        DepthGuard& operator=(const DepthGuard&) = delete;
+    } depth_guard(expansion_depth_);
+
     if (!literals && arg.find('$') == std::string::npos) {
         return;
     }

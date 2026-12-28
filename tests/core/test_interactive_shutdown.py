@@ -450,6 +450,27 @@ def run_posix_sigterm_at_prompt(binary: str) -> None:
             raise AssertionError(f"POSIX shell returned {status} after SIGTERM, expected 37")
 
 
+def run_nesting_limit_recovers_at_prompt(binary: str) -> None:
+    with InteractiveSession(binary, "nesting limit recovery at prompt") as session:
+        session.wait_for_prompt(after=0, timeout_s=3.0, command_completed=False)
+        mark = len(session.output)
+        session.write(b"f() { f; }; f\r")
+        session.wait_for_prompt(after=mark, timeout_s=10.0, command_completed=True)
+        segment = bytes(session.output[mark:])
+        if b"maximum nesting depth exceeded" not in segment:
+            raise AssertionError(f"Expected nesting diagnostic, got: {segment!r}")
+        mark = len(session.output)
+        session.write(b"echo STILL_ALIVE\r")
+        session.wait_for_prompt(after=mark, timeout_s=3.0, command_completed=True)
+        segment = bytes(session.output[mark:])
+        if b"STILL_ALIVE" not in segment:
+            raise AssertionError(f"Interactive shell did not recover after nesting error: {segment!r}")
+        session.write(b"exit 0\r")
+        status = session.wait_for_exit(timeout_s=3.0)
+        if status != 0:
+            raise AssertionError(f"Recovered interactive shell exited with {status}, expected 0")
+
+
 def run_cases(cases: list[tuple[str, Callable[[], None]]], suite_name: str) -> int:
     failures = 0
     for label, case in cases:
@@ -501,6 +522,10 @@ def main(argv: list[str]) -> int:
             ("ctrl-c queued exit", lambda: run_interrupt_with_queued_exit(binary)),
             ("sigterm at prompt", lambda: run_sigterm_at_prompt(binary)),
             ("POSIX SIGTERM at prompt", lambda: run_posix_sigterm_at_prompt(binary)),
+            (
+                "nesting limit recovers at prompt",
+                lambda: run_nesting_limit_recovers_at_prompt(binary),
+            ),
         ]
     )
 

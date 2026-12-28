@@ -144,7 +144,7 @@ fi
 
 # Recursion that would overflow the stack ends the command with an error instead,
 # like zsh's FUNCNEST. Adjacent ** components do not multiply the directory walk.
-for script in 'f() { f; echo in; }; f; echo after' 'e='"'"'eval "$e"'"'"'; eval "$e"; echo after' ". '$work/self-source.sh'; echo after"; do
+for script in 'f() { f; echo in; }; f; echo after' 'a() { b; }; b() { a; }; a; echo after' 'e='"'"'eval "$e"'"'"'; eval "$e"; echo after' ". '$work/self-source.sh'; echo after"; do
     printf '. "%s"\n' "$work/self-source.sh" > "$work/self-source.sh"
     # Exercise the guard when ASan moves local variables to its fake stack.
     actual=$(ASAN_OPTIONS="${ASAN_OPTIONS:+$ASAN_OPTIONS:}detect_stack_use_after_return=1" \
@@ -2050,6 +2050,74 @@ second'
         PASSED=$((PASSED + 1))
     else
         printf 'FAIL: the commands before a syntax error (%s): status %s, <%s>\n' \
+            "${dialect:-native}" "$status" "$actual"
+        FAILED=$((FAILED + 1))
+    fi
+done
+
+# Long [[ ! ! ... ]] negation chains run without recursion.
+python3 -c 'print("[[ " + "! " * 60000 + "a ]] && echo even; [[ " + "! " * 60001 + "a ]] || echo odd")' > "$work/deep-bang.sh"
+actual=$(perl -e 'alarm 10; exec @ARGV' "$CJSH_PATH" --no-config "$work/deep-bang.sh" 2>&1)
+status=$?
+if [ "$status" -eq 0 ] && [ "$actual" = "even
+odd" ]; then
+    PASSED=$((PASSED + 1))
+else
+    printf 'FAIL: deep [[ ! ... ]] produced status %s <%s>\n' "$status" "$actual"
+    FAILED=$((FAILED + 1))
+fi
+
+# declare -f prints long elif chains without recursing per branch.
+python3 -c 'print("f() {\nif false; then :;"); print("elif false; then :;\n" * 400); print("else echo ok;\nfi\n}\ndeclare -f f | grep -c \"^ *if false\" && f")' > "$work/deep-elif.sh"
+actual=$(perl -e 'alarm 10; exec @ARGV' "$CJSH_PATH" --no-config "$work/deep-elif.sh" 2>&1)
+status=$?
+if [ "$status" -eq 0 ] && [ "$actual" = "401
+ok" ]; then
+    PASSED=$((PASSED + 1))
+else
+    printf 'FAIL: deep elif declare -f produced status %s <%s>\n' "$status" "$actual"
+    FAILED=$((FAILED + 1))
+fi
+
+# FUNCNAME, BASH_LINENO, and BASH_SOURCE track recursive and mutually recursive call stacks.
+for dialect in "" "--dialect bash"; do
+    cat > "$work/callstack-rec.sh" <<'EOF'
+rec() {
+    local n=$1
+    printf 'enter:%s:%s:%s\n' "$n" "${#FUNCNAME[@]}" "${FUNCNAME[*]}"
+    if [ "$n" -gt 1 ]; then
+        rec $((n - 1))
+    fi
+    printf 'leave:%s:%s:%s\n' "$n" "${#FUNCNAME[@]}" "${FUNCNAME[*]}"
+}
+ping_fn() {
+    local n=$1
+    if [ "$n" -le 0 ]; then
+        printf 'mutual:%s:%s\n' "${#FUNCNAME[@]}" "${FUNCNAME[*]}"
+        return 0
+    fi
+    pong_fn $((n - 1))
+}
+pong_fn() {
+    local n=$1
+    ping_fn $((n - 1))
+}
+rec 3
+ping_fn 4
+EOF
+    actual=$("$CJSH_PATH" --no-config $dialect "$work/callstack-rec.sh" 2>&1)
+    status=$?
+    expected="enter:3:2:rec main
+enter:2:3:rec rec main
+enter:1:4:rec rec rec main
+leave:1:4:rec rec rec main
+leave:2:3:rec rec main
+leave:3:2:rec main
+mutual:6:ping_fn pong_fn ping_fn pong_fn ping_fn main"
+    if [ "$status" -eq 0 ] && [ "$actual" = "$expected" ]; then
+        PASSED=$((PASSED + 1))
+    else
+        printf 'FAIL: recursive FUNCNAME stack (%s): status %s <%s>\n' \
             "${dialect:-native}" "$status" "$actual"
         FAILED=$((FAILED + 1))
     fi

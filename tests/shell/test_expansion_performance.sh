@@ -150,6 +150,45 @@ else
     fi
 fi
 
+BRACE_TMP=$(mktemp -d "${TMPDIR:-/tmp}/cjsh-brace-rec.XXXXXX") || exit 1
+python3 -c 'print("echo " + "{a," * 200 + "b" + "}" * 200)' > "$BRACE_TMP/nested200.sh"
+EXPECTED_NESTED=$(python3 -c 'print("{a," * 200 + "b" + "}" * 200)')
+OUT=$(perl -e 'alarm 5; exec @ARGV' "$CJSH_PATH" --no-config "$BRACE_TMP/nested200.sh" 2>&1)
+STATUS=$?
+if [ "$STATUS" -eq 0 ] && [ "$OUT" = "$EXPECTED_NESTED" ]; then
+    pass_test "deep nested braces return literal past depth limit"
+else
+    fail_test "deep nested braces failed (status: $STATUS)"
+fi
+
+python3 -c 'print("echo " + "{a,}" * 20000)' > "$BRACE_TMP/adj20000.sh"
+OUT=$(perl -e 'alarm 5; exec @ARGV' "$CJSH_PATH" --no-config "$BRACE_TMP/adj20000.sh" 2>&1)
+STATUS=$?
+if [ "$STATUS" -eq 0 ] && [ "${#OUT}" -eq 80000 ]; then
+    pass_test "deep adjacent braces return literal without stack overflow"
+else
+    fail_test "deep adjacent braces failed (status: $STATUS, len: ${#OUT})"
+fi
+
+EXP_PATTERN="{a,b}{a,b}{a,b}{a,b}{a,b}{a,b}{a,b}{a,b}{a,b}{a,b}{a,b}{a,b}{a,b}{a,b}{a,b}{a,b}{a,b}{a,b}{a,b}{a,b}{a,b}{a,b}{a,b}{a,b}{a,b}"
+OUT=$(perl -e 'alarm 5; exec @ARGV' "$CJSH_PATH" --no-config -c "echo $EXP_PATTERN" 2>&1)
+STATUS=$?
+if [ "$STATUS" -eq 0 ] && [ "$OUT" = "$EXP_PATTERN" ]; then
+    pass_test "exponential brace product returns literal past size limit"
+else
+    fail_test "exponential brace product failed (status: $STATUS, got: '$OUT')"
+fi
+
+python3 -c 'print("echo " + "{1..1}" * 5000)' > "$BRACE_TMP/unit5000.sh"
+OUT=$(perl -e 'alarm 5; exec @ARGV' "$CJSH_PATH" --no-config "$BRACE_TMP/unit5000.sh" 2>&1)
+STATUS=$?
+if [ "$STATUS" -eq 0 ] && [ "${#OUT}" -eq 5000 ]; then
+    pass_test "5000 adjacent single-item brace ranges expand iteratively"
+else
+    fail_test "5000 adjacent single-item brace ranges failed (status: $STATUS, len: ${#OUT})"
+fi
+rm -rf "$BRACE_TMP"
+
 OUT=$("$CJSH_PATH" -c "echo {1..100000}" 2>&1)
 if [ "$OUT" = "{1..100000}" ]; then
     pass_test "huge range protection (returned literal)"

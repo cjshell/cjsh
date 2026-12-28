@@ -321,6 +321,46 @@ expect_output "Arithmetic cache keeps an expression that runs 256 levels deep" \
     'ww=5; n=256; x="((n-=1) > 0 ? x : (y)) + ww"; y="((m-=1) > 0 ? q : (r)) + vw"; echo $((x))' \
     "1280"
 
+expect_output "Arithmetic variable recursion succeeds at 1024 levels" \
+    'n=1024; x="((n-=1) > 0 ? x : 1)"; echo $((x))' \
+    "1"
+
+TOTAL=$((TOTAL + 1))
+OUT=$("$CJSH_PATH" --no-config -c 'n=1025; x="((n-=1) > 0 ? x : 1)"; echo $((x))' 2>&1)
+RC=$?
+if [ "$RC" -eq 1 ] && printf '%s\n' "$OUT" | grep -q 'expression recursion level exceeded'; then
+    pass "Arithmetic variable recursion stops at 1025 levels"
+else
+    fail "Arithmetic variable recursion stops at 1025 levels" "got status $RC [$OUT]"
+fi
+
+TOTAL=$((TOTAL + 1))
+OUT=$("$CJSH_PATH" --no-config -c 'a=b; b=a; echo $((a))' 2>&1)
+RC=$?
+if [ "$RC" -eq 1 ] && printf '%s\n' "$OUT" | grep -q 'expression recursion level exceeded'; then
+    pass "Mutual arithmetic variable cycle reports recursion limit"
+else
+    fail "Mutual arithmetic variable cycle reports recursion limit" "got status $RC [$OUT]"
+fi
+
+TOTAL=$((TOTAL + 1))
+OUT=$("$CJSH_PATH" --no-config --dialect zsh -c 'n=5; x="((n-=1) > 0 ? x + 0.5 : 0.5)"; echo $((x))' 2>&1)
+RC=$?
+if [ "$RC" -eq 0 ] && [ "$OUT" = "2.5" ]; then
+    pass "Zsh floating-point arithmetic evaluates recursive variable expressions"
+else
+    fail "Zsh floating-point arithmetic evaluates recursive variable expressions" "got status $RC [$OUT]"
+fi
+
+TOTAL=$((TOTAL + 1))
+OUT=$("$CJSH_PATH" --no-config --dialect zsh -c 'x="x + 0.5"; echo $((x))' 2>&1)
+RC=$?
+if [ "$RC" -eq 1 ] && printf '%s\n' "$OUT" | grep -q 'expression recursion level exceeded'; then
+    pass "Zsh floating-point arithmetic stops runaway variable recursion"
+else
+    fail "Zsh floating-point arithmetic stops runaway variable recursion" "got status $RC [$OUT]"
+fi
+
 expect_exit "Invalid octal digit is an error" 'echo $((08))' 1
 expect_exit "Unknown operator is an error" 'echo $((1 @ 2))' 1
 expect_exit "Missing operand is an error" 'echo $((1 +))' 1

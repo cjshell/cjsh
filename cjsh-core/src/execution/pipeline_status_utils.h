@@ -47,8 +47,10 @@ class ScopedStatus {
     ScopedStatus();
     ~ScopedStatus();
     void restore() const;
+    void dismiss();
 
    private:
+    bool active = true;
     int code = last_status();
     std::optional<std::string> scalar;
     std::vector<int> pipeline;

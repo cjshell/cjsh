@@ -97,7 +97,13 @@ ScopedStatus::ScopedStatus() {
 }
 
 ScopedStatus::~ScopedStatus() {
-    restore();
+    if (active) {
+        restore();
+    }
+}
+
+void ScopedStatus::dismiss() {
+    active = false;
 }
 
 void ScopedStatus::restore() const {

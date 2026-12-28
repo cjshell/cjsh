@@ -168,6 +168,7 @@ Arithmetic expansion follows the same rule. A plain assignment such as `$((x = 3
 In a native string comparison, `[[ $name == "a*" ]]` compares against the two literal characters.
 An unquoted `a*` matches a shell pattern.
 A pattern with more than 64 nested groups does not match.
+Brace expansion keeps an expression literal if it exceeds 128 levels of nesting or the expansion size limit.
 The arithmetic parser reports an error if an expression requires more than 128 levels of recursion.
 
 Both dialects expand substitutions inside arithmetic expressions before calculating the result.

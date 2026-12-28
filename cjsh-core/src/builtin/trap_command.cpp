@@ -602,13 +602,18 @@ bool trap_manager_execute_err_trap(int status) {
     const size_t active_line = ActiveLineScope::current_line();
     const size_t trap_first_line = active_line > 0 ? active_line - 1 : 0;
     state.executing_err_trap = true;
+    struct ResetErrFlag {
+        bool& flag;
+        ~ResetErrFlag() {
+            flag = false;
+        }
+    } reset_err{state.executing_err_trap};
     const auto dialect_it = state.trap_dialects.find(-2);
     const auto trap_dialect =
         dialect_it == state.trap_dialects.end() ? nullptr : dialect_it->second;
     pipeline_status_utils::set_last_status_env(status);
     execute_trap_body(*state.shell, it->second, status, trap_first_line, trap_dialect);
     pipeline_status_utils::set_last_status_env(status);
-    state.executing_err_trap = false;
     return true;
 }
 

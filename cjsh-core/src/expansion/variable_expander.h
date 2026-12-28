@@ -77,6 +77,7 @@ class VariableExpander {
                                          const std::function<void(std::string&)>& expand_func);
     Shell* shell;
     const std::unordered_map<std::string, std::string>& env_vars;
+    size_t expansion_depth_ = 0;
 };
 
 template <typename ExpandFunc, typename EvalFunc>

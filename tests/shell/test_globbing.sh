@@ -227,6 +227,39 @@ check_path "globstar matches a linked directory only after a directory prefix" \
     'shopt -s globstar; echo a/**/f "|" **/f' "bash native"
 rm -rf "$PATH_TMP"
 
+LOOP_TMP=$(mktemp -d)
+mkdir -p "$LOOP_TMP/sub"
+touch "$LOOP_TMP/root.txt" "$LOOP_TMP/sub/leaf.txt"
+ln -s .. "$LOOP_TMP/sub/up"
+ln -s . "$LOOP_TMP/self"
+for dialect in native bash zsh; do
+    case $dialect in
+        native)
+            flags=
+            cmd='shopt -s globstar; printf "%s\n" ** "|" **/leaf.txt "|" **/ "|" sub/**'
+            ;;
+        bash)
+            flags="--dialect bash"
+            cmd='shopt -s globstar; printf "%s\n" ** "|" **/leaf.txt "|" **/ "|" sub/**'
+            ;;
+        zsh)
+            flags="--dialect zsh"
+            cmd='printf "%s\n" **/* "|" **/leaf.txt "|" **/ "|" sub/**/*'
+            ;;
+    esac
+    OUT=$(cd "$LOOP_TMP" && LC_ALL=C perl -e 'alarm 5; exec @ARGV' "$CJSH_PATH" --no-config $flags -c "$cmd" 2>&1)
+    STATUS=$?
+    if [ "$STATUS" -eq 0 ] &&
+       printf '%s\n' "$OUT" | grep -Fxq 'sub/leaf.txt' &&
+       ! printf '%s\n' "$OUT" | grep -q 'self/self' &&
+       ! printf '%s\n' "$OUT" | grep -q 'up/sub'; then
+        pass_test "globstar terminates on ancestor symlink loops ($dialect)"
+    else
+        fail_test "globstar ancestor symlink loops ($dialect): status $STATUS got '$OUT'"
+    fi
+done
+rm -rf "$LOOP_TMP"
+
 echo ""
 echo "Globbing Tests Summary:"
 echo "Passed: $TESTS_PASSED"

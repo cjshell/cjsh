@@ -61,6 +61,8 @@ extern "C" int LLVMFuzzerTestOneInput(const std::uint8_t* data, std::size_t size
     std::string script =
         "_cjsh_fuzz_total=0\n"
         "_cjsh_fuzz_add() { _cjsh_fuzz_total=$((_cjsh_fuzz_total + $1)); }\n"
+        "_cjsh_fuzz_rec() { if [ \"$1\" -le 0 ]; then return 0; fi; "
+        "_cjsh_fuzz_total=$((_cjsh_fuzz_total + $2)); _cjsh_fuzz_rec $(($1 - 1)) \"$2\"; }\n"
         "_cjsh_fuzz_return() { return \"$1\"; _cjsh_fuzz_total=9999; }\n";
     unsigned expected = 0;
     int expected_status = 0;
@@ -100,8 +102,15 @@ extern "C" int LLVMFuzzerTestOneInput(const std::uint8_t* data, std::size_t size
                 expected += condition ? operand : 0;
                 break;
             case 6:
-                script += "_cjsh_fuzz_add " + std::to_string(operand) + "\n";
-                expected += operand;
+                if (condition) {
+                    const unsigned depth = 1 + (operand % 4);
+                    script += "_cjsh_fuzz_rec " + std::to_string(depth) + " " +
+                              std::to_string(operand) + "\n";
+                    expected += depth * operand;
+                } else {
+                    script += "_cjsh_fuzz_add " + std::to_string(operand) + "\n";
+                    expected += operand;
+                }
                 break;
             case 7:
                 script += std::string("if ") + test + "; then { false || " + add;

@@ -246,6 +246,83 @@ fi
     fi
 done
 
+CHPWD_TMP=$(mktemp -d "${TMPDIR:-/tmp}/cjsh-chpwd-rec.XXXXXX") || exit 1
+mkdir -p "$CHPWD_TMP/d1" "$CHPWD_TMP/d2"
+
+OUT=$(perl -e 'alarm 10; exec @ARGV' "$CJSH_PATH" --no-config -c "
+d1='$CHPWD_TMP/d1'
+d2='$CHPWD_TMP/d2'
+count=0
+on_cd() {
+    count=\$((count + 1))
+    if [ \"\$count\" -lt 4 ]; then
+        if [ \"\$PWD\" = \"\$d1\" ]; then cd \"\$d2\"; else cd \"\$d1\"; fi
+    fi
+}
+hook add chpwd on_cd
+cd \"\$d1\"
+echo \"count:\$count\"
+" 2>&1)
+if [ "$OUT" = "count:4" ]; then
+    pass_test "bounded recursive chpwd hook runs to base case"
+else
+    fail_test "bounded recursive chpwd hook failed (output: $OUT)"
+fi
+
+OUT=$(perl -e 'alarm 10; exec @ARGV' "$CJSH_PATH" --no-config --dialect zsh -c "
+count=0
+chpwd() {
+    count=\$((count + 1))
+    if [ \"\$count\" -lt 4 ]; then
+        cd .
+    fi
+}
+cd .
+echo \"count:\$count\"
+" 2>&1)
+if [ "$OUT" = "count:4" ]; then
+    pass_test "bounded recursive zsh chpwd hook runs to base case"
+else
+    fail_test "bounded recursive zsh chpwd hook failed (output: $OUT)"
+fi
+
+RAW_STATUS=0
+OUT=$(perl -e 'alarm 30; exec @ARGV' "$CJSH_PATH" --no-config -c "
+d1='$CHPWD_TMP/d1'
+d2='$CHPWD_TMP/d2'
+hook add chpwd 'if [ \"\$PWD\" = \"\$d1\" ]; then cd \"\$d2\"; else cd \"\$d1\"; fi'
+cd \"\$d1\"
+echo after
+" 2>&1) || RAW_STATUS=$?
+if [ "$RAW_STATUS" -gt 0 ] && [ "$RAW_STATUS" -lt 128 ] &&
+   printf '%s\n' "$OUT" | grep -q 'maximum nesting depth exceeded' &&
+   ! printf '%s\n' "$OUT" | grep -q 'after'; then
+    pass_test "runaway raw-command chpwd hook stops at nesting limit"
+else
+    fail_test "runaway raw-command chpwd hook failed (status: $RAW_STATUS, output: $OUT)"
+fi
+
+FN_STATUS=0
+OUT=$(perl -e 'alarm 30; exec @ARGV' "$CJSH_PATH" --no-config -c "
+d1='$CHPWD_TMP/d1'
+d2='$CHPWD_TMP/d2'
+on_cd() {
+    if [ \"\$PWD\" = \"\$d1\" ]; then cd \"\$d2\"; else cd \"\$d1\"; fi
+}
+hook add chpwd on_cd
+cd \"\$d1\"
+echo after
+" 2>&1) || FN_STATUS=$?
+if [ "$FN_STATUS" -gt 0 ] && [ "$FN_STATUS" -lt 128 ] &&
+   printf '%s\n' "$OUT" | grep -q 'maximum nesting depth exceeded' &&
+   ! printf '%s\n' "$OUT" | grep -q 'after'; then
+    pass_test "runaway function chpwd hook stops at nesting limit"
+else
+    fail_test "runaway function chpwd hook failed (status: $FN_STATUS, output: $OUT)"
+fi
+
+rm -rf "$CHPWD_TMP"
+
 echo ""
 echo "Special Handler Tests Summary:"
 echo "Passed: $TESTS_PASSED"

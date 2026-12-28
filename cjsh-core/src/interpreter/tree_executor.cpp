@@ -2394,23 +2394,26 @@ int ShellScriptInterpreter::execute_conditional(const std::vector<syntax::Word>&
         return pos < words.size() && words[pos].parts.empty() && text(pos) == op;
     };
     const auto term = [&](const auto& self, const auto& list, bool run) -> int {
-        if (literal(pos) && text(pos) == "!") {
+        size_t negations = 0;
+        while (literal(pos) && text(pos) == "!") {
             ++pos;
             inverted = !inverted;
-            const int status = self(self, list, run);
-            return status <= 1 ? static_cast<int>(status == 0) : status;
+            ++negations;
         }
+        const auto apply_negations = [negations](int status) {
+            return (negations % 2 != 0 && status <= 1) ? static_cast<int>(status == 0) : status;
+        };
         if (is_operator("(")) {
             ++pos;
             inverted = false;
             const int status = list(self, list, run);
             ++pos;
-            return status;
+            return apply_negations(status);
         }
         const size_t first = pos++;
         if (literal(first) && syntax::is_condition_unary_operator(text(first))) {
             ++pos;
-            return run ? unary(text(first), first + 1) : 0;
+            return apply_negations(run ? unary(text(first), first + 1) : 0);
         }
         const bool has_operator = pos < words.size() &&
                                   (words[pos].parts.empty() || literal(pos)) &&
@@ -2418,9 +2421,9 @@ int ShellScriptInterpreter::execute_conditional(const std::vector<syntax::Word>&
         if (has_operator) {
             const auto op = text(pos);
             pos += 2;
-            return run ? binary(first, op) : 0;
+            return apply_negations(run ? binary(first, op) : 0);
         }
-        return run ? unary("-n", first) : 0;
+        return apply_negations(run ? unary("-n", first) : 0);
     };
     const auto list = [&](const auto& term_function, const auto& self, bool run) -> int {
         const auto conjunction = [&](bool active) {

@@ -78,7 +78,11 @@ run_check() {
     for mode in c file stdin; do
         dir="$job/$mode"
         set -- --no-source
-        [ "$dialect" = posix ] && set -- "$@" --posix
+        case $dialect in
+            posix) set -- "$@" --posix ;;
+            bash) set -- "$@" --dialect bash ;;
+            zsh) set -- "$@" --dialect zsh ;;
+        esac
         case $mode in
             c) output=$(cd "$dir" && HOME="$dir/.home" perl -e "$WATCHDOG" \
                    "$CJSH_PATH" "$@" -c "$script" 2>"$job/stderr" </dev/null 3>&-) ;;
@@ -271,12 +275,48 @@ echo "${x?boom}"; }; echo after' "$unset_status" '' \
         'f() {
 f; }; f; echo after' "$unset_status" '' \
         'line 2: runtime error: f: maximum nesting depth exceeded' '' "$unset_c_status"
+    check "$dialect" 'mutual function recursion hits the nesting limit' \
+        'a() { b; }; b() { a; }; a; echo after' "$unset_status" '' \
+        'maximum nesting depth exceeded' '' "$unset_c_status"
     check "$dialect" 'the eval nesting limit stops the script' \
         'e="eval \"\$e\""; eval "$e"; echo after' "$unset_status" '' \
         'eval: maximum nesting depth exceeded' '' "$unset_c_status"
     check "$dialect" 'the source nesting limit stops the script' \
         'printf ". ./loop.sh\n" > loop.sh; . ./loop.sh; echo after' "$unset_status" '' \
         'source: maximum nesting depth exceeded' '' "$unset_c_status"
+    check "$dialect" 'bounded recursive source propagates return status' \
+        'cat > rec.sh <<'\''EOF'\''
+d=$((d + 1))
+echo "in:$d"
+if [ "$d" -lt 3 ]; then
+    . ./rec.sh
+    rc=$?
+    echo "out:$d:$rc"
+    d=$((d - 1))
+    return "$rc"
+fi
+d=$((d - 1))
+return 5
+EOF
+d=0
+. ./rec.sh
+echo "top:$?:$d"' 0 'in:1
+in:2
+in:3
+out:2:5
+out:1:5
+top:5:0' '' 'rec.sh '
+    check "$dialect" 'bounded recursive eval unwinds cleanly' \
+        'n=4
+step='\''echo "eval:$n"; n=$((n - 1)); [ "$n" -gt 0 ] && eval "$step"'\''
+eval "$step"
+echo "done:$n"' 0 'eval:4
+eval:3
+eval:2
+eval:1
+done:0'
+    check "$dialect" 'exit inside EXIT trap does not recurse' \
+        'trap '\''echo exit-once; exit 9'\'' EXIT; exit 3' 9 'exit-once'
     check "$dialect" 'TERM interrupts assignment expansion without a diagnostic' \
         'echo before; x=$(kill -TERM $$); echo after' 143 before
     check "$dialect" 'interrupted argument expansion preserves the trap exit status' \
@@ -445,6 +485,32 @@ after'
         check native 'set -Eeuo pipefail turns on errtrace' \
             'set -Eeuo pipefail; echo ok; case $- in *E*) echo errtrace ;; esac' 0 'ok
 errtrace'
+        check native 'ERR trap does not recurse on errors inside its action' \
+            'n=0; trap '\''n=$((n + 1)); echo "err:$n"; false'\'' ERR; false; false; echo "end:$n"' \
+            0 'err:1
+err:2
+end:2'
+        check native 'ERR trap flag resets after arithmetic error inside its action' \
+            'trap '\''echo err; echo $((1/0))'\'' ERR; false; false; echo end' \
+            0 'err
+err
+end' 'Division by zero'
+        check native 'DEBUG trap does not recurse on commands inside its action' \
+            'c=0; trap '\''c=$((c + 1)); true'\'' DEBUG; :; :; trap - DEBUG; echo "$c"' \
+            0 '3'
+        check native 'RETURN trap with functrace runs once per recursive unwind without recursing' \
+            'set -T; depth_log=""
+rec() {
+    local n=$1
+    if [ "$n" -gt 1 ]; then
+        rec $((n - 1))
+    fi
+    return "$n"
+}
+trap '\''depth_log="${depth_log}$?,"'\'' RETURN
+rec 3
+trap - RETURN
+echo "$depth_log"' 0 '1,2,3,'
     else
         check posix 'ERR trap is rejected' \
             "trap 'echo ERRTRAP' ERR; echo st=\$?; false; echo after" 0 'st=1
@@ -469,6 +535,38 @@ after'
     check "$dialect" 'SIGINT to the shell still stops the script' \
         'f() { kill -INT $$; echo in-f; }; f; echo after' 130 ''
 done
+
+for compat_dialect in bash zsh; do
+    if [ "$compat_dialect" = bash ]; then
+        compat_c_status=127
+    else
+        compat_c_status=1
+    fi
+    check "$compat_dialect" 'function nesting limit stops script' \
+        'f() { f; }; f; echo after' 1 '' 'f: maximum nesting depth exceeded' '' "$compat_c_status"
+    check "$compat_dialect" 'mutual function recursion stops script' \
+        'a() { b; }; b() { a; }; a; echo after' 1 '' 'maximum nesting depth exceeded' '' "$compat_c_status"
+    check "$compat_dialect" 'eval nesting limit stops script' \
+        'e="eval \"\$e\""; eval "$e"; echo after' 1 '' 'eval: maximum nesting depth exceeded' '' "$compat_c_status"
+    check "$compat_dialect" 'source nesting limit stops script' \
+        'printf ". ./loop.sh\n" > loop.sh; . ./loop.sh; echo after' 1 '' \
+        'source: maximum nesting depth exceeded' '' "$compat_c_status"
+done
+check bash 'bounded recursive source tracks BASH_SOURCE and arguments' \
+    'cat > rec.sh <<'\''EOF'\''
+depth=$1
+echo "s:$depth:$((${#BASH_SOURCE[@]} - base)):${BASH_SOURCE[0]}"
+if [ "$depth" -gt 1 ]; then
+    . ./rec.sh $((depth - 1))
+fi
+EOF
+base=${#BASH_SOURCE[@]}
+. ./rec.sh 3' 0 's:3:1:./rec.sh
+s:2:2:./rec.sh
+s:1:3:./rec.sh' '' 'rec.sh '
+check zsh 'runaway recursion in zsh cleans up local options and traps' \
+    'f() { emulate -L sh; trap "echo inner" EXIT; f; }; f; echo after' 1 '' \
+    'f: maximum nesting depth exceeded' '' 1
 
 wait
 exec 3>&-

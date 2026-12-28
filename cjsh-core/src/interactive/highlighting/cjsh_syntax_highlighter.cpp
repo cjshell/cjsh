@@ -330,111 +330,124 @@ void highlight_command_range(ic_highlight_env_t* henv, const syntax::QuoteMap& q
     if (tokens.empty()) {
         return;
     }
-    const size_t first_token_start = tokens[0].first;
-    const size_t first_token_end = tokens[0].second;
 
-    std::string token = cmd_str.substr(first_token_start, first_token_end - first_token_start);
-    bool is_sudo_command = (token == "sudo");
-    size_t absolute_token_start = cmd_start + first_token_start;
-    size_t first_token_length = first_token_end - first_token_start;
-
-    if (token.rfind("((", 0) == 0) {
-        const auto& regions = quotes.scan().regions;
-        const auto region = std::lower_bound(
-            regions.begin(), regions.end(), absolute_token_start,
-            [](const syntax::Region& entry, size_t offset) { return entry.span.begin < offset; });
-        if (region != regions.end() && region->span.begin == absolute_token_start &&
-            region->kind == syntax::RegionKind::Arithmetic) {
-            ic_highlight(henv, static_cast<long>(absolute_token_start),
-                         static_cast<long>(region->span.end - absolute_token_start),
-                         "cjsh-arithmetic");
-            return;
-        }
-    }
-
-    const auto classification = paths.classify(token, absolute_token_start);
-    const bool first_token_unknown = !classification.known;
-
+    size_t token_offset = 0;
+    size_t next_region = 0;
+    bool is_sudo_command = false;
     bool highlight_split_unknown_second_token = false;
     size_t split_second_token_absolute_start = 0;
     size_t split_second_token_length = 0;
-    if (first_token_unknown && tokens.size() >= 2) {
-        const size_t second_token_start = tokens[1].first;
-        const size_t second_token_end = tokens[1].second;
-        const bool has_third_token = tokens.size() >= 3;
-        if (!has_third_token && command_lookup::token_allows_split_command_merge(token)) {
-            std::string second_token =
-                cmd_str.substr(second_token_start, second_token_end - second_token_start);
-            if (command_lookup::token_allows_split_command_merge(second_token)) {
-                const size_t absolute_second_token_start = cmd_start + second_token_start;
-                const bool merged_token_known =
-                    paths.classify(token + second_token, absolute_token_start).known;
-                const bool merged_token_near_match =
-                    !merged_token_known &&
-                    has_nearby_split_merge_candidate(token, second_token, paths);
+    std::string token;
 
-                if (merged_token_known || merged_token_near_match) {
-                    highlight_split_unknown_second_token = true;
-                    split_second_token_absolute_start = absolute_second_token_start;
-                    split_second_token_length = second_token_end - second_token_start;
+    while (token_offset < tokens.size()) {
+        const size_t first_token_start = tokens[token_offset].first;
+        const size_t first_token_end = tokens[token_offset].second;
+        const size_t absolute_token_start = cmd_start + first_token_start;
+        const size_t first_token_length = first_token_end - first_token_start;
+        if (!ic_highlight_is_visible(henv, static_cast<long>(absolute_token_start),
+                                     static_cast<long>(cmd_end))) {
+            return;
+        }
+
+        token = cmd_str.substr(first_token_start, first_token_length);
+        is_sudo_command = (token == "sudo");
+
+        if (token.rfind("((", 0) == 0) {
+            const auto& regions = quotes.scan().regions;
+            const auto region =
+                std::lower_bound(regions.begin(), regions.end(), absolute_token_start,
+                                 [](const syntax::Region& entry, size_t offset) {
+                                     return entry.span.begin < offset;
+                                 });
+            if (region != regions.end() && region->span.begin == absolute_token_start &&
+                region->kind == syntax::RegionKind::Arithmetic) {
+                ic_highlight(henv, static_cast<long>(absolute_token_start),
+                             static_cast<long>(region->span.end - absolute_token_start),
+                             "cjsh-arithmetic");
+                return;
+            }
+        }
+
+        const auto classification = paths.classify(token, absolute_token_start);
+        const bool first_token_unknown = !classification.known;
+
+        highlight_split_unknown_second_token = false;
+        split_second_token_absolute_start = 0;
+        split_second_token_length = 0;
+        if (first_token_unknown && tokens.size() - token_offset >= 2) {
+            const size_t second_token_start = tokens[token_offset + 1].first;
+            const size_t second_token_end = tokens[token_offset + 1].second;
+            const bool has_third_token = tokens.size() - token_offset >= 3;
+            if (!has_third_token && command_lookup::token_allows_split_command_merge(token)) {
+                std::string second_token =
+                    cmd_str.substr(second_token_start, second_token_end - second_token_start);
+                if (command_lookup::token_allows_split_command_merge(second_token)) {
+                    const size_t absolute_second_token_start = cmd_start + second_token_start;
+                    const bool merged_token_known =
+                        paths.classify(token + second_token, absolute_token_start).known;
+                    const bool merged_token_near_match =
+                        !merged_token_known &&
+                        has_nearby_split_merge_candidate(token, second_token, paths);
+
+                    if (merged_token_known || merged_token_near_match) {
+                        highlight_split_unknown_second_token = true;
+                        split_second_token_absolute_start = absolute_second_token_start;
+                        split_second_token_length = second_token_end - second_token_start;
+                    }
                 }
             }
         }
+
+        const char* command_style = nullptr;
+        using Kind = command_analysis::CommandTokenKind;
+        if (is_grouping_delimiter_token(token)) {
+            command_style = "cjsh-operator";
+        } else {
+            switch (classification.kind) {
+                case Kind::Variable:
+                    highlight_variable_assignment(henv, quotes, absolute_token_start, token,
+                                                  next_region);
+                    break;
+                case Kind::Empty:
+                case Kind::HistoryExpansion:
+                    break;
+                case Kind::ExplicitPath:
+                case Kind::External:
+                    command_style = classification.known ? "cjsh-system" : "cjsh-unknown-command";
+                    break;
+                case Kind::Abbreviation:
+                case Kind::Builtin:
+                case Kind::AvailableCommand:
+                    command_style = "cjsh-builtin";
+                    break;
+                case Kind::Keyword:
+                    command_style = "cjsh-keyword";
+                    break;
+                case Kind::Directory:
+                    command_style = "cjsh-path-exists";
+                    break;
+                case Kind::Unknown:
+                    command_style = "cjsh-unknown-command";
+                    break;
+            }
+        }
+        if (command_style != nullptr) {
+            ic_highlight(henv, static_cast<long>(absolute_token_start),
+                         static_cast<long>(first_token_length), command_style);
+        }
+
+        const bool advance_to_nested_command =
+            (token_constants::inline_command_keywords().find(token) !=
+             token_constants::inline_command_keywords().end()) ||
+            is_opening_grouping_delimiter_token(token);
+        if (advance_to_nested_command) {
+            ++token_offset;
+            continue;
+        }
+        break;
     }
 
-    size_t next_region = 0;
-    const char* command_style = nullptr;
-    using Kind = command_analysis::CommandTokenKind;
-    if (is_grouping_delimiter_token(token)) {
-        command_style = "cjsh-operator";
-    } else {
-        switch (classification.kind) {
-            case Kind::Variable:
-                highlight_variable_assignment(henv, quotes, absolute_token_start, token,
-                                              next_region);
-                break;
-            case Kind::Empty:
-            case Kind::HistoryExpansion:
-                break;
-            case Kind::ExplicitPath:
-            case Kind::External:
-                command_style = classification.known ? "cjsh-system" : "cjsh-unknown-command";
-                break;
-            case Kind::Abbreviation:
-            case Kind::Builtin:
-            case Kind::AvailableCommand:
-                command_style = "cjsh-builtin";
-                break;
-            case Kind::Keyword:
-                command_style = "cjsh-keyword";
-                break;
-            case Kind::Directory:
-                command_style = "cjsh-path-exists";
-                break;
-            case Kind::Unknown:
-                command_style = "cjsh-unknown-command";
-                break;
-        }
-    }
-    if (command_style != nullptr) {
-        ic_highlight(henv, static_cast<long>(absolute_token_start),
-                     static_cast<long>(first_token_length), command_style);
-    }
-
-    bool recurse_into_nested_command = (token_constants::inline_command_keywords().find(token) !=
-                                        token_constants::inline_command_keywords().end()) ||
-                                       is_opening_grouping_delimiter_token(token);
-
-    if (recurse_into_nested_command) {
-        size_t nested_start = first_token_end;
-        while (nested_start < cmd_str.size() &&
-               (std::isspace(static_cast<unsigned char>(cmd_str[nested_start])) != 0)) {
-            nested_start++;
-        }
-        if (nested_start < cmd_str.size()) {
-            highlight_command_range(henv, quotes, analysis, cmd_start + nested_start, cmd_end,
-                                    comparison_ops, paths);
-        }
+    if (token_offset >= tokens.size()) {
         return;
     }
 
@@ -444,7 +457,7 @@ void highlight_command_range(ic_highlight_env_t* henv, const syntax::QuoteMap& q
     // highlight_input_redirection_target handles the `<` operand.
     const bool requires_existing_path =
         is_cd_command || token == "pushd" || token == "source" || token == ".";
-    for (size_t token_index = 1; token_index < tokens.size(); ++token_index) {
+    for (size_t token_index = token_offset + 1; token_index < tokens.size(); ++token_index) {
         const size_t arg_start = tokens[token_index].first;
         const size_t arg_end = tokens[token_index].second;
         size_t absolute_arg_start = cmd_start + arg_start;
@@ -455,7 +468,7 @@ void highlight_command_range(ic_highlight_env_t* henv, const syntax::QuoteMap& q
         }
         std::string arg = cmd_str.substr(arg_start, arg_length);
 
-        if (highlight_split_unknown_second_token && token_index == 1 &&
+        if (highlight_split_unknown_second_token && token_index == token_offset + 1 &&
             absolute_arg_start == split_second_token_absolute_start &&
             arg_length == split_second_token_length) {
             ic_highlight(henv, static_cast<long>(absolute_arg_start), static_cast<long>(arg_length),

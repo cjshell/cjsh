@@ -465,6 +465,68 @@ check_readonly_local "readonly in a function without a local variable stays glob
 check_readonly_local "readonly follows a nameref" \
     'declare -n ref=x; readonly ref=1; (x=2; echo "$x"); echo "$x"' "$(printf '1\n1')"
 
+# Deep in-process recursion preserves locals, positional parameters, dynamic scope, and return values.
+OUT=$("$CJSH_PATH" --no-config -c '
+result=0
+seen_outer=
+sum_in_process() {
+    local n=$1
+    local tag="frame-$n"
+    shift
+    local rest_count=$#
+    if [ "$n" -eq 1 ]; then
+        seen_outer=$outer_local
+        result=$((result + n))
+        return 7
+    fi
+    sum_in_process $((n - 1)) "$@" "$n"
+    local child_rc=$?
+    if [ "$tag" != "frame-$n" ] || [ "$rest_count" -ne $((60 - n)) ] || [ "$child_rc" -ne 7 ]; then
+        echo "MISMATCH:$n:$tag:$rest_count:$child_rc"
+        return 1
+    fi
+    result=$((result + n))
+    return "$child_rc"
+}
+outer() {
+    local outer_local="from-outer"
+    sum_in_process 60
+    echo "rc=$? sum=$result seen=$seen_outer"
+}
+outer
+' 2>&1)
+if [ "$OUT" = "rc=7 sum=1830 seen=from-outer" ]; then
+    pass_test "deep in-process recursion preserves locals, arguments, and return status"
+else
+    fail_test "deep in-process recursion failed (got '$OUT')"
+fi
+
+OUT=$("$CJSH_PATH" --no-config -c '
+is_even() {
+    local n=$1
+    if [ "$n" -eq 0 ]; then
+        return 0
+    fi
+    is_odd $((n - 1))
+}
+is_odd() {
+    local n=$1
+    if [ "$n" -eq 0 ]; then
+        return 1
+    fi
+    is_even $((n - 1))
+}
+is_even 40; e40=$?
+is_even 41; e41=$?
+is_odd 41; o41=$?
+echo "$e40 $e41 $o41"
+' 2>&1)
+if [ "$OUT" = "0 1 0" ]; then
+    pass_test "mutual in-process function recursion unwinds cleanly"
+else
+    fail_test "mutual in-process function recursion failed (got '$OUT')"
+fi
+
 echo ""
 echo "Local Variable Scoping Tests Summary:"
 echo "Passed: $TESTS_PASSED"

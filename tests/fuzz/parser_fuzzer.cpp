@@ -62,5 +62,62 @@ extern "C" int LLVMFuzzerTestOneInput(const std::uint8_t* data, std::size_t size
     } catch (const syntax::SyntaxError&) {
         std::abort();
     }
+
+    // Exercise deep nesting across grammar constructs past the parser depth limit.
+    const std::size_t deep = size < 2 ? 0 : (static_cast<std::size_t>(data[1]) % 256) + 1;
+    if (deep > 0) {
+        std::string nested;
+        switch (data[0] % 5) {
+            case 0:
+                for (std::size_t i = 0; i < deep; ++i) {
+                    nested += "{ ";
+                }
+                nested += ':';
+                for (std::size_t i = 0; i < deep; ++i) {
+                    nested += "; }";
+                }
+                break;
+            case 1:
+                for (std::size_t i = 0; i < deep; ++i) {
+                    nested += "( ";
+                }
+                nested += ':';
+                for (std::size_t i = 0; i < deep; ++i) {
+                    nested += " )";
+                }
+                break;
+            case 2:
+                nested = "echo ";
+                for (std::size_t i = 0; i < deep; ++i) {
+                    nested += "$(";
+                }
+                nested += ':';
+                nested.append(deep, ')');
+                break;
+            case 3:
+                nested = "echo ";
+                for (std::size_t i = 0; i < deep; ++i) {
+                    nested += "${a:-";
+                }
+                nested += 'x';
+                nested.append(deep, '}');
+                break;
+            default:
+                nested = "[[ ";
+                for (std::size_t i = 0; i < deep; ++i) {
+                    nested += "( ";
+                }
+                nested += 'a';
+                for (std::size_t i = 0; i < deep; ++i) {
+                    nested += " )";
+                }
+                nested += " ]]";
+                break;
+        }
+        try {
+            (void)syntax::parse_program(nested, syntax::current_grammar_rules());
+        } catch (const syntax::SyntaxError&) {
+        }
+    }
     return 0;
 }

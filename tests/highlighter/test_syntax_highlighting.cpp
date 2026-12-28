@@ -1998,11 +1998,35 @@ static bool test_input_analysis_keeps_one_large_copy() {
     return true;
 }
 
+static bool test_deep_inline_keyword_highlighting_is_iterative() {
+    const char* test_name = "deep_inline_keyword_highlighting_is_iterative";
+    constexpr size_t kRepeat = 4000;
+    std::string input;
+    input.reserve(kRepeat * 3 + 16);
+    for (size_t i = 0; i < kRepeat; ++i) {
+        input += "if ";
+    }
+    input += "echo ok";
+
+    const auto start = std::chrono::steady_clock::now();
+    attrbuf_t* attrs = highlight_input(input, test_name);
+    const double elapsed =
+        std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count();
+    EXPECT_TRUE(attrs != nullptr, test_name,
+                "highlighting deep inline keywords returns attributes");
+    EXPECT_TRUE(elapsed < 2.0, test_name,
+                "highlighting 4000 inline keywords finishes in linear time without stack overflow");
+    attrbuf_free(attrs);
+    return true;
+}
+
 static const test_case_t kTests[] = {
     {"many_file_arguments_between_redraws", test_many_file_arguments_between_redraws},
     {"lexer_quotes_and_substitutions", test_lexer_quotes_and_substitutions},
     {"many_variable_arguments", test_many_variable_arguments},
     {"input_analysis_keeps_one_large_copy", test_input_analysis_keeps_one_large_copy},
+    {"deep_inline_keyword_highlighting_is_iterative",
+     test_deep_inline_keyword_highlighting_is_iterative},
     {"command_membership_changes_between_redraws", test_command_membership_changes_between_redraws},
     {"variable_assignment_highlighting", test_variable_assignment_highlighting},
     {"token_classifier_numbers_and_fd_redirections",

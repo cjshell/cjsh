@@ -864,6 +864,22 @@ bool test_parser_delimiter_helpers() {
     ok = expect(!parser_find_matching_parameter_expansion_end(R"(${name:-${other)", 1, end),
                 "An unfinished nested expansion has no closing delimiter") &&
          ok;
+    {
+        constexpr size_t kDeepNesting = 200000;
+        std::string deep_expansion;
+        deep_expansion.reserve(kDeepNesting * 6 + 10);
+        for (size_t i = 0; i < kDeepNesting; ++i) {
+            deep_expansion += "${a:-";
+        }
+        deep_expansion += 'x';
+        deep_expansion.append(kDeepNesting, '}');
+        deep_expansion += " tail";
+        size_t deep_end = 0;
+        ok = expect(parser_find_matching_parameter_expansion_end(deep_expansion, 1, deep_end) &&
+                        deep_expansion.substr(deep_end) == "} tail",
+                    "Deep nested parameter expansion matches iteratively without stack overflow") &&
+             ok;
+    }
     const std::string block =
         "while echo done; do until true; do echo 'done'; done; echo done; done; echo suffix";
     int depth = 0;

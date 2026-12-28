@@ -312,7 +312,7 @@ class Printer {
                 }
                 break;
             case CommandKind::If:
-                conditional(value, 0);
+                conditional(value);
                 break;
             case CommandKind::While:
             case CommandKind::Until:
@@ -390,21 +390,30 @@ class Printer {
         after_document_ = false;
     }
 
-    // The lists of an if command from INDEX. An elif becomes a nested if, as in Bash.
-    void conditional(const Command& value, size_t index) {
-        out_ += "if ";
-        condition(value.lists[index], "then");
-        const size_t left = value.lists.size() - index - 2;
-        block(value.lists[index + 1], left == 0 ? "fi" : "else");
-        if (left == 1) {
-            block(value.lists[index + 2], "fi");
-        } else if (left > 1) {
+    // The lists of an if command. An elif becomes a nested if, as in Bash.
+    void conditional(const Command& value) {
+        size_t nested = 0;
+        for (size_t index = 0;; index += 2) {
+            out_ += "if ";
+            condition(value.lists[index], "then");
+            const size_t left = value.lists.size() - index - 2;
+            block(value.lists[index + 1], left == 0 ? "fi" : "else");
+            if (left == 0) {
+                break;
+            }
+            if (left == 1) {
+                block(value.lists[index + 2], "fi");
+                break;
+            }
             out_ += '\n';
             indent_ += kIndentWidth;
             indent();
-            conditional(value, index + 2);
+            ++nested;
+        }
+        while (nested > 0) {
             semicolon();
             end_block("fi");
+            --nested;
         }
     }
 

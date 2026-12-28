@@ -40,6 +40,7 @@
 
 #include "flags.h"
 #include "interpreter.h"
+#include "interpreter_error.h"
 #include "parameter_expansion_evaluator.h"
 #include "parser.h"
 #include "pattern_matcher.h"
@@ -118,6 +119,30 @@ bool test_parser_parameter_operator_routing() {
     expand("$((1 / 0))", "$((1 / 0))", "failed arithmetic preserves its full source");
     expand("$((1 + ((2 * 3))))", "7", "nested parentheses retain their arithmetic grouping");
     expand("prefix$((2 + 3)", "prefix$((2 + 3)", "unfinished arithmetic preserves its source");
+
+    {
+        auto make_nested = [](size_t levels) {
+            std::string nested;
+            nested.reserve(levels * 12 + 4);
+            for (size_t i = 0; i < levels; ++i) {
+                nested += "${__missing:-";
+            }
+            nested += "ok";
+            nested.append(levels, '}');
+            return nested;
+        };
+        expand(make_nested(64), "ok", "nested parameter defaults expand below the depth limit");
+
+        std::string too_deep = make_nested(200);
+        bool caught_nesting = false;
+        try {
+            shell->get_parser()->expand_env_vars(too_deep);
+        } catch (const InterpreterError& error) {
+            caught_nesting = error.kind == InterpreterError::Kind::Nesting;
+        }
+        ok = expect(caught_nesting, "deep nested parameter expansion stops with a nesting error") &&
+             ok;
+    }
     return ok;
 }
 

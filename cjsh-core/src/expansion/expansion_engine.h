@@ -46,6 +46,9 @@ class ExpansionEngine {
    private:
     Shell* shell;
 
+    std::vector<std::string> expand_braces_impl(const std::string& pattern, size_t depth,
+                                                size_t max_results, bool& exceeded);
+
     template <typename T>
     void expand_range(T start, T end, const std::string& prefix,
                       const std::vector<std::string>& expanded_suffixes,

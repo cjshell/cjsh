@@ -32,12 +32,15 @@
 #include <array>
 #include <cstddef>
 #include <optional>
+#include <stdexcept>
 #include <string>
 #include <vector>
 
 #include "interpreter.h"
+#include "interpreter_error.h"
 #include "pipeline_status_utils.h"
 #include "shell_dialect.h"
+#include "shell_env.h"
 
 // keep native hook registration and dispatch separate from signal traps and exit
 // handlers. callers choose when a hook type applies; this layer preserves command
@@ -123,8 +126,12 @@ void Shell::execute_hooks(HookType hook_type, const std::vector<std::string>& ar
     if (hook_list.empty()) {
         return;
     }
+    if (cjsh_env::stack_nearly_exhausted()) {
+        throw InterpreterError("hook: maximum nesting depth exceeded",
+                               InterpreterError::Kind::Nesting);
+    }
 
-    const pipeline_status_utils::ScopedStatus saved_status;
+    pipeline_status_utils::ScopedStatus saved_status;
     for (const auto& entry : hook_list) {
         saved_status.restore();
         // defined functions receive event arguments as distinct words. otherwise
@@ -142,7 +149,11 @@ void Shell::execute_hooks(HookType hook_type, const std::vector<std::string>& ar
             hook_arguments.reserve(arguments.size() + 1);
             hook_arguments.push_back(entry.target);
             hook_arguments.insert(hook_arguments.end(), arguments.begin(), arguments.end());
-            (void)interpreter->invoke_function(hook_arguments);
+            try {
+                (void)interpreter->invoke_function(hook_arguments);
+            } catch (const std::runtime_error& error) {
+                (void)interpreter->handle_runtime_exception(error);
+            }
         } else {
             std::optional<config::ScopedDialect> dialect_scope;
             if (entry.sticky_dialect) {
@@ -151,6 +162,10 @@ void Shell::execute_hooks(HookType hook_type, const std::vector<std::string>& ar
                 dialect_scope.emplace(config::ScopedDialect::kSession);
             }
             (void)execute(entry.target);
+        }
+        if (cjsh_env::exit_requested() || (interpreter != nullptr && interpreter->line_stopped())) {
+            saved_status.dismiss();
+            break;
         }
     }
 }

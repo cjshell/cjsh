@@ -540,35 +540,40 @@ bool parser_find_matching_parameter_expansion_end(std::string_view text, size_t 
     if (opening >= text.size() || text[opening] != '{') {
         return false;
     }
-    int depth = 1;
-    char quote = '\0';
+    struct Frame {
+        int depth = 1;
+        char quote = '\0';
+    };
+    std::vector<Frame> frames;
+    frames.push_back({});
     for (size_t i = opening + 1; i < text.size(); ++i) {
+        Frame& frame = frames.back();
         const char ch = text[i];
-        if (ch == '\\' && quote != '\'') {
+        if (ch == '\\' && frame.quote != '\'') {
             ++i;
             continue;
         }
-        if (quote != '\'' && ch == '$' && i + 1 < text.size() && text[i + 1] == '{') {
-            size_t nested;
-            if (!parser_find_matching_parameter_expansion_end(text, i + 1, nested)) {
-                return false;
-            }
-            i = nested;
+        if (frame.quote != '\'' && ch == '$' && i + 1 < text.size() && text[i + 1] == '{') {
+            frames.push_back({});
+            ++i;
             continue;
         }
-        if ((ch == '\'' || ch == '"') && (quote == '\0' || quote == ch)) {
-            quote = quote == '\0' ? ch : '\0';
+        if ((ch == '\'' || ch == '"') && (frame.quote == '\0' || frame.quote == ch)) {
+            frame.quote = frame.quote == '\0' ? ch : '\0';
             continue;
         }
-        if (quote != '\0') {
+        if (frame.quote != '\0') {
             continue;
         }
         if (ch == '{') {
-            ++depth;
+            ++frame.depth;
         }
-        if (ch == '}' && --depth == 0) {
-            end_out = i;
-            return true;
+        if (ch == '}' && --frame.depth == 0) {
+            frames.pop_back();
+            if (frames.empty()) {
+                end_out = i;
+                return true;
+            }
         }
     }
     return false;

@@ -38,6 +38,7 @@
 #include "shell.h"
 #include "shell_dialect.h"
 #include "syntax_parser.h"
+#include "syntax_printer.h"
 #include "syntax_tree.h"
 #include "test_support.h"
 #include "word_scanner.h"
@@ -392,6 +393,75 @@ void test_errors() {
     }
     expect(error_of(nested, native()) == "commands are nested too deeply",
            "deep nesting is a syntax error, not a stack overflow");
+
+    auto repeat_prefix = [](std::string_view prefix, size_t count, std::string_view body,
+                            std::string_view suffix) {
+        std::string text;
+        text.reserve(count * (prefix.size() + suffix.size()) + body.size());
+        for (size_t i = 0; i < count; ++i) {
+            text += prefix;
+        }
+        text += body;
+        for (size_t i = 0; i < count; ++i) {
+            text += suffix;
+        }
+        return text;
+    };
+    expect(error_of(repeat_prefix("{ ", 250, ":", " ; }"), native()) ==
+               "commands are nested too deeply",
+           "deep brace groups hit the parser nesting limit");
+    expect(
+        error_of(repeat_prefix("( ", 250, ":", " )"), native()) == "commands are nested too deeply",
+        "deep subshells hit the parser nesting limit");
+    expect(error_of(repeat_prefix("if true; then ", 250, ":", " ; fi"), native()) ==
+               "commands are nested too deeply",
+           "deep if commands hit the parser nesting limit");
+    expect(error_of(repeat_prefix("case x in x) ", 250, ":", " ;; esac"), native()) ==
+               "commands are nested too deeply",
+           "deep case commands hit the parser nesting limit");
+    expect(error_of("echo " + repeat_prefix("${a:-", 250, "x", "}"), native()) ==
+               "commands are nested too deeply",
+           "deep braced parameters hit the parser nesting limit");
+    expect(error_of("echo " + repeat_prefix("$((", 250, "1", "))"), native()) ==
+               "commands are nested too deeply",
+           "deep arithmetic expansions hit the parser nesting limit");
+    expect(error_of("[[ " + repeat_prefix("( ", 250, "a", " )") + " ]]", native()) ==
+               "commands are nested too deeply",
+           "deep [[ ]] groups hit the parser nesting limit");
+
+    // Long elif chains print iteratively with Bash's nested if layout.
+    const std::string small_if =
+        "if a; then echo 1; elif b; then echo 2; elif c; then echo 3; else echo 4; fi";
+    const syntax::List small_list = syntax::parse_program(small_if, native());
+    const std::string small_printed = syntax::print_list(small_list, small_if);
+    expect(small_printed ==
+               "if a; then\n"
+               "    echo 1;\n"
+               "else\n"
+               "    if b; then\n"
+               "        echo 2;\n"
+               "    else\n"
+               "        if c; then\n"
+               "            echo 3;\n"
+               "        else\n"
+               "            echo 4;\n"
+               "        fi;\n"
+               "    fi;\n"
+               "fi",
+           "print_list matches Bash layout for elif chains");
+
+    std::string deep_elif = "if false; then :;";
+    constexpr size_t kElifBranches = 800;
+    for (size_t i = 0; i < kElifBranches; ++i) {
+        deep_elif += " elif false; then :;";
+    }
+    deep_elif += " else :; fi";
+    const syntax::List deep_elif_list = syntax::parse_program(deep_elif, native());
+    const std::string deep_printed = syntax::print_list(deep_elif_list, deep_elif);
+    expect(deep_printed.rfind("if false; then\n", 0) == 0 &&
+               deep_printed.size() > kElifBranches * 10 &&
+               deep_printed.substr(deep_printed.size() - 3) == "\nfi",
+           "print_list formats long elif chains without stack recursion");
 
     // bash 5.3 counts raw parentheses in $(( text that is not arithmetic.
     expect(error_of("echo $((cat <<EOF\n+(\nEOF\n))\n", native()) ==
