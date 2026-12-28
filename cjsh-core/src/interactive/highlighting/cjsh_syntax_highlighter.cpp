@@ -515,7 +515,7 @@ void highlight_command_range(ic_highlight_env_t* henv, const syntax::QuoteMap& q
             if (is_quoted_string(arg, quote_type)) {
                 ic_highlight(henv, static_cast<long>(absolute_arg_start),
                              static_cast<long>(arg_length), "cjsh-string");
-            } else if (is_sudo_command && token_index == 1) {
+            } else if (is_sudo_command && token_index == token_offset + 1) {
                 if (!command_analysis::token_is_history_expansion(arg, absolute_arg_start)) {
                     if (arg.rfind("./", 0) == 0) {
                         // This runs in a C callback, so filesystem errors must not throw.

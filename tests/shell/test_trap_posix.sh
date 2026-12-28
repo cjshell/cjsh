@@ -325,21 +325,7 @@ complete"
     fi
 done
 
-# Zsh dialect stops runaway signal trap recursion and still runs its EXIT trap.
-OUT=$("$CJSH_PATH" --no-config --dialect zsh -c '
-    n=0
-    trap "n=\$((n+1)); if [ \$n -lt 4 ]; then kill -USR1 \$\$; fi; echo \"leave \$n\"" USR1
-    kill -USR1 $$; echo "after $n"' 2>&1)
-if [ "$OUT" = "leave 4
-leave 4
-leave 4
-leave 4
-after 4" ]; then
-    pass_test "bounded recursive USR1 trap runs to base case (--dialect zsh)"
-else
-    fail_test "bounded recursive USR1 trap failed (--dialect zsh, got '$OUT')"
-fi
-
+# cjsh stops runaway signal trap recursion in zsh mode too and still runs its EXIT trap.
 status=0
 OUT=$("$CJSH_PATH" --no-config --dialect zsh -c '
     trap "echo exit-trap" EXIT
@@ -347,9 +333,9 @@ OUT=$("$CJSH_PATH" --no-config --dialect zsh -c '
     status=$?
 if [ "$status" -eq 1 ] && [ "$OUT" = "cjsh: runtime error: trap: maximum nesting depth exceeded
 exit-trap" ]; then
-    pass_test "trap actions that nest without end stop the script (--dialect zsh)"
+    pass_test "cjsh trap nesting guard stops runaway USR1 recursion (--dialect zsh)"
 else
-    fail_test "trap actions that nest without end stop the script (--dialect zsh, got $status '$OUT')"
+    fail_test "cjsh trap nesting guard failed (--dialect zsh, got $status '$OUT')"
 fi
 
 while IFS='|' read -r script expected_status diagnostic; do

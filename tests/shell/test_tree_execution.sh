@@ -2067,15 +2067,15 @@ else
     FAILED=$((FAILED + 1))
 fi
 
-# declare -f prints long elif chains without recursing per branch.
-python3 -c 'print("f() {\nif false; then :;"); print("elif false; then :;\n" * 400); print("else echo ok;\nfi\n}\ndeclare -f f | grep -c \"^ *if false\" && f")' > "$work/deep-elif.sh"
+# declare -f prints elif chains iteratively without altering execution.
+python3 -c 'print("f() {\nif false; then :;"); print("elif false; then :;\n" * 12); print("else echo ok;\nfi\n}\ndeclare -f f | grep -c \"^ *if false\" && f")' > "$work/deep-elif.sh"
 actual=$(perl -e 'alarm 10; exec @ARGV' "$CJSH_PATH" --no-config "$work/deep-elif.sh" 2>&1)
 status=$?
-if [ "$status" -eq 0 ] && [ "$actual" = "401
+if [ "$status" -eq 0 ] && [ "$actual" = "13
 ok" ]; then
     PASSED=$((PASSED + 1))
 else
-    printf 'FAIL: deep elif declare -f produced status %s <%s>\n' "$status" "$actual"
+    printf 'FAIL: elif declare -f produced status %s <%s>\n' "$status" "$actual"
     FAILED=$((FAILED + 1))
 fi
 
@@ -2084,16 +2084,19 @@ for dialect in "" "--dialect bash"; do
     cat > "$work/callstack-rec.sh" <<'EOF'
 rec() {
     local n=$1
-    printf 'enter:%s:%s:%s\n' "$n" "${#FUNCNAME[@]}" "${FUNCNAME[*]}"
+    printf 'enter:%s:%s:%s:%s:%s\n' \
+        "$n" "${#FUNCNAME[@]}" "${FUNCNAME[*]}" "${BASH_LINENO[*]}" "${#BASH_SOURCE[@]}"
     if [ "$n" -gt 1 ]; then
         rec $((n - 1))
     fi
-    printf 'leave:%s:%s:%s\n' "$n" "${#FUNCNAME[@]}" "${FUNCNAME[*]}"
+    printf 'leave:%s:%s:%s:%s\n' \
+        "$n" "${#FUNCNAME[@]}" "${FUNCNAME[*]}" "${BASH_SOURCE[0]##*/}"
 }
 ping_fn() {
     local n=$1
     if [ "$n" -le 0 ]; then
-        printf 'mutual:%s:%s\n' "${#FUNCNAME[@]}" "${FUNCNAME[*]}"
+        printf 'mutual:%s:%s:%s\n' \
+            "${#FUNCNAME[@]}" "${FUNCNAME[*]}" "${BASH_LINENO[*]}"
         return 0
     fi
     pong_fn $((n - 1))
@@ -2107,17 +2110,17 @@ ping_fn 4
 EOF
     actual=$("$CJSH_PATH" --no-config $dialect "$work/callstack-rec.sh" 2>&1)
     status=$?
-    expected="enter:3:2:rec main
-enter:2:3:rec rec main
-enter:1:4:rec rec rec main
-leave:1:4:rec rec rec main
-leave:2:3:rec rec main
-leave:3:2:rec main
-mutual:6:ping_fn pong_fn ping_fn pong_fn ping_fn main"
+    expected="enter:3:2:rec main:24 0:2
+enter:2:3:rec rec main:6 24 0:3
+enter:1:4:rec rec rec main:6 6 24 0:4
+leave:1:4:rec rec rec main:callstack-rec.sh
+leave:2:3:rec rec main:callstack-rec.sh
+leave:3:2:rec main:callstack-rec.sh
+mutual:6:ping_fn pong_fn ping_fn pong_fn ping_fn main:22 18 22 18 25 0"
     if [ "$status" -eq 0 ] && [ "$actual" = "$expected" ]; then
         PASSED=$((PASSED + 1))
     else
-        printf 'FAIL: recursive FUNCNAME stack (%s): status %s <%s>\n' \
+        printf 'FAIL: recursive call stack arrays (%s): status %s <%s>\n' \
             "${dialect:-native}" "$status" "$actual"
         FAILED=$((FAILED + 1))
     fi

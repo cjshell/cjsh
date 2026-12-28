@@ -232,32 +232,54 @@ mkdir -p "$LOOP_TMP/sub"
 touch "$LOOP_TMP/root.txt" "$LOOP_TMP/sub/leaf.txt"
 ln -s .. "$LOOP_TMP/sub/up"
 ln -s . "$LOOP_TMP/self"
-for dialect in native bash zsh; do
+check_symlink_glob() {
+    dialect=$1
+    pattern=$2
+    expected=$3
     case $dialect in
         native)
-            flags=
-            cmd='shopt -s globstar; printf "%s\n" ** "|" **/leaf.txt "|" **/ "|" sub/**'
+            OUT=$(cd "$LOOP_TMP" && LC_ALL=C perl -e 'alarm 5; exec @ARGV' \
+                "$CJSH_PATH" --no-config -c "shopt -s globstar; printf '%s\n' $pattern" 2>&1)
             ;;
         bash)
-            flags="--dialect bash"
-            cmd='shopt -s globstar; printf "%s\n" ** "|" **/leaf.txt "|" **/ "|" sub/**'
+            OUT=$(cd "$LOOP_TMP" && LC_ALL=C perl -e 'alarm 5; exec @ARGV' \
+                "$CJSH_PATH" --no-config --dialect bash -c "shopt -s globstar; printf '%s\n' $pattern" 2>&1)
             ;;
         zsh)
-            flags="--dialect zsh"
-            cmd='printf "%s\n" **/* "|" **/leaf.txt "|" **/ "|" sub/**/*'
+            OUT=$(cd "$LOOP_TMP" && LC_ALL=C perl -e 'alarm 5; exec @ARGV' \
+                "$CJSH_PATH" --no-config --dialect zsh -c "printf '%s\n' $pattern" 2>&1)
             ;;
     esac
-    OUT=$(cd "$LOOP_TMP" && LC_ALL=C perl -e 'alarm 5; exec @ARGV' "$CJSH_PATH" --no-config $flags -c "$cmd" 2>&1)
     STATUS=$?
-    if [ "$STATUS" -eq 0 ] &&
-       printf '%s\n' "$OUT" | grep -Fxq 'sub/leaf.txt' &&
-       ! printf '%s\n' "$OUT" | grep -q 'self/self' &&
-       ! printf '%s\n' "$OUT" | grep -q 'up/sub'; then
-        pass_test "globstar terminates on ancestor symlink loops ($dialect)"
+    if [ "$STATUS" -eq 0 ] && [ "$OUT" = "$expected" ]; then
+        pass_test "globstar symlink loop $pattern ($dialect)"
     else
-        fail_test "globstar ancestor symlink loops ($dialect): status $STATUS got '$OUT'"
+        fail_test "globstar symlink loop $pattern ($dialect): status $STATUS got '$OUT'"
     fi
+}
+for dialect in native bash; do
+    check_symlink_glob "$dialect" '**' 'root.txt
+self
+sub
+sub/leaf.txt
+sub/up'
+    check_symlink_glob "$dialect" '**/leaf.txt' 'sub/leaf.txt'
+    check_symlink_glob "$dialect" '**/' 'self/
+sub/
+sub/up/'
+    check_symlink_glob "$dialect" 'sub/**' 'sub/
+sub/leaf.txt
+sub/up'
 done
+check_symlink_glob zsh '**/*' 'root.txt
+self
+sub
+sub/leaf.txt
+sub/up'
+check_symlink_glob zsh '**/leaf.txt' 'sub/leaf.txt'
+check_symlink_glob zsh '**/' 'sub/'
+check_symlink_glob zsh 'sub/**/*' 'sub/leaf.txt
+sub/up'
 rm -rf "$LOOP_TMP"
 
 echo ""

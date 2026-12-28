@@ -618,15 +618,25 @@ std::optional<BraceRange> parse_brace_range(const std::string& text) {
 ExpansionEngine::ExpansionEngine(Shell* shell) : shell(shell) {
 }
 
+std::optional<size_t> ExpansionEngine::brace_range_size(std::string_view text) {
+    const auto range = parse_brace_range(remove_escape_markers(std::string(text)));
+    if (!range) {
+        return std::nullopt;
+    }
+    if (range->step == 0) {
+        return size_t{1};
+    }
+    return static_cast<size_t>(std::llabs(range->last - range->first) / range->step) + 1U;
+}
+
 std::vector<std::string> ExpansionEngine::expand_braces(const std::string& pattern) {
     if (config::is_posix_mode() || (shell && !shell->get_shell_option(ShellOption::BraceExpand))) {
         return {pattern};
     }
 
     bool exceeded = false;
-    constexpr size_t kMaxBraceProductSize = MAX_EXPANSION_SIZE * 2;
     std::vector<std::string> expanded =
-        expand_braces_impl(pattern, 0, kMaxBraceProductSize, exceeded);
+        expand_braces_impl(pattern, 0, MAX_BRACE_PRODUCT_SIZE, exceeded);
     if (exceeded) {
         return {pattern};
     }
@@ -636,8 +646,6 @@ std::vector<std::string> ExpansionEngine::expand_braces(const std::string& patte
 std::vector<std::string> ExpansionEngine::expand_braces_impl(const std::string& pattern,
                                                              size_t depth, size_t max_results,
                                                              bool& exceeded) {
-    constexpr size_t kMaxBraceNestingDepth = 128;
-
     struct BraceGroup {
         size_t open;
         bool comma = false;
@@ -646,12 +654,12 @@ std::vector<std::string> ExpansionEngine::expand_braces_impl(const std::string& 
     struct BraceSegment {
         std::string prefix;
         std::vector<std::string> items;
+        bool is_range = false;
     };
 
     std::vector<BraceSegment> segments;
     size_t cursor = 0;
     size_t total_count = 1;
-    const std::vector<std::string> empty_suffix = {std::string{}};
 
     while (cursor < pattern.size()) {
         std::vector<BraceGroup> groups;
@@ -692,7 +700,7 @@ std::vector<std::string> ExpansionEngine::expand_braces_impl(const std::string& 
         if (!selected) {
             break;
         }
-        if (depth >= kMaxBraceNestingDepth) {
+        if (depth >= MAX_BRACE_NESTING_DEPTH) {
             exceeded = true;
             return {};
         }
@@ -719,10 +727,9 @@ std::vector<std::string> ExpansionEngine::expand_braces_impl(const std::string& 
                 }
                 items.reserve(size);
                 if (characters) {
-                    expand_range(static_cast<char>(first), static_cast<char>(last), "",
-                                 empty_suffix, items, step);
+                    expand_range(static_cast<char>(first), static_cast<char>(last), items, step);
                 } else {
-                    expand_range(first, last, "", empty_suffix, items, step, width);
+                    expand_range(first, last, items, step, width);
                 }
             }
         } else {
@@ -772,7 +779,7 @@ std::vector<std::string> ExpansionEngine::expand_braces_impl(const std::string& 
             return {};
         }
         total_count *= items.size();
-        segments.push_back({std::move(prefix), std::move(items)});
+        segments.push_back({std::move(prefix), std::move(items), range.has_value()});
         cursor = close_pos + 1;
     }
 
@@ -780,42 +787,49 @@ std::vector<std::string> ExpansionEngine::expand_braces_impl(const std::string& 
         return {pattern};
     }
 
-    const std::string tail = pattern.substr(cursor);
-    std::vector<std::string> current;
-    current.push_back("");
-    for (size_t seg_idx = 0; seg_idx < segments.size(); ++seg_idx) {
-        const auto& segment = segments[seg_idx];
-        const bool is_last = (seg_idx + 1 == segments.size());
-        if (segment.items.size() == 1) {
-            for (auto& left : current) {
-                left += segment.prefix;
-                left += segment.items.front();
-                if (is_last) {
-                    left += tail;
-                }
-            }
-            continue;
+    // Preserve the MAX_EXPANSION_SIZE ceiling for each range multiplied by its suffix.
+    size_t suffix_count = 1;
+    for (size_t seg_idx = segments.size(); seg_idx > 0; --seg_idx) {
+        const auto& segment = segments[seg_idx - 1];
+        if (segment.is_range && segment.items.size() > MAX_EXPANSION_SIZE / suffix_count) {
+            exceeded = true;
+            return {};
         }
-        std::vector<std::string> next;
-        next.reserve(current.size() * segment.items.size());
-        for (const auto& left : current) {
-            for (const auto& item : segment.items) {
-                std::string combined;
-                combined.reserve(left.size() + segment.prefix.size() + item.size() +
-                                 (is_last ? tail.size() : 0));
-                combined = left;
-                combined += segment.prefix;
-                combined += item;
-                if (is_last) {
-                    combined += tail;
-                }
-                next.push_back(std::move(combined));
-            }
-        }
-        current = std::move(next);
+        suffix_count *= segment.items.size();
     }
 
-    return current;
+    const std::string_view tail = std::string_view(pattern).substr(cursor);
+    std::vector<std::string> result;
+    result.reserve(total_count);
+    std::vector<size_t> indices(segments.size(), 0);
+
+    for (;;) {
+        size_t combined_len = tail.size();
+        for (size_t seg_idx = 0; seg_idx < segments.size(); ++seg_idx) {
+            combined_len +=
+                segments[seg_idx].prefix.size() + segments[seg_idx].items[indices[seg_idx]].size();
+        }
+        std::string combined;
+        combined.reserve(combined_len);
+        for (size_t seg_idx = 0; seg_idx < segments.size(); ++seg_idx) {
+            combined += segments[seg_idx].prefix;
+            combined += segments[seg_idx].items[indices[seg_idx]];
+        }
+        combined += tail;
+        result.push_back(std::move(combined));
+
+        size_t pos = segments.size();
+        while (pos > 0) {
+            --pos;
+            if (++indices[pos] < segments[pos].items.size()) {
+                break;
+            }
+            indices[pos] = 0;
+            if (pos == 0) {
+                return result;
+            }
+        }
+    }
 }
 
 std::vector<std::string> ExpansionEngine::expand_wildcards(const std::string& pattern) {
@@ -1057,10 +1071,8 @@ std::vector<std::string> ExpansionEngine::expand_wildcards(const std::string& pa
 }
 
 template <typename T>
-void ExpansionEngine::expand_range(T start, T end, const std::string& prefix,
-                                   const std::vector<std::string>& expanded_suffixes,
-                                   std::vector<std::string>& result, long long stride,
-                                   size_t numeric_width) {
+void ExpansionEngine::expand_range(T start, T end, std::vector<std::string>& result,
+                                   long long stride, size_t numeric_width) {
     auto append_value = [&](T value) {
         std::string token;
         if constexpr (std::is_same_v<T, long long>) {
@@ -1071,14 +1083,7 @@ void ExpansionEngine::expand_range(T start, T end, const std::string& prefix,
         } else if constexpr (std::is_same_v<T, char>) {
             token.assign(1, value);
         }
-        for (const auto& suffix : expanded_suffixes) {
-            std::string combined;
-            combined.reserve(prefix.size() + token.size() + suffix.size());
-            combined = prefix;
-            combined += token;
-            combined += suffix;
-            result.push_back(std::move(combined));
-        }
+        result.push_back(std::move(token));
     };
 
     // compare the remaining distance with the step, so no value passes the limits of T.

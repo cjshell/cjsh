@@ -286,6 +286,20 @@ else
     fail_test "bounded recursive zsh chpwd hook failed (output: $OUT)"
 fi
 
+OUT=$("$CJSH_PATH" --no-config -c "
+d1='$CHPWD_TMP/d1'
+fail_hook() { echo hook-ran; return 7; }
+hook add chpwd fail_hook
+cd \"\$d1\"
+echo \"cd_status:\$?\"
+" 2>&1)
+if [ "$OUT" = "hook-ran
+cd_status:0" ]; then
+    pass_test "ordinary non-fatal chpwd hook failure keeps cd status 0"
+else
+    fail_test "ordinary non-fatal chpwd hook failure changed cd status (output: $OUT)"
+fi
+
 RAW_STATUS=0
 OUT=$(perl -e 'alarm 30; exec @ARGV' "$CJSH_PATH" --no-config -c "
 d1='$CHPWD_TMP/d1'

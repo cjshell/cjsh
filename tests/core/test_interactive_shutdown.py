@@ -460,10 +460,10 @@ def run_nesting_limit_recovers_at_prompt(binary: str) -> None:
         if b"maximum nesting depth exceeded" not in segment:
             raise AssertionError(f"Expected nesting diagnostic, got: {segment!r}")
         mark = len(session.output)
-        session.write(b"echo STILL_ALIVE\r")
+        session.write(b"echo $((40 + 2))_ALIVE\r")
         session.wait_for_prompt(after=mark, timeout_s=3.0, command_completed=True)
         segment = bytes(session.output[mark:])
-        if b"STILL_ALIVE" not in segment:
+        if b"42_ALIVE" not in segment:
             raise AssertionError(f"Interactive shell did not recover after nesting error: {segment!r}")
         session.write(b"exit 0\r")
         status = session.wait_for_exit(timeout_s=3.0)

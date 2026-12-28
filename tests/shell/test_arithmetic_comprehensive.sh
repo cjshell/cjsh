@@ -321,7 +321,7 @@ expect_output "Arithmetic cache keeps an expression that runs 256 levels deep" \
     'ww=5; n=256; x="((n-=1) > 0 ? x : (y)) + ww"; y="((m-=1) > 0 ? q : (r)) + vw"; echo $((x))' \
     "1280"
 
-expect_output "Arithmetic variable recursion succeeds at 1024 levels" \
+expect_output "cjsh arithmetic variable recursion limit allows 1024 levels" \
     'n=1024; x="((n-=1) > 0 ? x : 1)"; echo $((x))' \
     "1"
 
@@ -329,9 +329,9 @@ TOTAL=$((TOTAL + 1))
 OUT=$("$CJSH_PATH" --no-config -c 'n=1025; x="((n-=1) > 0 ? x : 1)"; echo $((x))' 2>&1)
 RC=$?
 if [ "$RC" -eq 1 ] && printf '%s\n' "$OUT" | grep -q 'expression recursion level exceeded'; then
-    pass "Arithmetic variable recursion stops at 1025 levels"
+    pass "cjsh arithmetic variable recursion limit stops at 1025 levels"
 else
-    fail "Arithmetic variable recursion stops at 1025 levels" "got status $RC [$OUT]"
+    fail "cjsh arithmetic variable recursion limit stops at 1025 levels" "got status $RC [$OUT]"
 fi
 
 TOTAL=$((TOTAL + 1))

@@ -30,7 +30,9 @@
 #define CJSH_CORE_SRC_EXPANSION_EXPANSION_ENGINE_H
 
 #include <cstddef>
+#include <optional>
 #include <string>
+#include <string_view>
 #include <vector>
 
 class Shell;
@@ -38,7 +40,12 @@ class Shell;
 class ExpansionEngine {
    public:
     static constexpr size_t MAX_EXPANSION_SIZE = 10000000;
+    static constexpr size_t MAX_BRACE_NESTING_DEPTH = 128;
+    static constexpr size_t MAX_BRACE_PRODUCT_SIZE = MAX_EXPANSION_SIZE * 2;
+
     explicit ExpansionEngine(Shell* shell = nullptr);
+
+    static std::optional<size_t> brace_range_size(std::string_view text);
 
     std::vector<std::string> expand_braces(const std::string& pattern);
     std::vector<std::string> expand_wildcards(const std::string& pattern);
@@ -50,9 +57,7 @@ class ExpansionEngine {
                                                 size_t max_results, bool& exceeded);
 
     template <typename T>
-    void expand_range(T start, T end, const std::string& prefix,
-                      const std::vector<std::string>& expanded_suffixes,
-                      std::vector<std::string>& result, long long stride = 1,
+    void expand_range(T start, T end, std::vector<std::string>& result, long long stride = 1,
                       size_t numeric_width = 0);
 };
 

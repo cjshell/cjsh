@@ -458,10 +458,23 @@ void test_errors() {
     deep_elif += " else :; fi";
     const syntax::List deep_elif_list = syntax::parse_program(deep_elif, native());
     const std::string deep_printed = syntax::print_list(deep_elif_list, deep_elif);
-    expect(deep_printed.rfind("if false; then\n", 0) == 0 &&
-               deep_printed.size() > kElifBranches * 10 &&
-               deep_printed.substr(deep_printed.size() - 3) == "\nfi",
-           "print_list formats long elif chains without stack recursion");
+    const auto count_occurrences = [&](std::string_view needle) {
+        size_t found = 0;
+        size_t pos = 0;
+        while ((pos = deep_printed.find(needle, pos)) != std::string::npos) {
+            ++found;
+            pos += needle.size();
+        }
+        return found;
+    };
+    const size_t if_count = count_occurrences("if false; then\n");
+    const size_t fi_count =
+        count_occurrences("fi;\n") +
+        (deep_printed.size() >= 3 && deep_printed.compare(deep_printed.size() - 3, 3, "\nfi") == 0
+             ? size_t{1}
+             : size_t{0});
+    expect(if_count == kElifBranches + 1 && fi_count == kElifBranches + 1,
+           "print_list prints every branch and closing fi of a long elif chain");
 
     // bash 5.3 counts raw parentheses in $(( text that is not arithmetic.
     expect(error_of("echo $((cat <<EOF\n+(\nEOF\n))\n", native()) ==

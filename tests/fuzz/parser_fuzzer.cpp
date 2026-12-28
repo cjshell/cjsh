@@ -63,11 +63,11 @@ extern "C" int LLVMFuzzerTestOneInput(const std::uint8_t* data, std::size_t size
         std::abort();
     }
 
-    // Exercise deep nesting across grammar constructs past the parser depth limit.
-    const std::size_t deep = size < 2 ? 0 : (static_cast<std::size_t>(data[1]) % 256) + 1;
-    if (deep > 0) {
+    // Selectively exercise deep nesting across grammar constructs around the parser depth limit.
+    if (size >= 2 && (data[0] & 3U) == 0U) {
+        const std::size_t deep = static_cast<std::size_t>(data[1]) + 1U;
         std::string nested;
-        switch (data[0] % 5) {
+        switch ((data[0] >> 2U) % 5U) {
             case 0:
                 for (std::size_t i = 0; i < deep; ++i) {
                     nested += "{ ";
@@ -117,6 +117,9 @@ extern "C" int LLVMFuzzerTestOneInput(const std::uint8_t* data, std::size_t size
         try {
             (void)syntax::parse_program(nested, syntax::current_grammar_rules());
         } catch (const syntax::SyntaxError&) {
+            if (deep <= 64) {
+                std::abort();
+            }
         }
     }
     return 0;

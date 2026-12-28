@@ -7084,6 +7084,147 @@ std::optional<BraceRange> mixed_brace_range(const syntax::Word& word, std::strin
     return std::nullopt;
 }
 
+bool mixed_brace_within_limits(const syntax::Word& word, std::string_view source) {
+    struct ChildGroup {
+        size_t count = 1;
+        bool is_range = false;
+    };
+    struct Frame {
+        size_t open = 0;
+        size_t part_index = 0;
+        size_t comma_count = 0;
+        size_t max_child_depth = 0;
+        size_t branch_sum = 0;
+        size_t current_branch_prod = 1;
+        std::vector<ChildGroup> branch_groups;
+    };
+    const auto check_branch_ranges = [](const std::vector<ChildGroup>& groups) {
+        size_t suffix_count = 1;
+        for (size_t idx = groups.size(); idx > 0; --idx) {
+            const auto& group = groups[idx - 1];
+            if (group.is_range &&
+                group.count > ExpansionEngine::MAX_EXPANSION_SIZE / suffix_count) {
+                return false;
+            }
+            suffix_count *= group.count;
+        }
+        return true;
+    };
+
+    std::vector<Frame> frames;
+    frames.push_back({});
+
+    for (size_t part_index = 0; part_index < word.parts.size(); ++part_index) {
+        const auto& part = word.parts[part_index];
+        if (part.kind != syntax::WordPartKind::Literal || !part.generated_text().empty()) {
+            continue;
+        }
+        for (size_t i = part.span.begin; i < part.span.end; ++i) {
+            const char ch = source[i];
+            if (ch == '{') {
+                frames.push_back({i, part_index, 0, 0, 0, 1, {}});
+            } else if (ch == ',' && frames.size() > 1) {
+                auto& top = frames.back();
+                if (!check_branch_ranges(top.branch_groups)) {
+                    return false;
+                }
+                ++top.comma_count;
+                if (top.branch_sum >
+                    ExpansionEngine::MAX_BRACE_PRODUCT_SIZE - top.current_branch_prod) {
+                    return false;
+                }
+                top.branch_sum += top.current_branch_prod;
+                top.current_branch_prod = 1;
+                top.branch_groups.clear();
+            } else if (ch == '}' && frames.size() > 1) {
+                Frame finished = std::move(frames.back());
+                frames.pop_back();
+                Frame& parent = frames.back();
+
+                if (finished.comma_count > 0) {
+                    if (!check_branch_ranges(finished.branch_groups)) {
+                        return false;
+                    }
+                    if (finished.branch_sum >
+                        ExpansionEngine::MAX_BRACE_PRODUCT_SIZE - finished.current_branch_prod) {
+                        return false;
+                    }
+                    const size_t group_count = finished.branch_sum + finished.current_branch_prod;
+                    if (finished.comma_count + 1 > ExpansionEngine::MAX_EXPANSION_SIZE ||
+                        group_count > ExpansionEngine::MAX_EXPANSION_SIZE) {
+                        return false;
+                    }
+                    const size_t depth = finished.max_child_depth + 1;
+                    if (depth > ExpansionEngine::MAX_BRACE_NESTING_DEPTH) {
+                        return false;
+                    }
+                    parent.max_child_depth = std::max(parent.max_child_depth, depth);
+                    if (group_count >
+                        ExpansionEngine::MAX_BRACE_PRODUCT_SIZE / parent.current_branch_prod) {
+                        return false;
+                    }
+                    parent.current_branch_prod *= group_count;
+                    parent.branch_groups.push_back({group_count, false});
+                    continue;
+                }
+
+                std::optional<size_t> range_count;
+                if (finished.part_index == part_index && finished.open >= part.span.begin) {
+                    const std::string_view inner =
+                        source.substr(finished.open + 1, i - finished.open - 1);
+                    if (inner.find("..") != std::string_view::npos &&
+                        inner.find(',') == std::string_view::npos) {
+                        range_count = ExpansionEngine::brace_range_size(inner);
+                    }
+                }
+                if (range_count) {
+                    if (*range_count > ExpansionEngine::MAX_EXPANSION_SIZE) {
+                        return false;
+                    }
+                    const size_t depth = 1;
+                    parent.max_child_depth = std::max(parent.max_child_depth, depth);
+                    if (*range_count >
+                        ExpansionEngine::MAX_BRACE_PRODUCT_SIZE / parent.current_branch_prod) {
+                        return false;
+                    }
+                    parent.current_branch_prod *= *range_count;
+                    parent.branch_groups.push_back({*range_count, true});
+                } else {
+                    parent.max_child_depth =
+                        std::max(parent.max_child_depth, finished.max_child_depth);
+                    if (finished.current_branch_prod >
+                        ExpansionEngine::MAX_BRACE_PRODUCT_SIZE / parent.current_branch_prod) {
+                        return false;
+                    }
+                    parent.current_branch_prod *= finished.current_branch_prod;
+                    parent.branch_groups.insert(parent.branch_groups.end(),
+                                                finished.branch_groups.begin(),
+                                                finished.branch_groups.end());
+                }
+            }
+        }
+    }
+
+    while (frames.size() > 1) {
+        Frame unclosed = std::move(frames.back());
+        frames.pop_back();
+        Frame& parent = frames.back();
+        if (!check_branch_ranges(unclosed.branch_groups)) {
+            return false;
+        }
+        parent.max_child_depth = std::max(parent.max_child_depth, unclosed.max_child_depth);
+        if (unclosed.current_branch_prod >
+            ExpansionEngine::MAX_BRACE_PRODUCT_SIZE / parent.current_branch_prod) {
+            return false;
+        }
+        parent.current_branch_prod *= unclosed.current_branch_prod;
+        parent.branch_groups.insert(parent.branch_groups.end(), unclosed.branch_groups.begin(),
+                                    unclosed.branch_groups.end());
+    }
+
+    return check_branch_ranges(frames.front().branch_groups);
+}
+
 void append_word_range(syntax::Word& out, const syntax::Word& word, size_t begin, size_t end) {
     for (const auto& part : word.parts) {
         const size_t first = std::max(begin, part.span.begin);
@@ -7851,49 +7992,82 @@ void ShellScriptInterpreter::expand_complex_word(const syntax::Word& word, std::
                                                  std::vector<ProcessSubstitution>* substitutions,
                                                  Pathnames pathnames) {
     // Zsh expands substitutions once before it generates brace alternatives.
-    const bool late_braces = config::is_zsh_mode() && !word_has_process_substitution(word);
-    const auto choices = late_braces ? std::nullopt : mixed_brace_choices(word, source);
-    const auto range = late_braces ? std::nullopt : mixed_brace_range(word, source);
-    if (range && (!choices || range->open < choices->open)) {
-        for (const auto& value : range->values) {
-            syntax::Word selected;
-            append_word_range(selected, word, word.span.begin, range->open);
-            syntax::WordPart generated;
-            generated.kind = syntax::WordPartKind::Literal;
-            generated.span = {range->open, range->close + 1};
-            generated.payload = value;
-            selected.parts.push_back(std::move(generated));
-            append_word_range(selected, word, range->close + 1, word.span.end);
-            selected.span = selected.parts.empty() ? syntax::Span{word.span.begin, word.span.begin}
-                                                   : syntax::Span{selected.parts.front().span.begin,
-                                                                  selected.parts.back().span.end};
-            expand_word_fields(selected, source, out, substitutions, pathnames);
+    syntax::Word current_word = word;
+    const bool late_braces = config::is_zsh_mode() && !word_has_process_substitution(current_word);
+    if (!late_braces && mixed_brace_within_limits(current_word, source)) {
+        for (;;) {
+            const auto choices = mixed_brace_choices(current_word, source);
+            const auto range = mixed_brace_range(current_word, source);
+            if (range && (!choices || range->open < choices->open)) {
+                if (range->values.size() == 1) {
+                    syntax::Word selected;
+                    append_word_range(selected, current_word, current_word.span.begin, range->open);
+                    syntax::WordPart generated;
+                    generated.kind = syntax::WordPartKind::Literal;
+                    generated.span = {range->open, range->close + 1};
+                    generated.payload = range->values.front();
+                    selected.parts.push_back(std::move(generated));
+                    append_word_range(selected, current_word, range->close + 1,
+                                      current_word.span.end);
+                    selected.span =
+                        selected.parts.empty()
+                            ? syntax::Span{current_word.span.begin, current_word.span.begin}
+                            : syntax::Span{selected.parts.front().span.begin,
+                                           selected.parts.back().span.end};
+                    current_word = std::move(selected);
+                    continue;
+                }
+                for (const auto& value : range->values) {
+                    syntax::Word selected;
+                    append_word_range(selected, current_word, current_word.span.begin, range->open);
+                    syntax::WordPart generated;
+                    generated.kind = syntax::WordPartKind::Literal;
+                    generated.span = {range->open, range->close + 1};
+                    generated.payload = value;
+                    selected.parts.push_back(std::move(generated));
+                    append_word_range(selected, current_word, range->close + 1,
+                                      current_word.span.end);
+                    selected.span =
+                        selected.parts.empty()
+                            ? syntax::Span{current_word.span.begin, current_word.span.begin}
+                            : syntax::Span{selected.parts.front().span.begin,
+                                           selected.parts.back().span.end};
+                    expand_word_fields(selected, source, out, substitutions, pathnames);
+                }
+                return;
+            }
+            if (choices) {
+                size_t start = choices->open + 1;
+                auto commas = choices->commas;
+                commas.push_back(choices->close);
+                for (const size_t end : commas) {
+                    syntax::Word selected;
+                    append_word_range(selected, current_word, current_word.span.begin,
+                                      choices->open);
+                    append_word_range(selected, current_word, start, end);
+                    append_word_range(selected, current_word, choices->close + 1,
+                                      current_word.span.end);
+                    selected.span =
+                        selected.parts.empty()
+                            ? syntax::Span{current_word.span.begin, current_word.span.begin}
+                            : syntax::Span{selected.parts.front().span.begin,
+                                           selected.parts.back().span.end};
+                    expand_word_fields(selected, source, out, substitutions, pathnames);
+                    start = end + 1;
+                }
+                return;
+            }
+            break;
         }
-        return;
     }
-    if (choices) {
-        size_t start = choices->open + 1;
-        auto commas = choices->commas;
-        commas.push_back(choices->close);
-        for (const size_t end : commas) {
-            syntax::Word selected;
-            append_word_range(selected, word, word.span.begin, choices->open);
-            append_word_range(selected, word, start, end);
-            append_word_range(selected, word, choices->close + 1, word.span.end);
-            selected.span = selected.parts.empty() ? syntax::Span{word.span.begin, word.span.begin}
-                                                   : syntax::Span{selected.parts.front().span.begin,
-                                                                  selected.parts.back().span.end};
-            expand_word_fields(selected, source, out, substitutions, pathnames);
-            start = end + 1;
-        }
-        return;
-    }
+    const syntax::Word& expanded_word = current_word;
     std::string ifs_storage;
     const std::string_view ifs = cjsh_env::get_ifs_delimiters_view(ifs_storage);
-    if (word.parts.size() == 1 && word.parts.front().kind == syntax::WordPartKind::Arithmetic &&
+    if (expanded_word.parts.size() == 1 &&
+        expanded_word.parts.front().kind == syntax::WordPartKind::Arithmetic &&
         ifs.find_first_of("-0123456789") == std::string_view::npos) {
         std::string value;
-        if (expand_value_part(word.parts.front(), source, false, value)) {
+        if (expand_value_part(expanded_word.parts.front(), source, false, value)) {
             out.push_back(std::move(value));
         }
         return;
@@ -8186,14 +8360,14 @@ void ShellScriptInterpreter::expand_complex_word(const syntax::Word& word, std::
         }
     };
 
-    const auto tilde = tilde_prefix(word, source);
+    const auto tilde = tilde_prefix(expanded_word, source);
     ExpansionEngine engine(shell.get());
-    const bool brace_word = !late_braces && literal_brace_word(word, source);
-    for (size_t i = 0; i < word.parts.size(); ++i) {
-        const syntax::WordPart& part = word.parts[i];
+    const bool brace_word = !late_braces && literal_brace_word(expanded_word, source);
+    for (size_t i = 0; i < expanded_word.parts.size(); ++i) {
+        const syntax::WordPart& part = expanded_word.parts[i];
         if (brace_word && i == 0) {
             std::string text;
-            for (const auto& brace_part : word.parts) {
+            for (const auto& brace_part : expanded_word.parts) {
                 const std::string_view part_text = source.substr(
                     brace_part.span.begin, brace_part.span.end - brace_part.span.begin);
                 if (brace_part.kind == syntax::WordPartKind::Escape) {
@@ -8217,7 +8391,7 @@ void ShellScriptInterpreter::expand_complex_word(const syntax::Word& word, std::
         if (i == 0 && tilde) {
             const auto home = tilde_home(*tilde, source);
             if (home) {
-                const syntax::Word rest = word_after_tilde_prefix(word, *tilde);
+                const syntax::Word rest = word_after_tilde_prefix(expanded_word, *tilde);
                 fields.quoted(*home);
                 for (const auto& suffix : rest.parts) {
                     expand_part(suffix, false);
