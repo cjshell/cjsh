@@ -102,7 +102,7 @@ endif()
 include(GNUInstallDirs)
 install(TARGETS cjsh RUNTIME DESTINATION "${CMAKE_INSTALL_BINDIR}")
 install(
-    FILES "${PROJECT_SOURCE_DIR}/man/cjsh.1"
+    FILES "${PROJECT_SOURCE_DIR}/docs/man/cjsh.1"
     DESTINATION "${CMAKE_INSTALL_MANDIR}/man1"
     COMPONENT documentation
 )

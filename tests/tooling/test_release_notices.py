@@ -49,8 +49,8 @@ class ReleaseNoticeTests(unittest.TestCase):
         self.directory = Path(self.temporary.name)
         for name in ("LICENSE", "THIRD_PARTY_NOTICES", "README.md"):
             shutil.copyfile(ROOT / name, self.directory / name)
-        (self.directory / "man").mkdir()
-        shutil.copyfile(ROOT / "man/cjsh.1", self.directory / "man/cjsh.1")
+        (self.directory / "docs/man").mkdir(parents=True)
+        shutil.copyfile(ROOT / "docs/man/cjsh.1", self.directory / "docs/man/cjsh.1")
         self.binary = self.directory / "cjsh"
         self.binary.write_text("#!/bin/sh\nprintf '%s\\n' \"$CJSH_TEST_TAG\"\n", encoding="utf-8")
         self.binary.chmod(0o755)
@@ -72,7 +72,7 @@ class ReleaseNoticeTests(unittest.TestCase):
                 self.assertEqual(package.extractfile(f"{base}/{name}").read(), (ROOT / name).read_bytes())
             self.assertEqual(
                 package.extractfile(f"{base}/cjsh.1").read(),
-                (ROOT / "man/cjsh.1").read_bytes(),
+                (ROOT / "docs/man/cjsh.1").read_bytes(),
             )
             self.assertEqual(package.getmember(f"{base}/cjsh").mode & 0o777, 0o755)
         notices = (ROOT / "THIRD_PARTY_NOTICES").read_text(encoding="utf-8")
@@ -142,8 +142,8 @@ class ReleaseNoticeTests(unittest.TestCase):
                     self.assertEqual(installed.read_bytes(), (ROOT / name).read_bytes())
 
     def test_cmake_installs_man_page_with_prefix_mandir_and_destdir(self):
-        man_source = ROOT / "man/cjsh.1"
-        self.assertTrue(man_source.is_file(), "Missing man/cjsh.1")
+        man_source = ROOT / "docs/man/cjsh.1"
+        self.assertTrue(man_source.is_file(), "Missing docs/man/cjsh.1")
         build = self.directory / "build-man"
         for mandir in ("share/man", "custom-man"):
             with self.subTest(mandir=mandir):
@@ -166,7 +166,7 @@ class ReleaseNoticeTests(unittest.TestCase):
                 self.assertEqual(installed.read_bytes(), man_source.read_bytes())
 
     def test_man_page_covers_cli_options_and_passes_mandoc_lint(self):
-        man_source = ROOT / "man/cjsh.1"
+        man_source = ROOT / "docs/man/cjsh.1"
         man_text = man_source.read_text(encoding="utf-8")
         flags_source = (ROOT / "cjsh-core/src/shell/flags.cpp").read_text(encoding="utf-8")
         table = flags_source.split("static struct option long_options[] = {", 1)[1].split(
@@ -176,7 +176,7 @@ class ReleaseNoticeTests(unittest.TestCase):
         self.assertGreater(len(long_options), 20)
         normalized_man = man_text.replace(r"\-", "-")
         for option in long_options:
-            self.assertIn(f"--{option}", normalized_man, f"man/cjsh.1 omits --{option}")
+            self.assertIn(f"--{option}", normalized_man, f"docs/man/cjsh.1 omits --{option}")
         dialects = man_text.split(".SH DIALECTS\n", 1)[1].split("\n.SH ", 1)[0]
         for dialect in ("cjsh", "posix", "bash", "dash", "ksh93", "zsh"):
             self.assertIn(f".B {dialect}\n", dialects)

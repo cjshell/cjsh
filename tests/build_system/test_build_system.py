@@ -776,7 +776,7 @@ class BuildSystemConfigurationTests(unittest.TestCase):
         repo.mkdir()
         for name in ("CMakeLists.txt", "LICENSE", "THIRD_PARTY_NOTICES", "README.md"):
             shutil.copyfile(self.source_dir / name, repo / name)
-        for name in ("cmake", "cjsh-core", "cjsh-isocline", "man", "tests"):
+        for name in ("cmake", "cjsh-core", "cjsh-isocline", "docs/man", "tests"):
             shutil.copytree(
                 self.source_dir / name, repo / name, symlinks=True,
                 ignore=shutil.ignore_patterns("node_modules", "__pycache__", "build"),
@@ -814,7 +814,7 @@ class BuildSystemConfigurationTests(unittest.TestCase):
         cjsh_binary = stage / "bin/cjsh"
         self.assertEqual(
             (stage / "share/man/man1/cjsh.1").read_bytes(),
-            (self.source_dir / "man/cjsh.1").read_bytes(),
+            (self.source_dir / "docs/man/cjsh.1").read_bytes(),
         )
         version = subprocess.check_output([str(cjsh_binary), "--version"], text=True, timeout=30)
         self.assertTrue(version.startswith(f"cjsh {tag} (git "), version)

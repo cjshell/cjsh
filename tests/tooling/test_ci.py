@@ -168,6 +168,11 @@ class WorkflowTests(unittest.TestCase):
             (root / "LICENSE").write_text("MIT\n")
             git("add", "LICENSE")
             self.assertEqual(docs_only(base), "")
+            git("rm", "-q", "-f", "LICENSE")
+            (root / "docs/man").mkdir(parents=True, exist_ok=True)
+            (root / "docs/man/cjsh.1").write_text(".TH CJSH 1\n")
+            git("add", "docs/man/cjsh.1")
+            self.assertEqual(docs_only(base), "")
 
     def test_external_actions_are_pinned_to_commit_shas(self):
         uses_pattern = re.compile(r"^\s*(?:-\s+)?uses:\s*(\S+)(.*)$")

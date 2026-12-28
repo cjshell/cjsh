@@ -42,7 +42,8 @@ if [ -f README.md ] && [ ! -L README.md ] &&
         ':(exclude)tests/README.md' \
         ':(exclude)tests/posix/README.md' \
         ':(exclude)tools/README.md' \
-        ':(exclude).github/maintenance/ROUTINES.md'
+        ':(exclude).github/maintenance/ROUTINES.md' &&
+    git diff --cached --quiet --no-renames "$1" -- docs/man
 then
     echo docs_only=true
 fi
