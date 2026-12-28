@@ -198,6 +198,9 @@ for name in oils yash; do
 done
 
 if [ "$force_build" -eq 1 ] || [ "$yash_changed" -eq 1 ] || [ ! -x "$yash_dir/yash" ]; then
+    if [ "$force_build" -eq 1 ]; then
+        rm -f "$yash_dir/yash"
+    fi
     if ! (cd "$yash_dir" && ./configure --disable-nls && make -j"$jobs" yash); then
         echo "Failed to build yash in $yash_dir. On Linux, install libncurses-dev (or run 'bash tools/dev-setup.sh --conformance')." >&2
         exit 1

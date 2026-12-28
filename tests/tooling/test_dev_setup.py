@@ -30,6 +30,7 @@
 
 from __future__ import annotations
 
+import importlib.util
 import os
 from pathlib import Path
 import re
@@ -38,6 +39,7 @@ import stat
 import subprocess
 import tempfile
 import unittest
+import xml.etree.ElementTree as ET
 
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -182,6 +184,48 @@ class SetupConformanceTests(unittest.TestCase):
             self.assertNotEqual(mismatch.returncode, 0)
             self.assertIn("FAIL: oils checkout", mismatch.stderr)
 
+            pins.write_text(f"oils {oils_commit}\nyash {yash_commit}\n", encoding="utf-8")
+            (dest / "yash/yash").write_text("#!/bin/sh\necho stale\n", encoding="utf-8")
+            forced = subprocess.run(
+                ["sh", str(SETUP_CONFORMANCE), "--dir", str(dest), "--pins", str(pins), "--force"],
+                env=env,
+                capture_output=True,
+                text=True,
+            )
+            self.assertEqual(forced.returncode, 0, forced.stdout + forced.stderr)
+            self.assertIn("fake-yash", (dest / "yash/yash").read_text(encoding="utf-8"))
+
+            non_git = root / "non-git-dest"
+            (non_git / "oils").mkdir(parents=True)
+            (non_git / "oils/keep.txt").write_text("do not delete\n", encoding="utf-8")
+            refused = subprocess.run(
+                ["sh", str(SETUP_CONFORMANCE), "--dir", str(non_git), "--pins", str(pins)],
+                env=env,
+                capture_output=True,
+                text=True,
+            )
+            self.assertNotEqual(refused.returncode, 0)
+            self.assertIn("Refusing to overwrite non-Git path", refused.stderr)
+            self.assertTrue((non_git / "oils/keep.txt").is_file())
+
+            bad_pins = root / "BAD_PINS"
+            bad_pins.write_text(f"oils {oils_commit}\n", encoding="utf-8")
+            missing_pin = subprocess.run(
+                ["sh", str(SETUP_CONFORMANCE), "--dir", str(dest), "--pins", str(bad_pins)],
+                env=env,
+                capture_output=True,
+                text=True,
+            )
+            self.assertEqual(missing_pin.returncode, 1)
+
+            bad_opt = subprocess.run(
+                ["sh", str(SETUP_CONFORMANCE), "--unknown-flag"],
+                env=env,
+                capture_output=True,
+                text=True,
+            )
+            self.assertEqual(bad_opt.returncode, 2)
+
 
 class DevSetupTests(unittest.TestCase):
     @unittest.skipUnless(shutil.which("bash"), "dev-setup.sh tests require bash.")
@@ -309,6 +353,122 @@ class DevSetupTests(unittest.TestCase):
         self.assertIn("libncurses-dev", ubuntu.stdout)
         self.assertIn("setup-conformance.sh", ubuntu.stdout)
 
+        for distro, expected_tool, expected_pkg in (
+            ("fedora", "dnf", "ncurses-devel"),
+            ("arch", "pacman", "compiler-rt"),
+            ("alpine", "apk", "ncurses-dev"),
+        ):
+            with self.subTest(distro=distro):
+                result = subprocess.run(
+                    [bash, str(DEV_SETUP), "--all", "--dry-run", "--yes"],
+                    env=dict(os.environ, CJSH_DEV_SETUP_OS="Linux", CJSH_DEV_SETUP_DISTRO=distro),
+                    capture_output=True,
+                    text=True,
+                )
+                self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+                self.assertIn(expected_tool, result.stdout)
+                self.assertIn(expected_pkg, result.stdout)
+                self.assertIn("setup-conformance.sh", result.stdout)
+
+        unsupported_distro = subprocess.run(
+            [bash, str(DEV_SETUP), "--core", "--dry-run"],
+            env=dict(os.environ, CJSH_DEV_SETUP_OS="Linux", CJSH_DEV_SETUP_DISTRO="plan9"),
+            capture_output=True,
+            text=True,
+        )
+        self.assertEqual(unsupported_distro.returncode, 1)
+        self.assertIn("Unsupported Linux distribution", unsupported_distro.stderr)
+
+        unsupported_os = subprocess.run(
+            [bash, str(DEV_SETUP), "--core", "--dry-run"],
+            env=dict(os.environ, CJSH_DEV_SETUP_OS="MSYS_NT"),
+            capture_output=True,
+            text=True,
+        )
+        self.assertEqual(unsupported_os.returncode, 1)
+        self.assertIn("Unsupported OS", unsupported_os.stderr)
+
+        unknown_opt = subprocess.run(
+            [bash, str(DEV_SETUP), "--unknown-flag"],
+            capture_output=True,
+            text=True,
+        )
+        self.assertEqual(unknown_opt.returncode, 2)
+
+    @unittest.skipUnless(shutil.which("bash"), "dev-setup.sh tests require bash.")
+    def test_check_docs_sanitizers_and_conformance_profiles(self) -> None:
+        bash = shutil.which("bash")
+        assert bash is not None
+        with tempfile.TemporaryDirectory(prefix="cjsh-profiles-") as directory:
+            root = Path(directory).resolve()
+            bin_dir = make_fake_bin(root, extra_system_tools=("git",))
+            env = {
+                "PATH": str(bin_dir),
+                "HOME": str(root),
+                "CJSH_DEV_SETUP_CONFORMANCE_DIR": str(root / "missing-conformance"),
+            }
+
+            san_missing = subprocess.run(
+                [bash, str(DEV_SETUP), "--check", "--sanitizers"],
+                env=env,
+                capture_output=True,
+                text=True,
+            )
+            self.assertEqual(san_missing.returncode, 1)
+            self.assertIn("FAIL Clang", san_missing.stdout)
+
+            write_executable(bin_dir / "clang", "#!/bin/sh\necho 'clang version 19.0.0'\n")
+            write_executable(bin_dir / "clang++", "#!/bin/sh\necho 'clang version 19.0.0'\n")
+            san_ok = subprocess.run(
+                [bash, str(DEV_SETUP), "--check", "--sanitizers"],
+                env=env,
+                capture_output=True,
+                text=True,
+            )
+            self.assertEqual(san_ok.returncode, 0, san_ok.stdout + san_ok.stderr)
+            self.assertIn("OK   Clang", san_ok.stdout)
+
+            docs_missing = subprocess.run(
+                [bash, str(DEV_SETUP), "--check", "--docs"],
+                env=env,
+                capture_output=True,
+                text=True,
+            )
+            self.assertEqual(docs_missing.returncode, 1)
+            self.assertIn("FAIL MkDocs", docs_missing.stdout)
+            self.assertIn("FAIL Node.js", docs_missing.stdout)
+
+            write_executable(bin_dir / "mkdocs", "#!/bin/sh\necho 'mkdocs, version 1.6.1'\n")
+            write_executable(bin_dir / "node", "#!/bin/sh\necho 'v22.11.0'\n")
+            docs_old_node = subprocess.run(
+                [bash, str(DEV_SETUP), "--check", "--docs"],
+                env=env,
+                capture_output=True,
+                text=True,
+            )
+            self.assertEqual(docs_old_node.returncode, 1)
+            self.assertIn("FAIL Node.js", docs_old_node.stdout)
+
+            write_executable(bin_dir / "node", "#!/bin/sh\necho 'v24.1.0'\n")
+            docs_ok = subprocess.run(
+                [bash, str(DEV_SETUP), "--check", "--docs"],
+                env=env,
+                capture_output=True,
+                text=True,
+            )
+            self.assertEqual(docs_ok.returncode, 0, docs_ok.stdout + docs_ok.stderr)
+            self.assertIn("OK   MkDocs", docs_ok.stdout)
+            self.assertIn("OK   Node.js", docs_ok.stdout)
+
+            conf_missing = subprocess.run(
+                [bash, str(DEV_SETUP), "--check", "--conformance"],
+                env=env,
+                capture_output=True,
+                text=True,
+            )
+            self.assertEqual(conf_missing.returncode, 1)
+            self.assertIn("FAIL Conformance", conf_missing.stdout)
+
     @unittest.skipUnless(shutil.which("bash"), "tools/ci.sh test requires bash.")
     def test_local_ci_accepts_versioned_llvm23_binaries(self) -> None:
         bash = shutil.which("bash")
@@ -383,6 +543,57 @@ class ToolsLayoutTests(unittest.TestCase):
         ).strip()
         self.assertEqual(Path(resolved), ROOT.resolve())
         self.assertIn('os.path.join(os.path.dirname(__file__), "..", "..")', record_py.read_text(encoding="utf-8"))
+
+
+class DemoRenderTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls) -> None:
+        spec = importlib.util.spec_from_file_location("cjsh_demo_render", ROOT / "tools/demos/render.py")
+        assert spec is not None and spec.loader is not None
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        cls.render_mod = module
+
+    def test_colors_and_sgr_parsing(self) -> None:
+        mod = self.render_mod
+        self.assertEqual(mod.xterm256(1), mod.ANSI[1])
+        self.assertEqual(mod.xterm256(196), "#ff0000")
+        self.assertEqual(mod.xterm256(232), "#080808")
+        self.assertEqual(mod.color([38, 5, 196], 0), ("#ff0000", 3))
+        self.assertEqual(mod.color([38, 2, 18, 52, 86], 0), ("#123456", 5))
+
+        runs = mod.parse_row("\x1b[1;4:3;38;2;1;2;3mhi\x1b[0m \u6f22")
+        self.assertEqual(runs[0][0], 0)
+        self.assertEqual(runs[0][1], "hi")
+        self.assertEqual(runs[0][2][0], "#010203")
+        self.assertIn("b", runs[0][2][2])
+        self.assertIn("u", runs[0][2][2])
+        # Wide CJK character starts at col 3 (after "hi" + " ") and keeps its own run.
+        self.assertEqual(runs[-1][0], 3)
+        self.assertEqual(runs[-1][1], "\u6f22")
+
+    def test_render_produces_valid_svg_with_escaped_text(self) -> None:
+        mod = self.render_mod
+        data = {
+            "w": 20,
+            "h": 2,
+            "end": 2.0,
+            "frames": [
+                {"t": 0.0, "rows": ["", ""], "cur": False, "cx": 0, "cy": 0},
+                {"t": 0.6, "rows": ["\x1b[32m$ echo <a&b>\x1b[0m", ""], "cur": True, "cx": 12, "cy": 0},
+                {"t": 1.2, "rows": ["\x1b[32m$ echo <a&b>\x1b[0m", "<a&b>"], "cur": True, "cx": 0, "cy": 1},
+            ],
+        }
+        with tempfile.TemporaryDirectory(prefix="cjsh-demo-svg-") as directory:
+            out_path = Path(directory) / "sample.svg"
+            mod.render(data, str(out_path))
+            svg_text = out_path.read_text(encoding="utf-8")
+            self.assertIn("sample.svg", svg_text)
+            self.assertIn("MIT License", svg_text)
+            self.assertIn("&lt;a&amp;b&gt;", svg_text)
+            self.assertIn("@keyframes play", svg_text)
+            root = ET.fromstring(svg_text)
+            self.assertTrue(root.tag.endswith("svg"))
 
 
 if __name__ == "__main__":
