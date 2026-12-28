@@ -421,7 +421,7 @@ expires, the `packages` job fails after the release is public. Then do these ste
 2. Run `gh secret set PACKAGE_UPDATE_TOKEN -R cjshell/cjsh`, and paste the token at the prompt.
 3. Run the failed jobs of the release workflow again.
 
-[PACKAGING.md](PACKAGING.md) contains the instructions for people who maintain packages elsewhere.
+[PACKAGING.md](https://github.com/cjshell/packaging/blob/main/PACKAGING.md) contains the instructions for people who maintain packages elsewhere.
 
 ## Security
 

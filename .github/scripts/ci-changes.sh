@@ -36,7 +36,6 @@ if [ -f README.md ] && [ ! -L README.md ] &&
         ':(exclude)README.md' \
         ':(exclude)CHANGELOG.md' \
         ':(exclude)CONTRIBUTING.md' \
-        ':(exclude)PACKAGING.md' \
         ':(exclude)SECURITY.md' \
         ':(exclude)cjsh-core/README.md' \
         ':(exclude)cjsh-isocline/README.md' \

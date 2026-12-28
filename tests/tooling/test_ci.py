@@ -140,7 +140,6 @@ class WorkflowTests(unittest.TestCase):
             (root / "docs").mkdir()
             (root / "docs/guide.md").touch()
             for rel in (
-                "PACKAGING.md",
                 "cjsh-core/README.md",
                 "cjsh-isocline/README.md",
                 "tests/README.md",
