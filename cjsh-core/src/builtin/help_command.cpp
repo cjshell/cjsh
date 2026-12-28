@@ -54,7 +54,7 @@ std::string get_help() {
 
     output << "\nCJSH QUICK REFERENCE\n" << separator << "\n";
     output << get_version_message();
-    output << "POSIX shell scripting meets modern shell features\n";
+    output << "POSIX is only its first language\n";
 
     heading("Project source");
     output << "  Git repository:  https://github.com/cjshell/cjsh\n";

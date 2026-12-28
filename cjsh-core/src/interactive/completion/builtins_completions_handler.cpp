@@ -251,7 +251,7 @@ const std::unordered_map<std::string, CommandDoc>& builtin_command_docs() {
         add_doc("unalias", "Remove command aliases", {make_option("-a", "Remove all aliases")});
 
         add_doc(
-            "cjsh", "POSIX Shell Scripting meets Modern Shell Features",
+            "cjsh", "POSIX is only its first language",
             {make_option("-h", "Enable command hashing"),
              make_option("--help", "Display help message and exit"),
              make_option("-v", "Print shell input lines"),
