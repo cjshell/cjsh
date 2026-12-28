@@ -42,6 +42,7 @@ if [ -f README.md ] && [ ! -L README.md ] &&
         ':(exclude)cjsh-isocline/README.md' \
         ':(exclude)tests/README.md' \
         ':(exclude)tests/posix/README.md' \
+        ':(exclude)tools/README.md' \
         ':(exclude).github/maintenance/ROUTINES.md'
 then
     echo docs_only=true

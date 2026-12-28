@@ -146,6 +146,7 @@ class WorkflowTests(unittest.TestCase):
                 "tests/README.md",
                 "tests/posix/README.md",
                 "tests/docs/check.py",
+                "tools/README.md",
                 ".github/maintenance/ROUTINES.md",
             ):
                 target = root / rel
@@ -245,7 +246,9 @@ class WorkflowTests(unittest.TestCase):
                 return parsed
 
             lf_paths = [
-                "tests/ci.sh",
+                "tools/ci.sh",
+                "tools/dev-setup.sh",
+                "tools/setup-conformance.sh",
                 "sample.cjsh",
                 "tests/lint.py",
                 "tests/fuzz/corpus/sample",

@@ -37,6 +37,29 @@ Thanks for contributing to `cjsh`. The most useful pull requests are focused, te
 - Keep feature work, refactors, and formatting-only changes in separate pull requests when possible.
 - Base pull requests on `master`.
 
+## Quick Start
+
+Choose one of two ways to prepare your development environment.
+
+### Option 1: Dev Container or GitHub Codespaces
+
+Open this repository in a Dev Container (VS Code or DevPod) or in GitHub Codespaces.
+The configuration in [.devcontainer/devcontainer.json](.devcontainer/devcontainer.json) uses Ubuntu 24.04 with GCC, Clang, LLVM 23 (`clang-format`, `clang-tidy`, `clangd`), CMake, Ninja, `ccache`, Python 3, sanitizers, and reference shells.
+When the container starts, it runs `sh tools/setup-conformance.sh` to clone and compile the pinned conformance suites automatically.
+
+### Option 2: Native host setup
+
+Use [tools/dev-setup.sh](tools/dev-setup.sh) on macOS, Ubuntu, Debian, Fedora, Arch, or Alpine (and on Windows under WSL 2):
+
+```bash
+bash tools/dev-setup.sh --check          # inspect missing tools and versions
+bash tools/dev-setup.sh --core           # install compiler, CMake, Ninja, Python 3, and ccache
+bash tools/dev-setup.sh --all            # install core, LLVM 23 lint, sanitizers, conformance, and docs
+bash tools/dev-setup.sh --all --dry-run  # preview commands without installing packages
+```
+
+See [tools/README.md](tools/README.md) for all helper scripts and profile options.
+
 ## Tooling
 
 You will need:
@@ -50,10 +73,19 @@ You will need:
 
 ## Build
 
-From the repository root:
+From the repository root, for a fast build and targeted tests without the external conformance suites:
 
 ```bash
 git clone https://github.com/cjshell/cjsh && cd cjsh
+cmake --preset release-artifact
+cmake --build --preset release-artifact --parallel
+ctest --preset release-artifact -R '^shell\.test_alias$' --output-on-failure
+```
+
+For the full `release` preset (which also enables the pinned Oils and yash conformance suites):
+
+```bash
+sh tools/setup-conformance.sh
 cmake --preset release
 cmake --build --preset release --parallel
 ```
@@ -70,13 +102,14 @@ List presets with `cmake --list-presets`.
 
 ## Local Verification
 
-Run `bash tests/ci.sh` from the repository root for the release build, tooling tests, lint, and CTest.
-The script checks `PATH` for `clang-format` and `clang-tidy` from LLVM 23. If necessary, it checks Homebrew for `llvm@23`.
+Run `bash tools/ci.sh` from the repository root for the release build, tooling tests, lint, and CTest.
+The script checks `PATH` for `clang-format` and `clang-tidy` (or `clang-format-23` and `clang-tidy-23`) from LLVM 23.
+If necessary, it checks Homebrew for `llvm@23`.
 Set `CJSH_OILS_SPEC_DIR` or `CJSH_YASH_SRC_DIR` to override the corresponding CMake cache entry.
 For each remaining empty path, the script checks the main worktree for the pinned checkout under `build/conformance/{oils,yash}`.
 
 Use CTest for all automated tests. Before opening a pull request, run the checks that match the scope of your change.
-For the full release tests, configure the pinned checkouts first. [Conformance test setup](tests/README.md#conformance-corpus-and-crash-matrix-tests)
+For the full release tests, prepare the pinned checkouts with `sh tools/setup-conformance.sh`. See [Conformance test setup](tests/README.md#conformance-corpus-and-crash-matrix-tests).
 
 ```bash
 ctest --preset release --parallel 4

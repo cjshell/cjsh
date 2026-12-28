@@ -126,7 +126,7 @@ jobs:
         with:
           python-version: '3.13'
       - run: brew install bash dash-shell fish
-      - run: sh .github/scripts/setup-conformance.sh
+      - run: sh tools/setup-conformance.sh
       - run: cmake --preset release
       - run: cmake --build --preset release --target cjsh --parallel 2
       - name: Measure conformance and noninteractive workloads

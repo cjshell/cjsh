@@ -55,6 +55,6 @@ or [build from source](https://cjshell.github.io/cjsh/how-to/install/#build-from
 
 ## Project
 
-- [Contributing](CONTRIBUTING.md) and [testing](tests/README.md)
+- [Contributing](CONTRIBUTING.md), [developer tools](tools/README.md), and [testing](tests/README.md)
 - [Security policy](SECURITY.md) and private reporting. `--secure` does not provide a sandbox.
 - [MIT license](LICENSE) and [third-party notices](THIRD_PARTY_NOTICES)

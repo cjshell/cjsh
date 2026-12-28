@@ -115,7 +115,7 @@ jobs:
           fi
 
       - name: Prepare pinned conformance suites
-        run: sh .github/scripts/setup-conformance.sh
+        run: sh tools/setup-conformance.sh
 
       - name: Set up the compiler cache
         uses: ./.github/actions/ccache
@@ -321,7 +321,7 @@ jobs:
         run: sudo apt-get update && sudo apt-get install -y libncurses-dev
 
       - name: Prepare pinned conformance suites
-        run: sh .github/scripts/setup-conformance.sh
+        run: sh tools/setup-conformance.sh
 
       - name: Configure
         env:

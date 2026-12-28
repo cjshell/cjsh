@@ -37,6 +37,6 @@ tests/shell/resources/** text eol=lf
 # update_baseline.sh generates the baseline files.
 tests/conformance/baseline/** text eol=lf linguist-generated
 
-# .github/scripts/demos/record.py generates these files.
+# tools/demos/record.py generates these files.
 docs/src/demos/*.svg linguist-generated
 docs/src/cjsh_recording.svg linguist-generated

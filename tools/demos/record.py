@@ -34,8 +34,8 @@ HOME, so your own history and startup files are not used or changed.
 
 Requires tmux and git. Run from the repository root after a release build:
 
-    .github/scripts/demos/record.py              # record every scene
-    .github/scripts/demos/record.py completions  # record one scene
+    tools/demos/record.py              # record every scene
+    tools/demos/record.py completions  # record one scene
 """
 
 import argparse
@@ -54,7 +54,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import render  # noqa: E402
 import scenes  # noqa: E402
 
-ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "..", ".."))
+ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
 SOCKET = f"cjsh-demo-{os.getpid()}"
 BASE_RC = """cjshopt history-tag-expansion off
 abbr gs='git status --short --branch'

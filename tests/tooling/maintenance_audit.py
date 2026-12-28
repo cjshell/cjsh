@@ -60,6 +60,7 @@ DOC_FILES = (
     "README.md",
     "CONTRIBUTING.md",
     "tests/README.md",
+    "tools/README.md",
     "cjsh-core/README.md",
     "cjsh-isocline/README.md",
     ".github/maintenance/ROUTINES.md",

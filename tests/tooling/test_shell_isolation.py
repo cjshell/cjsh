@@ -150,7 +150,7 @@ EOF
             self.assertNotIn("other_pgrp_zombie", list_result.stdout)
 
     def test_scripts_support_worker_cap_environment_variables(self) -> None:
-        ci_script = (ROOT / "tests/ci.sh").read_text(encoding="utf-8")
+        ci_script = (ROOT / "tools/ci.sh").read_text(encoding="utf-8")
         self.assertIn("CJSH_BUILD_JOBS", ci_script)
         self.assertIn("CJSH_LINT_JOBS", ci_script)
         self.assertIn("CJSH_TEST_JOBS", ci_script)

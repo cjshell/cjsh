@@ -164,7 +164,7 @@ jobs:
 
       - name: Prepare pinned conformance suites
         if: matrix.target == 'macos-arm64'
-        run: sh .github/scripts/setup-conformance.sh
+        run: sh tools/setup-conformance.sh
 
       - name: Configure
         env:

@@ -585,8 +585,8 @@ class BuildSystemConfigurationTests(unittest.TestCase):
             main.mkdir()
             subprocess.run(["git", "init", "-q", "--separate-git-dir", main / ".git", work],
                            check=True)
-            (work / "tests").mkdir()
-            shutil.copy(self.source_dir / "tests/ci.sh", work / "tests")
+            (work / "tools").mkdir()
+            shutil.copy(self.source_dir / "tools/ci.sh", work / "tools")
             tools = root / "tools"
             tools.mkdir()
             for tool in ("dirname", "git", "grep"):
@@ -612,7 +612,7 @@ class BuildSystemConfigurationTests(unittest.TestCase):
             env.pop("CJSH_YASH_SRC_DIR", None)
 
             def configure() -> dict[str, str]:
-                result = subprocess.run([shutil.which("bash"), "tests/ci.sh"], cwd=work,
+                result = subprocess.run([shutil.which("bash"), "tools/ci.sh"], cwd=work,
                                         env=env, text=True, capture_output=True)
                 self.assertEqual(result.returncode, 42, result.stdout + result.stderr)
                 return parse_cmake_cache(work / "build/release/CMakeCache.txt")
@@ -649,6 +649,7 @@ class BuildSystemConfigurationTests(unittest.TestCase):
         self.assertNotEqual(result.returncode, 0, result.stdout)
         self.assertIn("6 tests failed out of 6", result.stdout)
         self.assertIn("conformance.oils.bash", result.stdout)
+        self.assertIn("sh tools/setup-conformance.sh", result.stdout)
         self.assertIn("-DCJSH_OILS_SPEC_DIR=", result.stdout)
         self.assertIn("-DCJSH_YASH_SRC_DIR=", result.stdout)
 

@@ -296,8 +296,10 @@ Every machine gets the same environment from the harness.
 - The script of a case is outside its directory, because some cases list all files.
 
 The Oils and yash suites stay outside this repository because of their licenses (Apache-2.0 and
-GPL-2.0-or-later). Check out each suite at the commit in `conformance/PINS`. A test fails with a
-message when the checkout is at another commit. Then configure with the checkout directories:
+GPL-2.0-or-later). Run `sh tools/setup-conformance.sh` to clone both suites at the commits in
+`conformance/PINS` under `build/conformance/{oils,yash}` and compile the `yash` binary.
+A test fails with a message when a checkout is at another commit.
+You can also clone them elsewhere and configure with the checkout directories:
 
 ```sh
 cmake --preset release \
