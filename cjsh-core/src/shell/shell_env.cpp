@@ -545,10 +545,10 @@ void variable_changed(std::string_view name) {
         return;
     }
     if (name == "GLOBIGNORE" && shell) {
-        // Patterns turn dotglob on. Only the removal of the variable turns it off, as in Bash.
+        // Any text turns dotglob on. Only the removal of the variable turns it off, as in Bash.
         const bool is_set = shell_variable_is_set("GLOBIGNORE");
         g_globignore = is_set ? get_shell_variable_value("GLOBIGNORE") : std::string();
-        if (!is_set || g_globignore.find_first_not_of(':') != std::string::npos) {
+        if (!is_set || !g_globignore.empty()) {
             shell->set_globignore_dotglob(is_set);
         }
         return;
