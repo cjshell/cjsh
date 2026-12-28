@@ -2519,11 +2519,14 @@ int ShellScriptInterpreter::execute_conditional(const std::vector<syntax::Word>&
                                 part.kind == syntax::WordPartKind::DoubleQuoted ||
                                 part.kind == syntax::WordPartKind::DollarSingleQuoted ||
                                 part.kind == syntax::WordPartKind::Escape;
+            // Ksh keeps . ^ $ and + active in quoted text. Zsh keeps each operator active.
+            const std::string_view literal = !quoted || config::is_zsh_mode() ? ""
+                                             : config::is_ksh_mode()          ? "\\|()[]{}*?"
+                                                                              : "\\.^$|()[]{}*+?";
             std::string expanded;
             (void)expand_value_part(part, source, false, expanded);
             for (const char ch : expanded) {
-                if (quoted && !config::is_zsh_mode() && !config::is_ksh_mode() &&
-                    std::string_view("\\.^$|()[]{}*+?").find(ch) != std::string_view::npos) {
+                if (literal.find(ch) != std::string_view::npos) {
                     expression += '\\';
                 }
                 expression += ch;
@@ -4284,11 +4287,13 @@ void set_zsh_array_flags(ArrayFields& array, std::string_view flags, bool associ
     }
 }
 
+constexpr std::string_view kZshPatternCharacters = "*?[]()|\\#~^<>";
+
 std::string quote_zsh_parameter(const std::string& value, std::string_view flag) {
     if (flag == "b") {
         std::string result;
         for (const char ch : value) {
-            if (std::string_view("*?[]()|\\#~^<>").find(ch) != std::string_view::npos) {
+            if (kZshPatternCharacters.find(ch) != std::string_view::npos) {
                 result += '\\';
             }
             result += ch;
@@ -7123,11 +7128,13 @@ std::string ShellScriptInterpreter::expand_match_word(const syntax::Word& word,
     }
     std::string result;
     bool in_bracket = false;
+    // Zsh groups and operators do not depend on extglob.
+    const std::string_view active = config::is_zsh_mode() ? kZshPatternCharacters : "*?[]\\";
     const auto append = [&](const std::string& value, bool quoted) {
         bool escaped = false;
         for (const char ch : value) {
             if (pattern && quoted &&
-                (std::string_view("*?[]\\").find(ch) != std::string_view::npos ||
+                (active.find(ch) != std::string_view::npos ||
                  (in_bracket && std::string_view("-!^:.=").find(ch) != std::string_view::npos) ||
                  (config::extglob_enabled &&
                   std::string_view("+@!()|").find(ch) != std::string_view::npos))) {

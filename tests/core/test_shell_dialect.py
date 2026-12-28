@@ -556,6 +556,9 @@ f""",
          'echo "${a[1]}"; typeset -p r',
          "a[1]:two\nchanged\ntypeset -n r='a[1]'\n"),
         ("pat='[^]]'; s='ab^cd^'; echo ${s//$pat/z}", "zzzzzz\n"),
+        ('for p in "a*c" "a|b" "(a)" "[a]" "a{2}" "a?" \'a\\b\' "a.c"; do for s in "$p" aac a aa b abc ab; do '
+         '[[ $s =~ ^"$p"$ ]] && printf "<%s>" "$s"; done; done; echo',
+         '<a*c><a|b><(a)><[a]><a{2}><a?><a\\b><a.c><aac><abc>\n'),
         ('[[ foo123 =~ ([a-z]+)([0-9]+) ]]; echo "${BASH_REMATCH[0]-unset}:${BASH_REMATCH[1]-unset}"',
          "unset:unset\n"),
         ('IFS=:; set -- x "y z"; at="$@"; bare=$@; star="$*"; bare_star=$*; '
@@ -953,6 +956,16 @@ f""",
          'old\nnew\nok\n'),
         ('[[ foo == (foo|bar) ]] && echo group; setopt shglob; [[ foo == (foo|bar) ]] || echo literal; '
          'unsetopt shglob; [[ foo == (foo|bar) ]] && echo again', 'group\nliteral\nagain\n'),
+        ('p="(a|b)"; for s in a "$p"; do [[ $s == "$p" ]] && echo "1:$s"; [[ $s == $p ]] && echo "2:$s"; '
+         '[[ $s == \'(a|b)\' ]] && echo "3:$s"; [[ $s == \\(a\\|b\\) ]] && echo "4:$s"; '
+         'case $s in "$p") echo "5:$s";; esac; done',
+         '1:(a|b)\n2:(a|b)\n3:(a|b)\n4:(a|b)\n5:(a|b)\n'),
+        ('p="(a|b)"; x="ab"; y="${p}c"; echo "${x#"$p"}:${y#"$p"}:${x/"$p"/z}:${y/"$p"/z}"; '
+         'a=(a b "$p"); echo ${a:#"$p"}; [[ ab == "$p"(a|b) || ab != (a|b)"b" ]] || echo mixed',
+         'ab:c:ab:zc\na b\nmixed\n'),
+        ('setopt extendedglob; for p in "^a" "a~b" "a#" "<1-9>" "(#i)a"; do '
+         '[[ $p == "$p" && b != "$p" && a != "$p" && 5 != "$p" && A != "$p" ]] && echo -n ok; done; echo',
+         'okokokokok\n'),
         ('emulate; s="a b"; emulate sh; emulate; set -- $s; echo $#; '
          '[[ -o shglob && -o posixbuiltins && -o ksharrays ]] && echo sh-options; '
          'emulate zsh; set -- $s; echo $#; emulate',

@@ -3428,8 +3428,7 @@ std::string VariableManager::resolve_nameref_reference(const std::string& refere
         if (target.empty()) {
             return current;
         }
-        // only the nameref's own text is expanded here, never a subscript that an
-        // earlier expansion produced from data.
+        // The target can come from data, so its subscript cannot run a command.
         const size_t open = target.find('[');
         if (open != std::string::npos && target.find_first_of("$`", open) != std::string::npos &&
             shell && shell->get_interpreter() != nullptr) {
@@ -3445,23 +3444,12 @@ std::string VariableManager::resolve_nameref_reference(const std::string& refere
                 }
             } scope{expanding_namerefs_, parsed.name};
             const std::string name = target.substr(0, open);
-            const auto& arrays = is_local_variable(name) ? get_local_associative_array(name)
-                                                         : get_global_associative_array(name);
-            auto* interpreter = shell->get_interpreter();
-            if (arrays != nullptr) {
-                std::string index = target.substr(open + 1, target.size() - open - 2);
-                if (index.size() >= 2 && index.front() == '"' && index.back() == '"') {
-                    index = index.substr(1, index.size() - 2);
-                }
-                if (index.size() < 2 || index.front() != '\'' || index.back() != '\'') {
-                    target = name + '[' +
-                             cjsh_env::quote_shell_value(interpreter->expand_substitutions(index)) +
-                             ']';
-                }
-            } else {
-                const std::string suffix = interpreter->expand_substitutions(target.substr(open));
-                target.resize(open);
-                target += suffix;
+            const bool associative = is_associative_array(name);
+            const std::string index = target.substr(open + 1, target.size() - open - 2);
+            if (!associative || index.size() < 2 || index.front() != '\'' || index.back() != '\'') {
+                const std::string key =
+                    shell->get_interpreter()->expand_subscript(index, !associative);
+                target = name + '[' + (associative ? cjsh_env::quote_shell_value(key) : key) + ']';
             }
         }
         if (parsed.has_index && target.find('[') != std::string::npos) {

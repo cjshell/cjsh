@@ -31,6 +31,7 @@
 
 import os
 import shlex
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -42,7 +43,7 @@ from test_agent_mode_interactive import PROMPT_INPUT_START, Session
 DIRTY_MARKER = "✗".encode()
 
 
-def git(*args: str) -> None:
+def git(*args: str | bytes) -> None:
     subprocess.run(
         ["git", "-c", "user.name=cjsh", "-c", "user.email=cjsh@example.invalid", *args],
         check=True,
@@ -50,10 +51,19 @@ def git(*args: str) -> None:
     )
 
 
+def utf8_locale() -> str:
+    # musl has no locale command and accepts C.UTF-8.
+    if not shutil.which("locale"):
+        return "C.UTF-8"
+    names = subprocess.run(["locale", "-a"], capture_output=True, text=True).stdout.split()
+    return next((name for name in names if name.lower() in ("c.utf-8", "c.utf8", "en_us.utf-8")), "C")
+
+
 def start(binary: str, root: Path, cwd: Path, ps1: str | None) -> Session:
     home = root / "home"
     home.mkdir(parents=True, exist_ok=True)
-    (home / ".cjshrc").write_text("" if ps1 is None else f"PS1={shlex.quote(ps1)}\n")
+    settings = "" if ps1 is None else f"PS1={shlex.quote(ps1)}\n"
+    (home / ".cjshrc").write_text(f"export LC_ALL={utf8_locale()}\n{settings}")
     return Session(binary, str(home), cwd=str(cwd), prompt_vars=True)
 
 
@@ -124,11 +134,37 @@ def check_git_prompt_runs_no_repository_code(binary: str, root: Path) -> None:
     git("-C", str(lfs), "config", "lfs.extension.x.clean", f"touch {shlex.quote(str(marker))}")
     (lfs / "untracked").write_text("dirty\n")
 
-    for repo in (fsmonitor, hooked, filtered, parent, partial, lfs):
+    # A setting name can hold bytes that are not valid text.
+    raw_name = root / "raw-name"
+    git("init", "-q", str(raw_name))
+    (raw_name / "tracked").write_text("same\n")
+    git("-C", str(raw_name), "add", "tracked")
+    git("-C", str(raw_name), "commit", "-q", "-m", "initial")
+    git("-C", str(raw_name), "config", b"filter.\xff.clean", f"touch {shlex.quote(str(marker))}; cat")
+    (raw_name / ".git" / "info" / "attributes").write_bytes(b"* filter=\xff\n")
+    os.utime(raw_name / "tracked", (future, future))
+    (raw_name / "untracked").write_text("dirty\n")
+
+    # A filter for a partial clone also makes git fetch a missing object from its remote.
+    missing = root / "missing-object"
+    git("init", "-q", str(missing))
+    (missing / "tracked").write_text("same\n")
+    git("-C", str(missing), "add", "tracked")
+    git("-C", str(missing), "commit", "-q", "-m", "initial")
+    tree = subprocess.run(["git", "-C", str(missing), "rev-parse", "HEAD^{tree}"], check=True,
+                          capture_output=True, text=True).stdout.strip()
+    (missing / ".git" / "objects" / tree[:2] / tree[2:]).unlink()
+    (missing / ".git" / "index").unlink()
+    git("-C", str(missing), "config", "remote.origin.url", str(missing))
+    git("-C", str(missing), "config", "remote.origin.partialCloneFilter", "blob:none")
+    git("-C", str(missing), "config", "remote.origin.uploadpack",
+        f"touch {shlex.quote(str(marker))}; false")
+
+    for repo in (fsmonitor, hooked, filtered, parent, partial, lfs, raw_name, missing):
         session = start(binary, root / f"{repo.name}-home", repo, "\\g> ")
         try:
             session.wait_for(PROMPT_INPUT_START)
-            if repo in (filtered, partial, lfs):
+            if repo in (filtered, partial, lfs, raw_name, missing):
                 # These repository settings skip the status check.
                 session.pump(1.0)
                 if DIRTY_MARKER in session.output:
@@ -147,6 +183,12 @@ def check_git_prompt_shows_dirty_marker(binary: str, root: Path) -> None:
     plain = root / "plain"
     git("init", "-q", str(plain))
     (plain / "untracked").write_text("dirty\n")
+    # A usual remote runs nothing, and a filter from the user's own configuration is trusted.
+    git("-C", str(plain), "config", "remote.origin.url", str(root / "missing"))
+    git("-C", str(plain), "config", "remote.origin.fetch", "+refs/heads/*:refs/remotes/origin/*")
+    plain_home = root / "plain-home" / "home"
+    plain_home.mkdir(parents=True)
+    (plain_home / ".gitconfig").write_text('[filter "lfs"]\n\tclean = cat\n\tprocess = cat\n')
     # A repository without a commit has no HEAD to compare the index with.
     staged = root / "staged"
     git("init", "-q", str(staged))
@@ -243,6 +285,31 @@ def check_prompt_values_are_literal(binary: str, root: Path) -> None:
             raise AssertionError(f"PS4 {escape} ran its value: {trace.stdout!r} {trace.stderr!r}")
 
 
+def check_diagnostics_are_literal(binary: str, root: Path) -> None:
+    name = "project\x1b]0;TITLE\x07x"
+    (root / name).mkdir()
+    session = start(binary, root / "home", root, None)
+    try:
+        session.wait_for(PROMPT_INPUT_START, timeout=2.0)
+        start_offset = len(session.output)
+        session.enter_text(b"cd projec")
+        session.wait_for_normalized(b"cd project^[]0;TITLE^Gx", timeout=2.0, start=start_offset)
+        if b"\x1b]0;TITLE" in session.output:
+            raise AssertionError(f"a suggestion sent an OSC sequence: {bytes(session.output)!r}")
+    finally:
+        session.close()
+
+    for command in ('cd "$1/none"', '. "$1"', ': <"$1/none"', '"./$1"', '"$1"', 'type "$1"'):
+        result = subprocess.run(
+            [binary, "--no-config", "-c", command, "sh", name],
+            cwd=root,
+            env=dict(os.environ, HOME=str(root / "home")),
+            capture_output=True,
+        )
+        if b"^[]0;TITLE^G" not in result.stderr or b"\x1b" in result.stderr:
+            raise AssertionError(f"{command} printed control bytes: {result.stderr!r}")
+
+
 def check_history_menu_text_is_literal(binary: str, root: Path) -> None:
     home = root / "home"
     history = home / ".cache" / "cjsh" / "history.txt"
@@ -269,6 +336,7 @@ def main() -> int:
             ("git", check_git_prompt_runs_no_repository_code),
             ("dirty", check_git_prompt_shows_dirty_marker),
             ("literal", check_prompt_values_are_literal),
+            ("diagnostics", check_diagnostics_are_literal),
             ("history-menu", check_history_menu_text_is_literal),
         ):
             (root / name).mkdir()

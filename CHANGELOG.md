@@ -43,10 +43,19 @@ date where available and the tag date otherwise, in the tag's local time zone.
 
 - Agent executors now read the request from standard input. Update executors that expect a final command argument.
 
+### Fixed
+
+- Keep the outer quotes of an `alias` or `abbr` value, as Bash does. Previously, cjsh removed one pair of quotes around the whole value.
+- In the `ksh93` dialect, treat quoted `\ | ( ) [ ] { } * ?` in `=~` as literal text, as ksh 93u+m does.
+- Expand a nameref target such as `map["$name" suffix]` to the same key as Bash.
+
 ### Security
 
 - Replace unsafe control bytes in diagnostics with visible text.
 - Keep agent requests out of child process arguments.
+- Examine more repository settings before the prompt reads the Git status. The result no longer depends on the locale.
+- In the `zsh` dialect, treat quoted text and unquoted parameter values as literal text in `[[ ]]`, `case`, and parameter patterns.
+- Apply the documented subscript rules to nameref targets.
 
 ## [2.2.0] - 2026-12-27
 

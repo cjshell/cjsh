@@ -611,6 +611,7 @@ A function that starts with `function name` has a separate variable scope. A fun
 Use `typeset` to declare a variable. Use `set -A name value ...` to replace an indexed array. The first index is zero.
 
 - Use `${.sh.match[0]}` for the full match after `[[ text =~ pattern ]]`. Index 1 selects the first capture.
+- Quotes in an `=~` pattern do not change `.`, `^`, `$`, or `+`. Quotes make the other operators literal text.
 - A numeric redirection prefix has one digit. For example, `echo ok 12>out` writes `ok 12` to `out`.
 - Use `nameref ref=name` to read or change `name` through `ref`. The expansion `${!ref}` gives the target name.
 - A function that starts with `function` gets its own `OPTIND` for `getopts`.

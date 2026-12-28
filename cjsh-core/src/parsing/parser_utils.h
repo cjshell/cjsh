@@ -74,10 +74,8 @@ struct NamedLoopHeader {
 NamedLoopHeader parse_named_loop_header(std::string header, std::string_view keyword,
                                         bool posix_mode);
 
-bool parse_assignment(const std::string& arg, std::string& name, std::string& value,
-                      bool strip_surrounding_quotes = false);
-bool parse_env_assignment(const std::string& arg, std::string& name, std::string& value,
-                          bool strip_surrounding_quotes = false);
+bool parse_assignment(const std::string& arg, std::string& name, std::string& value);
+bool parse_env_assignment(const std::string& arg, std::string& name, std::string& value);
 
 struct AssignmentOperand {
     std::string name;

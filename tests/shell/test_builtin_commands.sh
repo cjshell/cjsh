@@ -1076,6 +1076,13 @@ else
     fail_test "readonly -p empty variable reported '$OUT'"
 fi
 
+OUT=$("$CJSH_PATH" --no-config -c "abbr q=\"'one two'\"; abbr" 2>&1)
+if [ "$OUT" = "abbr q=''\\''one two'\\'''" ]; then
+    pass_test "abbr keeps the outer quotes of its value"
+else
+    fail_test "abbr outer quotes reported '$OUT'"
+fi
+
 OUT=$("$CJSH_PATH" --no-config -c 'abbr "a b=val"' 2>&1)
 if [ "$?" -eq 1 ] && printf '%s\n' "$OUT" | grep -Fq 'cannot contain whitespace'; then
     pass_test "abbr rejects whitespace in abbreviation names"

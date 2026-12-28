@@ -189,7 +189,7 @@ bool is_assignment_token(const std::string& token) {
 std::string normalize_assignment_identifier(const std::string& token) {
     std::string lhs;
     std::string rhs;
-    if (!parse_assignment(token, lhs, rhs, false)) {
+    if (!parse_assignment(token, lhs, rhs)) {
         return "";
     }
 

@@ -397,6 +397,12 @@ unalias -a e other
 echo \"s=\$?\"
 alias" "posix bash"
 
+# The quotes of a value belong to the value.
+alias_check "an alias keeps the outer quotes of its value" "<a;b>" "alias show=\"'printf' '<%s>' 'a;b'\"
+show"
+alias_check "an alias keeps the double quotes of its value" "<a  b>" "alias show='\"printf\" \"<%s>\" \"a  b\"'
+show"
+
 # Bash rejects a slash in an alias name. dash accepts it.
 alias_check "the bash dialect rejects a slash in an alias name" "s=1" "alias a/b=echo 2>/dev/null; echo \"s=\$?\"" "bash"
 alias_check "an alias name can have a slash" "s=0" "alias a/b=echo 2>/dev/null; echo \"s=\$?\"" "posix native"

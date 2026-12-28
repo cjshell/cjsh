@@ -144,12 +144,21 @@ line_error "empty key" 'declare -A m; e=; m[$e]=1'
 
 # A value cannot run a command.
 for use in 'echo "$((ref))"' 'echo "${!ref}"' 'printf -v "$ref" 1' 'read "$ref" <<< 1' \
-    'unset -v "$ref"' 'test -v "$ref"' '[[ -v "$ref" ]]'; do
+    'unset -v "$ref"' 'test -v "$ref"' '[[ -v "$ref" ]]' \
+    'declare -n r="$ref"; echo "$r"' 'declare -n r="$ref"; r=1' 'declare -n r="$ref"; unset r' \
+    'declare -n r; r=$ref; echo "$r"' 'declare -n r="x[$ref]"; echo "$r"' \
+    'f() { local -n r=$1; read r <<< 1; }; f "$ref"' \
+    'declare -A m; declare -n r="m[${ref#x[}"; echo "$r"'; do
     both "no command from a value in $use" "clean" \
         "x=(1 2); ref='x[\$(touch ran)0]'
 $use
 if test -e ran; then rm ran; echo ran; else echo clean; fi"
 done
+
+both "a nameref target expands parameters and arithmetic" "b c b c new" \
+    'x=(a b c); i=1; declare -A m=(["k 1"]=c)
+     declare -n r='\''x[$i]'\'' s='\''x[$((i + 1))]'\'' t='\''x[${i}]'\'' u='\''m["k" $i]'\''
+     echo -n "$r $s $t $u "; r=new; echo "${x[1]}"'
 
 # Arithmetic errors.
 line_error "division by zero" 'echo $((1/0))'

@@ -108,7 +108,7 @@ bool assign_or_print_named_entries(const std::vector<std::string>& args, size_t 
     for (size_t i = start_index; i < args.size(); ++i) {
         std::string name;
         std::string value;
-        if (!list_only && parse_assignment(args[i], name, value, !ksh && !zsh)) {
+        if (!list_only && parse_assignment(args[i], name, value)) {
             define_only = ksh;
             if (!validate_name(name)) {
                 all_successful = false;

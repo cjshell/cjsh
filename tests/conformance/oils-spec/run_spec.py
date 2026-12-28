@@ -55,6 +55,9 @@ NATIVE_AND_BASH_RESULTS = {
     # The case turns POSIX mode on. An assignment to a readonly variable then ends the shell with
     # status 2, as in dash and yash.
     ('bugs', 45): {'status': 2},
+    # A nameref subscript cannot run a command, although Bash allows it. The section about
+    # subscripts in docs/src/reference/language-compatibility.md describes this difference.
+    ('nameref', 546): {'status': 1, 'stdout': ''},
 }
 BASH_RESULTS = {
     # Bash 5.3 rejects a single-quoted operand in arithmetic. Older releases removed the quotes.

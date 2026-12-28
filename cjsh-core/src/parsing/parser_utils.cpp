@@ -700,26 +700,14 @@ NamedLoopHeader parse_named_loop_header(std::string header, std::string_view key
     return result;
 }
 
-bool parse_assignment(const std::string& arg, std::string& name, std::string& value,
-                      bool strip_surrounding_quotes) {
-    if (!split_on_first_equals(arg, name, value, true)) {
-        return false;
-    }
-
-    if ((strip_surrounding_quotes && value.size() >= 2) &&
-        ((value.front() == '"' && value.back() == '"') ||
-         (value.front() == '\'' && value.back() == '\''))) {
-        value = value.substr(1, value.size() - 2);
-    }
-
-    return true;
+bool parse_assignment(const std::string& arg, std::string& name, std::string& value) {
+    return split_on_first_equals(arg, name, value, true);
 }
 
-bool parse_env_assignment(const std::string& arg, std::string& name, std::string& value,
-                          bool strip_surrounding_quotes) {
+bool parse_env_assignment(const std::string& arg, std::string& name, std::string& value) {
     std::string parsed_name;
     std::string parsed_value;
-    if (!parse_assignment(arg, parsed_name, parsed_value, strip_surrounding_quotes)) {
+    if (!parse_assignment(arg, parsed_name, parsed_value)) {
         return false;
     }
 

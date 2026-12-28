@@ -1529,7 +1529,7 @@ nameref#462	Mutually recursive namerefs detected on WRITE	match=bash:BUG
 nameref#479	Dynamic scope with namerefs
 nameref#504	change reference itself
 nameref#537	a[2] in nameref
-nameref#546	a[expr] in nameref
+nameref#546	a[expr] in nameref	match=exception
 nameref#556	a[@] in nameref
 nameref#56	flag -n and +n
 nameref#577	mutate through nameref: ref[0]=

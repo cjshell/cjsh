@@ -44,6 +44,7 @@
 #include <cstring>
 #include <ctime>
 #include <filesystem>
+#include <iterator>
 #include <mutex>
 #include <optional>
 #include <string>
@@ -580,6 +581,21 @@ std::string read_git_head(const std::filesystem::path& git_dir) {
     return line;
 }
 
+// NAME is a setting as git config prints it, with the section and the variable in lowercase.
+bool git_setting_runs_programs(std::string_view name) {
+    const std::string_view section = name.substr(0, name.find('.'));
+    const std::string_view variable = name.substr(name.rfind('.') + 1);
+    if (section == "filter") {
+        return variable == "clean" || variable == "process";
+    }
+    if (section == "remote") {
+        // Each of these makes the remote a source of missing objects.
+        return variable == "promisor" || variable == "partialclonefilter";
+    }
+    return name == "extensions.partialclone" ||
+           name.substr(0, name.find('.', name.find('.') + 1)) == "lfs.extension";
+}
+
 // git status can run programs from the repository's configuration: a filter driver
 // on a changed file, a Git LFS extension that a trusted LFS filter runs, and a fetch
 // of missing objects in a partial clone. -c options
@@ -588,25 +604,28 @@ std::string read_git_head(const std::filesystem::path& git_dir) {
 // repository's own configuration, or a failed check, skips the status check.
 bool repository_config_runs_programs(const std::string& directory,
                                      const std::vector<std::string>& environment) {
-    const auto filters = exec_utils::capture_spawned_output(
-        {"git", "-C", directory, "--no-optional-locks", "config", "--show-scope", "--get-regexp",
-         R"(^(filter\..*\.(clean|process)|lfs\.extension\..*|extensions\.partialclone|remote\..*\.promisor)$)"},
-        environment);
-    if (filters.exit_code == 1) {
-        return false;  // no such setting
-    }
-    if (filters.exit_code != 0) {
+    // Compare the names here as bytes. A Git regular expression depends on the locale.
+    const auto settings =
+        exec_utils::capture_spawned_output({"git", "-C", directory, "--no-optional-locks", "config",
+                                            "--show-scope", "--null", "--name-only", "--list"},
+                                           environment);
+    if (settings.exit_code != 0) {
         return true;
     }
-    std::string_view rest = filters.output;
+    std::string_view rest = settings.output;
+    const auto next_field = [&rest] {
+        const size_t end = rest.find('\0');
+        const std::string_view field = rest.substr(0, end);
+        rest.remove_prefix(end == std::string_view::npos ? rest.size() : end + 1);
+        return field;
+    };
     while (!rest.empty()) {
-        const size_t end = rest.find('\n');
-        const std::string_view line = rest.substr(0, end);
-        const std::string_view scope = line.substr(0, line.find('\t'));
-        if (!line.empty() && scope != "global" && scope != "system" && scope != "command") {
+        const std::string_view scope = next_field();
+        const std::string_view name = next_field();
+        if (scope != "global" && scope != "system" && scope != "command" &&
+            git_setting_runs_programs(name)) {
             return true;
         }
-        rest = end == std::string_view::npos ? std::string_view() : rest.substr(end + 1);
     }
     return false;
 }
@@ -633,7 +652,12 @@ bool git_has_changes(const std::filesystem::path& workdir,
                                      "--porcelain",
                                      "--untracked-files=normal",
                                      "--ignore-submodules=dirty"};
-    auto output = exec_utils::capture_spawned_output(args, environment);
+    // A Git version that knows this variable never fetches a missing object.
+    std::vector<std::string> status_environment{"GIT_NO_LAZY_FETCH=1"};
+    std::copy_if(
+        environment.begin(), environment.end(), std::back_inserter(status_environment),
+        [](const std::string& entry) { return entry.rfind("GIT_NO_LAZY_FETCH=", 0) != 0; });
+    auto output = exec_utils::capture_spawned_output(args, status_environment);
     return !output.output.empty();
 }
 
