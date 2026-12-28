@@ -146,7 +146,9 @@ class WorkflowTests(unittest.TestCase):
                 "tests/posix/README.md",
                 "tests/docs/check.py",
                 "tools/README.md",
+                ".github/ISSUE_TEMPLATE/bug_report.yml",
                 ".github/maintenance/ROUTINES.md",
+                ".github/pull_request_template.md",
             ):
                 target = root / rel
                 target.parent.mkdir(parents=True, exist_ok=True)
@@ -271,6 +273,63 @@ class WorkflowTests(unittest.TestCase):
                 *demo_svgs,
             ):
                 self.assertEqual(attrs[path_str]["linguist-generated"], "set", path_str)
+
+    def test_github_templates_and_ai_policy(self):
+        contributing = (ROOT / "CONTRIBUTING.md").read_text(encoding="utf-8")
+        self.assertIn("### AI-Assisted and Automated Contributions", contributing)
+        self.assertIn(".github/pull_request_template.md", contributing)
+        self.assertIn("Follow the build, lint, and test rules in this guide.", contributing)
+
+        pr_template_path = ROOT / ".github/pull_request_template.md"
+        self.assertTrue(pr_template_path.is_file(), "Missing .github/pull_request_template.md")
+        pr_template = pr_template_path.read_text(encoding="utf-8")
+        for heading in (
+            "## Linked Issue",
+            "## Summary",
+            "## Local Checks",
+            "## AI Assistance",
+            "## Checklist",
+        ):
+            self.assertIn(heading, pr_template)
+        self.assertIn("CONTRIBUTING.md", pr_template)
+
+        template_dir = ROOT / ".github/ISSUE_TEMPLATE"
+        config_path = template_dir / "config.yml"
+        self.assertTrue(config_path.is_file(), "Missing .github/ISSUE_TEMPLATE/config.yml")
+        config_text = config_path.read_text(encoding="utf-8")
+        self.assertIn("blank_issues_enabled: true", config_text)
+        self.assertIn("https://github.com/cjshell/cjsh/security/advisories/new", config_text)
+        self.assertIn("https://github.com/cjshell/cjsh/blob/master/CONTRIBUTING.md", config_text)
+
+        expected_forms = {
+            "bug_report.yml": "bug",
+            "feature_request.yml": "enhancement",
+            "documentation.yml": "documentation",
+        }
+        try:
+            import yaml
+        except ImportError:
+            yaml = None
+
+        if yaml is not None:
+            parsed_config = yaml.safe_load(config_text)
+            self.assertIsInstance(parsed_config, dict)
+            self.assertTrue(parsed_config.get("blank_issues_enabled"))
+            self.assertGreaterEqual(len(parsed_config.get("contact_links", [])), 1)
+
+        for filename, expected_label in expected_forms.items():
+            form_path = template_dir / filename
+            self.assertTrue(form_path.is_file(), f"Missing {form_path.relative_to(ROOT)}")
+            text = form_path.read_text(encoding="utf-8")
+            self.assertRegex(text, r"(?m)^name:\s+\S+")
+            self.assertRegex(text, r"(?m)^description:\s+\S+")
+            self.assertRegex(text, rf"(?m)^\s*-\s+{re.escape(expected_label)}\s*$")
+            self.assertRegex(text, r"(?m)^body:\s*$")
+            if yaml is not None:
+                parsed = yaml.safe_load(text)
+                self.assertIsInstance(parsed, dict)
+                self.assertIn(expected_label, parsed.get("labels", []))
+                self.assertGreaterEqual(len(parsed.get("body", [])), 3)
 
 
 if __name__ == "__main__":
