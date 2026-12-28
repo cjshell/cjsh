@@ -283,6 +283,28 @@ sub/up'
 rm -rf "$LOOP_TMP"
 
 echo ""
+echo "Testing . and .. matches without globskipdots..."
+DOT_TMP=$(mktemp -d)
+mkdir "$DOT_TMP/dir"
+touch "$DOT_TMP/file" "$DOT_TMP/dir/.hidden"
+check_dot_glob() {
+    OUT=$(cd "$DOT_TMP" && "$CJSH_PATH" --no-config $1 -c "shopt -u globskipdots; $4" 2>&1)
+    if [ "$OUT" = "$3" ]; then
+        pass_test "$2 (${1:-native})"
+    else
+        fail_test "$2 (${1:-native}): got '$OUT'"
+    fi
+}
+for dialect in "" "--dialect bash"; do
+    check_dot_glob "$dialect" "a file or a missing directory has no . and .." 'file/.* missing/.*
+0' 'echo file/.* missing/.*; shopt -s nullglob; set -- file/.* missing/.* */.*/x; echo $#'
+    check_dot_glob "$dialect" "a directory keeps . and .." 'dir/. dir/.. dir/.hidden
+dir/. dir/.. dir/.hidden
+. ..' 'echo dir/.*; echo */.*; echo .*'
+done
+rm -rf "$DOT_TMP"
+
+echo ""
 echo "Globbing Tests Summary:"
 echo "Passed: $TESTS_PASSED"
 echo "Failed: $TESTS_FAILED"

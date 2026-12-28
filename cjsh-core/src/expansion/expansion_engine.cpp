@@ -375,16 +375,17 @@ struct GlobOptions {
     bool globasciiranges = false;
 };
 
-// Call VISIT for each entry of the directory HEAD. An empty HEAD is the current directory.
+// Call VISIT for each entry of the directory HEAD. An empty HEAD is the current directory. Return
+// false if HEAD is not a readable directory.
 template <typename Visit>
-void for_each_entry(const std::string& head, Visit visit) {
+bool for_each_entry(const std::string& head, Visit visit) {
     std::error_code error;
-    std::filesystem::directory_iterator entries(
-        head.empty() ? "." : head, std::filesystem::directory_options::skip_permission_denied,
-        error);
+    std::filesystem::directory_iterator entries(head.empty() ? "." : head, error);
+    const bool opened = !error;
     for (; !error && entries != std::filesystem::directory_iterator(); entries.increment(error)) {
         visit(*entries);
     }
+    return opened;
 }
 
 // Add each file and directory below the directory HEAD. List a symbolic link without a visit of
@@ -500,13 +501,13 @@ void walk_pattern(const ParsedGlobPattern& pattern, size_t index, const std::str
         }
     };
 
-    if (!opts.globskipdots && component.allows_hidden) {
+    const bool opened = for_each_entry(head, [&](const std::filesystem::directory_entry& entry) {
+        check_entry(entry.path().filename().string());
+    });
+    if (opened && !opts.globskipdots && component.allows_hidden) {
         check_entry(".");
         check_entry("..");
     }
-    for_each_entry(head, [&](const std::filesystem::directory_entry& entry) {
-        check_entry(entry.path().filename().string());
-    });
 }
 
 std::vector<std::string> expand_path_pattern(const ParsedGlobPattern& pattern,
