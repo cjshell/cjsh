@@ -212,6 +212,20 @@ else
     fail_test "hash -r cache clearing (status=$STATUS, out='$OUT')"
 fi
 
+for dialect in cjsh bash; do
+    for listing in "-l" "-lt demo"; do
+        ENTRY=$("$CJSH_PATH" --no-config --dialect "$dialect" -c \
+            "hash -p \"\$1\" demo; hash $listing" cjsh "$TMP_DIR/my tool")
+        OUT=$("$CJSH_PATH" --no-config --dialect "$dialect" -c "$ENTRY; hash -t demo" 2>&1)
+        STATUS=$?
+        if [ "$STATUS" -eq 0 ] && [ "$OUT" = "$TMP_DIR/my tool" ]; then
+            pass_test "$dialect hash $listing restores a path with spaces"
+        else
+            fail_test "$dialect hash $listing (entry='$ENTRY', out='$OUT')"
+        fi
+    done
+done
+
 # Bash runs a remembered path until checkhash is on. The native dialect always searches again.
 STALE_SCRIPT='PATH="$1/one:$1/two:$PATH"; mkdir -p "$1/one" "$1/two"
 printf "echo two\n" > "$1/two/stalecmd"; chmod +x "$1/two/stalecmd"; stalecmd

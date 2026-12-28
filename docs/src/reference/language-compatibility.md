@@ -224,6 +224,8 @@ In the `bash` dialect, `printf %q` escapes with backslashes. The `cjsh` dialect 
 In `bash` mode, `history -d` also accepts a negative offset and a range, such as `-d -1` and `-d 2-4`.
 An interactive shell saves each line at once. There, `-a` and `-n` do not accept a file.
 `hash` supports `-r`, `-d`, `-l`, `-p PATHNAME`, and `-t`.
+`hash -l` and `hash -lt NAME` quote paths and names as needed so the commands restore the same entries.
+`hash -t NAME` prints the path without quoting it.
 In the Bash dialect, pipeline children leave the parent shell's command table and hit counts unchanged.
 With `lastpipe`, the final stage can update the table when it runs in the parent shell.
 `printf` supports `%(fmt)T` date formatting in non-POSIX modes.

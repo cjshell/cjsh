@@ -43,8 +43,14 @@
 #include "interpreter.h"
 #include "shell.h"
 #include "shell_dialect.h"
+#include "shell_env.h"
 
 namespace {
+
+void print_reusable_entry(const std::string& path, const std::string& name) {
+    std::cout << "builtin hash -p " << cjsh_env::quote_reusable_value(path) << ' '
+              << cjsh_env::quote_reusable_value(name) << '\n';
+}
 
 void print_cache_entries(const std::vector<cjsh_filesystem::PathHashEntry>& entries,
                          bool reusable_format) {
@@ -58,7 +64,7 @@ void print_cache_entries(const std::vector<cjsh_filesystem::PathHashEntry>& entr
 
     if (reusable_format) {
         for (const auto& entry : entries) {
-            std::cout << "builtin hash -p " << entry.path << ' ' << entry.command << '\n';
+            print_reusable_entry(entry.path, entry.command);
         }
         return;
     }
@@ -184,7 +190,7 @@ int hash_command(const std::vector<std::string>& args) {
                 print_error({ErrorType::UNKNOWN_ERROR, "hash", name + ": not found", {}});
                 status = 1;
             } else if (reusable_format) {
-                std::cout << "builtin hash -p " << *found << ' ' << name << '\n';
+                print_reusable_entry(*found, name);
             } else if (show_names) {
                 std::cout << name << '\t' << *found << '\n';
             } else {
