@@ -72,7 +72,7 @@ Show how Zsh resolves each name.
     help_text["ulimit"] += "\nAvailable resources depend on the operating system."
     help_text["type"] += """
   -a       List all matching command types.
-  -f       Skip keywords, functions, and aliases.
+  -f       Skip only functions in native and Bash modes.
   -p, -P   Search executable paths.
   -t       Print the command type only."""
     help_text["which"] += """

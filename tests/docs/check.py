@@ -85,6 +85,12 @@ for name in ("builtins", "cjshopt"):
     label = "Exit status" if name == "builtins" else "Default"
     assert len(article.find_all("strong", string=label)) == len(headings), name
     if name == "builtins":
+        type_heading = article.find("h2", id="type")
+        type_help = type_heading.find_next("pre")
+        assert type_help.find_previous("h2") is type_heading
+        flags = [line.split() for line in type_help.get_text().splitlines()]
+        descriptions = [" ".join(words[1:]) for words in flags if words[:1] == ["-f"]]
+        assert descriptions == ["Skip only functions in native and Bash modes."], descriptions
         examples = article.select(".language-sh pre code")
         assert len(examples) == len(headings), "Include one example for each builtin."
         for heading, example in zip(headings, examples):
