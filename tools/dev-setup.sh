@@ -422,7 +422,7 @@ install_apt_llvm23() {
     [[ $assume_yes -eq 1 ]] && apt_yes=(-y)
 
     if [[ -z $codename ]]; then
-        echo "Could not determine Debian/Ubuntu codename for apt.llvm.org. Set VERSION_CODENAME or use .devcontainer/." >&2
+        echo "Could not determine Debian/Ubuntu codename for apt.llvm.org. Set VERSION_CODENAME and retry." >&2
         exit 1
     fi
 
@@ -499,7 +499,7 @@ install_linux() {
                 run_cmd "${sudo_prefix[@]}" dnf install "${dnf_yes[@]}" "${packages[@]}"
             fi
             if [[ $want_lint -eq 1 ]]; then
-                echo "Note: CI requires LLVM ${LLVM_MAJOR}. If Fedora ships an older LLVM, use .devcontainer/ for exact lint parity."
+                echo "Note: CI requires LLVM ${LLVM_MAJOR}. Install clang-format and clang-tidy from LLVM ${LLVM_MAJOR} if Fedora ships an older release."
             fi
             ;;
         arch)
@@ -521,7 +521,7 @@ install_linux() {
                 run_cmd "${sudo_prefix[@]}" pacman "${pacman_flags[@]}" "${packages[@]}"
             fi
             if [[ $want_lint -eq 1 ]]; then
-                echo "Note: CI requires LLVM ${LLVM_MAJOR}. If Arch ships a different major version, use .devcontainer/ for exact lint parity."
+                echo "Note: CI requires LLVM ${LLVM_MAJOR}. Install clang-format and clang-tidy from LLVM ${LLVM_MAJOR} if Arch ships another major version."
             fi
             ;;
         alpine)
@@ -538,11 +538,11 @@ install_linux() {
                 run_cmd "${sudo_prefix[@]}" apk add --no-cache "${packages[@]}"
             fi
             if [[ $want_lint -eq 1 ]]; then
-                echo "Note: CI requires LLVM ${LLVM_MAJOR} on glibc Linux. Use .devcontainer/ for exact lint parity."
+                echo "Note: CI requires LLVM ${LLVM_MAJOR} on glibc Linux. Install LLVM ${LLVM_MAJOR} on Ubuntu or macOS to run lint."
             fi
             ;;
         *)
-            echo "Unsupported Linux distribution '${linux_distro:-unknown}'. Install the required tools manually or open this repository in .devcontainer/." >&2
+            echo "Unsupported Linux distribution '${linux_distro:-unknown}'. Install the tools listed in CONTRIBUTING.md manually." >&2
             exit 1
             ;;
     esac
@@ -574,7 +574,7 @@ case "$host_os" in
         install_linux
         ;;
     *)
-        echo "Unsupported OS '$host_os'. On Windows, use WSL 2 (Ubuntu 24.04) or open this repository in .devcontainer/." >&2
+        echo "Unsupported OS '$host_os'. On Windows, use Ubuntu 24.04 under WSL 2." >&2
         exit 1
         ;;
 esac

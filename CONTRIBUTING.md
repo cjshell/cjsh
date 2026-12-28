@@ -39,17 +39,7 @@ Thanks for contributing to `cjsh`. The most useful pull requests are focused, te
 
 ## Quick Start
 
-Choose one of two ways to prepare your development environment.
-
-### Option 1: Dev Container or GitHub Codespaces
-
-Open this repository in a Dev Container (VS Code or DevPod) or in GitHub Codespaces.
-The configuration in [.devcontainer/devcontainer.json](.devcontainer/devcontainer.json) uses Ubuntu 24.04 with GCC, Clang, LLVM 23 (`clang-format`, `clang-tidy`, `clangd`), CMake, Ninja, `ccache`, Python 3, sanitizers, and reference shells.
-When the container starts, it runs `sh tools/setup-conformance.sh` to clone and compile the pinned conformance suites automatically.
-
-### Option 2: Native host setup
-
-Use [tools/dev-setup.sh](tools/dev-setup.sh) on macOS, Ubuntu, Debian, Fedora, Arch, or Alpine (and on Windows under WSL 2):
+Use [tools/dev-setup.sh](tools/dev-setup.sh) on macOS, Ubuntu, Debian, Fedora, Arch, or Alpine (and on Windows under WSL 2) to check or install development tools:
 
 ```bash
 bash tools/dev-setup.sh --check          # inspect missing tools and versions

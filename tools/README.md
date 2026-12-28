@@ -75,11 +75,6 @@ Run full local CI checks after setup:
 bash tools/ci.sh
 ```
 
-## Dev Container alternative
-
-To avoid installing system packages on your host, open this repository in a Dev Container or GitHub Codespace.
-The configuration in [.devcontainer/devcontainer.json](../.devcontainer/devcontainer.json) uses Ubuntu 24.04 with LLVM 23, Clang sanitizers, and automatic conformance provisioning.
-
 ## Other repository scripts
 
 - [tests/lint.py](../tests/lint.py), [tests/coverage.py](../tests/coverage.py), and benchmark drivers remain in [tests/](../tests/README.md).

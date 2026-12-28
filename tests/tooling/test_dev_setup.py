@@ -26,11 +26,10 @@
 # OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 # SOFTWARE.
 
-"""Check developer setup scripts, conformance provisioning, and devcontainer files."""
+"""Check developer setup scripts, conformance provisioning, and tools layout."""
 
 from __future__ import annotations
 
-import json
 import os
 from pathlib import Path
 import re
@@ -347,29 +346,13 @@ class DevSetupTests(unittest.TestCase):
             self.assertIn(str(bin_dir / "clang-tidy-23"), args)
 
 
-class DevContainerAndToolsLayoutTests(unittest.TestCase):
-    def test_devcontainer_matches_ci_llvm_fingerprint_and_conformance_setup(self) -> None:
-        config_path = ROOT / ".devcontainer/devcontainer.json"
-        dockerfile_path = ROOT / ".devcontainer/Dockerfile"
-        self.assertTrue(config_path.is_file(), "Missing .devcontainer/devcontainer.json")
-        self.assertTrue(dockerfile_path.is_file(), "Missing .devcontainer/Dockerfile")
-
-        config = json.loads(config_path.read_text(encoding="utf-8"))
-        self.assertEqual(config["build"]["dockerfile"], "Dockerfile")
-        self.assertEqual(config["postCreateCommand"], "sh tools/setup-conformance.sh")
-        self.assertIn("--cap-add=SYS_PTRACE", config["runArgs"])
-
+class ToolsLayoutTests(unittest.TestCase):
+    def test_dev_setup_matches_ci_llvm_fingerprint(self) -> None:
         ci_workflow = (ROOT / ".github/workflows/ci.yml").read_text(encoding="utf-8")
         ci_fpr = re.search(r"test \"\$fingerprint\" = ([0-9A-F]{40})", ci_workflow)
         self.assertIsNotNone(ci_fpr)
         assert ci_fpr is not None
         fingerprint = ci_fpr.group(1)
-
-        dockerfile = dockerfile_path.read_text(encoding="utf-8")
-        self.assertIn("FROM ubuntu:24.04", dockerfile)
-        self.assertIn(fingerprint, dockerfile)
-        for pkg in ("clang-format-23", "clang-tidy-23", "libclang-rt-dev", "libncurses-dev"):
-            self.assertIn(pkg, dockerfile)
 
         dev_setup = DEV_SETUP.read_text(encoding="utf-8")
         self.assertIn(fingerprint, dev_setup)
