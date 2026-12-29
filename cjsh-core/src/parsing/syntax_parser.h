@@ -250,6 +250,7 @@ class Parser {
     Word scan_word();
     size_t compact_literal_end(size_t begin, size_t& braces) const;
     void scan_word_discard_ast(Token& token);
+    bool at_zsh_glob_group() const;
     bool at_zsh_qualifier(size_t begin) const;
     size_t skip_expansion_group(size_t begin) const;
     // Find the ] of a subscript. Outside an array literal, = or += must follow it on the same line.
@@ -291,7 +292,8 @@ class Parser {
     bool is_assignment(const Word& word) const;
     void reject_array_literal(const Word& word) const;
     Redirection parse_redirection();
-    Command parse_function(size_t begin, const Token* name, bool keyword);
+    Command parse_function(size_t begin, const Token* name, bool keyword,
+                           std::vector<Word> names = {});
     Command parse_subshell();
     Command parse_group(bool allow_always = true);
     bool at_zsh_group();

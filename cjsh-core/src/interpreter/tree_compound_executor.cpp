@@ -697,7 +697,7 @@ int ShellScriptInterpreter::execute_compound(const syntax::Command& command,
                     if (!announce_head()) {
                         continue;
                     }
-                    if (!config::is_posix_mode() && variable_manager.is_nameref(command.name) &&
+                    if (variable_manager.is_nameref(command.name) &&
                         readonly_manager_can_assign(command.name, "assignment")) {
                         if (!variable_manager.retarget_nameref(command.name, items[i])) {
                             print_error({ErrorType::INVALID_ARGUMENT,
@@ -833,12 +833,27 @@ int ShellScriptInterpreter::execute_compound(const syntax::Command& command,
             return status;
         }
         case syntax::CommandKind::Function: {
-            if (readonly_function_manager_is(command.name)) {
-                print_error({ErrorType::INVALID_ARGUMENT,
-                             "readonly",
-                             command.name + ": readonly function",
-                             {}});
-                return 1;
+            std::vector<std::string> names;
+            if (!command.name.empty()) {
+                if (command.words.empty()) {
+                    names.push_back(command.name);
+                } else {
+                    for (const auto& word : command.words) {
+                        expand_command_word(word, source, names);
+                    }
+                    if (parameter_expansion_failed()) {
+                        return 1;
+                    }
+                }
+                for (const auto& name : names) {
+                    if (readonly_function_manager_is(name)) {
+                        print_error({ErrorType::INVALID_ARGUMENT,
+                                     "readonly",
+                                     name + ": readonly function",
+                                     {}});
+                        return 1;
+                    }
+                }
             }
             // The function keeps a copy of the source of its body, with its here-documents.
             const syntax::Command& body = command.children.front();
@@ -860,8 +875,14 @@ int ShellScriptInterpreter::execute_compound(const syntax::Command& command,
             }
             definition->header_lines = count_lines(source, command.span.begin, begin);
             definition->tree_line = line + definition->header_lines;
-            definition->defined_source =
-                !error_source.empty() ? error_source : variable_manager.get_variable_value("0");
+            if (config::is_zsh_mode()) {
+                auto location = shell->zsh.definition_location(error_source, line);
+                definition->defined_source = std::move(location.file);
+                definition->tree_line = location.line - 1 + definition->header_lines;
+            } else {
+                definition->defined_source =
+                    !error_source.empty() ? error_source : variable_manager.get_variable_value("0");
+            }
             definition->sticky_dialect = config::sticky_dialect_for_definitions();
             if (command.name.empty()) {
                 std::vector<std::string> parameters;
@@ -874,13 +895,14 @@ int ShellScriptInterpreter::execute_compound(const syntax::Command& command,
                 return execute_function_call({"(anon)", std::move(definition)},
                                              std::move(parameters));
             }
-            functions[command.name] = std::move(definition);
-            // As in Bash, allexport also exports each function that the shell defines.
-            if (exported_function_manager_is(command.name) ||
-                (!config::is_posix_mode() && shell->get_shell_option(ShellOption::Allexport))) {
-                exported_function_manager_set(
-                    command.name,
-                    get_function_definition_text(command.name).value_or(command.name));
+            for (const auto& name : names) {
+                functions[name] = definition;
+                // As in Bash, allexport also exports each function that the shell defines.
+                if (exported_function_manager_is(name) ||
+                    (!config::is_posix_mode() && shell->get_shell_option(ShellOption::Allexport))) {
+                    exported_function_manager_set(
+                        name, get_function_definition_text(name).value_or(name));
+                }
             }
             return 0;
         }

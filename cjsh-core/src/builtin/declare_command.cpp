@@ -46,6 +46,7 @@
 
 #include "associative_array.h"
 #include "error_out.h"
+#include "expansion_engine.h"
 #include "interpreter.h"
 #include "interpreter_error.h"
 #include "parser_utils.h"
@@ -76,15 +77,28 @@ struct DeclareOptions {
     AttributeAction uppercase_action = AttributeAction::NoChange;
     AttributeAction capitalize_action = AttributeAction::NoChange;
     AttributeAction unique_action = AttributeAction::NoChange;
+    AttributeAction tag = AttributeAction::NoChange;
+    AttributeAction hide = AttributeAction::NoChange;
+    AttributeAction hide_value = AttributeAction::NoChange;
+    AttributeAction left = AttributeAction::NoChange;
+    AttributeAction right = AttributeAction::NoChange;
+    AttributeAction zeros = AttributeAction::NoChange;
+    std::optional<size_t> width;
+    std::optional<int> base;
+    bool tie = false;
     bool print_mode = false;
+    bool names_only = false;
     bool function_mode = false;
     bool function_name_only = false;
-    bool global_scope = false;
+    std::optional<bool> global_scope;
     bool inherit = false;
     std::optional<int> float_precision;
 };
 
 std::string preferred_command_name(const std::string& command_name) {
+    if (config::is_zsh_mode() && (command_name == "export" || command_name == "readonly")) {
+        return command_name;
+    }
     return command_name == "typeset" || command_name == "local" || command_name == "integer" ||
                    command_name == "float"
                ? command_name
@@ -110,10 +124,13 @@ bool apply_option_char(char prefix, char option, const std::string& command_name
             opts.print_mode = true;
             return true;
         case 'f':
-            if (prefix == '+') {
+            if (prefix == '+' && !config::is_zsh_mode()) {
                 return print_invalid_option(command_name, prefix, option);
             }
             opts.function_mode = true;
+            if (config::is_zsh_mode()) {
+                opts.function_name_only = prefix == '+';
+            }
             return true;
         case 'F':
             if (config::is_zsh_mode()) {
@@ -134,10 +151,10 @@ bool apply_option_char(char prefix, char option, const std::string& command_name
             }
             return print_invalid_option(command_name, prefix, option);
         case 'g':
-            if (prefix == '+') {
+            if (prefix == '+' && !config::is_zsh_mode()) {
                 return print_invalid_option(command_name, prefix, option);
             }
-            opts.global_scope = true;
+            opts.global_scope = prefix == '-';
             return true;
         case 'I':
             opts.inherit = prefix == '-';
@@ -155,9 +172,16 @@ bool apply_option_char(char prefix, char option, const std::string& command_name
             }
             opts.nameref_action = (prefix == '-') ? AttributeAction::Set : AttributeAction::Clear;
             return true;
-        case 'C':
-
-            return print_invalid_option(command_name, prefix, option);
+        case 'L':
+        case 'R':
+        case 'Z': {
+            if (!config::is_zsh_mode()) {
+                return print_invalid_option(command_name, prefix, option);
+            }
+            auto& action = option == 'L' ? opts.left : option == 'R' ? opts.right : opts.zeros;
+            action = prefix == '-' ? AttributeAction::Set : AttributeAction::Clear;
+            return true;
+        }
         case 'x':
             opts.export_action = (prefix == '-') ? AttributeAction::Set : AttributeAction::Clear;
             return true;
@@ -175,11 +199,24 @@ bool apply_option_char(char prefix, char option, const std::string& command_name
             opts.uppercase_action = (prefix == '-') ? AttributeAction::Set : AttributeAction::Clear;
 
             return true;
+        case 'T':
+            if (!config::is_zsh_mode() || prefix != '-') {
+                return print_invalid_option(command_name, prefix, option);
+            }
+            opts.tie = true;
+            return true;
+        case 't':
+        case 'h':
+        case 'H':
         case 'U':
             if (!config::is_zsh_mode()) {
                 return print_invalid_option(command_name, prefix, option);
             }
-            opts.unique_action = (prefix == '-') ? AttributeAction::Set : AttributeAction::Clear;
+            (option == 'H'   ? opts.hide_value
+             : option == 'h' ? opts.hide
+             : option == 't' ? opts.tag
+                             : opts.unique_action) =
+                (prefix == '-') ? AttributeAction::Set : AttributeAction::Clear;
             return true;
         case 'c':
             opts.capitalize_action =
@@ -191,21 +228,17 @@ bool apply_option_char(char prefix, char option, const std::string& command_name
     }
 }
 
-bool parse_float_precision(std::string_view text, int& precision) {
-    if (text.empty()) {
-        return false;
-    }
-    const auto [end, error] = std::from_chars(text.data(), text.data() + text.size(), precision);
-    return error == std::errc{} && end == text.data() + text.size() && precision >= 0 &&
-           precision <= 999;
-}
-
 bool parse_declare_options(const std::vector<std::string>& args, const std::string& command_name,
                            DeclareOptions& opts, size_t& operand_start) {
     operand_start = 1;
 
     for (size_t i = 1; i < args.size(); ++i) {
         const std::string& token = args[i];
+        if (config::is_zsh_mode() && token == "+") {
+            opts.names_only = true;
+            operand_start = i + 1;
+            break;
+        }
         if (token == "--") {
             operand_start = i + 1;
             break;
@@ -221,49 +254,68 @@ bool parse_declare_options(const std::vector<std::string>& args, const std::stri
         }
 
         const char prefix = token[0];
+        if (config::is_zsh_mode() && prefix == '+' && i + 1 == args.size()) {
+            opts.names_only = true;
+        }
         for (size_t j = 1; j < token.size(); ++j) {
             const char option = token[j];
             if (config::is_zsh_mode() &&
-                ((command_name == "integer" && (option == 'E' || option == 'F')) ||
-                 (command_name == "float" && option == 'i'))) {
+                (option == 'I' || option == 'c' ||
+                 (command_name == "integer" &&
+                  std::string_view("aAEFTUf").find(option) != std::string_view::npos) ||
+                 (command_name == "float" &&
+                  std::string_view("aAiTUf").find(option) != std::string_view::npos) ||
+                 (command_name == "local" && (option == 'g' || option == 'f')) ||
+                 (command_name == "export" && (option == 'g' || option == 'x' || option == 'A')) ||
+                 (command_name == "readonly" && option == 'r'))) {
                 return print_invalid_option(command_name, prefix, option);
             }
-            if (!apply_option_char(prefix, option, command_name, opts)) {
+            if (!apply_option_char(opts.names_only ? '-' : prefix, option, command_name, opts)) {
                 return false;
             }
             if (prefix != '-' || !config::is_zsh_mode()) {
                 continue;
             }
 
-            if (option != 'F' && option != 'E') {
+            const bool width = option == 'L' || option == 'R' || option == 'Z';
+            if (!width && option != 'i' && option != 'F' && option != 'E') {
                 continue;
             }
             std::string_view digits;
-            if (j + 1 < token.size()) {
-                const auto rest = std::string_view(token).substr(j + 1);
-                digits = rest.substr(0, rest.find_first_not_of("0123456789"));
-                j += digits.size();
+            const auto rest = std::string_view(token).substr(j + 1);
+            if (!rest.empty() && rest.front() >= '0' && rest.front() <= '9') {
+                digits = rest;
             } else if (i + 1 < args.size() && !args[i + 1].empty() &&
                        args[i + 1].find_first_not_of("0123456789") == std::string::npos) {
                 digits = args[++i];
             }
-            if (config::is_zsh_mode()) {
-                if (!digits.empty() && j + 1 < token.size()) {
-                    return print_invalid_option(command_name, token);
-                }
-                if (option == 'E' && opts.float_action == AttributeAction::Set) {
-                    continue;
-                }
-                if (option == 'F') {
-                    opts.float_precision.reset();
-                }
+            if (option == 'F') {
+                opts.float_precision.reset();
             }
-            if (!digits.empty()) {
-                int precision = 0;
-                if (!parse_float_precision(digits, precision)) {
+            if (digits.empty()) {
+                continue;
+            }
+            j = token.size();
+            int number = 0;
+            const auto [end, error] =
+                std::from_chars(digits.data(), digits.data() + digits.size(), number);
+            if (error != std::errc{} || end != digits.data() + digits.size() || number < 0) {
+                return print_invalid_option(command_name, token);
+            }
+            if (width) {
+                if (static_cast<size_t>(number) > ExpansionEngine::MAX_EXPANSION_SIZE) {
                     return print_invalid_option(command_name, token);
                 }
-                opts.float_precision = config::is_zsh_mode() && precision == 0 ? 10 : precision;
+                opts.width = static_cast<size_t>(number);
+            } else if (option == 'i') {
+                if (number < 2 || number > 36) {
+                    return print_invalid_option(command_name, token);
+                }
+                opts.base = number;
+            } else if (number > 999) {
+                return print_invalid_option(command_name, token);
+            } else if (option != 'E' || opts.float_action != AttributeAction::Set) {
+                opts.float_precision = number == 0 ? 10 : number;
             }
         }
 
@@ -273,6 +325,10 @@ bool parse_declare_options(const std::vector<std::string>& args, const std::stri
     // Two letter case attributes cancel each other, as in Bash.
     const auto sets = [](AttributeAction action) { return action == AttributeAction::Set; };
     if (config::is_zsh_mode()) {
+        if (sets(opts.right) && (sets(opts.left) || sets(opts.zeros))) {
+            opts.left = opts.right = opts.zeros = AttributeAction::NoChange;
+            opts.width.reset();
+        }
         if (sets(opts.integer_action) && (sets(opts.float_action) || sets(opts.exponent_action))) {
             opts.integer_action = opts.float_action = opts.exponent_action =
                 AttributeAction::NoChange;
@@ -282,9 +338,9 @@ bool parse_declare_options(const std::vector<std::string>& args, const std::stri
     }
     if (sets(opts.lowercase_action) + sets(opts.uppercase_action) + sets(opts.capitalize_action) >
         1) {
-        opts.lowercase_action = AttributeAction::Clear;
-        opts.uppercase_action = AttributeAction::Clear;
-        opts.capitalize_action = AttributeAction::Clear;
+        const auto action =
+            config::is_zsh_mode() ? AttributeAction::NoChange : AttributeAction::Clear;
+        opts.lowercase_action = opts.uppercase_action = opts.capitalize_action = action;
     }
     if (opts.array_action == AttributeAction::Set &&
         opts.associative_action == AttributeAction::Set) {
@@ -304,9 +360,10 @@ bool parse_declare_options(const std::vector<std::string>& args, const std::stri
         return false;
     }
 
-    if (opts.function_mode && (opts.array_action == AttributeAction::Set ||
-                               opts.associative_action == AttributeAction::Set ||
-                               opts.nameref_action == AttributeAction::Set)) {
+    if (!config::is_zsh_mode() && opts.function_mode &&
+        (opts.array_action == AttributeAction::Set ||
+         opts.associative_action == AttributeAction::Set ||
+         opts.nameref_action == AttributeAction::Set)) {
         print_error({ErrorType::INVALID_ARGUMENT,
                      command_name,
                      "incompatible option combination for function mode",
@@ -334,25 +391,29 @@ void print_function_attributes(const std::string& name) {
 }
 
 int handle_function_mode(const std::vector<std::string>& args, size_t operand_start,
-                         const DeclareOptions& opts, const std::string& command_name,
-                         Shell* shell) {
+                         const DeclareOptions& opts, const std::string& command_name, Shell* shell,
+                         size_t first_assignment) {
     auto* interpreter = shell->get_interpreter();
-
+    const bool zsh = config::is_zsh_mode();
+    const auto end = zsh ? std::min(args.size(), first_assignment) : args.size();
+    const bool list = operand_start >= end;
     bool success = true;
     std::vector<std::string> function_names;
-    if (operand_start >= args.size()) {
+    if (list) {
         function_names = interpreter->get_function_names();
     } else {
         function_names.assign(args.begin() + static_cast<std::ptrdiff_t>(operand_start),
-                              args.end());
+                              args.begin() + static_cast<std::ptrdiff_t>(end));
     }
 
-    std::sort(function_names.begin(), function_names.end());
+    if (list || !zsh) {
+        std::sort(function_names.begin(), function_names.end());
+    }
 
     std::vector<std::string> found_names;
     for (const std::string& function_name : function_names) {
         if (!interpreter->has_function(function_name)) {
-            if (!opts.function_name_only && !config::is_zsh_mode()) {
+            if (!opts.function_name_only && !zsh) {
                 print_error({ErrorType::INVALID_ARGUMENT,
                              command_name,
                              function_name + ": function not found",
@@ -362,6 +423,26 @@ int handle_function_mode(const std::vector<std::string>& args, size_t operand_st
             continue;
         }
 
+        if (zsh) {
+            if (opts.tag != AttributeAction::NoChange) {
+                if (!list) {
+                    interpreter->set_function_trace(function_name,
+                                                    opts.tag == AttributeAction::Set);
+                    continue;
+                }
+                if (!interpreter->function_traced(function_name)) {
+                    continue;
+                }
+            }
+            if (opts.names_only || opts.function_name_only || opts.tag == AttributeAction::Clear) {
+                std::cout << function_name << '\n';
+            } else {
+                std::cout << interpreter->get_function_definition_text(function_name)
+                                 .value_or(function_name)
+                          << '\n';
+            }
+            continue;
+        }
         if (opts.readonly_action == AttributeAction::Set) {
             if (operand_start >= args.size()) {
                 if (!readonly_function_manager_is(function_name)) {
@@ -454,6 +535,17 @@ bool variable_matches_print_filter(const std::string& name, const DeclareOptions
         return false;
     }
     const std::uint16_t var_attrs = variables.get_variable_attributes(name);
+    if ((opts.left == AttributeAction::Set && !(var_attrs & VariableManager::AttrLeft)) ||
+        (opts.right == AttributeAction::Set && !(var_attrs & VariableManager::AttrRight)) ||
+        (opts.zeros == AttributeAction::Set && !(var_attrs & VariableManager::AttrZeros)) ||
+        (opts.unique_action == AttributeAction::Set &&
+         !(var_attrs & VariableManager::AttrUnique)) ||
+        (opts.tag == AttributeAction::Set && !(var_attrs & VariableManager::AttrTag)) ||
+        (opts.hide == AttributeAction::Set && !(var_attrs & VariableManager::AttrHide)) ||
+        (opts.hide_value == AttributeAction::Set &&
+         !(var_attrs & VariableManager::AttrHideValue))) {
+        return false;
+    }
     if (opts.float_action == AttributeAction::Set &&
         (var_attrs & VariableManager::AttrFloat) == 0) {
         return false;
@@ -502,7 +594,10 @@ std::string format_typeset_array(const std::vector<std::pair<std::string, std::s
 }
 
 void print_variable_declaration(const std::string& name, ShellScriptInterpreter* interpreter) {
-    if (config::is_zsh_mode() && name == "ZSH_SUBSHELL") {
+    if (config::is_zsh_mode() &&
+        (name == "ZSH_SUBSHELL" || name == "HISTCMD" || name == "LINENO" || name == "ARGC" ||
+         name == "status") &&
+        !interpreter->get_variable_manager().zsh_hides_special(name)) {
         return;
     }
     const bool zsh = config::is_zsh_mode();
@@ -516,6 +611,11 @@ void print_variable_declaration(const std::string& name, ShellScriptInterpreter*
     const bool is_indexed = !is_nameref && variables.is_indexed_array(name);
 
     const bool exported = variables.is_exported(name);
+    const bool readonly = zsh ? variables.zsh_readonly_attribute(name) : readonly_manager_is(name);
+    const bool local = zsh && variables.zsh_parameter_local(name);
+    const bool current = local && variables.is_current_local_variable(name);
+    const bool export_command = zsh && exported && !is_associative && !is_indexed && !current;
+    const bool export_flag = exported && (!export_command || local);
 
     if (is_associative) {
         attrs.push_back('A');
@@ -533,37 +633,95 @@ void print_variable_declaration(const std::string& name, ShellScriptInterpreter*
             attrs.push_back('u');
         }
     };
-
     if ((var_attrs & VariableManager::AttrFloat) != 0) {
         attrs.push_back('F');
     }
     if ((var_attrs & VariableManager::AttrExponent) != 0) {
         attrs.push_back('E');
     }
+    const auto format = variables.display_state(name);
     if ((var_attrs & VariableManager::AttrInteger) != 0) {
-        attrs += config::is_zsh_dimension(name) ? "i10" : "i";
+        attrs.push_back('i');
+        if ((config::is_zsh_dimension(name) || config::is_zsh_id(name)) &&
+            !variables.zsh_hides_special(name)) {
+            attrs += "10";
+        } else if (zsh && format.base) {
+            attrs += std::to_string(format.base);
+        }
+    }
+    if (zsh) {
+        const auto separate = [&] {
+            if (!attrs.empty() && attrs.back() >= '0' && attrs.back() <= '9') {
+                attrs += " -";
+            }
+        };
+        for (auto [flag, letter] :
+             {std::pair{VariableManager::AttrLeft, 'L'}, std::pair{VariableManager::AttrRight, 'R'},
+              std::pair{VariableManager::AttrZeros, 'Z'}}) {
+            if (var_attrs & flag) {
+                separate();
+                attrs.push_back(letter);
+                if (format.width) {
+                    attrs += std::to_string(format.width);
+                }
+            }
+        }
+        if ((var_attrs & (VariableManager::AttrLowercase | VariableManager::AttrUppercase |
+                          VariableManager::AttrCapitalize | VariableManager::AttrUnique |
+                          VariableManager::AttrTag)) ||
+            readonly || variables.zsh_tie(name) || export_flag) {
+            separate();
+        }
+        append_case_attributes();
     }
     if (is_nameref) {
         attrs.push_back('n');
     }
-    if (readonly_manager_is(name)) {
+    if (readonly) {
         attrs.push_back('r');
     }
-    if (!zsh && exported) {
+    if (zsh && (var_attrs & VariableManager::AttrTag)) {
+        attrs.push_back('t');
+    }
+    if (export_flag) {
         attrs.push_back('x');
     }
-    append_case_attributes();
+    if (!zsh) {
+        append_case_attributes();
+    }
     if (zsh && (var_attrs & VariableManager::AttrUnique) != 0) {
         attrs.push_back('U');
     }
 
     if (zsh) {
-        std::cout << (exported ? "export" : "typeset");
-        if (!exported && variables.in_function_scope() && !variables.is_local_variable(name)) {
+        std::cout << (export_command ? "export" : "typeset");
+        const auto tie = variables.zsh_tie(name);
+        if (tie) {
+            attrs.push_back('T');
+        }
+        if (!export_command && variables.in_function_scope() && !current) {
             std::cout << " -g";
         }
         if (!attrs.empty()) {
             std::cout << " -" << attrs;
+        }
+        if ((var_attrs & VariableManager::AttrHideValue) != 0) {
+            if (tie) {
+                std::cout << ' ' << tie->scalar << ' ' << tie->array;
+            } else {
+                std::cout << ' ' << name;
+            }
+            std::cout << '\n';
+            return;
+        }
+        if (tie) {
+            std::cout << ' ' << tie->scalar << ' ' << tie->array << '='
+                      << format_typeset_array(variables.get_array_entries(tie->array), nullptr);
+            if (tie->separator != ':') {
+                std::cout << ' ' << cjsh_env::quote_reusable_value(std::string(1, tie->separator));
+            }
+            std::cout << '\n';
+            return;
         }
     } else {
         std::cout << "declare -" << (attrs.empty() ? "-" : attrs);
@@ -585,7 +743,7 @@ void print_variable_declaration(const std::string& name, ShellScriptInterpreter*
         std::cout << '\n';
         return;
     } else if (variables.variable_is_set(name)) {
-        value = variables.get_variable_value(name);
+        value = variables.get_declared_value(name);
         has_value = true;
     } else if (!interpreter->is_local_variable(name)) {
         if (const char* env_val = std::getenv(name.c_str()); env_val != nullptr) {
@@ -605,33 +763,35 @@ void print_variable_declaration(const std::string& name, ShellScriptInterpreter*
     std::cout << '\n';
 }
 
-void print_zsh_value(const std::string& name, const VariableManager& variables) {
-    if (variables.is_associative_array(name) || variables.is_indexed_array(name)) {
-        const bool associative = variables.is_associative_array(name);
-        const auto entries = variables.get_array_entries(name);
-        std::cout << name << "=( ";
-        for (size_t i = 0; i < entries.size(); ++i) {
-            const auto& [key, value] = entries[i];
-            if (i > 0) {
-                std::cout << ' ';
+void print_zsh_attributes(const std::string& name, const VariableManager& variables) {
+    const auto type = variables.zsh_parameter_type(name);
+    size_t start = 0;
+    while (start < type.size()) {
+        const auto end = type.find('-', start);
+        const auto attr = type.substr(start, end - start);
+        if (attr == "tied") {
+            const auto tie = variables.zsh_tie(name);
+            if (tie) {
+                std::cout << "tied " << (name == tie->scalar ? tie->array : tie->scalar) << ' ';
             }
-            if (associative) {
-                std::cout << '[' << cjsh_env::quote_reusable_value(key) << "]=";
-            }
-            std::cout << cjsh_env::quote_reusable_value(value);
+        } else if (attr == "upper" || attr == "lower") {
+            std::cout << attr << "case ";
+        } else if (attr != "scalar" && attr != "export" && attr != "hideval") {
+            std::cout << attr << ' ';
         }
-        std::cout << " )\n";
-        return;
+        if (end == std::string::npos) {
+            break;
+        }
+        start = end + 1;
     }
-    std::cout << name << '=' << cjsh_env::quote_reusable_value(variables.get_variable_value(name))
-              << '\n';
 }
 
 int handle_print_mode(const std::vector<std::string>& args, size_t operand_start,
                       const DeclareOptions& opts, const std::string& command_name,
                       ShellScriptInterpreter* interpreter) {
-    const bool local_only =
-        command_name == "local" && (!config::is_zsh_mode() || interpreter->in_function_scope());
+    const bool local_only = command_name == "local" &&
+                            (!config::is_zsh_mode() ||
+                             (interpreter->in_function_scope() && operand_start >= args.size()));
     std::vector<std::string> all_names =
         local_only ? interpreter->get_variable_manager().get_current_local_names()
                    : collect_printable_variable_names(interpreter);
@@ -646,13 +806,25 @@ int handle_print_mode(const std::vector<std::string>& args, size_t operand_start
             if (!local_only && !variable_matches_print_filter(name, opts, interpreter)) {
                 continue;
             }
-            print_variable_declaration(name, interpreter);
+            if (!config::is_zsh_mode() || opts.print_mode) {
+                print_variable_declaration(name, interpreter);
+                continue;
+            }
+            if (args.size() == 1 || (args.size() == 2 && args[1] == "+")) {
+                print_zsh_attributes(name, variables);
+            }
+            if (opts.names_only) {
+                std::cout << name << '\n';
+            } else {
+                print_zsh_value(name, variables);
+            }
         }
         return 0;
     }
 
     for (size_t i = operand_start; i < args.size(); ++i) {
-        const std::string& name = args[i];
+        const auto& operand = args[i];
+        const auto name = config::is_zsh_mode() ? operand.substr(0, operand.find('=')) : operand;
         if (!is_valid_identifier(name)) {
             print_error(
                 {ErrorType::INVALID_ARGUMENT, command_name, "invalid variable name: " + name, {}});
@@ -708,10 +880,76 @@ void apply_export_attribute(const std::string& name, AttributeAction action, boo
     }
     if (const auto value = variables.get_variable_if_set(name)) {
         if (!local_scope) {
-            cjsh_env::env_vars()[name] = *value;
+            cjsh_env::env_vars()[name] =
+                config::is_zsh_mode() ? variables.get_declared_value(name) : *value;
         }
-        (void)cjsh_env::set_process_env(name.c_str(), value->c_str(), 1);
+        (void)cjsh_env::set_process_env(name.c_str(), variables.export_value(name).c_str(), 1);
     }
+}
+
+int declare_tied_parameters(const std::vector<std::string>& args, size_t start,
+                            const DeclareOptions& opts, const std::string& command,
+                            ShellScriptInterpreter* interpreter, const DeclarationArrays& arrays) {
+    auto& variables = interpreter->get_variable_manager();
+    const auto fail = [&](const std::string& message) {
+        print_error({ErrorType::INVALID_ARGUMENT, command, message, {}});
+        return 1;
+    };
+    if (args.size() - start < 2 || args.size() - start > 3) {
+        return fail("expected two parameter names and an optional separator");
+    }
+    const auto scalar = parse_assignment_operand(args[start], command);
+    const auto array = parse_assignment_operand(args[start + 1], command);
+    if (!is_valid_identifier(scalar.name) || !is_valid_identifier(array.name) ||
+        scalar.name == array.name) {
+        return fail("invalid tied parameter names");
+    }
+    const auto initializer = arrays.find(start + 1);
+    if (array.has_assignment && initializer == arrays.end()) {
+        return fail(array.name + ": expected an array");
+    }
+    if (scalar.has_assignment && array.has_assignment) {
+        throw InterpreterError(command + ": only one tied parameter can have a value",
+                               InterpreterError::Kind::InputAbort);
+    }
+    if (!variables.writable(scalar.name) || !variables.writable(array.name)) {
+        return 1;
+    }
+    const bool local = interpreter->in_function_scope() && !opts.global_scope.value_or(false);
+    const char separator = args.size() - start == 3 ? args.back()[0] : ':';
+    if (initializer != arrays.end()) {
+        if (local && !variables.is_current_local_variable(array.name)) {
+            variables.declare_local(array.name, false);
+        }
+        if (!variables.declare_array_attribute(array.name, false, local, !local) ||
+            !variables.assign_array_literal(array.name, initializer->second, false, !local)) {
+            return fail(array.name + ": array declaration failed");
+        }
+    }
+    const auto initial =
+        scalar.has_assignment ? std::optional<std::string>{scalar.value} : std::nullopt;
+    if (!variables.tie_zsh_parameters(scalar.name, array.name, separator, local, initial,
+                                      array.has_assignment)) {
+        return fail("parameter already has a different tie");
+    }
+    for (const auto [action, attribute] :
+         {std::pair{opts.unique_action, VariableManager::AttrUnique},
+          std::pair{opts.tag, VariableManager::AttrTag},
+          std::pair{opts.hide, VariableManager::AttrHide},
+          std::pair{opts.hide_value, VariableManager::AttrHideValue}}) {
+        if (action != AttributeAction::NoChange) {
+            for (const auto* name : {&scalar.name, &array.name}) {
+                variables.set_variable_attribute(*name, attribute, action == AttributeAction::Set,
+                                                 local, !local);
+            }
+        }
+    }
+    apply_export_attribute(scalar.name, opts.export_action, local, interpreter);
+    if (opts.readonly_action == AttributeAction::Set) {
+        variables.mark_readonly(scalar.name);
+        variables.mark_readonly(array.name);
+    }
+    return 0;
 }
 
 bool assign_value_for_scope(VariableManager& variable_manager, bool force_global,
@@ -722,7 +960,25 @@ bool assign_value_for_scope(VariableManager& variable_manager, bool force_global
 
 }  // namespace
 
-int declare_command(const std::vector<std::string>& args, Shell* shell) {
+void print_zsh_value(const std::string& name, const VariableManager& variables,
+                     bool explicit_name) {
+    if (!explicit_name &&
+        (variables.get_variable_attributes(name) & VariableManager::AttrHideValue)) {
+        std::cout << name << '\n';
+        return;
+    }
+    std::cout << name << '=';
+    const auto* associative = variables.get_associative_array(name);
+    if (associative || variables.is_indexed_array(name)) {
+        std::cout << format_typeset_array(variables.get_array_entries(name), associative);
+    } else {
+        std::cout << cjsh_env::quote_reusable_value(variables.get_declared_value(name));
+    }
+    std::cout << '\n';
+}
+
+int declare_command(const std::vector<std::string>& args, Shell* shell,
+                    const DeclarationArrays& arrays, size_t first_assignment) {
     const std::string command_name =
         args.empty() ? std::string("declare") : preferred_command_name(args[0]);
 
@@ -758,6 +1014,12 @@ int declare_command(const std::vector<std::string>& args, Shell* shell) {
     auto* interpreter = shell->get_interpreter();
 
     DeclareOptions opts;
+    if (command_name == "export") {
+        opts.global_scope = true;
+        opts.export_action = AttributeAction::Set;
+    } else if (command_name == "readonly") {
+        opts.readonly_action = AttributeAction::Set;
+    }
     if (command_name == "integer" || command_name == "float") {
         (command_name == "integer" ? opts.integer_action : opts.exponent_action) =
             AttributeAction::Set;
@@ -768,7 +1030,18 @@ int declare_command(const std::vector<std::string>& args, Shell* shell) {
     }
 
     if (opts.function_mode) {
-        return handle_function_mode(args, operand_start, opts, command_name, shell);
+        return handle_function_mode(args, operand_start, opts, command_name, shell,
+                                    first_assignment);
+    }
+
+    if (config::is_zsh_mode() && !opts.global_scope.has_value() && command_name != "local" &&
+        opts.export_action != AttributeAction::NoChange &&
+        shell->get_shell_option(ShellOption::GlobalExport)) {
+        opts.global_scope = true;
+    }
+    if (opts.tie && !opts.print_mode && operand_start < args.size()) {
+        return declare_tied_parameters(args, operand_start, opts, command_name, interpreter,
+                                       arrays);
     }
 
     if (opts.print_mode) {
@@ -780,8 +1053,7 @@ int declare_command(const std::vector<std::string>& args, Shell* shell) {
     }
 
     const bool in_function_scope = interpreter->in_function_scope();
-    const bool force_global_scope = in_function_scope && opts.global_scope;
-    const bool local_scope = in_function_scope && !opts.global_scope;
+    const bool global = opts.global_scope.value_or(false);
 
     bool all_successful = true;
     auto& variable_manager = interpreter->get_variable_manager();
@@ -797,6 +1069,11 @@ int declare_command(const std::vector<std::string>& args, Shell* shell) {
         std::string base_name = assignment_target_base_name(normalized_target);
         const bool had_existing_value = variable_manager.variable_is_set(base_name);
         const bool was_current_local = variable_manager.is_current_local_variable(base_name);
+        // Zsh -g reuses the nearest binding, even when a caller owns it.
+        const bool reuse_local =
+            config::is_zsh_mode() && global && variable_manager.is_local_variable(base_name);
+        const bool force_global_scope = in_function_scope && global && !reuse_local;
+        const bool local_scope = in_function_scope && !force_global_scope;
         const auto fail = [&](const std::string& message) {
             print_error({ErrorType::INVALID_ARGUMENT, command_name, message, {}});
             all_successful = false;
@@ -809,18 +1086,44 @@ int declare_command(const std::vector<std::string>& args, Shell* shell) {
             continue;
         }
 
-        const bool associative = opts.associative_action == AttributeAction::Set;
+        const auto literal = arrays.find(i);
+        const bool has_array = literal != arrays.end();
+        const bool keeps_type = !local_scope || reuse_local || was_current_local;
+        const bool associative = opts.associative_action == AttributeAction::Set ||
+                                 (has_array && opts.array_action != AttributeAction::Set &&
+                                  keeps_type && variable_manager.is_associative_array(base_name));
         // Like Bash, name[index] declares the array. An assignment keeps a global value and
         // an associative array.
         const bool indexed = opts.array_action == AttributeAction::Set ||
+                             (has_array && !associative) ||
                              (target_has_index(normalized_target) &&
                               (!operand.has_assignment ||
                                (local_scope && !variable_manager.is_associative_array(base_name))));
 
-        if (config::is_zsh_mode() && opts.readonly_action == AttributeAction::Clear) {
-            readonly_manager_clear(base_name);
+        const bool sets_numeric = opts.integer_action == AttributeAction::Set ||
+                                  opts.float_action == AttributeAction::Set ||
+                                  opts.exponent_action == AttributeAction::Set;
+
+        if (has_array && sets_numeric) {
+            throw InterpreterError(base_name + ": inconsistent type for assignment",
+                                   InterpreterError::Kind::InputAbort);
         }
-        if (config::is_zsh_dimension(base_name) &&
+        if (config::is_zsh_mode() && operand.has_assignment && !has_array &&
+            (associative || opts.array_action == AttributeAction::Set ||
+             (keeps_type && !sets_numeric && !target_has_index(normalized_target) &&
+              (variable_manager.is_indexed_array(base_name) ||
+               variable_manager.is_associative_array(base_name))))) {
+            throw InterpreterError(operand.name + ": inconsistent type for assignment",
+                                   InterpreterError::Kind::InputAbort);
+        }
+        const bool creates_local = local_scope && !reuse_local && !was_current_local;
+        const bool hide_special =
+            creates_local && config::is_zsh_mode() &&
+            (opts.hide == AttributeAction::Set ||
+             (opts.hide == AttributeAction::NoChange &&
+              (variable_manager.get_variable_attributes(base_name) & VariableManager::AttrHide)));
+        if (config::is_zsh_dimension(base_name) && !hide_special &&
+            !variable_manager.zsh_hides_special(base_name) &&
             (associative || indexed || opts.integer_action == AttributeAction::Clear ||
              opts.float_action == AttributeAction::Set ||
              opts.exponent_action == AttributeAction::Set)) {
@@ -828,24 +1131,55 @@ int declare_command(const std::vector<std::string>& args, Shell* shell) {
                                    InterpreterError::Kind::Parameter);
         }
 
-        // a readonly name keeps its value and type, and a function cannot shadow it.
-        if (readonly_manager_is_declared(base_name) &&
-            (operand.has_assignment || local_scope || associative || indexed ||
-             opts.readonly_action == AttributeAction::Clear ||
-             opts.nameref_action == AttributeAction::Set)) {
-            if (config::is_zsh_mode()) {
+        struct RestoreReadonly {
+            const std::string* name = nullptr;
+            ~RestoreReadonly() {
+                if (name) {
+                    readonly_manager_set(*name);
+                }
+            }
+        } restore;
+        if (config::is_zsh_mode() && readonly_manager_is_declared(base_name)) {
+            // A new local hides the readonly attribute. A type conversion keeps it.
+            const auto previous = variable_manager.get_variable_attributes(base_name);
+            const bool new_type =
+                (associative && !variable_manager.is_associative_array(base_name)) ||
+                (indexed && !variable_manager.is_indexed_array(base_name)) ||
+                (opts.integer_action == AttributeAction::Set &&
+                 !(previous & VariableManager::AttrInteger)) ||
+                (opts.float_action == AttributeAction::Set &&
+                 !(previous & VariableManager::AttrFloat)) ||
+                (opts.exponent_action == AttributeAction::Set &&
+                 !(previous & VariableManager::AttrExponent));
+            if (creates_local) {
+                variable_manager.shadow_readonly(base_name);
+            } else if (opts.readonly_action == AttributeAction::Clear) {
+                readonly_manager_clear(base_name);
+            } else if (new_type) {
+                restore.name = &base_name;
+                readonly_manager_clear(base_name);
+            } else if (operand.has_assignment) {
                 throw InterpreterError(base_name + ": readonly variable",
                                        InterpreterError::Kind::InputAbort);
             }
+        } else if (readonly_manager_is_declared(base_name) &&
+                   (operand.has_assignment || local_scope || associative || indexed ||
+                    opts.readonly_action == AttributeAction::Clear ||
+                    opts.nameref_action == AttributeAction::Set)) {
             fail(base_name + ": readonly variable");
-
             continue;
         }
 
-        const bool creates_local =
-            local_scope && !variable_manager.is_current_local_variable(base_name);
+        const bool implicit_partner = config::is_zsh_mode() && was_current_local &&
+                                      !variable_manager.zsh_parameter_local(base_name);
         if (creates_local && opts.nameref_action != AttributeAction::Set) {
-            variable_manager.declare_local(base_name, opts.inherit);
+            if (hide_special) {
+                variable_manager.declare_local_unset(base_name, true);
+                variable_manager.set_variable_attribute(base_name, VariableManager::AttrOrdinary,
+                                                        true, true, false);
+            } else {
+                variable_manager.declare_local(base_name, opts.inherit);
+            }
             if (const auto value =
                     cjsh_env::TemporaryEnvAssignmentScope::value_for_local(base_name)) {
                 variable_manager.set_local_variable(base_name, *value);
@@ -857,10 +1191,6 @@ int declare_command(const std::vector<std::string>& args, Shell* shell) {
                                       : variable_manager.is_indexed_array(base_name) ||
                                             variable_manager.is_associative_array(base_name);
         };
-        const bool sets_numeric = opts.integer_action == AttributeAction::Set ||
-                                  opts.float_action == AttributeAction::Set ||
-                                  opts.exponent_action == AttributeAction::Set;
-
         if ((opts.array_action == AttributeAction::Clear ||
              opts.associative_action == AttributeAction::Clear) &&
             is_array()) {
@@ -873,6 +1203,8 @@ int declare_command(const std::vector<std::string>& args, Shell* shell) {
             fail("invalid assignment target: " + operand.name);
             continue;
         }
+        const bool new_association =
+            has_array && associative && !variable_manager.is_associative_array(base_name);
         // Zsh discards the old attributes when a declaration changes the array type.
         if (opts.nameref_action != AttributeAction::Set && (associative || indexed) &&
             !variable_manager.declare_array_attribute(base_name, associative, local_scope,
@@ -882,14 +1214,47 @@ int declare_command(const std::vector<std::string>& args, Shell* shell) {
             continue;
         }
 
+        const auto previous_attrs = variable_manager.get_variable_attributes(base_name);
+        const bool integer = opts.integer_action == AttributeAction::Set ||
+                             (opts.integer_action == AttributeAction::NoChange &&
+                              (previous_attrs & VariableManager::AttrInteger));
+        std::optional<std::string> as_text;
+        if (config::is_zsh_mode() && !operand.has_assignment &&
+            opts.integer_action == AttributeAction::Clear &&
+            (previous_attrs & VariableManager::AttrInteger)) {
+            as_text = variable_manager.export_value(base_name);
+        }
+        const bool floating =
+            (previous_attrs & (VariableManager::AttrFloat | VariableManager::AttrExponent)) != 0;
+        const bool new_numeric =
+            sets_numeric && (opts.integer_action == AttributeAction::Set
+                                 ? !(previous_attrs & VariableManager::AttrInteger)
+                                 : !floating);
+        const bool clears_number = (opts.integer_action == AttributeAction::Clear &&
+                                    (previous_attrs & VariableManager::AttrInteger)) ||
+                                   (opts.float_action == AttributeAction::Clear &&
+                                    (previous_attrs & VariableManager::AttrFloat)) ||
+                                   (opts.exponent_action == AttributeAction::Clear &&
+                                    (previous_attrs & VariableManager::AttrExponent));
+        if (config::is_zsh_mode() && (new_numeric || (clears_number && !sets_numeric))) {
+            variable_manager.change_zsh_scalar_type(base_name);
+        }
+        const auto upper =
+            config::is_zsh_mode() && integer ? AttributeAction::Clear : opts.uppercase_action;
         for (const auto [action, attribute] :
              {std::pair{opts.integer_action, VariableManager::AttrInteger},
               std::pair{opts.float_action, VariableManager::AttrFloat},
               std::pair{opts.exponent_action, VariableManager::AttrExponent},
               std::pair{opts.lowercase_action, VariableManager::AttrLowercase},
-              std::pair{opts.uppercase_action, VariableManager::AttrUppercase},
+              std::pair{upper, VariableManager::AttrUppercase},
+              std::pair{opts.left, VariableManager::AttrLeft},
+              std::pair{opts.right, VariableManager::AttrRight},
+              std::pair{opts.zeros, VariableManager::AttrZeros},
               std::pair{opts.capitalize_action, VariableManager::AttrCapitalize},
-              std::pair{opts.unique_action, VariableManager::AttrUnique}}) {
+              std::pair{opts.unique_action, VariableManager::AttrUnique},
+              std::pair{opts.tag, VariableManager::AttrTag},
+              std::pair{opts.hide, VariableManager::AttrHide},
+              std::pair{opts.hide_value, VariableManager::AttrHideValue}}) {
             if (action != AttributeAction::NoChange) {
                 variable_manager.set_variable_attribute(base_name, attribute,
                                                         action == AttributeAction::Set, local_scope,
@@ -897,6 +1262,13 @@ int declare_command(const std::vector<std::string>& args, Shell* shell) {
             }
         }
 
+        if (implicit_partner && !reuse_local) {
+            variable_manager.declare_zsh_special(base_name);
+        }
+        if (opts.width || opts.base) {
+            variable_manager.set_zsh_format(base_name, local_scope && !force_global_scope,
+                                            opts.width, opts.base);
+        }
         if (opts.float_precision) {
             variable_manager.set_float_precision(base_name, *opts.float_precision, local_scope,
                                                  force_global_scope);
@@ -924,15 +1296,22 @@ int declare_command(const std::vector<std::string>& args, Shell* shell) {
             assignment_ok =
                 variable_manager.set_nameref(base_name, nameref_target, force_global_scope);
         } else {
-            if (!operand.has_assignment) {
-                if (config::is_zsh_mode() && sets_numeric && !is_array()) {
+            if (has_array) {
+                assignment_ok = variable_manager.assign_array_literal(
+                    base_name, literal->second, false, force_global_scope, new_association);
+            } else if (!operand.has_assignment) {
+                if (config::is_zsh_mode() && sets_numeric && !is_array() &&
+                    !readonly_manager_is(base_name)) {
                     const auto previous_float = variable_manager.get_float_value(base_name);
                     assignment_ok = assign_value_for_scope(
                         variable_manager, force_global_scope, normalized_target,
                         previous_float
                             ? ShellScriptInterpreter::format_decimal(*previous_float, false)
-                            : variable_manager.get_variable_value(base_name),
+                            : variable_manager.get_declared_value(base_name),
                         false);
+                } else if (as_text) {
+                    assignment_ok = assign_value_for_scope(variable_manager, force_global_scope,
+                                                           normalized_target, *as_text, false);
                 } else if (!local_scope) {
                     variable_manager.declare_global_unset(base_name);
                 }
@@ -951,7 +1330,7 @@ int declare_command(const std::vector<std::string>& args, Shell* shell) {
             continue;
         }
 
-        if (opts.readonly_action == AttributeAction::Set) {
+        if (opts.readonly_action == AttributeAction::Set && !restore.name) {
             if (local_scope) {
                 variable_manager.mark_readonly(base_name);
             } else {
@@ -963,22 +1342,26 @@ int declare_command(const std::vector<std::string>& args, Shell* shell) {
         if (local_scope) {
             variable_manager.apply_local_effect(base_name);
         }
-        const bool plain_declaration = opts.export_action == AttributeAction::NoChange &&
-                                       opts.readonly_action == AttributeAction::NoChange &&
-                                       opts.array_action == AttributeAction::NoChange &&
-                                       opts.associative_action == AttributeAction::NoChange &&
-                                       opts.nameref_action == AttributeAction::NoChange &&
-                                       opts.float_action == AttributeAction::NoChange &&
-                                       opts.exponent_action == AttributeAction::NoChange &&
-                                       opts.integer_action == AttributeAction::NoChange &&
-                                       opts.lowercase_action == AttributeAction::NoChange &&
-                                       opts.uppercase_action == AttributeAction::NoChange &&
-                                       opts.capitalize_action == AttributeAction::NoChange &&
-                                       opts.unique_action == AttributeAction::NoChange &&
-                                       !opts.global_scope && !opts.inherit;
+        const bool plain_declaration =
+            opts.export_action == AttributeAction::NoChange &&
+            opts.readonly_action == AttributeAction::NoChange &&
+            opts.array_action == AttributeAction::NoChange &&
+            opts.associative_action == AttributeAction::NoChange &&
+            opts.nameref_action == AttributeAction::NoChange &&
+            opts.float_action == AttributeAction::NoChange &&
+            opts.exponent_action == AttributeAction::NoChange &&
+            opts.integer_action == AttributeAction::NoChange &&
+            opts.lowercase_action == AttributeAction::NoChange &&
+            opts.uppercase_action == AttributeAction::NoChange &&
+            opts.capitalize_action == AttributeAction::NoChange &&
+            opts.unique_action == AttributeAction::NoChange &&
+            opts.tag == AttributeAction::NoChange && opts.hide == AttributeAction::NoChange &&
+            opts.hide_value == AttributeAction::NoChange &&
+            opts.left == AttributeAction::NoChange && opts.right == AttributeAction::NoChange &&
+            opts.zeros == AttributeAction::NoChange && !opts.global_scope && !opts.inherit;
         if (config::is_zsh_mode() && plain_declaration && !operand.has_assignment &&
-            had_existing_value && (!local_scope || was_current_local)) {
-            print_zsh_value(base_name, variable_manager);
+            had_existing_value && !implicit_partner && (!local_scope || was_current_local)) {
+            print_zsh_value(base_name, variable_manager, true);
         }
     }
 

@@ -169,6 +169,8 @@ def check_builtin_forms(check):
                 check(command, script, "", session, status=2, error="POSIX009")
             elif session == "posix":
                 check(command, script, f"rc=127\n{session}\n", session, error="command not found")
+            elif session == "zsh" and name == "eval":
+                check(command, script, "rc=127\nzsh\n", session, error="--dialect: command not found")
             else:
                 check(command, script, f"rc=2\n{session}\n", session, error="invalid option")
 

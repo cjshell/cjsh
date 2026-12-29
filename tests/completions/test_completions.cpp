@@ -71,6 +71,7 @@
 #include "isocline/isocline.h"
 #include "job_control.h"
 #include "shell.h"
+#include "shell_dialect.h"
 #include "shell_env.h"
 #include "string_utils.h"
 #include "suggestion_utils.h"
@@ -4413,6 +4414,26 @@ static bool test_builtin_docs() {
                 test_name, "approot should include cjshrc target");
     EXPECT_TRUE(has_entry(approot_doc, "cjsh", builtin_completions::EntryKind::Subcommand),
                 test_name, "approot should include cjsh target");
+
+    for (const auto dialect : {config::ShellDialect::Zsh, config::ShellDialect::Cjsh,
+                               config::ShellDialect::Bash, config::ShellDialect::Posix}) {
+        const config::ScopedDialect scope(dialect);
+        const bool zsh = dialect == config::ShellDialect::Zsh;
+        const auto* aliases = builtin_completions::lookup_builtin_command_doc("alias");
+        const auto* unalias = builtin_completions::lookup_builtin_command_doc("unalias");
+        EXPECT_TRUE(aliases && unalias, test_name, "Expected alias and unalias completions");
+        const auto option = builtin_completions::EntryKind::Option;
+        EXPECT_TRUE(has_entry(aliases, "-p", option) == !zsh && has_entry(unalias, "-a", option),
+                    test_name, "Check the alias table options");
+        for (const auto* flag : {"-r", "-g", "-s", "-m", "-L", "+", "+m", "+g", "+s", "+r"}) {
+            EXPECT_TRUE(has_entry(aliases, flag, option) == zsh, test_name,
+                        "Only Zsh completes alias table selectors");
+        }
+        for (const auto* flag : {"-m", "-s"}) {
+            EXPECT_TRUE(has_entry(unalias, flag, option) == zsh, test_name,
+                        "Only Zsh completes unalias -m and -s");
+        }
+    }
 
     const auto* firstboot_doc = builtin_completions::lookup_builtin_command_doc("firstboot");
     if (cjsh_filesystem::is_first_boot()) {

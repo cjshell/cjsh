@@ -167,6 +167,8 @@ constexpr std::array<ShellOptionDescriptor, static_cast<size_t>(ShellOption::Cou
          {ShellOption::AppendCreate, 0, "appendcreate", true, false, true},
          {ShellOption::ClobberEmpty, 0, "clobberempty", true, false, true},
          {ShellOption::KshArrays, 0, "ksharrays", true, false, true},
+         {ShellOption::KshZeroSubscript, 0, "kshzerosubscript", true, false, true},
+         {ShellOption::AliasFuncDef, 0, "aliasfuncdef", true, false, true},
          {ShellOption::FunctionArgZero, 0, "functionargzero", true, false, true},
          {ShellOption::Rcs, 0, "rcs", true, false, true},
          {ShellOption::Beep, 0, "beep", true, false, true},
@@ -180,12 +182,17 @@ constexpr std::array<ShellOptionDescriptor, static_cast<size_t>(ShellOption::Cou
          {ShellOption::LocalOptions, 0, "localoptions", true, false, true},
          {ShellOption::LocalPatterns, 0, "localpatterns", true, false, true},
          {ShellOption::LocalTraps, 0, "localtraps", true, false, true},
+         {ShellOption::PosixAliases, 0, "posixaliases", true, false, true},
          {ShellOption::PosixBuiltins, 0, "posixbuiltins", true, false, true},
+         {ShellOption::GlobalExport, 0, "globalexport", true, false, true},
          {ShellOption::ShGlob, 0, "shglob", true, false, true},
          {ShellOption::PromptSubst, 0, "promptsubst", true, false, true},
          {ShellOption::PromptPercent, 0, "promptpercent", true, false, true},
          {ShellOption::PromptBang, 0, "promptbang", true, false, true},
-         {ShellOption::Multibyte, 0, "multibyte", true, false, true}}};
+         {ShellOption::Multibyte, 0, "multibyte", true, false, true},
+         {ShellOption::Multios, 0, "multios", true, false, true},
+         {ShellOption::ShNullCmd, 0, "shnullcmd", true, false, true},
+         {ShellOption::CshNullCmd, 0, "cshnullcmd", true, false, true}}};
 
 struct ErrexitSeverityDescriptor {
     ErrorSeverity severity;
@@ -255,8 +262,74 @@ std::optional<ShellOption> parse_shell_option_short(char short_flag) {
     return std::nullopt;
 }
 
-// build the subsystem graph before attaching process-wide managers or installing
-// signal dispositions that depend on terminal ownership.
+const ZshState::Frame* ZshState::active_frame() const {
+    for (auto it = evaluations.rbegin(); it != evaluations.rend(); ++it) {
+        if (!it->name.empty()) {
+            return &*it;
+        }
+    }
+    return nullptr;
+}
+
+ZshState::Location ZshState::definition_location(std::string_view file, size_t line) const {
+    // A nested definition keeps the physical source after the caller returns.
+    size_t offset = 0;
+    for (auto it = evaluations.rbegin(); it != evaluations.rend(); ++it) {
+        if (it->context == "eval") {
+            if (!offset) {
+                offset = it->source.line;
+            }
+        } else if (!it->name.empty()) {
+            if (!offset && it->context == "shfunc") {
+                return {it->source.file, it->source.line + line};
+            }
+            return {it->source.file, offset + line + 1};
+        }
+    }
+    return {file.empty() && config::execute_command ? "zsh" : std::string(file), offset + line + 1};
+}
+
+ZshEvaluation::ZshEvaluation(std::string_view context, std::string_view name,
+                             std::string_view source, size_t line) {
+    if (!config::is_zsh_mode() || !shell || context.empty()) {
+        return;
+    }
+    owner_ = &shell->zsh;
+    ZshState::Frame frame{context, std::string(name), {}, {}, {}};
+    if (!name.empty()) {
+        size_t call_line = ActiveLineScope::current_line();
+        if (const auto* parent = owner_->active_frame()) {
+            if (parent->context == "shfunc" && call_line) {
+                --call_line;
+            }
+            frame.caller = {parent->name, call_line};
+            const size_t offset =
+                parent->context == "eval" && call_line ? call_line - 1 : call_line;
+            frame.call_file = {parent->source.file, parent->source.line + offset};
+        } else {
+            const auto& script = shell->get_interpreter()->get_error_source();
+            const auto& caller = context == "file" ? script : cjsh_env::env_vars()["0"];
+            frame.caller = {context == "file" && caller.empty() ? "zsh" : caller, call_line};
+            frame.call_file = frame.caller;
+        }
+        if (context == "eval") {
+            frame.source = frame.call_file;
+        } else if (context == "file") {
+            frame.source.file = frame.name;
+        } else {
+            frame.source = {std::string(source), line};
+        }
+    }
+    owner_->evaluations.push_back(std::move(frame));
+}
+
+ZshEvaluation::~ZshEvaluation() {
+    if (owner_) {
+        owner_->evaluations.pop_back();
+    }
+}
+
+// Build the subsystems before installing signal handlers that need terminal ownership.
 Shell::Shell() : shell_pid(getpid()) {
     trap_manager_initialize();
 
@@ -494,6 +567,27 @@ int Shell::check_syntax(const std::string& script) {
     return 0;
 }
 
+void Shell::trace_command(const Command& command) const {
+    if (!command.zsh_trace) {
+        trace_command(command.args, command.assignment_word_count);
+        return;
+    }
+    const auto& trace = *command.zsh_trace;
+    std::string line = trace.prefix;
+    if (!trace.declaration.empty()) {
+        line += trace.declaration;
+    } else {
+        const size_t start = command.assignment_word_count + trace.program;
+        for (size_t i = start; i < command.args.size(); ++i) {
+            if (i > start) {
+                line.push_back(' ');
+            }
+            line += cjsh_env::quote_trace_value(command.args[i]);
+        }
+    }
+    prompt::write_trace_line(line);
+}
+
 // write the xtrace line for one simple command: the expanded words, with the first
 // assignment_count words printed as NAME=value.
 void Shell::trace_command(const std::vector<std::string>& args, size_t assignment_count) const {
@@ -650,6 +744,7 @@ int Shell::execute_script_content(const std::string& content, const std::string&
     // nested source calls temporarily replace diagnostic context and establish a
     // return boundary without discarding the surrounding shell's state.
     const bool sourced_file = !sourced_as.empty();
+    const ZshEvaluation evaluation(sourced_file ? "file" : "", sourced_as);
     const std::string previous_error_source = interpreter->get_error_source();
     interpreter->set_error_source(source_path);
     interpreter->push_source_scope();
@@ -1048,6 +1143,15 @@ std::unordered_map<std::string, std::string>& Shell::get_abbreviations() {
     return abbreviations;
 }
 
+const ZshState::AliasMap::value_type* ZshState::suffix_alias(const std::string& name) const {
+    const auto dot = name.rfind('.');
+    if (dot == std::string::npos || dot == 0 || suffix_aliases.empty()) {
+        return nullptr;
+    }
+    const auto alias = suffix_aliases.find(name.substr(dot + 1));
+    return alias == suffix_aliases.end() ? nullptr : &*alias;
+}
+
 void Shell::set_aliases(const std::unordered_map<std::string, std::string>& new_aliases) {
     parser->set_aliases(new_aliases);
 }
@@ -1250,15 +1354,18 @@ bool Shell::get_dynamic_shell_option(ShellOption option) const {
             case ShellOption::ShortLoops:
             case ShellOption::PromptPercent:
             case ShellOption::Multibyte:
+            case ShellOption::Multios:
             case ShellOption::FunctionArgZero:
+            case ShellOption::GlobalExport:
             case ShellOption::BgNice:
             case ShellOption::AutoList:
             case ShellOption::Beep:
             case ShellOption::ListTypes:
             case ShellOption::Notify:
             case ShellOption::Globstar:
-            case ShellOption::Failglob:
                 return config::is_zsh_mode();
+            case ShellOption::Failglob:
+                return config::dialect_policy().nomatch_errors;
             case ShellOption::Emacs:
             case ShellOption::History:
                 return config::interactive_mode;
@@ -1285,7 +1392,7 @@ bool Shell::get_dynamic_shell_option(ShellOption option) const {
             case ShellOption::Huponexit:
                 return !config::is_bash_mode() && config::interactive_mode;
             case ShellOption::BraceExpand:
-                return !config::is_posix_mode();
+                return config::dialect_policy().brace_expansion;
             default:
                 break;
         }

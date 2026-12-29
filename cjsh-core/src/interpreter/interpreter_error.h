@@ -33,7 +33,7 @@
 #include <stdexcept>
 #include <string>
 
-// Carries the failure category and optional signal exit status for interpreter exceptions.
+// The interpreter uses the failure category and status to stop the current input.
 class InterpreterError : public std::runtime_error {
    public:
     enum class Kind : std::uint8_t {
@@ -50,16 +50,16 @@ class InterpreterError : public std::runtime_error {
         SignalExit
     };
 
-    explicit InterpreterError(const std::string& message, Kind kind = Kind::Runtime)
-        : std::runtime_error(message), kind(kind) {
+    explicit InterpreterError(const std::string& message, Kind kind = Kind::Runtime, int status = 1)
+        : std::runtime_error(message), kind(kind), exit_status(status) {
     }
 
     explicit InterpreterError(int status)
-        : std::runtime_error(""), kind(Kind::SignalExit), signal_status(status) {
+        : std::runtime_error(""), kind(Kind::SignalExit), exit_status(status) {
     }
 
     Kind kind;
-    int signal_status = 0;
+    int exit_status;
 };
 
 #endif  // CJSH_CORE_SRC_INTERPRETER_INTERPRETER_ERROR_H

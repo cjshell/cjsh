@@ -36,6 +36,7 @@ from __future__ import annotations
 
 import os
 from pathlib import Path
+import shlex
 import signal
 import sys
 import tempfile
@@ -107,7 +108,7 @@ def gone(pid: int) -> bool:
 class SubstitutionTerminalTests(unittest.TestCase):
     binary: str
 
-    def start(self, text: str | None) -> tuple[IdleHookSession, Path]:
+    def start(self, text: str | None, dialect: str | None = None) -> tuple[IdleHookSession, Path]:
         directory = tempfile.TemporaryDirectory(prefix="cjsh-substitution-terminal-")
         self.addCleanup(directory.cleanup)
         home = Path(directory.name)
@@ -115,6 +116,10 @@ class SubstitutionTerminalTests(unittest.TestCase):
         os.chdir(home)
         try:
             argv = None if text is None else [self.binary, "--no-source", "-c", text]
+            if dialect:
+                argv = [self.binary, "--no-source", "--no-titleline", "--no-prompt-vars",
+                        "--no-completions", "--no-syntax-highlighting", "--no-history",
+                        "--dialect", dialect]
             session = IdleHookSession(self.binary, str(home), argv=argv)
         finally:
             os.chdir(previous)
@@ -150,6 +155,67 @@ class SubstitutionTerminalTests(unittest.TestCase):
         while not all(gone(pid) for pid in pids) and time.monotonic() < deadline:
             time.sleep(0.01)
         return status, [gone(pid) for pid in pids]
+
+    def test_monitored_substitutions_share_the_foreground_terminal(self) -> None:
+        # A background reader would stop on SIGTTIN. Report the group before reading.
+        reader = """import os
+import sys
+fd = os.open("/dev/tty", os.O_RDWR)
+if os.tcgetpgrp(fd) != os.getpgrp():
+    os.write(fd, b"background:INPUT-REQUEST")
+    print("background")
+else:
+    os.write(fd, b"INPUT-REQUEST")
+    response = os.read(fd, 64).decode().strip()
+    print(response if len(sys.argv) == 1 or os.getppid() == int(sys.argv[1]) else "wrong parent")
+"""
+        command = f"{shlex.quote(sys.executable)} reader.py"
+        cases = [f"$({command})", f"`{command}`", f"$({command} | cat)",
+                 f'$(echo "$({command})")', f"$(:; {command})", f"$({command} </dev/tty)",
+                 f"$(exec {command} $$)", f"`exec {command} $$`"]
+
+        def reply(session: IdleHookSession, start: int, index: int) -> int:
+            marker = b"INPUT-REQUEST"
+            end = session.wait_for(marker, start) + len(marker)
+            if b"background:INPUT-REQUEST" not in session.output[start:end]:
+                session.write(f"selection{index}\n".encode())
+            return end
+
+        expected = [f"selection{i}\n" for i in range(len(cases))]
+        for dialect, options in (("bash", ["--noprofile", "--norc"]), ("zsh", ["-f"])):
+            if not (binary := os.environ.get(f"CJSH_{dialect.upper()}_REFERENCE")):
+                continue
+            with self.subTest(reference=dialect), tempfile.TemporaryDirectory() as home:
+                (Path(home) / "reader.py").write_text(reader)
+                lines = [f"cd {shlex.quote(home)} || exit 1", "set -m"]
+                lines.extend(f'x={item}; echo "$x" >> result' for item in cases)
+                argv = [binary, *options, "-i", "-c", "\n".join(lines)]
+                session = IdleHookSession(binary, home, argv=argv)
+                try:
+                    start = 0
+                    for index in range(len(cases)):
+                        start = reply(session, start, index)
+                    self.assertEqual(self.wait_for_exit(session), 0)
+                    self.assertEqual((Path(home) / "result").read_text(), "".join(expected))
+                finally:
+                    session.close()
+
+        for dialect in ("cjsh", "posix", "bash", "zsh"):
+            with self.subTest(dialect=dialect):
+                session, home = self.start(None, dialect)
+                (home / "reader.py").write_text(reader)
+                session.wait_for_prompt(0)
+                session.run_command(b"set -m")
+                for index, substitution in enumerate(cases):
+                    with self.subTest(substitution=substitution):
+                        start = len(session.output)
+                        line = f'x={substitution}; echo "$x" > result'.encode()
+                        session.write(b"\x1b[200~" + line + b"\x1b[201~\r")
+                        reply(session, start, index)
+                        session.wait_for_prompt(start, command_completed=True)
+                        self.assertEqual((home / "result").read_text(), expected[index])
+                session.write(b"exit 0\r")
+                self.assertEqual(self.wait_for_exit(session), 0)
 
     def test_exit_signals_match_the_forked_path(self) -> None:
         for interactive in (False, True):

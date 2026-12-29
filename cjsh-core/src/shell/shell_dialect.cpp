@@ -140,18 +140,24 @@ void sync_pipestatus_for_transition(ShellDialect previous, ShellDialect next) {
         return;
     }
     auto& vm = shell->get_interpreter()->get_variable_manager();
-    const bool array_changed = (previous == ShellDialect::Bash) != (next == ShellDialect::Bash);
-    if (supplies_pipestatus(previous) && !supplies_pipestatus(next) &&
-        vm.pipestatus_from_executor()) {
+    const auto from = dialect_policy(previous);
+    const auto to = dialect_policy(next);
+    if (from.supplies_pipestatus && !to.supplies_pipestatus && vm.pipestatus_from_executor()) {
         vm.set_pipeline_status_array({});
     }
-    if ((array_changed || (!supplies_pipestatus(previous) && supplies_pipestatus(next))) &&
-        supplies_pipestatus(next) && vm.pipestatus_from_executor()) {
+    if (to.supplies_pipestatus &&
+        (!from.supplies_pipestatus || from.pipestatus_array != to.pipestatus_array) &&
+        vm.pipestatus_from_executor()) {
         pipeline_status_utils::apply_execution_status_env(pipeline_status_utils::last_status(),
                                                           shell->executor.get());
     }
 }
 }  // namespace
+
+bool uses_one_based_arrays() {
+    return dialect_policy().one_based_arrays &&
+           (!shell || !shell->get_shell_option(ShellOption::KshArrays));
+}
 
 int syntax_error_status(bool sourced_file) {
     if (is_zsh_mode()) {

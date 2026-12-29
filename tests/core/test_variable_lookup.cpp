@@ -55,6 +55,49 @@
 std::unique_ptr<Shell> shell;
 
 namespace {
+constexpr auto kCjsh = config::dialect_policy(config::ShellDialect::Cjsh);
+constexpr auto kPosix = config::dialect_policy(config::ShellDialect::Posix);
+constexpr auto kBash = config::dialect_policy(config::ShellDialect::Bash);
+constexpr auto kZsh = config::dialect_policy(config::ShellDialect::Zsh);
+
+static_assert(!kCjsh.posix_grammar && kPosix.posix_grammar && !kBash.posix_grammar &&
+              !kZsh.posix_grammar);
+static_assert(kCjsh.extended_assignments && !kPosix.extended_assignments &&
+              kBash.extended_assignments && kZsh.extended_assignments);
+static_assert(!kCjsh.assignment_failure_aborts_list && !kPosix.assignment_failure_aborts_list &&
+              kBash.assignment_failure_aborts_list && !kZsh.assignment_failure_aborts_list);
+static_assert(kCjsh.brace_expansion && !kPosix.brace_expansion && kBash.brace_expansion &&
+              kZsh.brace_expansion);
+static_assert(!kCjsh.one_based_arrays && !kPosix.one_based_arrays && !kBash.one_based_arrays &&
+              kZsh.one_based_arrays);
+static_assert(kCjsh.default_word_split && kPosix.default_word_split && kBash.default_word_split &&
+              !kZsh.default_word_split);
+static_assert(!kCjsh.nomatch_errors && !kPosix.nomatch_errors && !kBash.nomatch_errors &&
+              kZsh.nomatch_errors);
+static_assert(!kCjsh.zsh_globbing && !kPosix.zsh_globbing && !kBash.zsh_globbing &&
+              kZsh.zsh_globbing);
+static_assert(kCjsh.supplies_pipestatus && kPosix.supplies_pipestatus &&
+              kBash.supplies_pipestatus && !kZsh.supplies_pipestatus);
+static_assert(!kCjsh.pipestatus_array && !kPosix.pipestatus_array && kBash.pipestatus_array &&
+              !kZsh.pipestatus_array);
+static_assert(kCjsh.extended_dynamic_vars && !kPosix.extended_dynamic_vars &&
+              kBash.extended_dynamic_vars && kZsh.extended_dynamic_vars);
+static_assert(kCjsh.bash_dynamic_vars && !kPosix.bash_dynamic_vars && kBash.bash_dynamic_vars &&
+              !kZsh.bash_dynamic_vars);
+static_assert(!kCjsh.zsh_dynamic_vars && !kPosix.zsh_dynamic_vars && !kBash.zsh_dynamic_vars &&
+              kZsh.zsh_dynamic_vars);
+static_assert(!kCjsh.dynamic_random && !kPosix.dynamic_random && kBash.dynamic_random &&
+              kZsh.dynamic_random);
+static_assert(!kCjsh.dynamic_comp_wordbreaks && !kPosix.dynamic_comp_wordbreaks &&
+              kBash.dynamic_comp_wordbreaks && !kZsh.dynamic_comp_wordbreaks);
+static_assert(kCjsh.namerefs && !kPosix.namerefs && kBash.namerefs && kZsh.namerefs);
+static_assert(kCjsh.reports_bad_subscripts && !kPosix.reports_bad_subscripts &&
+              kBash.reports_bad_subscripts && !kZsh.reports_bad_subscripts);
+static_assert(!kCjsh.posix_job_notices && kPosix.posix_job_notices && kBash.posix_job_notices &&
+              !kZsh.posix_job_notices);
+static_assert(kCjsh.home_from_passwd && !kPosix.home_from_passwd && !kBash.home_from_passwd &&
+              kZsh.home_from_passwd);
+
 bool expect(bool condition, const char* message) {
     if (!condition) {
         (void)std::fprintf(stderr, "[FAIL] %s\n", message);

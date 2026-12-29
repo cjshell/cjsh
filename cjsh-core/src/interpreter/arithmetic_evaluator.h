@@ -76,6 +76,7 @@ class ArithmeticEvaluator {
         std::function<long long(std::string_view, std::optional<double>&)> read;
         std::function<void(std::string_view, double)> write;
         std::optional<double> result;
+        int literal_base = 0;
     };
     static long long integer(double value);
     static std::optional<unsigned long long> zsh_literal(std::string_view digits, int base,

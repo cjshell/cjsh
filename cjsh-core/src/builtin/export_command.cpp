@@ -102,12 +102,12 @@ bool parse_unset_target(const std::string& text, std::string& base_name, bool& h
     }
 
     std::string name = text.substr(0, left_bracket);
-    if (!is_valid_identifier(name)) {
+    if (!is_valid_identifier(name) && !config::is_zsh_positional(name)) {
         return false;
     }
 
     std::string index = text.substr(left_bracket + 1, text.length() - left_bracket - 2);
-    if (index.empty()) {
+    if (index.empty() && !config::is_zsh_mode()) {
         return false;
     }
 
@@ -127,6 +127,9 @@ int export_command(const std::vector<std::string>& args, Shell* shell) {
                                    "-p prints exported variables in reusable form."})) {
         return 0;
     }
+    if (config::is_zsh_mode()) {
+        return declare_command(args, shell);
+    }
     bool unexport_mode = false;
     bool functions = false;
     bool print_mode = false;
@@ -137,7 +140,7 @@ int export_command(const std::vector<std::string>& args, Shell* shell) {
                 print_mode = true;
                 return true;
             }
-            if (option == 'n' && !config::is_posix_mode() && !config::is_zsh_mode()) {
+            if (option == 'n' && !config::is_posix_mode()) {
                 unexport_mode = true;
                 return true;
             }
@@ -148,7 +151,7 @@ int export_command(const std::vector<std::string>& args, Shell* shell) {
             return false;
         });
     if (!options_ok) {
-        return config::is_zsh_mode() ? 1 : 2;
+        return 2;
     }
 
     if (functions) {
@@ -196,9 +199,6 @@ int export_command(const std::vector<std::string>& args, Shell* shell) {
             const std::string message =
                 is_readonly ? name + ": readonly variable" : name + ": invalid identifier";
             print_error({ErrorType::INVALID_ARGUMENT, "export", message, {}});
-            if (is_readonly && config::is_zsh_mode()) {
-                return cjsh_env::readonly_assignment_exit();
-            }
             all_successful = false;
             continue;
         }
@@ -214,7 +214,8 @@ int export_command(const std::vector<std::string>& args, Shell* shell) {
                     current.append(value);
                     value = std::move(current);
                 }
-                if (interpreter != nullptr && interpreter->is_local_variable(name)) {
+                if (interpreter != nullptr && (interpreter->is_local_variable(name) ||
+                                               interpreter->get_variable_manager().zsh_tie(name))) {
                     (void)interpreter->get_variable_manager().assign_variable(name, value, false);
                 } else {
                     env_vars[name] = value;
@@ -242,6 +243,18 @@ int export_command(const std::vector<std::string>& args, Shell* shell) {
         }
         if (interpreter != nullptr) {
             auto& variables = interpreter->get_variable_manager();
+            const auto tie = variables.zsh_tie(name);
+            if (tie && tie->scalar == name) {
+                if (operand.has_assignment &&
+                    !variables.assign_variable(name, operand.value, append)) {
+                    all_successful = false;
+                    continue;
+                }
+                interpreter->mark_local_as_exported(name);
+                (void)cjsh_env::set_process_env(name.c_str(), variables.export_value(name).c_str(),
+                                                1);
+                continue;
+            }
             // The process environment holds scalars only.
             if (variables.is_indexed_array(name) || variables.is_associative_array(name)) {
                 interpreter->mark_local_as_exported(name);
@@ -359,7 +372,14 @@ int unset_command(const std::vector<std::string>& args, Shell* shell) {
         std::string base_name;
         bool has_index = false;
 
+        if (config::is_zsh_positional(name)) {
+            continue;
+        }
         if (!parse_unset_target(name, base_name, has_index)) {
+            if (config::is_zsh_mode()) {
+                throw InterpreterError(name + ": invalid parameter name",
+                                       InterpreterError::Kind::InputAbort);
+            }
             if (config::is_bash_mode() && !variables_only) {
                 continue;  // The operand can name a function, so Bash reports nothing.
             }
@@ -368,6 +388,14 @@ int unset_command(const std::vector<std::string>& args, Shell* shell) {
             continue;
         }
 
+        if (config::is_zsh_positional(base_name) && base_name != "0") {
+            continue;
+        }
+        if (config::is_zsh_mode() && has_index && name.size() == base_name.size() + 2) {
+            print_error({ErrorType::INVALID_ARGUMENT, "unset", "invalid subscript", {}});
+            success = false;
+            continue;
+        }
         if (config::is_zsh_mode() && readonly_manager_is(base_name)) {
             throw InterpreterError(base_name + ": readonly variable",
                                    InterpreterError::Kind::InputAbort);

@@ -29,6 +29,8 @@
 #include "echo_command.h"
 #include "shell_env.h"
 
+#include <unistd.h>
+
 #include <cctype>
 #include <cstddef>
 #include <cstdint>
@@ -39,7 +41,10 @@
 
 #include "builtin_help.h"
 #include "builtin_option_parser.h"
+#include "cjsh_filesystem.h"
+#include "error_out.h"
 #include "interpreter.h"
+#include "numeric_utils.h"
 #include "parser_utils.h"
 #include "shell.h"
 #include "shell_dialect.h"
@@ -334,20 +339,40 @@ int print_command(const std::vector<std::string>& args) {
     bool newline = true;
     char separator = ' ';
     size_t first = 1;
-    if (!builtin_parse_short_options(args, first, "print", [&](char flag) {
-            if (flag == 'n') {
-                newline = false;
-            } else if (flag == 'r') {
-                raw = flag == 'r';
-            } else if (flag == 'l' && config::is_zsh_mode()) {
-                separator = '\n';
-            } else {
-                return false;
-            }
-            return true;
-        })) {
+    int fd = STDOUT_FILENO;
+    std::vector<BuiltinParsedShortOption> options;
+    if (!builtin_parse_short_options_ex(
+            args, first, "print",
+            [](char flag) {
+                return flag == 'n' || flag == 'r' ||
+                       (config::is_zsh_mode() && (flag == 'l' || flag == 'u'));
+            },
+            [](char flag) { return flag == 'u'; }, options)) {
         return config::is_zsh_mode() ? 1 : 2;
     }
+    for (const auto& option : options) {
+        if (option.option == 'n') {
+            newline = false;
+        } else if (option.option == 'r') {
+            raw = true;
+        } else if (option.option == 'l') {
+            separator = '\n';
+        } else if (!option.value || !numeric_utils::parse_int_strict(*option.value, fd) || fd < 0) {
+            print_error({ErrorType::INVALID_ARGUMENT, "print", "invalid file descriptor", {}});
+            return 1;
+        }
+    }
+    const auto output = [fd](const std::string& text) {
+        if (fd == STDOUT_FILENO) {
+            return write_output(text);
+        }
+        const auto result = cjsh_filesystem::write_all(fd, text);
+        if (result.is_error()) {
+            print_error({ErrorType::RUNTIME_ERROR, "print", result.error(), {}});
+            return 1;
+        }
+        return 0;
+    };
     std::string out;
     for (size_t i = first; i < args.size(); ++i) {
         if (i != first) {
@@ -356,11 +381,11 @@ int print_command(const std::vector<std::string>& args) {
         if (raw) {
             out += args[i];
         } else if (!append_echo_escapes(out, args[i], true)) {
-            return write_output(out);
+            return output(out);
         }
     }
     if (newline) {
         out += '\n';
     }
-    return write_output(out);
+    return output(out);
 }

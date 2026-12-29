@@ -1116,6 +1116,9 @@ long long ArithmeticEvaluator::number_literal() {
     }
     if (zsh) {
         if (const auto number = zsh_literal(digits, base, false)) {
+            if (digits.data() != literal.data()) {
+                floating_->literal_base = base;
+            }
             return static_cast<long long>(*number);
         }
         pos_ = start;

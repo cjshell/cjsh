@@ -64,6 +64,7 @@ struct FunctionDefinition {
     std::shared_ptr<const ZshEmulation> emulation;
     size_t tree_line = 0;
     size_t header_lines = 0;
+    bool traced = false;
     std::string defined_source;
     config::StickyDialectPtr sticky_dialect;
 };

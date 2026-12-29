@@ -158,6 +158,10 @@ int describe_commands(const std::vector<std::string>& args, Shell* shell, size_t
     for (size_t i = first; i < end; ++i) {
         const std::string& name = args[i];
         const auto resolution = command_lookup::resolve_command(name, shell);
+        const auto global = shell->zsh.global_aliases.find(name);
+        const bool global_alias = zsh && global != shell->zsh.global_aliases.end();
+        const auto* suffix =
+            zsh && !global_alias && !resolution.has_alias ? shell->zsh.suffix_alias(name) : nullptr;
         bool found = false;
 
         // Report one kind. The result is true when the search for this name stops.
@@ -173,19 +177,30 @@ int describe_commands(const std::vector<std::string>& args, Shell* shell, size_t
             if (has('t')) {
                 std::cout << kind << '\n';
             } else if (has('w')) {
-                std::cout << name << ": " << kind << '\n';
+                const bool suffix_kind = suffix && std::string_view(kind) == "suffix alias";
+                std::cout << (suffix_kind ? suffix->first : name) << ": " << kind << '\n';
             } else if (!path_only || zsh) {
                 describe();
             }
             return !all;
         };
         const auto report_alias = [&] {
-            return report(resolution.has_alias, "alias", [&] {
-                const auto& value = resolution.alias_value;
+            const char* kind = suffix ? "suffix alias" : global_alias ? "global alias" : "alias";
+            return report(resolution.has_alias || global_alias || suffix, kind, [&] {
+                const auto& key = suffix ? suffix->first : name;
+                const auto& value = suffix         ? suffix->second
+                                    : global_alias ? global->second
+                                                   : resolution.alias_value;
                 if (which) {
-                    std::cout << name << ": aliased to " << value << '\n';
+                    std::cout << key
+                              << (suffix         ? ": suffix aliased to "
+                                  : global_alias ? ": globally aliased to "
+                                                 : ": aliased to ")
+                              << value << '\n';
+                } else if (terse && command && suffix) {
+                    std::cout << value << '\n';
                 } else if (terse && command) {
-                    std::cout << "alias ";
+                    std::cout << (global_alias ? "alias -g " : "alias ");
                     {
                         std::cout << name << "="
                                   << (zsh ? cjsh_env::quote_reusable_value(value)
@@ -194,7 +209,8 @@ int describe_commands(const std::vector<std::string>& args, Shell* shell, size_t
                     std::cout << '\n';
                 } else if (zsh) {
                     if (!terse) {
-                        std::cout << name << " is an alias for ";
+                        std::cout << key << (global_alias || suffix ? " is a " : " is an ") << kind
+                                  << " for ";
                     }
                     std::cout << value << '\n';
                 } else {

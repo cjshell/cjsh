@@ -45,14 +45,15 @@
 #include <string_view>
 #include <system_error>
 #include <utility>
-#include <variant>
 #include <vector>
 
 #include "builtin.h"
 #include "cjsh_filesystem.h"
+#include "command_command.h"
 #include "control_flow.h"
 #include "error_out.h"
 #include "exec.h"
+#include "flags.h"
 #include "function_ref.h"
 #include "grammar_rules.h"
 #include "interpreter.h"
@@ -60,8 +61,10 @@
 #include "interpreter_utils.h"
 #include "numeric_utils.h"
 #include "parser.h"
+#include "parser_utils.h"
 #include "pipeline_status_utils.h"
 #include "pipeline_timer.h"
+#include "prompt.h"
 #include "readonly_command.h"
 #include "shell.h"
 #include "shell_dialect.h"
@@ -101,24 +104,6 @@ const std::string* command_alias(const syntax::Command& command, std::string_vie
     }
     const auto alias = aliases.find(name);
     return alias == aliases.end() ? nullptr : &alias->second;
-}
-
-// The terminator of a list item that runs in the background: &, &^, or &^!.
-std::string_view background_terminator(const syntax::ListItem& item, std::string_view source) {
-    if (item.span.end <= item.and_or.span.end) {
-        return {};
-    }
-    std::string_view rest =
-        source.substr(item.and_or.span.end, item.span.end - item.and_or.span.end);
-    if (rest.find('&') == std::string_view::npos) {
-        return {};
-    }
-    for (const std::string_view op : {"&^!", "&^", "&"}) {
-        if (rest.find(op) != std::string_view::npos) {
-            return op;
-        }
-    }
-    return {};
 }
 
 bool pipeline_has_process_substitution(const syntax::Pipeline& pipeline) {
@@ -166,174 +151,6 @@ bool is_fast_standalone_builtin(std::string_view name) {
 }
 
 }  // namespace
-
-namespace cjsh::tree_detail {
-
-std::optional<PosixTreeIssue> posix_pipeline_issue(const syntax::Pipeline& pipeline,
-                                                   std::string_view source, bool check_execution,
-                                                   bool check_builtins) {
-    const auto check_part = [&](const auto& self, const syntax::WordPart& part,
-                                bool allow_runtime) -> std::optional<PosixTreeIssue> {
-        if (part.kind == syntax::WordPartKind::Literal) {
-            return std::nullopt;
-        }
-        const auto part_text = source.substr(part.span.begin, part.span.end - part.span.begin);
-        if (part.kind == syntax::WordPartKind::Parameter &&
-            parameter_open_brace(part_text) != std::string_view::npos &&
-            !posix_parameter_supported(parameter_name(part_text)) &&
-            (allow_runtime || part_text.find('[') == std::string_view::npos ||
-             part_text[part_text.size() - 2] != ']')) {
-            return PosixTreeIssue{"POSIX014", "Parameter expansion is disabled in POSIX mode"};
-        }
-        if (part.kind == syntax::WordPartKind::ProcessSubstitution) {
-            return PosixTreeIssue{"POSIX003", "Process substitution is disabled in POSIX mode"};
-        }
-        if (part.kind == syntax::WordPartKind::ArrayLiteral) {
-            return PosixTreeIssue{"POSIX005", "Arrays are disabled in POSIX mode"};
-        }
-        for (const auto& child : part.parts()) {
-            if (const auto issue = self(self, child, allow_runtime)) {
-                return issue;
-            }
-        }
-        if (const auto* substitution = std::get_if<syntax::WordPart::Substitution>(&part.payload)) {
-            const auto body_source = part.kind == syntax::WordPartKind::Backquote
-                                         ? std::string_view(substitution->text)
-                                         : source;
-            if (const auto issue = posix_tree_issue(*substitution->body, body_source, false)) {
-                return issue;
-            }
-        }
-        return std::nullopt;
-    };
-    const auto check_word = [&](const syntax::Word& word,
-                                bool allow_runtime) -> std::optional<PosixTreeIssue> {
-        for (const auto& part : word.parts) {
-            if (auto issue = check_part(check_part, part, allow_runtime)) {
-                return issue;
-            }
-        }
-        return std::nullopt;
-    };
-    const auto check_command = [&](const auto& self, const syntax::Command& command,
-                                   bool allow_runtime) -> std::optional<PosixTreeIssue> {
-        switch (command.kind) {
-            case syntax::CommandKind::Test:
-                return PosixTreeIssue{"POSIX001", "'[[' conditionals are disabled in POSIX mode"};
-            case syntax::CommandKind::Arithmetic:
-            case syntax::CommandKind::ArithmeticFor:
-                return PosixTreeIssue{
-                    "POSIX015", "Arithmetic commands and C-style loops are disabled in POSIX mode"};
-            case syntax::CommandKind::Select:
-                return PosixTreeIssue{"POSIX016", "'select' is disabled in POSIX mode"};
-            default:
-                break;
-        }
-
-        const auto text = source.substr(command.span.begin, command.span.end - command.span.begin);
-        if (command.kind == syntax::CommandKind::Function && text.substr(0, 8) == "function" &&
-            text.size() > 8 && std::isspace(static_cast<unsigned char>(text[8]))) {
-            return PosixTreeIssue{"POSIX002", "The 'function' keyword is disabled in POSIX mode"};
-        }
-        if (check_builtins && allow_runtime && command.kind == syntax::CommandKind::Simple &&
-            !command.words.empty()) {
-            const auto word =
-                source.substr(command.words.front().span.begin,
-                              command.words.front().span.end - command.words.front().span.begin);
-            if (word == "source") {
-                return PosixTreeIssue{"POSIX009", "'source' is disabled in POSIX mode"};
-            }
-            if (word == "local" && command.words.size() > 1) {
-                const auto span = command.words[1].span;
-                if (config::rejects_local_option(
-                        config::shell_dialect(),
-                        source.substr(span.begin, span.end - span.begin))) {
-                    return PosixTreeIssue{"POSIX010", "'local' options are disabled in POSIX mode"};
-                }
-            }
-            if (word == "declare" || word == "typeset") {
-                return PosixTreeIssue{"POSIX011",
-                                      "'" + std::string(word) + "' is disabled in POSIX mode"};
-            }
-        }
-        for (const auto& redirection : command.redirections) {
-            if (redirection.op == "<<<") {
-                return PosixTreeIssue{"POSIX004", "Here-strings are disabled in POSIX mode"};
-            }
-            if (redirection.op.rfind("&>", 0) == 0) {
-                return PosixTreeIssue{"POSIX008", "'&>' redirections are disabled in POSIX mode"};
-            }
-            if (const auto issue = check_word(redirection.target, allow_runtime)) {
-                return issue;
-            }
-        }
-        for (const auto& word : command.assignments) {
-            if (const auto issue = check_word(word, allow_runtime)) {
-                return issue;
-            }
-        }
-        for (const auto& word : command.words) {
-            if (const auto issue = check_word(word, allow_runtime)) {
-                return issue;
-            }
-        }
-        for (const auto& item : command.items) {
-            if (item.terminator == ";;&") {
-                return PosixTreeIssue{"POSIX013",
-                                      "case pattern continuation (;;&) is disabled in POSIX mode"};
-            }
-            if (item.body) {
-                if (const auto issue = posix_tree_issue(*item.body, source, false)) {
-                    return issue;
-                }
-            }
-        }
-        for (const auto& child : command.children) {
-            if (const auto issue = self(self, child, false)) {
-                return issue;
-            }
-        }
-        for (const auto& nested : command.lists) {
-            if (const auto issue = posix_tree_issue(nested, source, false)) {
-                return issue;
-            }
-        }
-        return std::nullopt;
-    };
-
-    if (pipeline.auto_background != syntax::AutoBackground::None) {
-        return PosixTreeIssue{"POSIX012",
-                              "'&^' auto-background operators are disabled in POSIX mode"};
-    }
-    if (std::find(pipeline.operators.begin(), pipeline.operators.end(), "|&") !=
-        pipeline.operators.end()) {
-        return PosixTreeIssue{"POSIX007", "'|&' pipelines are disabled in POSIX mode"};
-    }
-    for (const auto& command : pipeline.commands) {
-        if (const auto issue = check_command(check_command, command, check_execution)) {
-            return issue;
-        }
-    }
-    return std::nullopt;
-}
-
-std::optional<PosixTreeIssue> posix_tree_issue(const syntax::List& list, std::string_view source,
-                                               bool check_execution) {
-    for (const auto& item : list.items) {
-        if (background_terminator(item, source).size() > 1) {
-            return PosixTreeIssue{"POSIX012",
-                                  "'&^' auto-background operators are disabled in POSIX mode"};
-        }
-        for (const auto& pipeline : item.and_or.pipelines) {
-            if (auto issue = posix_pipeline_issue(pipeline, source, check_execution)) {
-                return issue;
-            }
-        }
-    }
-    return std::nullopt;
-}
-
-}  // namespace cjsh::tree_detail
 
 int ShellScriptInterpreter::execute_tree_list(
     const syntax::List& list, std::string_view source, size_t begin, size_t line,
@@ -1106,8 +923,13 @@ int ShellScriptInterpreter::execute_expanded_pipeline(const syntax::Pipeline& pi
         }
         pending_assignment_exit_status.reset();
         try {
+            prepared.zsh_simple_command =
+                config::is_zsh_mode() && stage.kind == syntax::CommandKind::Simple;
             std::optional<TreeNode> deferred_node;
             bool redirections_first = false;
+            using Prefix = VariableManager::ZshCommandScope;
+            std::optional<Prefix::Mode> zsh_prefix_mode;
+            bool zsh_declaration = false;
             if (stage.kind == syntax::CommandKind::Subshell) {
                 prepared.original_text =
                     source.substr(stage.span.begin, stage.span.end - stage.span.begin);
@@ -1119,7 +941,7 @@ int ShellScriptInterpreter::execute_expanded_pipeline(const syntax::Pipeline& pi
                     shell->is_job_control_enabled() || !stage.redirections.empty();
                 prepared.subshell_stage = true;
                 prepared.tree_action = [this, &stage, source, stage_line,
-                                        job = prepared.subshell_job] {
+                                        job = prepared.subshell_job](Command&) {
                     return execute_subshell_body(
                         [&] {
                             return execute_tree_list(stage.lists.front(), source, stage.span.begin,
@@ -1127,6 +949,19 @@ int ShellScriptInterpreter::execute_expanded_pipeline(const syntax::Pipeline& pi
                         },
                         job, source.substr(stage.span.begin, stage.span.end - stage.span.begin));
                 };
+            } else if (stage.kind == syntax::CommandKind::Simple && stage.words.empty() &&
+                       stage.assignments.empty() && !stage.redirections.empty() &&
+                       config::is_zsh_mode() && !shell->get_shell_option(ShellOption::ShNullCmd)) {
+                auto command = variable_manager.get_variable_if_set("NULLCMD");
+                if (shell->get_shell_option(ShellOption::CshNullCmd) || !command) {
+                    throw InterpreterError("redirection with no command",
+                                           InterpreterError::Kind::InputAbort);
+                }
+                if (stage.redirections.size() == 1 && stage.redirections.front().op == "<") {
+                    command =
+                        variable_manager.get_variable_if_set("READNULLCMD").value_or(*command);
+                }
+                prepared.args.push_back(*command);
             } else if (stage.kind != syntax::CommandKind::Simple || stage.words.empty()) {
                 TreeNode node{&stage, source, stage_line, stage_count, 0};
                 if (stage_count > 1 || !terminator.empty() || !stage.redirections.empty()) {
@@ -1135,24 +970,76 @@ int ShellScriptInterpreter::execute_expanded_pipeline(const syntax::Pipeline& pi
                 }
                 deferred_node = node;
             } else {
-                // XCU 2.9.1 does the redirections of a command before it expands the prefix
-                // assignments. yash and Zsh do the same. Only an expansion and the
-                // error of a readonly name can show the order.
+                // XCU 2.9.1 applies redirections before the assignments. Zsh also needs the
+                // expanded words to distinguish a bare command modifier from a utility.
                 redirections_first =
-                    config::is_posix_mode() && !stage.redirections.empty() &&
-                    std::any_of(stage.assignments.begin(), stage.assignments.end(),
-                                [source](const syntax::Word& word) {
-                                    if (std::any_of(word.parts.begin(), word.parts.end(),
-                                                    word_part_has_expansion)) {
-                                        return true;
-                                    }
-                                    const auto text = source.substr(
-                                        word.span.begin, word.span.end - word.span.begin);
-                                    return readonly_manager_is_declared(
-                                        std::string(text.substr(0, text.find('='))));
-                                });
-                expand_arguments(stage, source, prepared,
-                                 redirections_first ? ArgumentPhase::Words : ArgumentPhase::All);
+                    !stage.redirections.empty() && !stage.assignments.empty() &&
+                    (config::is_zsh_mode() ||
+                     (config::is_posix_mode() &&
+                      std::any_of(stage.assignments.begin(), stage.assignments.end(),
+                                  [source](const syntax::Word& word) {
+                                      if (std::any_of(word.parts.begin(), word.parts.end(),
+                                                      word_part_has_expansion)) {
+                                          return true;
+                                      }
+                                      const auto text = source.substr(
+                                          word.span.begin, word.span.end - word.span.begin);
+                                      const auto name = text.substr(0, text.find_first_of("+="));
+                                      return readonly_manager_is_declared(std::string(name));
+                                  })));
+                const bool zsh_prefix = config::is_zsh_mode() && !stage.assignments.empty();
+                if (zsh_prefix) {
+                    const auto span = stage.words.front().span;
+                    const auto utility = source.substr(span.begin, span.end - span.begin);
+                    zsh_declaration =
+                        declaration_utility(utility) && !resolves_to_function(std::string(utility));
+                    if (zsh_declaration) {
+                        // Zsh expands declaration operands in the prefix scope.
+                        prepared.args.emplace_back(utility);
+                    }
+                }
+                if (!zsh_declaration) {
+                    expand_arguments(stage, source, prepared,
+                                     redirections_first || zsh_prefix ? ArgumentPhase::Words
+                                                                      : ArgumentPhase::All);
+                }
+                const bool modifier =
+                    prepared.zsh_simple_command && !prepared.args.empty() &&
+                    (prepared.args.front() == "command" || prepared.args.front() == "builtin");
+                if (zsh_prefix || modifier) {
+                    size_t program = 0;
+                    const auto scope = zsh_prefix_scope(*shell, prepared.args, 0, &program);
+                    if (scope == ZshPrefixScope::MissingBuiltin) {
+                        // A missing builtin skips assignments and redirections.
+                        prepared.traced = true;
+                        pending_assignment_exit_status.reset();
+                        return 0;
+                    }
+                    if (scope == ZshPrefixScope::Empty || scope == ZshPrefixScope::Assignment) {
+                        if (redirections_first ||
+                            (zsh_prefix && scope == ZshPrefixScope::Assignment)) {
+                            prepared.args.clear();
+                            deferred_node = TreeNode{&stage, source, stage_line, stage_count, 0};
+                        } else {
+                            prepared.traced = true;
+                        }
+                    } else if (!zsh_prefix) {
+                        if (program != 0 && traces()) {
+                            if (!prepared.zsh_trace) {
+                                prepared.zsh_trace = std::make_shared<Command::ZshTrace>();
+                            }
+                            prepared.zsh_trace->program = program;
+                        }
+                    } else if (scope == ZshPrefixScope::Command) {
+                        zsh_prefix_mode = Prefix::Mode::External;
+                    } else if (prepared.args.empty() ||
+                               builtin_retains_assignments(prepared.args)) {
+                        zsh_prefix_mode = Prefix::Mode::Persistent;
+                    } else {
+                        zsh_prefix_mode = Prefix::Mode::Temporary;
+                    }
+                    redirections_first = false;
+                }
             }
             struct SavedNamedFdBinding {
                 std::string name;
@@ -1189,6 +1076,7 @@ int ShellScriptInterpreter::execute_expanded_pipeline(const syntax::Pipeline& pi
                 auto type = tree_redirection_type(redirect);
                 std::string value;
                 const size_t redirection_index = prepared.redirection_order.size();
+                std::vector<std::string> targets;
                 if (redirect.here_document) {
                     value = here_document_body(source, *redirect.here_document);
                 } else if (process_substitution(redirect.target)) {
@@ -1199,6 +1087,14 @@ int ShellScriptInterpreter::execute_expanded_pipeline(const syntax::Pipeline& pi
                     substitution.destination = ProcessSubstitutionDestination::Redirection;
                     substitution.index = redirection_index;
                     prepared.process_substitutions.push_back(std::move(substitution));
+                } else if (config::is_zsh_mode() && shell->get_shell_option(ShellOption::Multios) &&
+                           type != CommandRedirectionType::HereString &&
+                           type != CommandRedirectionType::Duplicate) {
+                    expand_word_fields(redirect.target, source, targets, nullptr, Pathnames::All);
+                    // With no fields, Zsh attempts to open the empty name.
+                    if (!targets.empty()) {
+                        value = std::move(targets.front());
+                    }
                 } else {
                     value = expand_redirection_target(redirect.target, source, redirect.op);
                 }
@@ -1282,6 +1178,12 @@ int ShellScriptInterpreter::execute_expanded_pipeline(const syntax::Pipeline& pi
                     fd = STDIN_FILENO;
                 }
                 prepared.add_redirection(type, std::move(value), fd, target);
+                if (type == CommandRedirectionType::Duplicate && redirect.op == "<&") {
+                    prepared.redirection_order.back().input_duplicate = true;
+                }
+                for (size_t index = 1; index < targets.size(); ++index) {
+                    prepared.add_redirection(type, std::move(targets[index]), fd, target);
+                }
                 if (redirect.op.rfind("&>", 0) == 0 && type != CommandRedirectionType::BothOutput) {
                     prepared.add_redirection(CommandRedirectionType::Duplicate, "", STDERR_FILENO,
                                              fd < 0 ? STDOUT_FILENO : fd);
@@ -1295,7 +1197,55 @@ int ShellScriptInterpreter::execute_expanded_pipeline(const syntax::Pipeline& pi
                 prepared.add_redirection(CommandRedirectionType::Duplicate, "", STDERR_FILENO,
                                          STDOUT_FILENO);
             }
-            if (redirections_first) {
+            if (zsh_prefix_mode) {
+                // Keep the command inside the redirection scope. An output substitution
+                // cannot finish while the command still holds the write end of its pipe.
+                prepared.original_text =
+                    source.substr(stage.span.begin, stage.span.end - stage.span.begin);
+                prepared.tree_action = [this, &stage, source, mode = *zsh_prefix_mode,
+                                        zsh_declaration](Command& redirected) {
+                    Command command;
+                    command.args = std::move(redirected.args);
+                    command.zsh_trace = std::move(redirected.zsh_trace);
+                    command.source_line = redirected.source_line;
+                    command.job_text = redirected.job_text;
+                    // The child sees typed values in later assignments. Only scalars enter
+                    // its environment. A shell builtin can keep positional assignments.
+                    const bool external = mode == Prefix::Mode::External;
+                    std::optional<flags::ScopedPositionalParameters> positionals;
+                    if (external) {
+                        positionals.emplace(flags::get_positional_parameters());
+                    }
+                    Prefix bindings(variable_manager, mode);
+                    const auto status = try_tree_assignments(stage, source, true, 0, &bindings);
+                    if (!status || *status != 0) {
+                        return status.value_or(1);
+                    }
+                    if (external ||
+                        (!command.args.empty() && resolves_to_function(command.args.front()))) {
+                        bindings.export_parameters();
+                    }
+                    if (zsh_declaration) {
+                        command.args.clear();
+                        expand_arguments(stage, source, command, ArgumentPhase::Words);
+                    }
+                    if (command.zsh_trace) {
+                        command.zsh_trace->prefix = std::move(bindings.trace);
+                        if (!external && !command.args.empty()) {
+                            command.zsh_trace->prefix += prompt::render_trace_prompt();
+                        }
+                        (void)zsh_prefix_scope(*shell, command.args, 0,
+                                               &command.zsh_trace->program);
+                    }
+                    command.empty_command_status =
+                        std::exchange(pending_assignment_exit_status, std::nullopt)
+                            .value_or(redirected.empty_command_status);
+                    if (command.tree_action) {
+                        return command.tree_action(command);
+                    }
+                    return dispatch_arguments(std::move(command));
+                };
+            } else if (redirections_first) {
                 bool invoked = false;
                 bool readonly_name = false;
                 const int status = shell->executor->pin_command_redirections(
@@ -1316,7 +1266,7 @@ int ShellScriptInterpreter::execute_expanded_pipeline(const syntax::Pipeline& pi
                     // A redirection or an assignment failed. The stage starts no command and
                     // gives the status, so the pipeline applies its negation to it.
                     prepared.redirection_order.clear();
-                    prepared.tree_action = [status] { return status; };
+                    prepared.tree_action = [status](Command&) { return status; };
                 } else if (status != 0) {
                     pending_assignment_exit_status.reset();
                     return status;
@@ -1326,14 +1276,24 @@ int ShellScriptInterpreter::execute_expanded_pipeline(const syntax::Pipeline& pi
                 std::exchange(pending_assignment_exit_status, std::nullopt).value_or(0);
             if (deferred_node) {
                 deferred_node->empty_command_status = prepared.empty_command_status;
-                prepared.tree_action = [this, node = *deferred_node] {
+                prepared.tree_action = [this, node = *deferred_node](Command&) {
+                    if (node.command->kind == syntax::CommandKind::Simple &&
+                        !node.command->words.empty()) {
+                        syntax::Command assignments;
+                        assignments.span = node.command->span;
+                        assignments.assignments = node.command->assignments;
+                        auto bare = node;
+                        bare.command = &assignments;
+                        return run_tree_node(bare);
+                    }
                     return run_tree_node(node);
                 };
                 if (stage.kind == syntax::CommandKind::Simple && !allocated_named_fds.empty()) {
                     // Without a command word, the descriptors of {name}>file do not stay open.
                     prepared.tree_action = [action = std::move(prepared.tree_action),
-                                            allocated_named_fds, restore_named_fds] {
-                        const int status = action();
+                                            allocated_named_fds,
+                                            restore_named_fds](Command& command) {
+                        const int status = action(command);
                         restore_named_fds();
                         for (const int descriptor : allocated_named_fds) {
                             cjsh_filesystem::safe_close(descriptor);
@@ -1341,14 +1301,14 @@ int ShellScriptInterpreter::execute_expanded_pipeline(const syntax::Pipeline& pi
                         return status;
                     };
                 }
-            } else if (!prepared.tree_action && prepared.process_substitutions.empty() &&
+            } else if (!prepared.traced && !prepared.tree_action &&
+                       (!prepared.zsh_trace || prepared.redirection_order.empty()) &&
+                       prepared.process_substitutions.empty() &&
                        (stage_count != 1 || pipeline.negated || !terminator.empty() ||
                         !prepared.redirection_order.empty())) {
-                // The direct dispatch traces its own command. A command with a
-                // redirection, a pipeline stage, and a negated or background command
-                // write the trace here, before the redirections take effect. A command
-                // with a process substitution writes it when the path is known.
-                shell->trace_command(prepared.args, prepared.assignment_word_count);
+                // Direct dispatch traces its own command. Zsh waits for redirections.
+                // Process substitutions need the final path before they can trace.
+                shell->trace_command(prepared);
             }
         } catch (const std::runtime_error& error) {
             if (prepared.rollback_named_fds) {
@@ -1546,12 +1506,24 @@ int ShellScriptInterpreter::execute_expanded_pipeline(const syntax::Pipeline& pi
 int ShellScriptInterpreter::execute_source(const std::string& source, size_t first_line,
                                            bool aliases_expanded, bool skip_validation,
                                            bool sourced_file, bool input_text) {
+    const auto expand_aliases = [&](const std::string& text, std::string& expanded) {
+        std::string error;
+        expanded = parser->expand_aliases(text, true, &error);
+        if (!error.empty()) {
+            print_error({ErrorType::SYNTAX_ERROR, "", error, {}});
+            return false;
+        }
+        return true;
+    };
     // Zsh reads the input of -c and eval as one unit.
     if (!aliases_expanded && config::is_zsh_mode() && !sourced_file &&
         (config::execute_command || eval_execution_depth)) {
         aliases_expanded = true;
-        if (!shell->get_aliases().empty() && shell->get_shell_option(ShellOption::ExpandAliases)) {
-            const auto expanded = parser->expand_aliases(source);
+        if (parser->has_aliases() && shell->get_shell_option(ShellOption::ExpandAliases)) {
+            std::string expanded;
+            if (!expand_aliases(source, expanded)) {
+                return 1;
+            }
             if (expanded != source) {
                 return execute_source(expanded, first_line, true, skip_validation, sourced_file,
                                       input_text);
@@ -1570,15 +1542,24 @@ int ShellScriptInterpreter::execute_source(const std::string& source, size_t fir
         ShellScriptInterpreter& self;
         bool file;
         int previous_depth;
+        pid_t previous_pid;
+        bool previous_file;
         ~InputScope() {
             self.active_input_depth_ = previous_depth;
+            self.input_pid_ = previous_pid;
+            self.input_from_file_ = previous_file;
             if (file) {
                 --self.sourced_file_depth;
             }
         }
-    } input_scope{*this, sourced_file, std::exchange(active_input_depth_, block_depth() + 1)};
+    } input_scope{*this, sourced_file, std::exchange(active_input_depth_, block_depth() + 1),
+                  input_pid_, input_from_file_};
     if (sourced_file) {
         ++sourced_file_depth;
+    }
+    if (sourced_file || eval_execution_depth) {
+        input_pid_ = getpid();
+        input_from_file_ = sourced_file;
     }
     const auto input_rules = [input_text, sourced_file] {
         auto rules = syntax::current_grammar_rules();
@@ -1686,11 +1667,14 @@ int ShellScriptInterpreter::execute_source(const std::string& source, size_t fir
                             [](char ch) { return std::isspace(static_cast<unsigned char>(ch)); });
             // An alias can supply a keyword or a parenthesis. The lines up to the error
             // run again with their aliases expanded, as in the legacy executor.
-            if (!aliases_expanded && !shell->get_aliases().empty() &&
+            if (!aliases_expanded && parser->has_aliases() &&
                 (config::is_posix_mode() || shell->get_shell_option(ShellOption::ExpandAliases))) {
                 size_t stop = std::min(source.find('\n', failed), source.size());
                 std::string text = source.substr(begin, stop - begin);
-                std::string expanded = parser->expand_aliases(text);
+                std::string expanded;
+                if (!expand_aliases(text, expanded)) {
+                    return 1;
+                }
                 // An alias can leave the command open, as alias s=';;' does in a case
                 // command. The next lines then continue it.
                 while (expanded != text && stop < source.size() &&
@@ -1698,7 +1682,9 @@ int ShellScriptInterpreter::execute_source(const std::string& source, size_t fir
                            expanded, syntax::with_runtime_extensions(rules))) {
                     stop = std::min(source.find('\n', stop + 1), source.size());
                     text = source.substr(begin, stop - begin);
-                    expanded = parser->expand_aliases(text);
+                    if (!expand_aliases(text, expanded)) {
+                        return 1;
+                    }
                 }
                 bool parses = expanded != text;
                 try {
@@ -1779,8 +1765,10 @@ int ShellScriptInterpreter::execute_source(const std::string& source, size_t fir
         const bool preexpand_aliases =
             config::is_posix_mode() || (config::shell_dialect() != config::ShellDialect::Cjsh &&
                                         shell->get_shell_option(ShellOption::ExpandAliases));
-        if (!aliases_expanded && preexpand_aliases && !shell->get_aliases().empty()) {
-            expanded = parser->expand_aliases(std::string(text));
+        if (!aliases_expanded && preexpand_aliases && parser->has_aliases()) {
+            if (!expand_aliases(std::string(text), expanded)) {
+                return 1;
+            }
             // An alias can leave the command open, as alias a= does before "| a". The
             // next complete command then continues it.
             syntax::CompletenessCheck check;
@@ -1801,7 +1789,9 @@ int ShellScriptInterpreter::execute_source(const std::string& source, size_t fir
                                source.begin() + static_cast<std::ptrdiff_t>(next_end), '\n'));
                 end = next_end;
                 text = std::string_view(source).substr(begin, end - begin);
-                expanded = parser->expand_aliases(std::string(text));
+                if (!expand_aliases(std::string(text), expanded)) {
+                    return 1;
+                }
                 check.reset();
             }
         }
@@ -1869,6 +1859,7 @@ int ShellScriptInterpreter::execute_eval(const std::string& source) {
                                InterpreterError::Kind::Nesting);
     }
     ++eval_execution_depth;
+    const ZshEvaluation evaluation("eval", "(eval)");
     struct EvalScope {
         size_t& depth;
         ~EvalScope() {

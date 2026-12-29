@@ -41,6 +41,7 @@
 #include "cjshopt_registry.h"
 #include "completion_utils.h"
 #include "job_control.h"
+#include "shell_dialect.h"
 #include "signal_handler.h"
 
 namespace builtin_completions {
@@ -221,6 +222,28 @@ const CommandDoc* lookup_dynamic_builtin_doc(const std::string& doc_target) {
         thread_local CommandDoc trap_doc;
         trap_doc = make_trap_command_doc();
         return &trap_doc;
+    }
+    if (doc_target == "alias" && config::is_zsh_mode()) {
+        static const CommandDoc aliases = make_doc(
+            "Create or inspect command aliases",
+            {make_option("-g", "Select global aliases"),
+             make_option("-r", "Select regular aliases"),
+             make_option("-s", "Select suffix aliases"),
+             make_option("-m", "Match names by pattern"),
+             make_option("-L", "Print reusable definitions"), make_option("+", "List alias names"),
+             make_option("+g", "List global alias names"),
+             make_option("+r", "List regular alias names"),
+             make_option("+s", "List suffix alias names"),
+             make_option("+m", "List names that match a pattern")});
+        return &aliases;
+    }
+    if (doc_target == "unalias" && config::is_zsh_mode()) {
+        static const CommandDoc unalias =
+            make_doc("Remove command aliases",
+                     {make_option("-a", "Remove all aliases from the selected table"),
+                      make_option("-s", "Remove suffix aliases"),
+                      make_option("-m", "Match names by pattern")});
+        return &unalias;
     }
     return nullptr;
 }

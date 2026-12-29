@@ -261,6 +261,8 @@ In a `printf` format, `\c` is text. Only a `%b` operand stops the output with `\
 `alias -p` prints all aliases in reusable form, ignores operands, and returns status 0.
 In a deleted directory, `pwd -P` writes an error to standard error and returns status 1. Without `--posix`, `pwd` and `pwd -L` print the last known path and return status 0. In POSIX mode, `pwd`, `pwd -L`, and `pwd -P` all fail with status 1.
 `mapfile -C` runs its callback before it assigns the array element.
+If `-u` names a closed file descriptor, `mapfile` and `readarray` report an error, return status 1 and leave the array unchanged.
+An open descriptor at end of file still clears the array unless you specify `-O`.
 `declare -fx` exports functions and returns status 0.
 `type` without a name prints nothing and gives status 0.
 For `%s`, `printf` ignores the `0` flag and pads the field with spaces.
@@ -342,6 +344,7 @@ An interactive POSIX shell ignores untrapped TERM. An interactive native shell e
 When untrapped TERM or HUP terminates the shell, it also cancels active command and process substitutions.
 Without a controlling terminal, the shell also signals the substitution's process group, including background jobs and external grandchildren.
 With a controlling terminal, foreground commands share terminal input and Ctrl-C with the surrounding pipeline.
+A foreground command substitution can read from the terminal even when `set -m` enables job control.
 With job control, the terminal sends Ctrl-C to the foreground job only.
 A script with `set -m` that does not trap or ignore `SIGINT` then ends too.
 For a pipeline, the last command counts. Bash also ends the script when `SIGINT` ends a different command of the pipeline.
@@ -367,6 +370,10 @@ A path that the system cannot resolve gives status 127. Examples are a path thro
 `exec` gives the same status as a simple command for each of these errors.
 `wait` handles its operands in order, and the last operand sets the status.
 Without operands, `wait` in a subshell ignores the jobs of the parent shell and returns status 0.
+In native, POSIX and Bash modes, `(wait "$pid")` returns 127 for a job of the parent.
+The same rule applies to a job ID.
+The parent keeps the exit status, even if the child finished before the subshell started.
+Zsh mode and Bash command substitutions can read a copy of a completed job's status.
 `fg` and `bg` in a subshell fail for a job of the parent shell.
 A command substitution reports the `monitor` option of the shell in `$-`, `set -o`, and `set +o`.
 A bad operand gives status 2, or 1 in the `bash` dialect, and `wait` continues with the next operand.
@@ -483,7 +490,21 @@ An alias does not apply in its own value. In the native dialect, this rule inclu
 In POSIX mode and the `bash` dialect, an alias can run again in a command substitution of its own value. Bash and yash start processes without end there.
 cjsh stops after 128 levels and reports `alias: maximum nesting depth exceeded`.
 
-`alias` rejects a name that has a blank, a quote character, `$`, a backquote, a backslash, or an operator character.
+In Zsh mode, the shell checks the original spelling of a word before it expands parameters.
+A quoted word can match an alias whose name includes the same quotes.
+Use `setopt POSIX_ALIASES` to limit expansion to plain words and exclude reserved words.
+
+Zsh mode supports these alias forms.
+
+- `alias -g G='| grep'` defines a global alias. The shell can expand `G` after a command name. Global aliases can also replace operators.
+- `alias -s txt=less` lets you use `notes.txt` as a command. The shell inserts `less` before the file name.
+- `alias -r` lists regular aliases. `alias -L` prints reusable definitions. Use `+g` or `+s` to list only names.
+- `alias -m 'prefix*'` lists matching names. The shell checks each pattern in order. Use `unalias -m 'prefix*'` to remove matches.
+- `unalias -a` clears regular and global aliases. Use `unalias -as` to clear suffix aliases.
+- Zsh rejects `name () { ... }` if an alias supplies the name. Use `setopt ALIAS_FUNC_DEF` to permit this form.
+  The `function` keyword prevents regular aliases from replacing the names. Global aliases still apply.
+
+Outside Zsh mode, `alias` rejects a name that has a blank, a quote character, `$`, a backquote, a backslash, or an operator character.
 The `bash` dialect also rejects `/`, as Bash does.
 In POSIX mode and the `bash` dialect, `unalias -a` ignores its operands. The native dialect reports them.
 
@@ -569,7 +590,8 @@ eval --dialect bash "$(starship init bash)"
 source --dialect posix ./helpers.sh
 ```
 
-Other dialects reject `--dialect` on `eval` and `source` to preserve strict option parsing.
+Only native mode uses `--dialect` to change the dialect of `eval` or `source`.
+In Zsh mode, `eval` skips one leading `--`. It evaluates other operands that start with `-`, including alias names.
 
 Functions, traps, `bind -x` commands, `complete` specifications, and string hooks created inside a scoped dialect keep that sticky dialect.
 Prompt variables (`PS0`, `PS1`, `PS2`, `RPROMPT`, `RPS1`, `PROMPT`, `PROMPT2`, and `PROMPT_COMMAND`) assigned there also keep that sticky dialect.
@@ -620,6 +642,9 @@ Use `setopt NULL_GLOB` to remove unmatched patterns. Use `unsetopt NOMATCH` to k
 - Use `noglob` before a command to suppress filename expansion for that command.
 - Use `() { print -r -- "$1"; } text` to call an anonymous function with one argument.
   Zsh mode also accepts `function { ... }` and `function () { ... }`.
+- Use `function first second { print -r -- "$0"; }` to give two functions the same body.
+  You can also write `first second () { print -r -- "$0"; }`. Each function retains its own name.
+  You can quote names or supply them with an array expansion. Redirections on the body apply to all the names.
 - Use `local -a` to declare a local array. Use `typeset -ga` to declare a global array from a function.
 - Use `{ ... } always { ... }` to run cleanup after a group, including after `return` or `break`.
   The first group sets the status. In the cleanup group, assign zero to `TRY_BLOCK_ERROR` to handle an expansion error.
@@ -653,8 +678,66 @@ Use `setopt NULL_GLOB` to remove unmatched patterns. Use `unsetopt NOMATCH` to k
   Use `${=text-one two}` to split the default value too. Use `${==text}` to suppress shell word splitting.
 - Use `${(s.:.)text}` to split on colons. Use `${(s::)text}` to split into characters.
 - Use `${(P)name}` to expand the parameter that `name` identifies.
+- Use `set -s` to sort new arguments in ascending order. Use `set +s` for descending order.
+- Use `set -A name` to replace an array. Use `set +A name` to keep trailing elements when you supply fewer values.
+- Use `set +` to list parameter names and clear positional parameters.
+  `typeset` lists attributes and values. `typeset +` omits values.
+- Use `argv` to read or assign positional parameters.
+  `ARGC` gives the number of parameters. `status` gives the last exit status.
+  `1=red` replaces the first argument. `2+=(x y)` inserts two arguments after the second one.
+  `0=name` changes the invocation name. A function restores the caller's name when `FUNCTION_ARGZERO` is active.
+- The shell expands command arguments before prefix assignments.
+  In `1=red print -r -- "$1"`, `print` receives the previous first argument.
+  A prefix assignment to a numbered argument persists after a builtin or function runs.
+  An external command leaves the caller's arguments unchanged.
+  `command -v` and `command -V` run in the shell. With `POSIX_BUILTINS`, `command` can also select a builtin.
+  If `command` has no program name, it ignores its prefix assignments. With a redirection, it applies them to the shell.
+  If the option list contains an invalid flag, Zsh treats the first option word as the program name.
+  A bare `builtin` keeps prefix assignments. If the builtin does not exist, Zsh skips the assignments and redirections.
+- Use `funcstack` for the call stack, with the current function first.
+  `functrace` shows the caller and line for each frame. `funcfiletrace` gives the corresponding file and line.
+  `funcsourcetrace` shows where each function starts.
+  `zsh_eval_context` lists evaluation contexts from the outermost to the innermost. `ZSH_EVAL_CONTEXT` joins them with colons.
+- With `set -x`, Zsh traces a declaration and its assignments on one line.
+  For `typeset x=3`, the trace shows `x=3`. For `typeset "x=3"`, it shows `'x=3'`.
+  Zsh traces a simple command after its redirections succeed. The trace goes to the caller's standard error.
+  Inside a function, the trace follows the function's standard error.
+- Use `${(t)name}` to read the parameter type and attributes. For example, a local indexed array gives `array-local`.
+- A scalar assignment replaces an array. An arithmetic assignment creates an integer if the parameter has no previous scalar value.
+- Zsh expands all operands before it applies a declaration. It then applies them in order.
+  For `x=old; typeset x=(a b) y=$x`, the array contains `a` and `b`. The value of `y` is `old`.
+- If you replace an exported scalar with `x=(a b)`, the new array loses the export attribute.
+  Use `typeset -a x=(a b)` to keep that attribute. External commands receive no array value.
+- A local declaration can hide a read-only parameter until the function returns.
+  Use `typeset -g` to change a visible parameter in an enclosing scope.
+- Use `typeset -T joined items` to tie a scalar to an indexed array.
+  Assigning `joined=a:b` sets `items=(a b)`. Assigning `items=(x y)` sets `joined=x:y`.
+  Supply a third argument to change the separator. Unset either name to remove the tie.
+  A caller in another dialect can update the pair. A local declaration can hide either name without changing the other scope.
+  When a Zsh command prefix names only one side, a builtin or function restores that side and removes its partner.
+  An external command leaves both names intact.
+- Use `path` to read and change the directories in `PATH`. Use `cdpath` for `CDPATH` and `fpath` for `FPATH`.
 - Use `${(U)text}`, `${(L)text}`, and `${(C)text}` to change case.
 - Use `${(u)a}` to omit duplicate elements in one expansion. Use `typeset -U a` to keep the array unique after assignments.
+- Use `typeset -u` or `typeset -l` to change the case of a scalar on expansion and export.
+  `typeset -p` shows the stored spelling. Remove the attribute to read that spelling again.
+- Use `typeset -L5 name` to align a value to the left. Use `-R5` to align it to the right.
+  Use `-Z5` to pad a value that starts with a digit with zeros. These flags affect expansion. Exports omit the padding.
+  If you omit the width, the first nonempty assignment sets it.
+- Use `typeset -i16 n=31` to display `16#1F`. The base can range from 2 to 36.
+  Arithmetic uses the numeric value. `typeset -p` shows the decimal value and the base.
+- A Zsh local variable hides an exported variable of the same name. Use `local -x` to export the local value.
+  With `GLOBAL_EXPORT`, `typeset -x` uses the nearest variable or creates a global one.
+  Use `typeset -g` to select this scope explicitly.
+- Use `export` or `readonly` with scalar or array declarations. Use `typeset +g` to cancel the global scope option.
+- Use `local -h path` to declare an ordinary local variable without the special link to `PATH`.
+  The variable stays ordinary if you clear the attribute with `typeset +h path`.
+- Use `typeset -t name` to tag a parameter. The type string includes `tag` until you clear it with `typeset +t name`.
+- Use `typeset -f name` to print a function definition. Use `typeset +f name` to print only its name.
+  Use `typeset -ft name` to trace calls to the function. Use `typeset -f +t name` to stop the trace.
+- Use `typeset -H name` to omit a value from `typeset -p` output.
+  The `set` and `typeset` listings omit that value too. `typeset name` still prints it.
+  Use `typeset +H name` to show the value again. This attribute does not restrict access to the value.
 - Use `${(o)a}` for ascending order or `${(O)a}` for descending order.
 - Use `typeset -E 3 amount=12.345` to display `1.23e+01` in scientific notation.
 - Read `$pipestatus` for the exit status of each pipeline command.
@@ -672,7 +755,22 @@ Use `setopt NULL_GLOB` to remove unmatched patterns. Use `unsetopt NOMATCH` to k
 - Use `(#b)` and `(#B)` with `EXTENDED_GLOB` to start and stop capture of parenthesized patterns.
   Read `match`, `mbegin`, and `mend` for each capture and its character positions.
   Use `(#m)` to record the whole match in `MATCH`, `MBEGIN`, and `MEND`.
+- Use `setopt KSH_ZERO_SUBSCRIPT` to make subscript zero select the first element in a one-based array.
+  `KSH_ARRAYS` starts array indices at zero and makes an unsubscripted array reference select one element.
+  Both options keep `$1` as the first positional parameter.
+- Use `a[(r)pattern]=value` to replace the first matching element.
+  Use `(R)` to search from the end.
+  `unset 'argv[2]'` keeps the argument in place and clears its value.
+  `unset 'text[2]'` removes the second character from a scalar.
 - Use `setopt KSH_GLOB` to enable extended pattern groups such as `@(one|two)`.
+- Use `print -u3 -- text` to write to file descriptor 3.
+- With `MULTIOS`, `print hello >a >b` writes to both files. `cat <a <b` reads them in order.
+  A pipeline supplies the first input or output. A filename pattern can select more than one destination.
+  Use `unsetopt MULTIOS` to keep only the last redirection for each descriptor.
+  A copy that `exec` starts can continue after you close the descriptor. A plain `wait` does not wait for this copy.
+- A command with only one input redirection uses `READNULLCMD`, which defaults to `more`.
+  Other commands with only redirections use `NULLCMD`, which defaults to `cat`.
+  `SH_NULLCMD` applies the redirections without a command. `CSH_NULLCMD` rejects them.
 - Use `print -l -- "$@"` to print one argument per line.
 - Apply `:h`, `:t`, `:r`, `:e`, `:l`, and `:u` to parameters. For example, `${path:t:r}` removes the directory and final extension.
 - You can omit braces in a modifier chain such as `$file:t:r`. Use braces for component counts.
@@ -712,7 +810,7 @@ If `LOCAL_OPTIONS` is active when a function returns, Zsh restores the options f
 If `LOCAL_TRAPS` is active at the first change to a signal, the function restores that trap on return.
 An `EXIT` trap that a function sets runs when the function returns.
 
-Options for scripts include `ALIASES`, `ALL_EXPORT`, `AUTO_CD`, `ERR_EXIT`, `FUNCTION_ARGZERO`, `KSH_ARRAYS`, `PIPE_FAIL`, `SH_WORD_SPLIT`, `UNSET`, `VERBOSE`, and `XTRACE`.
+Options for scripts include `ALIASES`, `ALL_EXPORT`, `AUTO_CD`, `ERR_EXIT`, `FUNCTION_ARGZERO`, `KSH_ARRAYS`, `KSH_ZERO_SUBSCRIPT`, `PIPE_FAIL`, `SH_WORD_SPLIT`, `UNSET`, `VERBOSE`, and `XTRACE`.
 For filename generation, use `BAD_PATTERN`, `CASE_GLOB`, `EXTENDED_GLOB`, `GLOB`, `GLOB_DOTS`, `GLOB_SUBST`, `KSH_GLOB`, `NOMATCH`, or `NULL_GLOB`.
 
 ## Experimental Bash dialect

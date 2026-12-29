@@ -66,7 +66,7 @@ function(cjsh_add_test)
     )
 endfunction()
 
-if(CMAKE_SYSTEM_NAME STREQUAL "Darwin")
+if(CJSH_HAVE_ADHOC_CODESIGN)
     cjsh_add_test(
         NAME macos_code_signature
         COMMAND /usr/bin/codesign --verify --strict --all-architectures "$<TARGET_FILE:cjsh>"

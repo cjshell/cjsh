@@ -262,6 +262,7 @@ class TemporaryEnvAssignmentScope {
     Shell* shell_;
     bool mirror_process_env_ = true;
     std::vector<Backup> backups_;
+    std::vector<VariableManager::TiedPrefix> tied_backups_;
     size_t depth_ = 0;
     size_t saved_exports_ = 0;
     TemporaryEnvAssignmentScope* outer_ = nullptr;

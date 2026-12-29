@@ -166,7 +166,7 @@ int main() {
 
     int calls = 0;
     Command stage;
-    stage.tree_action = [&] {
+    stage.tree_action = [&](Command&) {
         ++calls;
         return 23;
     };

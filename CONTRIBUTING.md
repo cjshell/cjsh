@@ -156,7 +156,12 @@ The script does not modify sources or the build's compilation database.
 It also rejects deferral markers (`todo:`, `fixme:`, `shortcut:`, `ponytail:`, `TODO`, `FIXME`) in those files.
 Implement the complete behavior and do not record a known limit in a comment.
 
-It supplies the macOS SDK paths when using Homebrew LLVM. Use `--build-dir build/debug`
+Keep each C or C++ source file and header under `cjsh-core/src/` at 2,000 lines or fewer.
+All lint modes count blank lines, comments, and the last line even without a final newline.
+`CORE_LINE_EXCEPTIONS` in `tests/lint.py` caps the remaining large files at their current sizes.
+Lower the cap when a file shrinks. Remove the entry when the file meets the limit or you delete it.
+
+The lint script sets the macOS SDK paths for Homebrew LLVM. Use `--build-dir build/debug`
 to analyze the debug configuration, and `--jobs 4` to limit parallel workers.
 `--clang-format` and `--clang-tidy` select specific tool executables. For example:
 

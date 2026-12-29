@@ -34,6 +34,7 @@
 #include <algorithm>
 #include <cctype>
 #include <cstddef>
+#include <cstring>
 #include <functional>
 #include <iostream>
 #include <map>
@@ -41,6 +42,7 @@
 #include <string_view>
 #include <vector>
 
+#include "declare_command.h"
 #include "error_out.h"
 #include "flags.h"
 #include "interpreter.h"
@@ -276,26 +278,25 @@ int set_command(const std::vector<std::string>& args, Shell* shell) {
         return 0;
     }
 
-    if (config::is_zsh_mode() && args.size() > 1 && args[1] == "-A") {
-        if (args.size() < 3 || !is_valid_identifier(args[2])) {
-            print_error(
-                {ErrorType::INVALID_ARGUMENT, "set", "expected an array name after -A", {}});
-            return 2;
+    const bool zsh = config::is_zsh_mode();
+    const bool names_only = zsh && args.size() == 2 && args[1] == "+";
+    if (args.size() == 1 || names_only) {
+        if (names_only) {
+            flags::set_positional_parameters({});
         }
-        if (!readonly_manager_can_assign(args[2], "set")) {
-            return 1;
-        }
-        auto& variables = shell->get_interpreter()->get_variable_manager();
-        const bool assigned =
-            variables.set_indexed_array_elements(args[2], {args.begin() + 3, args.end()});
-        return assigned || shell->get_interpreter()->line_stopped() ? 0 : 1;
-    }
-    if (args.size() == 1) {
         auto& manager = shell->get_interpreter()->get_variable_manager();
         auto names = manager.get_variable_names();
         std::sort(names.begin(), names.end());
         for (const auto& name : names) {
             if (!cjsh_env::is_valid_env_name(name)) {
+                continue;
+            }
+            if (zsh) {
+                if (names_only) {
+                    std::cout << name << '\n';
+                } else {
+                    print_zsh_value(name, manager);
+                }
                 continue;
             }
             if (manager.is_nameref(name)) {
@@ -337,6 +338,9 @@ int set_command(const std::vector<std::string>& args, Shell* shell) {
         return 0;
     }
 
+    std::string array;
+    bool keep_tail = false;
+    int sort_order = 0;
     bool parsing_options = true;
     bool positional_specified = false;
     std::vector<std::string> positional_params;
@@ -410,7 +414,7 @@ int set_command(const std::vector<std::string>& args, Shell* shell) {
                     (void)add_short_flag('v', false, shell, changes);
                 }
                 parsing_options = false;
-                positional_specified = (config::is_zsh_mode() && arg == "-") || i + 1 < args.size();
+                positional_specified = zsh || i + 1 < args.size();
                 continue;
             }
             // A lone '+' is ignored as an empty option flag (POSIX/Bash).
@@ -444,8 +448,29 @@ int set_command(const std::vector<std::string>& args, Shell* shell) {
                     continue;
                 }
                 // each o in a flag cluster takes the next argument as an option name.
-                for (char flag : arg.substr(1)) {
-                    if (flag != 'o') {
+                for (size_t j = 1; j < arg.size(); ++j) {
+                    const char flag = arg[j];
+                    if (zsh && flag == 's') {
+                        sort_order = enable ? 1 : -1;
+                    } else if (zsh && flag == 'A') {
+                        array = arg.substr(j + 1);
+                        if (array.empty() && i + 1 < args.size()) {
+                            array = args[++i];
+                        }
+                        if (!is_valid_identifier(array)) {
+                            print_error({ErrorType::INVALID_ARGUMENT,
+                                         "set",
+                                         "expected an array name after -A",
+                                         {}});
+                            return 2;
+                        }
+                        if (!readonly_manager_can_assign(array, "set")) {
+                            return 1;
+                        }
+                        keep_tail = !enable;
+                        parsing_options = false;
+                        break;
+                    } else if (flag != 'o') {
                         if (!add_short_flag(flag, enable, shell, changes)) {
                             return report_invalid_option(std::string(1, arg[0]) + flag);
                         }
@@ -470,6 +495,24 @@ int set_command(const std::vector<std::string>& args, Shell* shell) {
     }
 
     apply_changes();
+    if (sort_order != 0) {
+        std::stable_sort(positional_params.begin(), positional_params.end(),
+                         [sort_order](const auto& left, const auto& right) {
+                             const int order = std::strcoll(left.c_str(), right.c_str());
+                             return sort_order > 0 ? order < 0 : order > 0;
+                         });
+    }
+    if (!array.empty()) {
+        auto& variables = shell->get_interpreter()->get_variable_manager();
+        if (keep_tail) {
+            const auto entries = variables.get_array_entries(array);
+            for (size_t i = positional_params.size(); i < entries.size(); ++i) {
+                positional_params.push_back(entries[i].second);
+            }
+        }
+        const bool assigned = variables.set_indexed_array_elements(array, positional_params);
+        return assigned || (zsh && shell->get_interpreter()->line_stopped()) ? 0 : 1;
+    }
     if (positional_specified) {
         flags::set_positional_parameters(positional_params);
     }

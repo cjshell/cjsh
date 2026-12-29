@@ -72,6 +72,7 @@ extern "C" char** environ;
 
 #include "builtin.h"
 #include "cjsh_filesystem.h"
+#include "command_command.h"
 #include "command_line_utils.h"
 #include "error_out.h"
 #include "grammar_rules.h"
@@ -446,7 +447,8 @@ void setup_environment_variables(const char* argv0) {
         if (config::is_zsh_mode() || getenv("MACHTYPE") == nullptr) {
             env_vars().insert_or_assign("MACHTYPE", config::is_zsh_mode() ? hosttype : machtype);
         }
-        if (config::is_bash_mode() && getenv("COMP_WORDBREAKS") == nullptr) {
+        if (config::dialect_policy().dynamic_comp_wordbreaks &&
+            getenv("COMP_WORDBREAKS") == nullptr) {
             env_vars().insert_or_assign("COMP_WORDBREAKS", " \t\n\"'><=;|&(:");
         }
     }
@@ -465,10 +467,9 @@ void setup_environment_variables(const char* argv0) {
         env_vars().insert_or_assign("OPTIND", "1");
     }
 
-    // Account lookup supplies missing USER/LOGNAME fields and, in native cjsh
-    // mode, a missing or empty HOME. POSIX and Bash modes leave HOME untouched.
+    // A shell can inherit an empty HOME. Check the dialect before requesting account defaults.
     const char* inherited_home = getenv("HOME");
-    const bool synthesize_home = !config::is_posix_mode() && !config::is_bash_mode() &&
+    const bool synthesize_home = config::dialect_policy().home_from_passwd &&
                                  (inherited_home == nullptr || inherited_home[0] == '\0');
     const bool needs_account =
         getenv("USER") == nullptr || getenv("LOGNAME") == nullptr || synthesize_home;
@@ -708,6 +709,9 @@ size_t printable_length(std::string_view value, size_t offset) {
 
 // Bash treats these characters as special in a word that it prints for reuse.
 bool has_shell_meta(std::string_view value) {
+    if (config::is_zsh_mode()) {
+        return value.find_first_of(" \t\n'\"\\|&;()<>{}*[?]^$`#=~") != std::string_view::npos;
+    }
     for (size_t i = 0; i < value.size(); ++i) {
         const char c = value[i];
         if (std::string_view(" \t\n'\"\\|&;()<>!{}*[?]^$`").find(c) != std::string_view::npos) {
@@ -857,7 +861,8 @@ std::string quote_reusable_value(std::string_view value) {
     if (value.empty()) {
         return "''";
     }
-    if (value_needs_ansi_quote(value) || has_shell_meta(value)) {
+    if (value_needs_ansi_quote(value) || has_shell_meta(value) ||
+        (config::is_zsh_mode() && value.find_first_of("=#~") != std::string_view::npos)) {
         return quote_single_value(value);
     }
     return std::string(value);
@@ -1095,13 +1100,12 @@ std::vector<std::pair<std::string, std::string>> setup_user_system_vars(
         (void)env_vars.emplace_back("LOGNAME", std::string(pw->pw_name));
     }
 
-    // raw getenv here: HOME bootstrap before shell vars exist.
-    // Native cjsh fills missing/empty HOME from passwd; POSIX and Bash preserve it.
+    // Read the process environment before the shell creates its variables.
+    const bool home_from_passwd = config::dialect_policy().home_from_passwd;
     if (const char* current_home = getenv("HOME");
-        current_home != nullptr &&
-        (current_home[0] != '\0' || config::is_posix_mode() || config::is_bash_mode())) {
+        current_home != nullptr && (current_home[0] != '\0' || !home_from_passwd)) {
         (void)env_vars.emplace_back("HOME", std::string(current_home));
-    } else if (!config::is_posix_mode() && !config::is_bash_mode() && pw != nullptr) {
+    } else if (home_from_passwd && pw != nullptr) {
         const std::string home_value(pw->pw_dir);
         (void)cjsh_env::set_process_env("HOME", home_value.c_str(), 1);
         (void)env_vars.emplace_back("HOME", home_value);
@@ -1407,6 +1411,12 @@ TemporaryEnvAssignmentScope::TemporaryEnvAssignmentScope(
             if (deduplicate && !saved.insert(name).second) {
                 continue;
             }
+            if (variables != nullptr) {
+                const auto tie = variables->zsh_tie(name);
+                if (tie && !tie->global_special()) {
+                    continue;
+                }
+            }
             Backup backup{name, std::nullopt, std::nullopt};
             if (mirror_process_env_ && process_env_may_have(name)) {
                 if (const char* process_value = getenv(name.c_str())) {
@@ -1423,6 +1433,17 @@ TemporaryEnvAssignmentScope::TemporaryEnvAssignmentScope(
         }
     }
     for (const auto& [name, value] : assignments) {
+        if (variables != nullptr) {
+            const auto tie = variables->zsh_tie(name);
+            if (tie && !tie->global_special()) {
+                if (persist) {
+                    (void)variables->assign_variable(name, value);
+                } else {
+                    variables->assign_tied_prefix(*tie, name, value, tied_backups_);
+                }
+                continue;
+            }
+        }
         if (persist && variables != nullptr && variables->is_local_variable(name)) {
             (void)variables->assign_variable(name, value);
         } else {
@@ -1442,6 +1463,9 @@ TemporaryEnvAssignmentScope::TemporaryEnvAssignmentScope(
 // shell map. a persistent scope has no backups and leaves its assignments in place.
 TemporaryEnvAssignmentScope::~TemporaryEnvAssignmentScope() {
     active_ = outer_;
+    for (auto& backup : tied_backups_) {
+        shell_->get_interpreter()->get_variable_manager().restore_tied_prefix(backup);
+    }
     for (auto it = backups_.rbegin(); it != backups_.rend(); ++it) {
         restore(*it);
     }
@@ -1648,36 +1672,8 @@ int readonly_assignment_exit(const std::vector<std::string>& args, size_t first)
     if (!interpreter) {
         return script_error_exit(1);
     }
-    // A failed prefix prevents an external command from starting. The shell can continue.
-    if (first < args.size() && !interpreter->has_function(args[first])) {
-        const auto& command = args[first];
-        if (command == "command") {
-            // Only command -v and -V use a Zsh builtin.
-            for (++first; first < args.size(); ++first) {
-                const auto& option = args[first];
-                if (option == "--") {
-                    return first + 1 == args.size() ? 0 : 1;
-                }
-                if (option.empty() || option.front() != '-') {
-                    return 1;
-                }
-                if (option.find_first_of("vV") != std::string::npos) {
-                    break;
-                }
-            }
-            if (first == args.size()) {
-                return 0;
-            }
-        } else {
-            if (command == "builtin" && first + 1 < args.size()) {
-                ++first;
-            }
-            const auto* builtins = shell->get_builtins();
-            if (!builtins || !builtins->has_builtin_entry(args[first]) ||
-                builtins->is_builtin_disabled(args[first])) {
-                return 1;
-            }
-        }
+    if (zsh_prefix_failure_is_local(zsh_prefix_scope(*shell, args, first))) {
+        return 1;
     }
     return interpreter->stop_failed_expansion();
 }
@@ -1839,7 +1835,7 @@ int handle_non_interactive_mode(const std::string& script_file) {
             // status with the success result of executing an empty block.
             // An alias can leave a command open, or close it. The expanded text decides
             // where the command ends.
-            if (!shell->get_aliases().empty() &&
+            if (shell->get_parser()->has_aliases() &&
                 (config::is_posix_mode() || shell->get_shell_option(ShellOption::ExpandAliases))) {
                 completeness.reset();
                 if (!completeness.complete(shell->get_parser()->expand_aliases(script_content),

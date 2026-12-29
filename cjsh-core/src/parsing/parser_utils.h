@@ -88,6 +88,8 @@ std::string assignment_target_base_name(const std::string& target);
 
 bool split_on_first_equals(const std::string& value, std::string& left, std::string& right,
                            bool require_nonempty_left = true);
+bool declaration_utility(std::string_view name);
+size_t declaration_operand_prefix(std::string_view text);
 bool looks_like_assignment(const std::string& value);
 
 bool is_hex_digit(char c);

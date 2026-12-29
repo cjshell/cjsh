@@ -193,8 +193,15 @@ ShellScriptInterpreter::SubstitutionRead ShellScriptInterpreter::substitution_re
         !shell->get_shell_option(ShellOption::ExpandAliases)) {
         return SubstitutionRead::Tree;
     }
-    if (!shell->get_aliases().empty() && parser->expand_aliases(std::string(text)) != text) {
-        return SubstitutionRead::AliasText;
+    if (parser->has_aliases()) {
+        std::string error;
+        const auto expanded = parser->expand_aliases(std::string(text), true, &error);
+        if (!error.empty()) {
+            throw InterpreterError(error, InterpreterError::Kind::InputAbort);
+        }
+        if (expanded != text) {
+            return SubstitutionRead::AliasText;
+        }
     }
     // One command takes the aliases of the time before it runs, on one line or on more.
     if (body.items.size() < 2) {

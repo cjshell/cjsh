@@ -209,6 +209,41 @@ echo survived
                     self.assertEqual((result.stdout, result.stderr, result.returncode),
                                      ("exit-trap\n", "", -signal.SIGINT))
 
+    def test_subshell_wait_for_completed_parent_job(self) -> None:
+        # The parent must collect the child before the subshell starts.
+        script = """exit 17 & p=$!
+while kill -0 "$p" 2>/dev/null; do :; done
+(wait "$p" 2>/dev/null); echo pid=$?
+(wait %1 2>/dev/null); echo job=$?
+(wait -n 2>/dev/null); echo next=$?
+(wait -n "$p" 2>/dev/null); echo explicit=$?
+(exit 19 & q=$!; wait -n "$p" "$q" 2>/dev/null; echo own=$?)
+v=$(wait "$p" 2>/dev/null; echo $?); echo substitution=$v
+(v=$(wait "$p" 2>/dev/null; echo $?); echo nested=$v)
+wait "$p"; echo parent=$?
+"""
+        for dialect in (*DIALECTS, ["--dialect", "bash"]):
+            with self.subTest(dialect=dialect):
+                substitution = 17 if "bash" in dialect else 127
+                expected = ("pid=127\njob=127\nnext=127\nexplicit=127\nown=19\n"
+                            f"substitution={substitution}\nnested=127\nparent=17\n")
+                result, _ = self.run_shell(script, dialect)
+                self.assertEqual((result.stdout, result.stderr, result.returncode), (expected, "", 0))
+
+    def test_subshell_wait_after_disown(self) -> None:
+        # Only the retained PID status remains after disown removes the job.
+        script = """exit 17 & p=$!
+while kill -0 "$p" 2>/dev/null; do :; done
+disown %1 || exit 1
+(wait "$p" 2>/dev/null); echo retained=$?
+wait "$p"; echo parent=$?
+"""
+        for dialect in ([], ["--dialect", "bash"]):
+            with self.subTest(dialect=dialect):
+                result, _ = self.run_shell(script, dialect)
+                self.assertEqual((result.stdout, result.stderr, result.returncode),
+                                 ("retained=127\nparent=17\n", "", 0))
+
     def test_wait_returns_after_trapped_signal(self) -> None:
         trap = 'me=$$; trap "echo trap" USR1; (sleep 0.3; kill -USR1 $me) & sleep 2 >/dev/null 2>&1 & '
         expected = f"trap\nwait={128 + signal.SIGUSR1}\n"

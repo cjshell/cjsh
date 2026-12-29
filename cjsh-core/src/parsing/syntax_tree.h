@@ -128,7 +128,7 @@ enum class CommandKind : std::uint8_t {
     ArithmeticFor,  // arithmetic, lists: body
     Select,         // name, words, lists: body
     Case,           // words: subject, items
-    Function,       // name, children: body
+    Function,       // name, children: body. Zsh words hold names or anonymous arguments.
     Arithmetic,     // (( expression ))
     Test,           // [[ words ]]
 };

@@ -39,21 +39,43 @@ date where available and the tag date otherwise, in the tag's local time zone.
 
 ## [Unreleased]
 
+## [2.2.1] - 2026-12-28
+
+### Added
+
+- Evaluate, source, or run a script in another dialect without a change to the session. Use `cjshopt dialect eval`, `source`, or `run`.
+  In native mode, you can also use `eval --dialect NAME` and `source --dialect NAME`.
+- Keep the dialect of functions, traps, completions, hooks, and prompt variables that such a script defines. Use `cjshopt dialect functions` to list the functions.
+- Support more Zsh syntax in the `zsh` dialect: `emulate`, anonymous functions, functions with several names, short loops, and `always` blocks.
+- Support Zsh parameter flags, subscript searches, path modifiers, pattern qualifiers, numeric ranges, and pattern captures.
+- Support Zsh parameter types, tied arrays, and scalar formats in `typeset`.
+- Support Zsh global and suffix aliases, assignments to positional parameters, and call stack arrays such as `funcstack`.
+
 ### Changed
 
-- The dialect selectors now accept only `cjsh`, `posix`, `bash`, and `zsh`. The name `sh` still selects POSIX mode.
+- Remove the experimental `dash` and `ksh93` dialects that 2.2.0 added. The dialect selectors now accept only `cjsh`, `posix`, `bash`, and `zsh`. The name `sh` still selects POSIX mode.
 - Agent executors now read the request from standard input. Update executors that expect a final command argument.
+- The default history file cannot be a symbolic link. Use `CJSH_HISTORY_FILE` to select another file.
+- Return status 127 when a subshell waits for a job of its parent in native, POSIX, and Bash modes.
+- Reduce the work of the interpreter in loops and redirections. Query the terminal palette only when the shell needs it.
 
 ### Fixed
 
+- Build on macOS with linkers that do not support the `-adhoc_codesign` option.
 - Keep the outer quotes of an `alias` or `abbr` value, as Bash does. Previously, cjsh removed one pair of quotes around the whole value.
 - Expand a nameref target such as `map["$name" suffix]` to the same key as Bash.
+- Let a foreground command substitution read from the terminal when `set -m` enables job control.
+- Quote paths and names in the output of `hash -l` and `hash -lt`, so that the commands restore the same entries.
+- Show pasted text immediately after a mouse selection.
 
 ### Security
 
 - Replace unsafe control bytes in diagnostics with visible text.
 - Keep agent requests out of child process arguments.
 - Examine more repository settings before the prompt reads the Git status. The result no longer depends on the locale.
+- Skip empty and relative directories in `PATH` for automatic Git and manual page requests.
+- Disable disk storage when cjsh cannot trust the cache directory.
+- Limit the depth of nested arithmetic, patterns, brace expansions, and trap actions.
 - In the `zsh` dialect, treat quoted text and unquoted parameter values as literal text in `[[ ]]`, `case`, and parameter patterns.
 - Apply the documented subscript rules to nameref targets.
 
@@ -1747,7 +1769,8 @@ The v1.5.11 release did not complete. This release includes all changes since v1
 - Included JSON prompt themes, a shared-library plugin engine, and an optional built-in AI assistant.
 - Included CMake builds, installation helpers, and shell compatibility tests.
 
-[Unreleased]: https://github.com/cjshell/cjsh/compare/v2.2.0...HEAD
+[Unreleased]: https://github.com/cjshell/cjsh/compare/v2.2.1...HEAD
+[2.2.1]: https://github.com/cjshell/cjsh/compare/v2.2.0...v2.2.1
 [2.2.0]: https://github.com/cjshell/cjsh/compare/v2.1.0...v2.2.0
 [2.1.0]: https://github.com/cjshell/cjsh/compare/v2.0.3...v2.1.0
 [2.0.3]: https://github.com/cjshell/cjsh/compare/v2.0.2...v2.0.3

@@ -54,7 +54,7 @@ class Printer {
         : source_(source), inline_(inline_text), zsh_(!inline_text && config::is_zsh_mode()) {
     }
 
-    void function(const std::string& name, const Command& body) {
+    void function(const std::string& name, const Command& body, bool traced = false) {
         const bool was_inline = inline_;
         inline_ = false;
         if (zsh_) {
@@ -66,6 +66,10 @@ class Printer {
         }
         indent_ += kIndentWidth;
         indent();
+        if (zsh_ && traced) {
+            out_ += "# traced\n";
+            indent();
+        }
         const bool plain_group = body.kind == CommandKind::Group && body.lists.size() == 1;
         if (plain_group) {
             list(body.lists.front());
@@ -348,7 +352,9 @@ class Printer {
                     command(value.children.front());
                     words(value.words);
                 } else {
-                    out_ += "function ";
+                    if (!zsh_) {
+                        out_ += "function ";
+                    }
                     function(value.name, value.children.front());
                 }
                 break;
@@ -363,10 +369,30 @@ class Printer {
     }
 
    private:
+    bool prints_assignment(const Command& value) const {
+        if (value.words.empty()) {
+            return !value.assignments.empty();
+        }
+        if (!declaration_utility(span_text(value.words.front().span))) {
+            return false;
+        }
+        return std::any_of(value.words.begin() + 1, value.words.end(), [&](const Word& word) {
+            const auto text = source_.substr(word.span.begin, word.span.end - word.span.begin);
+            if (declaration_operand_prefix(text)) {
+                return true;
+            }
+            const size_t end = text.find_first_not_of("0123456789");
+            return end != 0 && end < text.size() && text[end] == '=';
+        });
+    }
+
     void simple(const Command& value) {
         const size_t begin = out_.size();
         words(value.assignments);
         words(value.words);
+        if (zsh_ && prints_assignment(value)) {
+            out_.push_back(' ');
+        }
         redirections(value);
         if (out_.size() > begin) {
             (void)out_.erase(begin, 1);  // the blank before the first element
@@ -641,9 +667,10 @@ std::string print_loop_expression(const Word& expression, std::string_view sourc
     return "((" + Printer(source, true).loop_expression(expression) + "))";
 }
 
-std::string print_function(const std::string& name, const Command& body, std::string_view source) {
+std::string print_function(const std::string& name, const Command& body, std::string_view source,
+                           bool traced) {
     Printer printer(source, false);
-    printer.function(name, body);
+    printer.function(name, body, traced);
     return printer.finish();
 }
 
