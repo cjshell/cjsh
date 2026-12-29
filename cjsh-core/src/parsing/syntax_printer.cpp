@@ -308,6 +308,10 @@ class Printer {
                 out_ += " )";
                 after_document_ = false;
                 break;
+            case CommandKind::Dialect:
+                out_ += "cjshopt dialect " + value.name + ' ';
+                group(value.lists.front());
+                break;
             case CommandKind::Group:
                 group(value.lists.front());
                 if (value.lists.size() == 2) {

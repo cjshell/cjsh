@@ -5032,9 +5032,10 @@ g'''
                 code, out, err = run(reference, ["-f"], script, source)
                 check(f"Zsh reference readonly partner {protected} in {source}",
                       (code, out, protected in err), (expected, "", True))
-    usage = "Usage: cjshopt dialect <cjsh|posix|sh|bash|zsh|status>"
-    check("runtime dialects", run(cjsh, ["--no-config"], "cjshopt dialect --help")[1].splitlines()[0],
-          usage)
+    usage = run(cjsh, ["--no-config"], "cjshopt dialect --help")[1].splitlines()
+    check("runtime dialects", [line.strip() for line in usage[:3]],
+          ["Usage: cjshopt dialect <cjsh|posix|sh|bash|zsh> [--sticky]",
+           "cjshopt dialect <dialect> { COMMANDS; }", "cjshopt dialect status"])
     help_text = run(cjsh, ["--help"], "")[1]
     check("startup dialects", [line.split("NAME")[-1].strip() for line in help_text.splitlines()
                                if "--dialect NAME" in line], ["Select cjsh, posix (sh), bash, or zsh"])
@@ -5293,8 +5294,7 @@ g'''
 
     native("Bash defaults", "shopt -p autocd extglob expand_aliases huponexit inherit_errexit",
            "shopt -u autocd\nshopt -u extglob\nshopt -u expand_aliases\nshopt -u huponexit\nshopt -u inherit_errexit\n", 1, bash)
-    native("Bash cd and dispatch", "cjshopt smart-cd status; cjshopt script-extension-interpreter status",
-           "Smart cd is currently disabled.\nScript extension interpreter is currently disabled.\n", flags=bash)
+    native("Bash smart cd", "cjshopt smart-cd status", "Smart cd is currently disabled.\n", flags=bash)
     native("Bash subshell", "(cjshopt dialect status; cjshopt dialect sh; cjshopt dialect status); cjshopt dialect status",
            "bash\nposix\nbash\n", flags=bash)
     native("Bash substitution", 'v=$(cjshopt dialect status; cjshopt dialect cjsh; cjshopt dialect status); echo "$v"; cjshopt dialect status',
@@ -5313,9 +5313,6 @@ g'''
     severity = "set -o errexit_severity critical; set -e; cjshopt dialect bash; "
     native("Bash ignores native severity", severity + "false; echo bad", "", 1)
     native("native severity survives", severity + "cjshopt dialect cjsh; false; echo kept", "kept\n")
-    native("Bash retains explicit dispatch", "cjshopt script-extension-interpreter status",
-           "Script extension interpreter is currently enabled.\n",
-           flags=("--posix", "--script-extension-interpreter", *bash))
     native("Bash restores the POSIX environment", 'export POSIXLY_CORRECT=original; cjshopt dialect sh; '
            'printenv POSIXLY_CORRECT; cjshopt dialect bash; printenv POSIXLY_CORRECT', "1\noriginal\n")
     native("Bash accepts set -o posix", "set -o posix; set +o posix; [[ a == a ]] && echo kept", "kept\n",

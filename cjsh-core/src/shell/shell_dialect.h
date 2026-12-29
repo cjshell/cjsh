@@ -54,9 +54,7 @@ struct ZshOptionState {
     std::shared_ptr<const ::ZshEmulation> sticky;
 };
 
-// Captures the target dialect and init-time explicit script-option overrides for
-// functions, traps, bindings, completions, and prompt variables created in one
-// scoped dialect evaluation.
+// Definitions from one sticky switch or scope share the dialect and script options.
 struct StickyDialectContext {
     ShellDialect dialect = ShellDialect::Cjsh;
     std::vector<std::pair<::ShellOption, bool>> option_overrides;
@@ -78,7 +76,7 @@ inline ShellDialect session_dialect() {
     return detail::session_dialect.load(std::memory_order_relaxed);
 }
 
-void set_shell_dialect(ShellDialect dialect);
+void set_shell_dialect(ShellDialect dialect, bool sticky = false);
 void set_posix_mode(bool enabled);
 std::optional<ShellDialect> parse_shell_dialect(std::string_view name);
 const char* shell_dialect_name(ShellDialect dialect);
@@ -117,9 +115,7 @@ class ScopedDialect {
 
    private:
     bool active_ = false;
-    bool capture_overrides_ = false;
-    ShellDialect target_dialect_ = ShellDialect::Cjsh;
-    std::shared_ptr<StickyDialectContext> mutable_context_;
+    bool discard_options_ = false;
     StickyDialectPtr context_;
 };
 

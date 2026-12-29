@@ -163,6 +163,10 @@ std::optional<PosixTreeIssue> posix_pipeline_issue(const syntax::Pipeline& pipel
                 return issue;
             }
         }
+        // The block checks its body under its own dialect after the caller handles redirections.
+        if (command.kind == syntax::CommandKind::Dialect) {
+            return std::nullopt;
+        }
         for (const auto& nested : command.lists) {
             if (const auto issue = posix_tree_issue(nested, source, false)) {
                 return issue;

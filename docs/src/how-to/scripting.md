@@ -326,24 +326,20 @@ disables automatic startup files for isolated scripts.
 
 For maximum portability, write POSIX `sh` and test with `cjsh --posix`.
 
-## Extension-based script dispatch
+## Run an executable script
 
-cjsh can run an executable script that has no shebang by inferring an interpreter from its
-extension. This is off by default:
+When you run `./tool.bash`, the system uses the interpreter in the shebang.
+For example, `#!/usr/bin/env bash` selects Bash from `PATH`.
 
-```bash
-cjsh --script-extension-interpreter
-cjshopt script-extension-interpreter on
-```
-
-Disable it again with `--no-script-extension-interpreter` or
-`cjshopt script-extension-interpreter off`.
+If an executable text file has no shebang, cjsh uses `/bin/sh` for `.sh`, `.bash`, and `.zsh` files.
+To use a specific shell, add a shebang or name the shell in the command, as in `bash tool.bash`.
 
 ## Select a script dialect
 
-Choose the dialect that matches the script. For example, these commands use the same cjsh executable.
+To run the script with cjsh, select its dialect explicitly. For example, these commands use the same cjsh executable.
 
 ```sh
+cjsh --dialect bash tool.bash
 cjsh --dialect bash -c 'f() { local -; set -u; }; f; echo "${x-unset}"'
 cjsh --dialect zsh -c 'a=(one two); print -r -- "$a[1]"'
 ```

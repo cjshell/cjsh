@@ -800,10 +800,7 @@ Command Parser::parse_command() {
         }
     }
     if (command) {
-        while (at_redirection()) {
-            command->redirections.push_back(parse_redirection());
-            command->span.end = command->redirections.back().span.end;
-        }
+        parse_trailing_redirections(*command);
         return std::move(*command);
     }
     return parse_simple_command();
@@ -872,6 +869,14 @@ Command Parser::parse_simple_command(std::optional<Word> first) {
         const Span span = command.words.front().span;
         return false;
     };
+    const auto dialect_prefix = [&] {
+        const auto text = [&](Span span) {
+            return source_.substr(span.begin, span.end - span.begin);
+        };
+        return command.words.size() == 2 && command.assignments.empty() &&
+               command.redirections.empty() && text(command.words[0].span) == "cjshopt" &&
+               text(command.words[1].span) == "dialect";
+    };
     bool declaration_command =
         !command.words.empty() &&
         is_declaration_command(command.words[command.words.size() > 1 && command_prefix() ? 1 : 0],
@@ -886,7 +891,7 @@ Command Parser::parse_simple_command(std::optional<Word> first) {
             state.span = command.span;
             if (!command.words.empty()) {
                 state.words.push_back(command.words.front());
-                if (command.words.size() > 1 && command_prefix()) {
+                if (command.words.size() > 1 && (command_prefix() || dialect_prefix())) {
                     state.words.push_back(command.words[1]);
                 }
             }
@@ -962,6 +967,10 @@ Command Parser::parse_simple_command(std::optional<Word> first) {
         }
         Token word = next();
         allow_assignment_subscript_spaces_ = false;
+        if (dialect_prefix() && (peek_keyword("{") || peek_keyword("{}"))) {
+            allow_zsh_glob_word_ = false;
+            return parse_dialect_block(command.span.begin, word);
+        }
         if (command.words.empty() || (command.words.size() == 1 && command_prefix())) {
             declaration_command = is_declaration_command(word.word, source_, rules_.dialect);
         }
@@ -1024,6 +1033,13 @@ bool Parser::is_assignment(const Word& word) const {
     return assignment_equals(text, rules_.array_assignment,
                              rules_.dialect == config::ShellDialect::Zsh)
         .has_value();
+}
+
+void Parser::parse_trailing_redirections(Command& command) {
+    while (at_redirection()) {
+        command.redirections.push_back(parse_redirection());
+        command.span.end = command.redirections.back().span.end;
+    }
 }
 
 Redirection Parser::parse_redirection() {
@@ -1153,12 +1169,32 @@ Command Parser::parse_function(size_t begin, const Token* name, bool keyword,
             function.words.push_back(next().word);
             function.span.end = function.words.back().span.end;
         }
-        while (at_redirection()) {
-            function.redirections.push_back(parse_redirection());
-            function.span.end = function.redirections.back().span.end;
-        }
+        parse_trailing_redirections(function);
     }
     return function;
+}
+
+Command Parser::parse_dialect_block(size_t begin, const Token& name) {
+    const auto dialect = config::parse_shell_dialect(name.text);
+    if (!name.literal || !dialect) {
+        fail("invalid dialect in cjshopt block", name.span.begin);
+    }
+    Command block;
+    block.kind = CommandKind::Dialect;
+    block.name = name.text;
+    block.span.begin = begin;
+    pos_ = next().span.begin + 1;
+    {
+        const RestoreValue<GrammarRules> restore_rules{rules_, rules_};
+        const RestoreFlag restore_braces{compact_function_brace_body_,
+                                         std::exchange(compact_function_brace_body_, false)};
+        const auto target = grammar_rules(*dialect, false);
+        rules_ = rules_.runtime_extensions ? with_runtime_extensions(target) : target;
+        block.lists.push_back(parse_list(false));
+        block.span.end = expect_keyword("}");
+    }
+    parse_trailing_redirections(block);
+    return block;
 }
 
 Command Parser::parse_subshell() {

@@ -4355,6 +4355,11 @@ static bool test_builtin_docs() {
                 test_name, "cjsh doc should include --no-history option");
     EXPECT_TRUE(has_entry(cjsh_doc, "--no-agent", builtin_completions::EntryKind::Option),
                 test_name, "cjsh doc should include --no-agent option");
+    for (const auto* flag :
+         {"--script-extension-interpreter", "--no-script-extension-interpreter"}) {
+        EXPECT_TRUE(!has_entry(cjsh_doc, flag, builtin_completions::EntryKind::Option), test_name,
+                    "cjsh completions must omit the removed interpreter flags");
+    }
 
     const auto* hook_doc = builtin_completions::lookup_builtin_command_doc("hook");
     EXPECT_TRUE(hook_doc != nullptr, test_name, "hook doc should exist");
@@ -4455,8 +4460,10 @@ static bool test_builtin_docs() {
     EXPECT_TRUE(has_entry(cjshopt_doc, "dialect", builtin_completions::EntryKind::Subcommand),
                 test_name, "cjshopt should include dialect subcommand");
     const auto* dialect_doc = builtin_completions::lookup_builtin_command_doc("cjshopt-dialect");
-    EXPECT_TRUE(dialect_doc != nullptr && dialect_doc->entries.size() == 10, test_name,
-                "Expected four dialects, the sh alias and five operations");
+    EXPECT_TRUE(dialect_doc != nullptr && dialect_doc->entries.size() == 11, test_name,
+                "Expected four dialects, the sh alias, five operations and one option");
+    EXPECT_TRUE(has_entry(dialect_doc, "--sticky", builtin_completions::EntryKind::Option),
+                test_name, "cjshopt dialect should offer --sticky");
     for (const char* name :
          {"cjsh", "posix", "sh", "bash", "zsh", "status", "eval", "source", "run", "functions"}) {
         EXPECT_TRUE(has_entry(dialect_doc, name, builtin_completions::EntryKind::Subcommand),

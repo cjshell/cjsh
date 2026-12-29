@@ -120,6 +120,7 @@ enum class CommandKind : std::uint8_t {
     Coprocess,      // name, lists: child pipeline
     Subshell,       // ( list )
     Group,          // { list; }
+    Dialect,        // cjshopt dialect name { list; }
     If,             // lists: condition, body, [condition, body]..., [else body]
     While,          // lists: condition, body
     Until,          // lists: condition, body
@@ -142,7 +143,7 @@ struct CaseItem {
 struct Command {
     CommandKind kind = CommandKind::Simple;
     Span span;
-    std::string name;  // loop variable or function name
+    std::string name;  // loop variable, function, coprocess, or dialect name
     std::vector<std::string> additional_loop_names;
     bool has_in = false;  // for and select: the words come from an in clause
     std::vector<Word> assignments;

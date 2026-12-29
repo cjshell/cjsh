@@ -475,7 +475,9 @@ int exit_confirmation_command(const std::vector<std::string>& args) {
 
 int dialect_command(const std::vector<std::string>& args) {
     static const std::vector<std::string> usage_lines = {
-        "Usage: cjshopt dialect <cjsh|posix|sh|bash|zsh|status>",
+        "Usage: cjshopt dialect <cjsh|posix|sh|bash|zsh> [--sticky]",
+        "       cjshopt dialect <dialect> { COMMANDS; }",
+        "       cjshopt dialect status",
         "       cjshopt dialect eval <dialect> [--] STRING [STRING ...]",
         "       cjshopt dialect source <dialect> [-p PATH] [--] FILE [ARG ...]",
         "       cjshopt dialect run <dialect> [--] COMMAND [ARG ...]",
@@ -483,6 +485,8 @@ int dialect_command(const std::vector<std::string>& args) {
         "Examples:",
         "  cjshopt dialect status                         Show the active dialect",
         "  cjshopt dialect bash                           Switch the session dialect to bash",
+        "  cjshopt dialect bash --sticky                  Keep Bash for new definitions",
+        "  cjshopt dialect bash { source ./init.sh; }     Restore the caller's dialect afterward",
         "  cjshopt dialect eval bash \"$(starship init bash)\"  Evaluate in scoped bash",
         "  cjshopt dialect source posix ./helpers.sh      Source a file in scoped posix",
         "  cjshopt dialect run zsh -- print -l a b        Run one command in scoped zsh",
@@ -565,9 +569,10 @@ int dialect_command(const std::vector<std::string>& args) {
         }
         return status;
     }
-    if (args.size() == 2) {
+    const bool sticky = args.size() == 3 && args[2] == "--sticky";
+    if (args.size() == 2 || sticky) {
         if (auto dialect = config::parse_shell_dialect(args[1])) {
-            config::set_shell_dialect(*dialect);
+            config::set_shell_dialect(*dialect, sticky);
             return 0;
         }
     }

@@ -54,24 +54,43 @@ std::atomic<ShellDialect> session_dialect{ShellDialect::Cjsh};
 
 namespace {
 std::atomic<ShellDialect> pre_posix_dialect{ShellDialect::Cjsh};
-std::array<bool, 6> saved_native_settings{};
+std::array<bool, 5> saved_native_settings{};
 bool saved_extglob = false;
 
 using SavedBinding = std::shared_ptr<VariableManager::DialectBinding>;
 SavedBinding saved_posixly_correct;
 
+struct DialectSelection {
+    StickyDialectPtr context;
+    std::shared_ptr<StickyDialectContext> pending_options;
+    bool stamp_definitions = false;
+
+    void capture_options() const {
+        if (pending_options && shell) {
+            pending_options->zsh_options = shell->zsh.options;
+            pending_options->option_overrides =
+                shell->collect_scoped_option_overrides(pending_options->dialect);
+        }
+    }
+};
+
+DialectSelection new_selection(ShellDialect dialect, bool stamp, bool capture) {
+    auto context = std::make_shared<StickyDialectContext>();
+    context->dialect = dialect;
+    return {context, capture ? context : nullptr, stamp};
+}
+
 struct DialectFrame {
     ShellDialect previous_dialect = ShellDialect::Cjsh;
     ShellDialect previous_pre_posix = ShellDialect::Cjsh;
-    std::array<bool, 6> previous_posix_settings{};
-    std::array<bool, 6> previous_saved_native_settings{};
+    std::array<bool, 5> previous_posix_settings{};
+    std::array<bool, 5> previous_saved_native_settings{};
     bool previous_saved_extglob = false;
     SavedBinding previous_saved_posixly_correct;
     std::optional<Shell::OptionSnapshot> previous_options;
     SavedBinding previous_posixly_correct;
     std::optional<VariableManager::DialectBinding> saved_pipestatus;
-    StickyDialectPtr sticky_context;
-    bool stamps_definitions = false;
+    DialectSelection selection;
     bool is_session_restore = false;
 };
 
@@ -80,12 +99,8 @@ std::vector<DialectFrame>& dialect_stack() {
     return stack;
 }
 
-std::array<bool*, 6> posix_settings() {
-    return {&extglob_enabled,
-            &script_extension_interpreter_enabled,
-            &source_enabled,
-            &show_title_line,
-            &error_suggestions_enabled,
+std::array<bool*, 5> posix_settings() {
+    return {&extglob_enabled, &source_enabled, &show_title_line, &error_suggestions_enabled,
             &history_expansion_enabled};
 }
 
@@ -93,7 +108,6 @@ void enforce_mode_invariants() {
     if (config::secure_mode) {
         config::smart_cd_override = false;
         config::history_expansion_enabled = false;
-        config::script_extension_interpreter_enabled = false;
     }
     if (config::minimal_mode) {
         config::source_enabled = false;
@@ -152,6 +166,12 @@ void sync_pipestatus_for_transition(ShellDialect previous, ShellDialect next) {
                                                           shell->executor.get());
     }
 }
+DialectSelection& active_selection() {
+    static DialectSelection session;
+    auto& stack = dialect_stack();
+    return stack.empty() ? session : stack.back().selection;
+}
+
 }  // namespace
 
 bool uses_one_based_arrays() {
@@ -215,23 +235,20 @@ bool in_scoped_dialect() {
 }
 
 StickyDialectPtr active_sticky_dialect() {
-    const auto& stack = dialect_stack();
-    if (stack.empty() || stack.back().is_session_restore) {
-        return nullptr;
-    }
-    return stack.back().sticky_context;
+    return active_selection().context;
 }
 
 StickyDialectPtr sticky_dialect_for_definitions() {
-    const auto& stack = dialect_stack();
-    if (stack.empty() || !stack.back().stamps_definitions) {
-        return nullptr;
-    }
-    return stack.back().sticky_context;
+    const auto& selection = active_selection();
+    return selection.stamp_definitions ? selection.context : nullptr;
 }
 
-void set_shell_dialect(ShellDialect dialect) {
+void set_shell_dialect(ShellDialect dialect, bool sticky) {
     const bool scoped = !dialect_stack().empty();
+    // Selecting the same dialect can start or end a set of sticky definitions.
+    auto& selection = active_selection();
+    selection.capture_options();
+    selection = sticky ? new_selection(dialect, true, true) : DialectSelection{};
     const ShellDialect previous = shell_dialect();
     if (dialect == previous) {
         if (!scoped) {
@@ -274,8 +291,7 @@ void set_shell_dialect(ShellDialect dialect) {
 }
 
 namespace {
-void push_scoped_frame(ShellDialect target, StickyDialectPtr sticky, bool stamp_definitions,
-                       bool restore_session) {
+void push_scoped_frame(ShellDialect target, DialectSelection selection, bool restore_session) {
     DialectFrame frame;
     frame.previous_dialect = shell_dialect();
     frame.previous_pre_posix = pre_posix_dialect.load(std::memory_order_relaxed);
@@ -288,8 +304,7 @@ void push_scoped_frame(ShellDialect target, StickyDialectPtr sticky, bool stamp_
     if (shell != nullptr) {
         frame.previous_options = shell->capture_option_snapshot();
     }
-    frame.sticky_context = std::move(sticky);
-    frame.stamps_definitions = stamp_definitions;
+    frame.selection = std::move(selection);
     frame.is_session_restore = restore_session;
 
     transition_variables(frame.previous_dialect, target, &frame);
@@ -322,7 +337,7 @@ void push_scoped_frame(ShellDialect target, StickyDialectPtr sticky, bool stamp_
             enforce_mode_invariants();
         }
         if (shell != nullptr) {
-            shell->apply_scoped_dialect_options(target, stack.back().sticky_context);
+            shell->apply_scoped_dialect_options(target, stack.back().selection.context);
         }
     }
 
@@ -332,13 +347,10 @@ void push_scoped_frame(ShellDialect target, StickyDialectPtr sticky, bool stamp_
 
 ScopedDialect::ScopedDialect(ShellDialect target, bool stamp_definitions,
                              bool capture_option_overrides)
-    : active_(true),
-      capture_overrides_(capture_option_overrides),
-      target_dialect_(target),
-      mutable_context_(std::make_shared<StickyDialectContext>()),
-      context_(mutable_context_) {
-    mutable_context_->dialect = target;
-    push_scoped_frame(target, context_, stamp_definitions, false);
+    : active_(true) {
+    auto selection = new_selection(target, stamp_definitions, capture_option_overrides);
+    context_ = selection.context;
+    push_scoped_frame(target, std::move(selection), false);
 }
 
 ScopedDialect::ScopedDialect(StickyDialectPtr sticky, bool stamp_definitions)
@@ -346,13 +358,12 @@ ScopedDialect::ScopedDialect(StickyDialectPtr sticky, bool stamp_definitions)
     if (!context_) {
         return;
     }
-    target_dialect_ = context_->dialect;
     // Intra-script helper calls inside the same sticky context inherit live state.
-    if (active_sticky_dialect().get() == context_.get()) {
+    if (shell_dialect() == context_->dialect && active_sticky_dialect() == context_) {
         return;
     }
     active_ = true;
-    push_scoped_frame(context_->dialect, context_, stamp_definitions, false);
+    push_scoped_frame(context_->dialect, {context_, nullptr, stamp_definitions}, false);
 }
 
 ScopedDialect::ScopedDialect(SessionTag) {
@@ -360,12 +371,11 @@ ScopedDialect::ScopedDialect(SessionTag) {
         return;
     }
     active_ = true;
-    target_dialect_ = session_dialect();
-    push_scoped_frame(target_dialect_, nullptr, false, true);
+    push_scoped_frame(session_dialect(), {}, true);
 }
 
 void ScopedDialect::discard_captured_options() {
-    capture_overrides_ = false;
+    discard_options_ = true;
 }
 
 StickyDialectPtr ScopedDialect::sticky_context() const {
@@ -380,12 +390,9 @@ ScopedDialect::~ScopedDialect() {
     if (stack.empty()) {
         return;
     }
-    if (capture_overrides_ && mutable_context_ && shell != nullptr) {
-        mutable_context_->zsh_options = shell->zsh.options;
-        mutable_context_->option_overrides =
-            shell->collect_scoped_option_overrides(target_dialect_);
+    if (!discard_options_) {
+        stack.back().selection.capture_options();
     }
-
     DialectFrame frame = std::move(stack.back());
     stack.pop_back();
 

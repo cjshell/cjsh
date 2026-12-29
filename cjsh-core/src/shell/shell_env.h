@@ -83,7 +83,6 @@ extern bool newline_after_execution;
 extern bool suppress_sh_warning;
 extern bool status_line_enabled;
 extern bool status_reporting_enabled;
-extern bool script_extension_interpreter_enabled;
 extern bool error_suggestions_enabled;
 extern bool prompt_vars_enabled;
 extern long idle_timeout_seconds;

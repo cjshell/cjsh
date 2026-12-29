@@ -83,6 +83,7 @@ GrammarRules grammar_rules(config::ShellDialect dialect, bool extended_glob) {
 }
 
 GrammarRules with_runtime_extensions(GrammarRules rules) {
+    rules.runtime_extensions = true;
     // Zsh defers bad substitutions until the command actually expands the word.
     rules.check_zsh_substitutions = false;
     rules.arithmetic_subshell_with_separator = true;

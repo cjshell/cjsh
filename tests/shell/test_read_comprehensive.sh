@@ -457,6 +457,78 @@ else
 fi
 
 utf8_locale=$(locale -a | awk 'tolower($0) ~ /^(en_us|c)\.utf-?8$/ { print; exit }')
+for dialect in cjsh bash; do
+    OUT=$(printf 'é😀😀éx\n' | LC_ALL="${utf8_locale:-C.UTF-8}" "$CJSH_PATH" --dialect "$dialect" -c '
+        IFS= read -r -n 2 first && IFS= read -r -N 2 second && IFS= read -r rest &&
+        printf "<%s><%s><%s>" "$first" "$second" "$rest"
+    ')
+    if [ "$?" -eq 0 ] && [ "$OUT" = "<é😀><😀é><x>" ]; then
+        pass_test "$dialect read -n and -N count whole UTF-8 characters"
+    else
+        fail_test "$dialect read -n and -N split UTF-8 input (got '$OUT')"
+    fi
+
+    OUT=$(printf 'éx\n' | LC_ALL=C "$CJSH_PATH" --dialect "$dialect" -c '
+        IFS= read -r -n 1 first && IFS= read -r -N 1 second && IFS= read -r rest &&
+        printf "<%s%s><%s>" "$first" "$second" "$rest"
+    ')
+    if [ "$?" -eq 0 ] && [ "$OUT" = "<é><x>" ]; then
+        pass_test "$dialect read -n and -N count bytes in the C locale"
+    else
+        fail_test "$dialect read -n and -N in the C locale (got '$OUT')"
+    fi
+
+    OUT=$(printf '\\éx\n' | LC_ALL="${utf8_locale:-C.UTF-8}" "$CJSH_PATH" --dialect "$dialect" -c '
+        IFS= read -n 1 first && IFS= read -r rest &&
+        printf "<%s><%s>" "$first" "$rest"
+    ')
+    if [ "$?" -eq 0 ] && [ "$OUT" = "<é><x>" ]; then
+        pass_test "$dialect read -n counts an escaped UTF-8 character once"
+    else
+        fail_test "$dialect read -n escaped UTF-8 character (got '$OUT')"
+    fi
+
+    OUT=$(printf '\\\303' | LC_ALL="${utf8_locale:-C.UTF-8}" "$CJSH_PATH" --dialect "$dialect" -c '
+        IFS= read -n 2 first
+        printf "%s:%s" "$?" "$(printf %s "$first" | od -An -tx1 | tr -d " \n")"
+    ')
+    if [ "$OUT" = "1:c3" ]; then
+        pass_test "$dialect read -n keeps an escaped incomplete UTF-8 byte at EOF"
+    else
+        fail_test "$dialect read -n escaped incomplete UTF-8 at EOF (got '$OUT')"
+    fi
+
+    OUT=$(printf '\\\303\nx\n' | LC_ALL="${utf8_locale:-C.UTF-8}" "$CJSH_PATH" --dialect "$dialect" -c '
+        IFS= read -n 2 first && IFS= read -r rest &&
+        printf "%s:<%s>" "$(printf %s "$first" | od -An -tx1 | tr -d " \n")" "$rest"
+    ')
+    if [ "$?" -eq 0 ] && [ "$OUT" = "c3:<x>" ]; then
+        pass_test "$dialect read -n stops at newline after an escaped incomplete UTF-8 byte"
+    else
+        fail_test "$dialect read -n newline after escaped incomplete UTF-8 (got '$OUT')"
+    fi
+
+    OUT=$(printf '\\\303:x\n' | LC_ALL="${utf8_locale:-C.UTF-8}" "$CJSH_PATH" --dialect "$dialect" -c '
+        IFS= read -d : -n 2 first && IFS= read -r rest &&
+        printf "%s:<%s>" "$(printf %s "$first" | od -An -tx1 | tr -d " \n")" "$rest"
+    ')
+    if [ "$?" -eq 0 ] && [ "$OUT" = "c3:<x>" ]; then
+        pass_test "$dialect read -n stops at -d after an escaped incomplete UTF-8 byte"
+    else
+        fail_test "$dialect read -n delimiter after escaped incomplete UTF-8 (got '$OUT')"
+    fi
+
+    OUT=$(printf '\303\\xy\n' | LC_ALL="${utf8_locale:-C.UTF-8}" "$CJSH_PATH" --dialect "$dialect" -c '
+        IFS= read -n 2 first && IFS= read -r rest &&
+        printf "%s:<%s>" "$(printf %s "$first" | od -An -tx1 | tr -d " \n")" "$rest"
+    ')
+    if [ "$?" -eq 0 ] && [ "$OUT" = "c35c78:<y>" ]; then
+        pass_test "$dialect read -n treats backslash after incomplete UTF-8 as data"
+    else
+        fail_test "$dialect read -n backslash after incomplete UTF-8 (got '$OUT')"
+    fi
+done
+
 OUT=$(printf '  café § naïve§ a\\§b§§end  \n' | LC_ALL="${utf8_locale:-C.UTF-8}" "$CJSH_PATH" -c '
     IFS=" §" read -a fields && printf "<%s>" "${fields[@]}"
 ')

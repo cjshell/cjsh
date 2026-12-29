@@ -147,6 +147,11 @@ d/e d/f
 d/.h d/e d/f
 d/e d/f" 'GLOBIGNORE=x; echo d/*; unset GLOBIGNORE; echo d/*
 f() { local GLOBIGNORE=x; echo d/*; }; f; echo d/*'
+check "a GLOBIGNORE of only colons shows hidden files and removes none" "on d/.h d/e d/f
+on d/.h d/e d/f
+off d/e d/f
+off d/e d/f" 'p() { if shopt -q dotglob; then echo on d/*; else echo off d/*; fi; }
+GLOBIGNORE=:; p; unset GLOBIGNORE; GLOBIGNORE=::; p; unset GLOBIGNORE; p; GLOBIGNORE=; p'
 if [ "$(GLOBIGNORE='*.md' "$CJSH_PATH" --no-config -c 'echo one.*; GLOBIGNORE=$GLOBIGNORE; echo one.*')" = \
     "one.md one.txt
 one.txt" ]; then

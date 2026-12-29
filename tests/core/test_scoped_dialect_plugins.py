@@ -166,8 +166,11 @@ hook add chpwd native_chpwd
                                    "sticky bash complete -F")
                 run(b'printf "after-complete=%s" "$(cjshopt dialect status)"', b"after-complete=cjsh")
             # A scalar write replaces element zero of the Bash prompt array.
-            run(b"""PROMPT_COMMAND='printf "prompt-mode=%s;" "$(cjshopt dialect status)"'""",
-                b"prompt-mode=cjsh;")
+            prompt_command = b"""PROMPT_COMMAND='printf "prompt-mode=%s;" "$(cjshopt dialect status)"'"""
+            run(b"cjshopt dialect bash --sticky; " + prompt_command + b"; cjshopt dialect cjsh",
+                b"prompt-mode=bash;")
+            run(b"cjshopt dialect zsh { " + prompt_command + b"; }", b"prompt-mode=zsh;")
+            run(prompt_command, b"prompt-mode=cjsh;")
             run(b"""cjshopt dialect eval zsh 'PROMPT_COMMAND[1]="echo zprompt=\\$(cjshopt dialect status)"'""",
                 b"zprompt=zsh")
             run(b'printf "session=%s" "$(cjshopt dialect status)"', b"session=cjsh")

@@ -62,7 +62,6 @@ namespace {
 
 constexpr int kOptNoCompletionLearning = 256;
 constexpr int kOptNoSmartCd = 257;
-constexpr int kOptNoScriptExtensionInterpreter = 258;
 constexpr int kOptNoExec = 259;
 constexpr int kOptPosix = 260;
 constexpr int kOptNoErrorSuggestions = 261;
@@ -80,7 +79,6 @@ constexpr int kOptNoCompletions = 273;
 constexpr int kOptMinimal = 274;
 constexpr int kOptSecure = 275;
 constexpr int kOptNoHistoryExpansion = 276;
-constexpr int kOptScriptExtensionInterpreter = 277;
 // $1 onward live here; $0 is managed through the shell variable environment.
 // shift advances positional_offset instead of erasing, so a shift loop stays linear.
 // positional_parameters[positional_offset] is $1.
@@ -215,8 +213,6 @@ ParseResult parse_arguments(int argc, char* argv[]) {
         {"no-completions", no_argument, nullptr, kOptNoCompletions},
         {"no-completion-learning", no_argument, nullptr, kOptNoCompletionLearning},
         {"no-smart-cd", no_argument, nullptr, kOptNoSmartCd},
-        {"script-extension-interpreter", no_argument, nullptr, kOptScriptExtensionInterpreter},
-        {"no-script-extension-interpreter", no_argument, nullptr, kOptNoScriptExtensionInterpreter},
         {"no-syntax-highlighting", no_argument, nullptr, 'S'},
         {"no-error-suggestions", no_argument, nullptr, kOptNoErrorSuggestions},
         {"no-prompt-vars", no_argument, nullptr, kOptNoPromptVars},
@@ -448,12 +444,6 @@ ParseResult parse_arguments(int argc, char* argv[]) {
             case kOptNoSmartCd:
                 config::smart_cd_override = false;
                 break;
-            case kOptNoScriptExtensionInterpreter:
-                config::script_extension_interpreter_enabled = false;
-                break;
-            case kOptScriptExtensionInterpreter:
-                config::script_extension_interpreter_enabled = true;
-                break;
             case 'S':
                 config::syntax_highlighting_enabled = false;
                 break;
@@ -545,11 +535,9 @@ ParseResult parse_arguments(int argc, char* argv[]) {
 
     config::commands_from_stdin = !config::execute_command && !result.script_file;
 
-    // --secure wins over options in any order: no history expansion and no
-    // interpreter chosen from a file extension.
+    // --secure disables history expansion in either argument order.
     if (config::secure_mode) {
         config::history_expansion_enabled = false;
-        config::script_extension_interpreter_enabled = false;
         auto& options = result.shell_options;
         options.erase(
             std::remove_if(options.begin(), options.end(),

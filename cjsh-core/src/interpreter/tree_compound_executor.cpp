@@ -544,6 +544,16 @@ int ShellScriptInterpreter::execute_compound(const syntax::Command& command,
                                  std::string(source.substr(command.span.begin,
                                                            command.span.end - command.span.begin)),
                                  shell.get(), [&] { return run(command.lists.front()); });
+        case syntax::CommandKind::Dialect: {
+            const auto target = config::parse_shell_dialect(command.name).value();
+            config::ScopedDialect scope(target, true, true);
+            subshell_tail_exec_allowed_ = compound_tail;
+            const int status = run(command.lists.front());
+            if (status != 0 || cjsh_env::exit_requested()) {
+                scope.discard_captured_options();
+            }
+            return status;
+        }
         case syntax::CommandKind::Group: {
             if (command.lists.size() == 1) {
                 subshell_tail_exec_allowed_ = compound_tail;

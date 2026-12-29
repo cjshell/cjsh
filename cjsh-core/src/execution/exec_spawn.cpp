@@ -511,18 +511,8 @@ pid_t spawn_external_command_with_actions(
 }
 #endif
 
-// native extension dispatch can select an interpreter before ordinary exec. use
-// the cached executable path when supplied, otherwise defer search to execvp;
-// any failed attempt reports and exits rather than returning to the shell caller.
 [[noreturn]] void exec_external_child(const std::vector<std::string>& args,
                                       const char* cached_path) {
-    if (auto interpreter_args =
-            script_dispatch::build_extension_interpreter_args(args, cached_path)) {
-        auto c_interp_args = cjsh_env::build_exec_argv(*interpreter_args);
-        (void)execvp((*interpreter_args)[0].c_str(), c_interp_args.data());
-        int saved_errno = errno;
-        report_exec_failure(*interpreter_args, saved_errno);
-    }
     script_dispatch::exec_command_file(args, cached_path);
     int saved_errno = errno;
     // As in bash, a script whose interpreter does not exist is found but cannot start.

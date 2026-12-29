@@ -66,7 +66,6 @@
 #include "job_control.h"
 #include "parser.h"
 #include "read_command.h"
-#include "script_dispatch.h"
 #include "shell.h"
 #include "shell_dialect.h"
 #include "shell_env.h"
@@ -758,9 +757,7 @@ int Exec::execute_prepared_command_sync(cjsh_env::PreparedCommand command) {
 #if defined(__APPLE__) || defined(__linux__)
     // Substitutions use the fork path to manage process groups and relay signals.
     if (!monitor_mode && !shell_is_interactive && !is_builtin && env_assignments.empty() &&
-        !cached_exec_path.empty() && !SignalHandler::in_substitution() &&
-        !script_dispatch::build_extension_interpreter_args(cmd_args_value, cached_exec_path.c_str())
-             .has_value()) {
+        !cached_exec_path.empty() && !SignalHandler::in_substitution()) {
         pid = spawn_external_command(cmd_args_value, cached_exec_path);
     }
 #endif
@@ -1119,9 +1116,7 @@ int Exec::execute_pipeline(const std::vector<Command>& input_commands) {
         if (!(cmd.pipeline_input && ZshMultios::enabled()) && !monitor_mode &&
             !shell_is_interactive && !commands.back().background && !has_temporary_env &&
             !cmd.zsh_trace && cmd.process_substitutions.empty() && !output_pty.has_value() &&
-            !cached_exec_path.empty() && !SignalHandler::in_substitution() &&
-            !script_dispatch::build_extension_interpreter_args(cmd.args, cached_exec_path.c_str())
-                 .has_value()) {
+            !cached_exec_path.empty() && !SignalHandler::in_substitution()) {
             pid = exec_internal::spawn_external_command_with_actions(cmd.args, cached_exec_path, -1,
                                                                      -1, cmd.redirection_order);
         }
@@ -1430,9 +1425,7 @@ int Exec::execute_pipeline(const std::vector<Command>& input_commands) {
                         config::is_bash_mode()
                             ? cjsh_filesystem::resolve_executable_readonly(cmd.args[0])
                             : cjsh_filesystem::resolve_executable_for_execution(cmd.args[0]);
-                    if (!path.empty() &&
-                        !script_dispatch::build_extension_interpreter_args(cmd.args, path.c_str())
-                             .has_value()) {
+                    if (!path.empty()) {
                         const int stage_stdin = (i > 0) ? pipes[i - 1][0] : -1;
                         const int stage_stdout = (i + 1 < commands.size()) ? pipes[i][1] : -1;
                         pid = exec_internal::spawn_external_command_with_actions(

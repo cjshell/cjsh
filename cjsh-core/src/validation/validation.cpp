@@ -562,7 +562,11 @@ std::vector<ShellScriptInterpreter::SyntaxError> ShellScriptInterpreter::validat
     const std::string& source) {
     const auto lines = source_lines(source);
     try {
-        if (source.find('\n') == std::string::npos) {
+        // Only the parser can check a block with a different grammar on the same line.
+        const bool may_have_dialect_block = source.find("cjshopt") != std::string::npos &&
+                                            source.find("dialect") != std::string::npos &&
+                                            source.find('{') != std::string::npos;
+        if (!may_have_dialect_block && source.find('\n') == std::string::npos) {
             return validate_comprehensive_syntax(lines);
         }
         syntax::Parser parser(source, syntax::current_grammar_rules());

@@ -500,6 +500,14 @@ void test_dialect_rules() {
     };
     for (const Case& item : {
              Case{"[[ ( -n x ) && y < z ]]", true, false},
+             Case{"cjshopt dialect bash { [[ ok == ok ]]; }", true, true},
+             Case{"cjshopt dialect posix { [[ ok == ok ]]; }", false, false},
+             Case{"cjshopt dialect zsh { for n (1 2) { print $n } }", true, true},
+             Case{"cjshopt dialect bash { :; }; [[ a == a ]]", true, false},
+             Case{"cjshopt dialect bash { :; } <<< word", true, false},
+             Case{"cjshopt dialect bash {}", true, true},
+             Case{"cjshopt dialect $mode { :; }", false, false},
+             Case{"cjshopt dialect bash '{'", true, true},
              Case{"function f { :; }", true, false},
              Case{"for ((i = 0; i < 2; i++)); do :; done", true, false},
              Case{"select x in a; do :; done", true, false},
@@ -756,6 +764,9 @@ void test_completeness() {
     };
     for (const Row& row : {
              Row{"echo a\n", "C"},
+             Row{"cjshopt dialect bash {\n[[ a == a ]]\n}\n", "..C"},
+             Row{"cjshopt dialect \\\nzsh {\nfor n (1 2) { print $n }\n}\n", "...C"},
+             Row{"cjshopt dialect bash {\ncjshopt dialect sh {\n:\n}\n}\n", "....C"},
              Row{"if true\nthen echo a\nfi\n", "..C"},
              Row{"f() {\n  echo a\n\n  echo b\n}\n", "....C"},
              Row{"f() {\n  { echo a\n  }\n  echo b\n}\n", "....C"},

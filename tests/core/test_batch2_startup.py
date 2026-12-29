@@ -363,6 +363,7 @@ printf '%s\\n' "$value"
 
     def test_invocation_streams(self):
         for args in (("--unknown-batch2",), ("-Z",), ("-c",), ("--command",),
+                     ("--script-extension-interpreter",), ("--no-script-extension-interpreter",),
                      ("--config-dir",), ("--config-dir=",), ("--login-path",)):
             with self.subTest(args=args):
                 r = self.run_shell(*args)
@@ -377,6 +378,7 @@ printf '%s\\n' "$value"
         help_text = self.run_shell("--help").stdout
         self.assertIn("--no-system-paths", help_text)
         self.assertNotIn("--login-path", help_text)
+        self.assertNotIn("script-extension-interpreter", help_text)
 
     def test_viewport_limit_commands(self):
         for command, label, default in (
@@ -1275,15 +1277,11 @@ printf '%s\\n' "$value"
         self.assertFalse((self.home / ".cache").exists())
 
     def test_secure_mode_wins_over_option_order(self):
-        for args in (["--secure", "-H"], ["-H", "--secure"],
-                     ["--secure", "--script-extension-interpreter"],
-                     ["--script-extension-interpreter", "--secure"]):
+        for args in (["--secure", "-H"], ["-H", "--secure"]):
             with self.subTest(args=args):
-                result = self.run_shell(
-                    *args, "-c", "set -o | grep histexpand; cjshopt script-extension-interpreter status")
+                result = self.run_shell(*args, "-c", "set -o | grep histexpand")
                 self.assertEqual(result.returncode, 0, result.stderr)
                 self.assertIn("off", result.stdout)
-                self.assertIn("disabled", result.stdout)
 
     def test_startup_title_fits_terminal(self):
         for columns, visible in ((80, True), (40, False)):

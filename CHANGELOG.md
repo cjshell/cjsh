@@ -39,6 +39,12 @@ date where available and the tag date otherwise, in the tag's local time zone.
 
 ## [Unreleased]
 
+### Removed
+
+- cjsh no longer selects an interpreter from a `.sh`, `.bash`, or `.zsh` extension.
+  Remove `--script-extension-interpreter`, `--no-script-extension-interpreter`, and `cjshopt script-extension-interpreter` from your configuration.
+  Add a shebang or specify the shell when you run the script.
+
 ## [2.2.1] - 2026-12-28
 
 ### Added

@@ -365,8 +365,8 @@ cjsh --no-source # skip only ~/.cjshrc
   or write the history file, and it does not create the cache directory.
   It also ignores saved completion data.
 - It ignores `command_not_found_handler`, `cjshexit`, `PROMPT_COMMAND`, `CJSH_MAN_PATH`, and
-  `CJSH_ERROR_LOG`. It does not choose an interpreter from a file extension.
-- It takes priority over `-H` and `--script-extension-interpreter`, in any order.
+  `CJSH_ERROR_LOG`.
+- It overrides `-H` in either order.
 
 `--secure` is not a sandbox. Commands that you run still have your permissions. See
 [SECURITY.md](https://github.com/cjshell/cjsh/blob/master/SECURITY.md).

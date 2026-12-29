@@ -58,7 +58,6 @@
 #include "numeric_utils.h"
 #include "parser.h"
 #include "parser_utils.h"
-#include "script_dispatch.h"
 #include "shell.h"
 #include "shell_dialect.h"
 #include "shell_env.h"
@@ -735,8 +734,7 @@ bool ShellScriptInterpreter::try_spawn_substitution(const syntax::List& body,
     }
 
     const std::string exec_path = cjsh_filesystem::resolve_executable_readonly(name);
-    if (exec_path.empty() ||
-        script_dispatch::build_extension_interpreter_args(args, exec_path.c_str()).has_value()) {
+    if (exec_path.empty()) {
         return false;
     }
 
