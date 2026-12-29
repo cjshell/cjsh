@@ -150,7 +150,8 @@ static bool run_loop_request(ic_keycode_t key, void* arg) {
     (void)arg;
     switch (key) {
         case IC_KEY_F3:
-            return ic_queue_notification("a notification");
+            return ic_queue_notification("a notification") &&
+                   ic_queue_styled_notification("[b]a styled[/b] notification");
         case IC_KEY_F4:
             return ic_current_loop_advance_with_prompt("next", "[b]old[/b]", "old right");
         case IC_KEY_F5:

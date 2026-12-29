@@ -634,6 +634,10 @@ void SyntaxHighlighter::highlight(ic_highlight_env_t* henv, const char* input, v
             ic_highlight(henv, static_cast<long>(*agent_prefix_length),
                          static_cast<long>(len - *agent_prefix_length), "cjsh-agent-request");
         }
+        if (const auto command = agent_mode::command_range(input_view)) {
+            ic_highlight(henv, static_cast<long>(command->first),
+                         static_cast<long>(command->second), "cjsh-agent-command");
+        }
         return;
     }
 

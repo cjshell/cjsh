@@ -34,6 +34,7 @@
 #include <string.h>
 #include <sys/types.h>
 
+#include "attr.h"
 #include "bbcode.h"
 #include "common.h"
 #include "env.h"
@@ -179,7 +180,7 @@ ic_public void ic_set_readline_event_callback(ic_readline_event_fun_t* callback,
     env->readline_event_arg = arg;
 }
 
-ic_public bool ic_queue_notification(const char* text) {
+static bool queue_notification(const char* text, bool markup) {
     ic_env_t* env = ic_get_env_if_initialized();
     if (env == NULL || env->current_editor == NULL || env->readline_terminal_suspended ||
         text == NULL) {
@@ -190,17 +191,57 @@ ic_public bool ic_queue_notification(const char* text) {
     }
     if (env->notifications == NULL) {
         env->notifications = sbuf_new(env->mem);
-        if (env->notifications == NULL) {
-            return false;
-        }
     }
-    const ssize_t previous_len = sbuf_len(env->notifications);
-    if (sbuf_append(env->notifications, text) < 0 ||
-        (text[strlen(text) - 1] != '\n' && sbuf_append(env->notifications, "\n") < 0)) {
-        sbuf_delete_from(env->notifications, previous_len);
+    if (env->notification_attrs == NULL) {
+        env->notification_attrs = attrbuf_new(env->mem);
+    }
+    stringbuf_t* messages = env->notifications;
+    attrbuf_t* attrs = env->notification_attrs;
+    if (messages == NULL || attrs == NULL) {
+        return false;
+    }
+    const ssize_t start = sbuf_len(messages);
+    if (markup) {
+        bbcode_append(env->bbcode, text, messages, attrs);
+    } else {
+        (void)attrbuf_append_n(messages, attrs, text, ic_strlen(text), attr_none());
+    }
+    const ssize_t end = sbuf_len(messages);
+    if (end > start && sbuf_char_at(messages, end - 1) != '\n') {
+        (void)attrbuf_append_n(messages, attrs, "\n", 1, attr_none());
+    }
+    const ssize_t added = sbuf_len(messages) - start;
+    if ((!markup && added < ic_strlen(text)) ||
+        (added > 0 && sbuf_char_at(messages, start + added - 1) != '\n')) {
+        sbuf_delete_from(messages, start);
+        attrbuf_delete_at(attrs, start, added);
         return false;
     }
     return true;
+}
+
+ic_public bool ic_queue_notification(const char* text) {
+    return queue_notification(text, false);
+}
+
+ic_public bool ic_queue_styled_notification(const char* markup) {
+    return queue_notification(markup, true);
+}
+
+ic_private void ic_term_write_notifications(ic_env_t* env) {
+    stringbuf_t* messages = env->notifications;
+    attrbuf_t* attrs = env->notification_attrs;
+    env->notifications = NULL;
+    env->notification_attrs = NULL;
+    if (messages != NULL && attrs != NULL) {
+        // The formatted writer needs raw mode. The final drain runs after the editor ends it.
+        term_start_raw(env->term);
+        term_write_formatted(env->term, sbuf_string(messages),
+                             attrbuf_attrs(attrs, sbuf_len(messages)));
+        term_end_raw(env->term, false);
+    }
+    sbuf_free(messages);
+    attrbuf_free(attrs);
 }
 
 ic_public bool ic_push_key_sequence(const ic_keycode_t* keys, size_t count) {
@@ -317,6 +358,12 @@ ic_public void ic_term_style(const char* style) {
         return;
     }
     term_set_attr(env->term, bbcode_style(env->bbcode, style));
+}
+
+ic_public size_t ic_term_columns(void) {
+    ic_env_t* env = ic_get_env();
+    const ssize_t width = env != NULL && env->term != NULL ? term_get_width(env->term) : 0;
+    return width > 0 ? (size_t)width : 0;
 }
 
 ic_public int ic_term_get_color_bits(void) {

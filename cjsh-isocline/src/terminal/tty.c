@@ -53,6 +53,7 @@
 #include <poll.h>
 #include <pthread.h>
 #include <signal.h>
+#include <stdatomic.h>
 #include <sys/ioctl.h>
 #include <termios.h>
 #include <unistd.h>
@@ -74,8 +75,8 @@ struct tty_s {
     bool is_utf8;
     bool has_term_resize_event;
     volatile sig_atomic_t term_resize_event;
-    volatile sig_atomic_t readline_event;
-    volatile sig_atomic_t readline_wakeup_enabled;
+    atomic_int readline_event;
+    atomic_int readline_wakeup_enabled;
     bool lost_terminal;
     alloc_t* mem;
     code_t pushbuf[TTY_PUSH_MAX];
@@ -87,7 +88,7 @@ struct tty_s {
     bool typeahead_capture_mode;
     bool typeahead_crlf_swapped;
     long esc_initial_timeout;
-    unsigned long key_serial;  // counts the codes that tty_read_timeout returned
+    unsigned long key_serial;  // Exclude asynchronous readline notifications.
 
     long esc_timeout;
     struct termios orig_ios;
@@ -102,6 +103,7 @@ struct tty_s {
     volatile sig_atomic_t redraw_request;
     bool paste_cr_pending;
     bool focus_lost;  // the last focus report was focus-out
+    bool delivered_readline;
 };
 
 static bool tty_setup_wakeup_channel(tty_t* tty) {
@@ -259,7 +261,9 @@ static bool tty_read_timeout_code(tty_t* tty, long timeout_ms, code_t* code);
 ic_private bool tty_read_timeout(tty_t* tty, long timeout_ms, code_t* code) {
     const bool read = tty_read_timeout_code(tty, timeout_ms, code);
     if (read) {
-        tty->key_serial++;
+        if (*code != KEY_EVENT_READLINE) {
+            tty->key_serial++;
+        }
         // A key proves focus even when the terminal lost a focus-in report. Mouse events do
         // not, because some terminals report the wheel over an unfocused window.
         const code_t base = KEY_NO_MODS(*code);
@@ -286,9 +290,14 @@ static bool tty_read_timeout_code(tty_t* tty, long timeout_ms, code_t* code) {
     while (true) {
         tty_clear_last_mouse_event(tty);
 
-        if (!tty->paste_mode && tty->readline_event != 0) {
-            tty->readline_event = 0;
+        // Check for a key or resize between consecutive notifications.
+        const bool try_input = tty->delivered_readline && tty->readline_event != 0;
+        const bool can_notify = !tty->paste_mode && !try_input;
+        tty->delivered_readline = false;
+        if (can_notify && tty->readline_event != 0 &&
+            atomic_exchange(&tty->readline_event, 0) != 0) {
             tty_drain_wakeup_pipe(tty);
+            tty->delivered_readline = true;
             *code = KEY_EVENT_READLINE;
             return true;
         }
@@ -301,25 +310,26 @@ static bool tty_read_timeout_code(tty_t* tty, long timeout_ms, code_t* code) {
 
         // A wakeup may interrupt the wait for a key, but never the remaining
         // bytes of an escape/UTF-8 sequence or a terminal query response.
-        tty->readline_wakeup_enabled = 1;
-        if (!tty->paste_mode && tty->readline_event != 0) {
+        tty->readline_wakeup_enabled = !try_input;
+        if (can_notify && tty->readline_event != 0) {
             tty->readline_wakeup_enabled = 0;
             continue;
         }
-        const bool have_char = !tty->term_resize_event && tty_readc_noblock(tty, &c, timeout_ms);
+        const bool have_char =
+            !tty->term_resize_event && tty_readc_noblock(tty, &c, try_input ? 0 : timeout_ms);
         tty->readline_wakeup_enabled = 0;
         if (tty->readline_event != 0) {
             tty_drain_wakeup_pipe(tty);
         }
         if (!have_char) {
-            if (!tty->paste_mode && tty->readline_event != 0) {
-                continue;
-            }
             if (tty->term_resize_event) {
                 *code = KEY_EVENT_RESIZE;
                 tty->term_resize_event = false;
                 tty_drain_wakeup_pipe(tty);
                 return true;
+            }
+            if (!tty->paste_mode && tty->readline_event != 0) {
+                continue;
             }
             if (timeout_ms < 0) {
                 // tty_readc_noblock can return false on wake-up notifications used
@@ -659,6 +669,8 @@ static bool tty_init_utf8(tty_t* tty) {
 ic_private tty_t* tty_new(alloc_t* mem, int fd_in) {
     tty_t* tty = mem_zalloc_tp(mem, tty_t);
     tty->mem = mem;
+    tty->readline_event = 0;
+    tty->readline_wakeup_enabled = 0;
     tty->fd_in = (fd_in < 0 ? STDIN_FILENO : fd_in);
     tty->lost_terminal = false;
 #if defined(__APPLE__)

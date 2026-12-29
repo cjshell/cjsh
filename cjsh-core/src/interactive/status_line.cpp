@@ -30,16 +30,22 @@
 
 #include <algorithm>
 #include <cctype>
+#include <chrono>
+#include <cmath>
 #include <cstddef>
 #include <exception>
+#include <iomanip>
+#include <ios>
 #include <memory>
 #include <optional>
+#include <sstream>
 #include <string>
 #include <unordered_set>
 #include <utility>
 #include <vector>
 
 #include "agent_mode.h"
+#include "agent_session.h"
 #include "builtin.h"
 #include "builtins_completions_handler.h"
 #include "cjsh_filesystem.h"
@@ -168,7 +174,7 @@ std::string sanitize_for_status(const std::string& text) {
             normalized = ' ';
         }
 
-        if (std::iscntrl(uch) && normalized != ' ') {
+        if (uch < 0x80 && std::iscntrl(uch) && normalized != ' ') {
             continue;
         }
 
@@ -204,7 +210,7 @@ std::string sanitize_for_status(const std::string& text) {
 // Status content is parsed as BBCode. Show commands, paths, and messages as literal
 // text. A value with only control bytes shows them in caret notation.
 std::string literal_status_text(const std::string& text) {
-    std::string sanitized = sanitize_for_status(text);
+    std::string sanitized = prompt::caret_notation(sanitize_for_status(text), false);
     if (sanitized.empty()) {
         sanitized = prompt::caret_notation(text, false);
     }
@@ -836,6 +842,100 @@ bool reporting_pending = false;
 
 }  // namespace
 
+bool animate_activity() {
+    return config::colors_enabled && ic_term_get_color_bits() > 1;
+}
+
+std::string activity_message(const std::string& label, std::chrono::steady_clock::duration elapsed,
+                             bool animate) {
+    const auto character_count = std::count_if(
+        label.begin(), label.end(), [](unsigned char ch) { return (ch & 0xC0) != 0x80; });
+    std::ostringstream message;
+    message << "[ic-info]";
+    // A soft light sweeps left to right, then pauses offscreen before repeating.
+    const double peak = std::fmod(std::chrono::duration<double>(elapsed).count() * 25.0,
+                                  static_cast<double>(character_count) + 35.0) -
+                        12.0;
+    size_t index = 0;
+    for (size_t offset = 0; offset < label.size(); ++index) {
+        if (animate) {
+            const double distance = static_cast<double>(index) - peak;
+            const auto brightness =
+                static_cast<unsigned int>(100.0 + 155.0 * std::exp(-distance * distance / 16.0));
+            message << "[color=#" << std::hex << std::setfill('0') << std::setw(6)
+                    << brightness * 0x010101U << "]";
+        }
+        // Escape literal text before the status renderer parses BBCode.
+        if (label[offset] == '[' || label[offset] == '\\') {
+            message << '\\';
+        }
+        message << label[offset++];
+        // Keep UTF-8 continuation bytes inside the same style span.
+        while (offset < label.size() &&
+               (static_cast<unsigned char>(label[offset]) & 0xC0) == 0x80) {
+            message << label[offset++];
+        }
+        if (animate) {
+            message << "[/]";
+        }
+    }
+    message << "[/]";
+    return message.str();
+}
+
+namespace {
+// Add an activity row for each busy agent session, and a usage row for each open session.
+void append_agent_rows(std::string& message, bool empty_input) {
+    const auto agents = agent_session::displays();
+    const size_t columns = agents.empty() ? 0 : ic_term_columns();
+    const auto append = [&](const std::string& text, const std::string& styled) {
+        if (!message.empty()) {
+            message.push_back('\n');
+        }
+        if (columns > 2 && text.size() + 2 > columns) {
+            message +=
+                "[max-width=\"" + std::to_string(columns - 2) + ";left;;on\"]" + styled + "[/]";
+        } else {
+            message += styled;
+        }
+    };
+    for (const auto& agent : agents) {
+        const std::string name = agent.name.empty() ? "" : agent.name + ": ";
+        if (!agent.action.empty()) {
+            const auto elapsed = std::chrono::steady_clock::now() - agent.started;
+            const auto ms = std::chrono::duration_cast<std::chrono::milliseconds>(elapsed).count();
+            const bool animate = animate_activity();
+            if (g_editor_status_callback) {
+                const auto interval = animate ? kActivityFrameMs : 1000;
+                ic_schedule_status_frame(static_cast<long>(interval - ms % interval));
+            }
+            std::string label = name + agent.action + " [" + std::to_string(ms / 1000) + "s]";
+            if (!agent.detail.empty()) {
+                label += ": " + prompt::caret_notation(sanitize_for_status(agent.detail), false);
+            }
+            std::string styled = activity_message(label, elapsed, animate);
+            static const std::string hint = "  Ctrl+C to interrupt";
+            if (agent.interruptible && empty_input && agent_mode::interrupt_key_installed() &&
+                label.size() + hint.size() + 2 <= columns) {
+                styled += "[ic-status]" + hint + "[/]";
+            }
+            append(label, styled);
+        }
+        if (!agent.stats.empty()) {
+            const bool compact = columns > 0 && name.size() + agent.stats.size() + 2 > columns;
+            const std::string stats = name + (compact ? agent.compact_stats : agent.stats);
+            std::string styled = literal_status_text(stats);
+            if (!agent.leave.empty() && empty_input &&
+                stats.size() + agent.leave.size() + 4 <= columns) {
+                styled += "  " + literal_status_text(agent.leave);
+            }
+            append(stats, "[ic-status]" + styled + "[/]");
+        }
+    }
+}
+
+}  // namespace
+
 const char* create_below_syntax_message(const char* input_buffer, void*) {
     size_t cursor_pos = input_buffer != nullptr ? std::char_traits<char>::length(input_buffer) : 0;
     (void)ic_get_cursor_pos(&cursor_pos);
@@ -916,6 +1016,7 @@ const char* create_below_syntax_message_at_cursor(const char* input_buffer, size
         (void)status_message.append(command_hint);
     }
 
+    append_agent_rows(status_message, previous_passed_buffer.empty());
     if (status_message.empty()) {
         return nullptr;
     }

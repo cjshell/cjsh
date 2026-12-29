@@ -174,8 +174,9 @@ void ic_notify_resize(void);
 /// and deferred until an open menu or bracketed paste finishes.
 void ic_notify_readline(void);
 
-/// Return a number that changes each time the editor reads a key or event.
-/// Returns 0 when no terminal input exists. Completers use it to tell key presses apart.
+/// Return a number that changes when the editor reads input. Exclude background readline
+/// notifications. Returns 0 when no terminal input exists. Completers use it to tell key presses
+/// apart.
 unsigned long ic_key_serial(void);
 
 typedef void(ic_readline_event_fun_t)(void* arg);
@@ -188,6 +189,11 @@ void ic_set_readline_event_callback(ic_readline_event_fun_t* callback, void* arg
 /// Text is not interpreted as BBCode; a trailing newline is added if needed.
 /// Returns false if no editor owns the terminal or the text could not be queued.
 bool ic_queue_notification(const char* text);
+
+/// Copy BBCode text for display above the active prompt at the next safe editing boundary.
+/// This function has the same rules as ic_queue_notification(). Styles from ic_style_def()
+/// apply. Put a backslash before each literal `[` and backslash.
+bool ic_queue_styled_notification(const char* markup);
 
 /// Callback function type for runoff key events.
 /// This callback is invoked when a key is bound to `IC_KEY_ACTION_RUNOFF`.
@@ -1243,6 +1249,9 @@ void ic_set_status_message_debounce(long delay_ms);
 /// Schedule one delayed status callback for the active editor.
 /// Return false when the editor cannot schedule the callback.
 bool ic_schedule_status_message_refresh(void);
+/// Request another frame for this status without changing the input debounce delay.
+/// Call this function from the status callback for each frame you need.
+void ic_schedule_status_frame(long delay_ms);
 /// Return true while the editor runs the delayed status callback.
 bool ic_status_message_refresh_is_due(void);
 /// Cancel the pending delayed status callback.
@@ -1279,6 +1288,20 @@ bool ic_enable_brace_insertion(bool enable);
 /// Set matching brace pairs for automatic insertion.
 /// Pass \a NULL for the default `()[]{}\"\"''`
 void ic_set_insertion_braces(const char* brace_pairs);
+
+/// Return true to protect literal input from abbreviation expansion.
+/// When submit is true, return true if the application consumed the submission.
+typedef bool(ic_literal_input_fun_t)(const char* input, bool submit, void* arg);
+void ic_set_literal_input_callback(ic_literal_input_fun_t* callback, void* arg);
+
+/// Return the text to insert in place of the UTF-8 text that the user typed, or NULL to insert
+/// \a typed without a change. An empty string inserts nothing. The editor copies the result
+/// before it calls the callback again.
+/// \a input is the text before the change, and \a cursor is a byte offset in it.
+/// The editor makes one undo step of each result. It does not call this for pasted text.
+typedef const char*(ic_typed_text_fun_t)(const char* input, size_t cursor, const char* typed,
+                                         void* arg);
+void ic_set_typed_text_callback(ic_typed_text_fun_t* callback, void* arg);
 
 /// Register or update a fish-style abbreviation.
 /// Abbreviations expand when the trigger is followed by a space, newline, or when
@@ -1658,6 +1681,9 @@ void ic_term_underline_color_rgb(uint32_t color);
 
 /// Reset the text attributes.
 void ic_term_reset(void);
+
+/// Return the terminal width in columns, or zero if unknown.
+size_t ic_term_columns(void);
 
 /// Get the palette used by the terminal:
 /// This is usually initialized from the COLORTERM environment variable. The

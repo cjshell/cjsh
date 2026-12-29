@@ -324,7 +324,7 @@ These are the defaults from the Emacs-inspired profile.
 | `Ctrl+T` | Transpose characters |
 | `Tab` / `Shift+Tab` | Complete / cycle backward |
 | `Ctrl+R` / `Ctrl+S` | Fuzzy history search |
-| `Ctrl+C` | Cancel input or the foreground command |
+| `Ctrl+C` | Cancel input or the foreground command. On an empty prompt, interrupt an agent turn |
 | `Ctrl+D` | Exit when the buffer is empty |
 | `Ctrl+L` | Clear the screen |
 | `F1` | Show help at the prompt or toggle controls in a menu |

@@ -103,6 +103,7 @@ static bool edit_update_status_message(ic_env_t* env, editor_t* eb) {
         return false;
     }
 
+    eb->status_frame_deadline_ms = 0;
     // A bracketed paste already batches redraws. Batch status callbacks too:
     // they may parse the input or search the filesystem for every character.
     // The next loop iteration after the paste ends updates the complete input.
@@ -245,7 +246,20 @@ static bool edit_should_submit_current_buffer(ic_env_t* env, editor_t* eb) {
     return callback(buffer, env->continuation_check_arg);
 }
 
+// History selection, widgets and typeahead can submit without an Enter key event.
+static bool edit_consume_literal_input(ic_env_t* env, editor_t* eb) {
+    if (env->literal_input == NULL ||
+        !env->literal_input(sbuf_string(eb->input), true, env->literal_input_arg)) {
+        return false;
+    }
+    eb->request_submit = false;
+    return true;
+}
+
 static bool edit_prepare_submission(ic_env_t* env, editor_t* eb) {
+    if (edit_consume_literal_input(env, eb)) {
+        return false;
+    }
     bool should_submit = edit_should_submit_current_buffer(env, eb);
     if (should_submit && edit_try_spell_correct_on_enter(env, eb)) {
         should_submit = edit_should_submit_current_buffer(env, eb);
@@ -483,7 +497,7 @@ edit_loop_entry:
                     (void)edit_query_screen_cursor_pos(env, &eb);
                 }
                 if (env->idle_timeout > 0 || eb.status_message_refresh_pending ||
-                    edit_prompt_refresh_enabled(env)) {
+                    eb.status_frame_deadline_ms > 0 || edit_prompt_refresh_enabled(env)) {
                     while (true) {
                         // A negative wait blocks until input arrives.
                         long idle_remaining =
@@ -502,6 +516,13 @@ edit_loop_entry:
                                 edit_milliseconds_until(eb.status_message_deadline_ms);
                             if (wait_ms < 0 || status_remaining < wait_ms) {
                                 wait_ms = status_remaining;
+                            }
+                        }
+                        if (eb.status_frame_deadline_ms > 0) {
+                            long frame_remaining =
+                                edit_milliseconds_until(eb.status_frame_deadline_ms);
+                            if (wait_ms < 0 || frame_remaining < wait_ms) {
+                                wait_ms = frame_remaining;
                             }
                         }
                         bool waiting_for_hint =
@@ -547,11 +568,23 @@ edit_loop_entry:
                             c = KEY_NONE;
                             break;
                         }
-                        if (eb.status_message_refresh_pending &&
+                        const bool status_due =
+                            eb.status_message_refresh_pending &&
                             env->status_message_callback != NULL &&
-                            edit_milliseconds_until(eb.status_message_deadline_ms) == 0) {
-                            eb.status_message_refresh_pending = false;
-                            env->status_message_debounce_active = true;
+                            edit_milliseconds_until(eb.status_message_deadline_ms) == 0;
+                        const bool frame_due =
+                            eb.status_frame_deadline_ms > 0 &&
+                            edit_milliseconds_until(eb.status_frame_deadline_ms) == 0;
+                        // A resize can occur between pasted input and the next status frame.
+                        if (frame_due && term_update_dim(env->term)) {
+                            c = KEY_EVENT_RESIZE;
+                            break;
+                        }
+                        if (status_due || frame_due) {
+                            if (status_due) {
+                                eb.status_message_refresh_pending = false;
+                            }
+                            env->status_message_debounce_active = status_due;
                             if (edit_update_status_message(env, &eb)) {
                                 edit_refresh(env, &eb);
                             }
@@ -985,16 +1018,9 @@ edit_loop_entry:
                             edit_insert_char(env, &eb, '\n');
                         }
                         break;
-                    default: {
-                        char chr;
-                        unicode_t uchr;
-                        if (code_is_ascii_char(c, &chr)) {
-                            edit_insert_char(env, &eb, chr);
-                        } else if (code_is_unicode(c, &uchr)) {
-                            edit_insert_unicode(env, &eb, uchr);
-                        }
+                    default:
+                        (void)edit_insert_typed(env, &eb, c);
                         break;
-                    }
                 }
             }
 
@@ -1007,6 +1033,10 @@ edit_loop_entry:
             }
         }
     } else {
+        if (edit_consume_literal_input(env, &eb)) {
+            initial_requests_submit = false;
+            goto edit_loop_entry;
+        }
         if (!edit_should_submit_current_buffer(env, &eb) && !env->singleline_only) {
             initial_requests_submit = false;
             edit_insert_auto_indented_linefeed(env, &eb);

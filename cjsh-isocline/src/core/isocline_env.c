@@ -33,6 +33,7 @@
 #include <string.h>
 #include <sys/types.h>
 
+#include "attr.h"
 #include "bbcode.h"
 #include "common.h"
 #include "completions.h"
@@ -270,6 +271,7 @@ static void ic_env_free(ic_env_t* env) {
     sbuf_free(env->typeahead_input_buffer);
     sbuf_free(env->typeahead_pending_raw_bytes);
     sbuf_free(env->notifications);
+    attrbuf_free(env->notification_attrs);
     term_free(env->term);
     tty_free(env->tty);
     if (env->abbreviations != NULL) {

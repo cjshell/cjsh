@@ -603,13 +603,10 @@ static void edit_clear_for_redraw(ic_env_t* env, editor_t* eb, ssize_t prefix_li
 static void edit_flush_notifications(ic_env_t* env, editor_t* eb) {
     if (env->notifications != NULL && sbuf_len(env->notifications) > 0 &&
         !env->readline_terminal_suspended) {
-        stringbuf_t* messages = env->notifications;
-        env->notifications = NULL;
         term_begin_update(env->term);
         edit_clear_for_redraw(env, eb, eb->prompt_prefix_lines);
         ic_term_abort_input_region(env);
-        term_write(env->term, sbuf_string(messages));
-        sbuf_free(messages);
+        ic_term_write_notifications(env);
 
         term_reset_line_state(env->term);
         term_start_of_line(env->term);

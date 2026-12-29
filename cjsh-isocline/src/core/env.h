@@ -34,6 +34,7 @@
 #include <stddef.h>
 #include <stdint.h>
 
+#include "attr.h"
 #include "bbcode.h"
 #include "common.h"
 #include "completions.h"
@@ -88,6 +89,7 @@ struct ic_env_s {
     ssize_t plain_input_next;                          // next byte to use in plain_input
     ssize_t plain_input_length;                        // number of bytes in plain_input
     stringbuf_t* notifications;                        // text queued on the readline thread
+    attrbuf_t* notification_attrs;                     // one attribute for each queued byte
     ic_status_message_fun_t* status_message_callback;  // callback for status message text
     void* status_message_arg;                          // user state for status callback
     ic_check_for_continuation_or_return_fun_t*
@@ -176,6 +178,10 @@ struct ic_env_s {
     char* vi_yank_buffer;  // last yanked or deleted text in modal Vi mode
 
     ic_abbreviation_entry_t* abbreviations;
+    ic_literal_input_fun_t* literal_input;
+    void* literal_input_arg;
+    ic_typed_text_fun_t* typed_text;
+    void* typed_text_arg;
     ssize_t abbreviation_count;
     ssize_t abbreviation_capacity;
 

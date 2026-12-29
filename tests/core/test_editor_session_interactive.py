@@ -106,7 +106,10 @@ class EditorSessionTests(unittest.TestCase):
             session.write(title)
             session.pump(0.3)
             session.write(b"\r")
-            session.pump(0.5)
+            # A loaded machine needs more time to run the command.
+            deadline = time.monotonic() + 10
+            while not self.result(name) and time.monotonic() < deadline:
+                session.pump(0.1)
             self.assertEqual(self.result(name), f"{name}\n")
 
     def test_expansion_can_print_without_execution(self):

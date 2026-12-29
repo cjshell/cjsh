@@ -48,7 +48,7 @@ from pty_support import (
     write_pty,
 )
 
-COMMAND_OUTPUT_END = b"\x1b]133;D"
+COMMAND_OUTPUT_END = b"\x1b]133;D;"
 PROMPT_INPUT_START = b"\x1b]133;B\x1b\\"
 
 
@@ -112,6 +112,7 @@ class Session:
         shell_args: tuple[str, ...] = (),
     ) -> None:
         self.master_fd, slave_fd = os.openpty()
+        self.slave_name = os.ttyname(slave_fd)
         # The default width keeps long executor paths on one row for style checks.
         fcntl.ioctl(slave_fd, termios.TIOCSWINSZ, struct.pack("HHHH", 40, columns, 0, 0))
         flags = fcntl.fcntl(self.master_fd, fcntl.F_GETFL)
@@ -167,12 +168,12 @@ class Session:
         self.paste(text)
         self.write(key)
 
-    def wait_for_next_prompt(self, start: int) -> None:
-        # Prompt text also appears in input redraws. Only a prompt following
-        # command completion proves the new configuration is active.
-        self.wait_for(COMMAND_OUTPUT_END, start=start)
-        command_end = self.output.index(COMMAND_OUTPUT_END, start)
-        self.wait_for(PROMPT_INPUT_START, start=command_end + len(COMMAND_OUTPUT_END))
+    def wait_for_next_prompt(self, start: int, *, cancelled: bool = False) -> None:
+        # Cancelling input and printing a notification both emit OSC 133 D without a status.
+        marker = b"\x1b]133;D\x1b\\" if cancelled else COMMAND_OUTPUT_END
+        self.wait_for(marker, start=start)
+        end = self.output.index(marker, start)
+        self.wait_for(PROMPT_INPUT_START, start=end + len(marker))
 
     def run_command(self, command: bytes) -> None:
         start = len(self.output)

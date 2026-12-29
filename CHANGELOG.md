@@ -39,6 +39,25 @@ date where available and the tag date otherwise, in the tag's local time zone.
 
 ## [Unreleased]
 
+### Added
+
+- Use `cjshopt agent-mode session` to keep a conversation open while you run shell commands. Supply a name, protocol, command, prefix and two keys.
+- Persistent sessions show the current activity and elapsed time. The next line shows the model, reasoning effort and available usage figures. Each reply starts with one timestamp. cjsh summarizes tool results on one line. When a turn ends, cjsh prints the usage figures and the duration below the reply. The status line keeps the figures until you leave the session.
+- Agent replies show formatted headings, emphasis, links, lists, quotes and tables. Code blocks and file changes have syntax colors. Use `cjshopt style_def` to change the new `agent-*` styles.
+- Press `Ctrl+C` on an empty prompt to interrupt an agent turn and keep the conversation.
+- Use `cjshopt agent-mode resume` to choose a saved agent session of the current directory. Add `--id` to load a specific session.
+- Type `/` after the prefix and press `Tab` to see the commands and the skills of the agent. `/model`, `/effort` and `/mode` change its settings. `/new`, `/resume`, `/status` and `/quit` control the conversation.
+- Complete Codex skills after `$` and file paths after `@` in agent messages. The new `agent-command` style shows a known command.
+- When you type the prefix of a session or an executor, the editor adds a space after it.
+- Embedders can call `ic_set_typed_text_callback` to replace the text that the user types.
+- Configure several persistent sessions with different names and prefixes. They can share the send key and the review key.
+- Embedders can call `ic_queue_styled_notification` to print bbcode markup above the active editor.
+- By default, `exit` and `Ctrl+D` warn you before stopping an active agent. Use `exit --force` to skip confirmation.
+
+### Changed
+
+- Shell history now includes submitted agent prompts with their prefixes, including prompts that you send with a key. Avoid secrets in prompts.
+
 ## [2.2.1] - 2026-12-28
 
 ### Added

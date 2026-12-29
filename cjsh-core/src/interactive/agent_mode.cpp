@@ -32,12 +32,12 @@
 #include <array>
 #include <cctype>
 #include <chrono>
-#include <cmath>
+#include <cstddef>
 #include <cstdint>
-#include <cstdlib>
 #include <iomanip>
 #include <iostream>
 #include <optional>
+#include <set>
 #include <sstream>
 #include <string>
 #include <string_view>
@@ -48,13 +48,16 @@
 #include <sys/types.h>
 #include <unistd.h>
 
+#include "agent_commands.h"
+#include "agent_json.h"
+#include "agent_session.h"
 #include "cjshopt_command.h"
 #include "error_out.h"
 #include "exec.h"
 #include "isocline.h"
 #include "keybindings.h"
 #include "keycodes.h"
-#include "parser_utils.h"
+#include "main_loop.h"
 #include "prompt.h"
 #include "shell_dialect.h"
 #include "shell_env.h"
@@ -65,7 +68,6 @@ namespace agent_mode {
 namespace {
 
 constexpr const char* kDefaultKeySpec = "alt-a";
-constexpr unsigned int kWaitingFrameIntervalMs = 40;
 constexpr size_t kMaxSuggestions = 3;
 constexpr std::string_view kMasterSystemPrompt =
     "You write shell commands for CJSH and answer general questions.\n"
@@ -87,7 +89,17 @@ struct ExecutorConfig {
     std::optional<std::string> trigger_prefix;
 };
 
+struct SessionConfig {
+    agent_session::Config config;
+    std::string key_spec;
+    ic_keycode_t key{IC_KEY_NONE};
+    ic_keycode_t review{IC_KEY_NONE};
+};
+
 struct Settings {
+    std::vector<SessionConfig> sessions;
+    std::set<ic_keycode_t> installed_session_keys;
+    std::string fallback_prefix{"@ "};
     bool enabled{true};
     bool disabled_for_startup{false};
     std::vector<ExecutorConfig> executors;
@@ -133,10 +145,9 @@ void set_parse_error(std::string* destination, const std::string& message) {
     }
 }
 
-class JsonCursor {
+class JsonCursor : public agent_json::Reader {
    public:
-    JsonCursor(std::string_view input, size_t position) : input_(input), position_(position) {
-    }
+    using Reader::Reader;
 
     bool parse_suggestion_array(std::vector<Suggestion>* suggestions) {
         if (suggestions == nullptr || !consume('[')) {
@@ -163,10 +174,6 @@ class JsonCursor {
             skip_whitespace();
         }
         return fail("unterminated JSON array");
-    }
-
-    const std::string& error() const {
-        return error_;
     }
 
     bool parse_message_object(Response* response) {
@@ -217,7 +224,7 @@ class JsonCursor {
                     return fail("command and description values must be JSON strings");
                 }
                 seen = true;
-            } else if (!skip_value(0)) {
+            } else if (!read_value(nullptr)) {
                 return false;
             }
             if (consume('}')) {
@@ -287,7 +294,7 @@ class JsonCursor {
                 } else {
                     suggestion->description = std::move(value);
                 }
-            } else if (!skip_value(0)) {
+            } else if (!read_value(nullptr)) {
                 return false;
             }
 
@@ -302,219 +309,6 @@ class JsonCursor {
         }
         return fail("unterminated JSON object");
     }
-
-    bool parse_string(std::string* output) {
-        if (output == nullptr || !consume('"')) {
-            return fail("expected a JSON string");
-        }
-        output->clear();
-        while (position_ < input_.size()) {
-            unsigned char ch = static_cast<unsigned char>(input_[position_++]);
-            if (ch == '"') {
-                return true;
-            }
-            if (ch < 0x20) {
-                return fail("unescaped control character in JSON string");
-            }
-            if (ch != '\\') {
-                output->push_back(static_cast<char>(ch));
-                continue;
-            }
-            if (position_ >= input_.size()) {
-                return fail("unterminated JSON escape");
-            }
-            char escaped = input_[position_++];
-            switch (escaped) {
-                case '"':
-                case '\\':
-                case '/':
-                    output->push_back(escaped);
-                    break;
-                case 'b':
-                    output->push_back('\b');
-                    break;
-                case 'f':
-                    output->push_back('\f');
-                    break;
-                case 'n':
-                    output->push_back('\n');
-                    break;
-                case 'r':
-                    output->push_back('\r');
-                    break;
-                case 't':
-                    output->push_back('\t');
-                    break;
-                case 'u': {
-                    std::uint32_t codepoint = 0;
-                    if (!parse_hex_quad(&codepoint)) {
-                        return false;
-                    }
-                    if (codepoint >= 0xD800 && codepoint <= 0xDBFF) {
-                        if (position_ + 2 > input_.size() || input_[position_] != '\\' ||
-                            input_[position_ + 1] != 'u') {
-                            return fail("high surrogate is missing its low surrogate");
-                        }
-                        position_ += 2;
-                        std::uint32_t low = 0;
-                        if (!parse_hex_quad(&low) || low < 0xDC00 || low > 0xDFFF) {
-                            return fail("invalid low surrogate");
-                        }
-                        codepoint = 0x10000 + ((codepoint - 0xD800) << 10) + (low - 0xDC00);
-                    } else if (codepoint >= 0xDC00 && codepoint <= 0xDFFF) {
-                        return fail("unexpected low surrogate");
-                    }
-                    append_utf8(*output, codepoint);
-                    break;
-                }
-                default:
-                    return fail("invalid JSON escape");
-            }
-        }
-        return fail("unterminated JSON string");
-    }
-
-    bool parse_hex_quad(std::uint32_t* value) {
-        if (value == nullptr || position_ + 4 > input_.size()) {
-            return fail("incomplete Unicode escape");
-        }
-        std::uint32_t result = 0;
-        for (size_t i = 0; i < 4; ++i) {
-            unsigned char ch = static_cast<unsigned char>(input_[position_++]);
-            result <<= 4;
-            if (ch >= '0' && ch <= '9') {
-                result += ch - '0';
-            } else if (ch >= 'a' && ch <= 'f') {
-                result += 10 + ch - 'a';
-            } else if (ch >= 'A' && ch <= 'F') {
-                result += 10 + ch - 'A';
-            } else {
-                return fail("invalid Unicode escape");
-            }
-        }
-        *value = result;
-        return true;
-    }
-
-    bool skip_value(size_t depth) {
-        if (depth > 64) {
-            return fail("JSON nesting is too deep");
-        }
-        skip_whitespace();
-        if (position_ >= input_.size()) {
-            return fail("missing JSON value");
-        }
-        if (input_[position_] == '"') {
-            std::string ignored;
-            return parse_string(&ignored);
-        }
-        if (input_[position_] == '{') {
-            ++position_;
-            skip_whitespace();
-            if (consume('}')) {
-                return true;
-            }
-            while (position_ < input_.size()) {
-                std::string ignored;
-                if (!parse_string(&ignored)) {
-                    return false;
-                }
-                skip_whitespace();
-                if (!consume(':')) {
-                    return fail("expected ':' in JSON object");
-                }
-                if (!skip_value(depth + 1)) {
-                    return false;
-                }
-                skip_whitespace();
-                if (consume('}')) {
-                    return true;
-                }
-                if (!consume(',')) {
-                    return fail("expected ',' in JSON object");
-                }
-                skip_whitespace();
-            }
-            return fail("unterminated JSON object");
-        }
-        if (input_[position_] == '[') {
-            ++position_;
-            skip_whitespace();
-            if (consume(']')) {
-                return true;
-            }
-            while (position_ < input_.size()) {
-                if (!skip_value(depth + 1)) {
-                    return false;
-                }
-                skip_whitespace();
-                if (consume(']')) {
-                    return true;
-                }
-                if (!consume(',')) {
-                    return fail("expected ',' in JSON array");
-                }
-                skip_whitespace();
-            }
-            return fail("unterminated JSON array");
-        }
-
-        size_t start = position_;
-        while (position_ < input_.size()) {
-            char ch = input_[position_];
-            if (std::isspace(static_cast<unsigned char>(ch)) != 0 || ch == ',' || ch == ']' ||
-                ch == '}') {
-                break;
-            }
-            ++position_;
-        }
-        if (start == position_) {
-            return fail("invalid JSON value");
-        }
-        std::string_view token = input_.substr(start, position_ - start);
-        if (token == "true" || token == "false" || token == "null") {
-            return true;
-        }
-        char* end = nullptr;
-        std::string number(token);
-        (void)std::strtod(number.c_str(), &end);
-        if (end == number.c_str() || *end != '\0') {
-            return fail("invalid JSON value");
-        }
-        return true;
-    }
-
-    void skip_whitespace() {
-        while (position_ < input_.size() &&
-               std::isspace(static_cast<unsigned char>(input_[position_])) != 0) {
-            ++position_;
-        }
-    }
-
-    bool peek(char expected) {
-        skip_whitespace();
-        return position_ < input_.size() && input_[position_] == expected;
-    }
-
-    bool consume(char expected) {
-        skip_whitespace();
-        if (position_ >= input_.size() || input_[position_] != expected) {
-            return false;
-        }
-        ++position_;
-        return true;
-    }
-
-    bool fail(const std::string& message) {
-        if (error_.empty()) {
-            error_ = message + " near byte " + std::to_string(position_);
-        }
-        return false;
-    }
-
-    std::string_view input_;
-    size_t position_{0};
-    std::string error_;
 };
 
 std::optional<size_t> find_json_start(const std::string& output, std::string_view delimiters) {
@@ -539,11 +333,12 @@ std::optional<size_t> find_json_start(const std::string& output, std::string_vie
     return std::nullopt;
 }
 
-bool has_prefix_executor() {
-    const auto& executors = settings().executors;
-    return std::any_of(executors.begin(), executors.end(), [](const ExecutorConfig& executor) {
-        return executor.trigger_prefix.has_value();
-    });
+const std::string& prefix_for(const ExecutorConfig& executor) {
+    return executor.trigger_prefix ? *executor.trigger_prefix : settings().fallback_prefix;
+}
+
+std::string history_entry(const std::string& prefix, const std::string& query) {
+    return prefix + (std::isspace(static_cast<unsigned char>(prefix.back())) ? "" : " ") + query;
 }
 
 struct ResolvedExecutor {
@@ -559,10 +354,7 @@ struct PrefixExecutorMatch {
 std::optional<PrefixExecutorMatch> find_prefix_executor(std::string_view buffer) {
     PrefixExecutorMatch match;
     for (const auto& executor : settings().executors) {
-        if (!executor.trigger_prefix.has_value()) {
-            continue;
-        }
-        const std::string& prefix = *executor.trigger_prefix;
+        const std::string& prefix = prefix_for(executor);
         if (buffer.size() >= prefix.size() && buffer.compare(0, prefix.size(), prefix) == 0 &&
             prefix.size() >= match.prefix_length) {
             match = PrefixExecutorMatch{&executor, prefix.size()};
@@ -665,7 +457,7 @@ class ScopedWaitingStatus {
    public:
     explicit ScopedWaitingStatus(const std::string& command) {
         for (unsigned char ch : command) {
-            command_display_.push_back(std::iscntrl(ch) ? ' ' : static_cast<char>(ch));
+            command_display_.push_back(ch < 0x80 && std::iscntrl(ch) ? ' ' : static_cast<char>(ch));
         }
         advance();
     }
@@ -678,10 +470,10 @@ class ScopedWaitingStatus {
     void advance() {
         const auto elapsed = std::chrono::steady_clock::now() - started_at_;
         const auto seconds = std::chrono::duration_cast<std::chrono::seconds>(elapsed).count();
-        const bool animate = config::colors_enabled && ic_term_get_color_bits() > 1;
+        const bool animate = status_line::animate_activity();
         const auto frame =
             animate ? std::chrono::duration_cast<std::chrono::milliseconds>(elapsed).count() /
-                          kWaitingFrameIntervalMs
+                          status_line::kActivityFrameMs
                     : seconds;
         if (frame == last_frame_) {
             return;
@@ -689,39 +481,8 @@ class ScopedWaitingStatus {
         last_frame_ = frame;
 
         const std::string label = "Running [" + std::to_string(seconds) + "s]: " + command_display_;
-        const auto character_count = std::count_if(
-            label.begin(), label.end(), [](unsigned char ch) { return (ch & 0xC0) != 0x80; });
-        std::ostringstream message;
-        message << "[ic-info]";
-        // A soft light sweeps left to right, then pauses offscreen before repeating.
-        const double peak = std::fmod(std::chrono::duration<double>(elapsed).count() * 25.0,
-                                      static_cast<double>(character_count) + 35.0) -
-                            12.0;
-        size_t index = 0;
-        for (size_t offset = 0; offset < label.size(); ++index) {
-            if (animate) {
-                const double distance = static_cast<double>(index) - peak;
-                const auto brightness = static_cast<unsigned int>(
-                    100.0 + 155.0 * std::exp(-distance * distance / 16.0));
-                message << "[color=#" << std::hex << std::setfill('0') << std::setw(6)
-                        << brightness * 0x010101U << "]";
-            }
-            // Status messages use BBCode; keep the entire status literal.
-            if (label[offset] == '[' || label[offset] == '\\') {
-                message << '\\';
-            }
-            message << label[offset++];
-            // Keep UTF-8 continuation bytes inside the same style span.
-            while (offset < label.size() &&
-                   (static_cast<unsigned char>(label[offset]) & 0xC0) == 0x80) {
-                message << label[offset++];
-            }
-            if (animate) {
-                message << "[/]";
-            }
-        }
-        message << "[/]";
-        status_line::set_transient_status_message(message.str());
+        status_line::set_transient_status_message(
+            status_line::activity_message(label, elapsed, animate));
         (void)ic_current_loop_refresh_status();
     }
 
@@ -772,7 +533,57 @@ bool agent_interrupt_requested(std::string* typeahead) {
     return interrupted;
 }
 
-bool run_agent(bool require_prefix) {
+// Find the session with the longest prefix that starts the input. An executor can have a longer
+// one.
+SessionConfig* find_prefix_session(std::string_view buffer) {
+    SessionConfig* match = nullptr;
+    for (auto& session : settings().sessions) {
+        const auto& prefix = session.config.prefix;
+        if (buffer.substr(0, prefix.size()) == prefix &&
+            (match == nullptr || prefix.size() > match->config.prefix.size())) {
+            match = &session;
+        }
+    }
+    const auto executor = find_prefix_executor(buffer);
+    return match != nullptr && executor && executor->prefix_length >= match->config.prefix.size()
+               ? nullptr
+               : match;
+}
+
+SessionConfig* find_session(const std::string& name) {
+    auto& sessions = settings().sessions;
+    const auto match = std::find_if(sessions.begin(), sessions.end(), [&](const auto& session) {
+        return session.config.name == name;
+    });
+    return match == sessions.end() ? nullptr : &*match;
+}
+
+// List the sessions that use this send key or review key. Without a key, list all sessions.
+std::vector<std::string> session_names(ic_keycode_t SessionConfig::* field = nullptr,
+                                       ic_keycode_t key = IC_KEY_NONE) {
+    std::vector<std::string> names;
+    for (const auto& session : settings().sessions) {
+        if (field == nullptr || session.*field == key) {
+            names.push_back(session.config.name);
+        }
+    }
+    return names;
+}
+
+// Without a prefix, a shared send key continues the session that the user used last.
+SessionConfig* find_key_session(std::string_view buffer, ic_keycode_t key) {
+    if (auto* session = find_prefix_session(buffer)) {
+        return session;
+    }
+    const auto names = session_names(&SessionConfig::key, key);
+    if (names.empty()) {
+        return nullptr;
+    }
+    const auto recent = agent_session::recent(names);
+    return find_session(recent.empty() ? names.front() : recent);
+}
+
+bool run_agent(bool require_prefix, std::optional<ic_keycode_t> send_key = std::nullopt) {
     g_pending_warning.clear();
     const char* raw_buffer = ic_get_buffer();
     if (raw_buffer == nullptr) {
@@ -782,6 +593,26 @@ bool run_agent(bool require_prefix) {
     if (trim_copy(buffer).empty()) {
         return finish_empty_agent_request(buffer);
     }
+    auto* session = send_key         ? find_key_session(buffer, *send_key)
+                    : require_prefix ? find_prefix_session(buffer)
+                                     : nullptr;
+    if (session != nullptr) {
+        auto& config = session->config;
+        std::string query = buffer;
+        if (query.rfind(config.prefix, 0) == 0) {
+            query.erase(0, config.prefix.size());
+            if (!query.empty() && query.front() == ' ' && config.prefix.back() != ' ') {
+                query.erase(0, 1);
+            }
+        }
+        if (trim_copy(query).empty()) {
+            return finish_empty_agent_request(buffer);
+        }
+        if (agent_session::submit(config, query, history_entry(config.prefix, query))) {
+            (void)prompt::advance_with_transient_final_prompt("");
+        }
+        return true;
+    }
     auto resolved = resolve_executor(buffer, require_prefix);
     if (!resolved.has_value()) {
         return require_prefix ? false : show_setup_help();
@@ -790,6 +621,7 @@ bool run_agent(bool require_prefix) {
         return finish_empty_agent_request(buffer);
     }
 
+    record_agent_query(history_entry(prefix_for(*resolved->executor), resolved->prompt));
     std::vector<std::string> executor_args = resolved->executor->command;
     std::string final_prompt(kMasterSystemPrompt);
     if (!resolved->executor->system_prompt.empty()) {
@@ -804,7 +636,8 @@ bool run_agent(bool require_prefix) {
     {
         ScopedWaitingStatus waiting_status(resolved->executor->command_display);
         output = exec_utils::execute_command_vector_for_output_with_progress(
-            executor_args, [&waiting_status] { waiting_status.advance(); }, kWaitingFrameIntervalMs,
+            executor_args, [&waiting_status] { waiting_status.advance(); },
+            status_line::kActivityFrameMs,
             [&request_cancelled, &typeahead] {
                 if (!request_cancelled) {
                     request_cancelled = agent_interrupt_requested(&typeahead);
@@ -899,6 +732,37 @@ bool run_agent(bool require_prefix) {
     return prompt::advance_with_transient_final_prompt(suggestions[selected].command);
 }
 
+// Call the function with the prefix of each session and executor.
+template <typename Function>
+bool any_prefix(Function matches) {
+    const auto& sessions = settings().sessions;
+    const auto& executors = settings().executors;
+    return std::any_of(sessions.begin(), sessions.end(),
+                       [&](const auto& session) { return matches(session.config.prefix); }) ||
+           std::any_of(executors.begin(), executors.end(),
+                       [&](const auto& executor) { return matches(prefix_for(executor)); });
+}
+
+// Report whether this text is a complete prefix that needs a space.
+bool needs_space(std::string_view text) {
+    return !text.empty() && std::isspace(static_cast<unsigned char>(text.back())) == 0 &&
+           any_prefix([&](const std::string& prefix) { return prefix == text; });
+}
+
+// Report whether more characters can change this text to a longer prefix.
+bool starts_longer_prefix(std::string_view text) {
+    return any_prefix([&](const std::string& prefix) {
+        return prefix.size() > text.size() && prefix.compare(0, text.size(), text) == 0;
+    });
+}
+
+bool uses_session_prefix(const std::string& prefix) {
+    const auto& sessions = settings().sessions;
+    return std::any_of(sessions.begin(), sessions.end(), [&](const auto& session) {
+        return trim_copy(session.config.prefix) == trim_copy(prefix);
+    });
+}
+
 void release_binding(std::optional<ic_keycode_t> key) {
     if (!key.has_value() || has_custom_keybinding(*key)) {
         return;
@@ -919,11 +783,33 @@ void print_usage() {
         "Subcommands:",
         "  set --command <command> [--system-prompt <text>] [--trigger-prefix <prefix>]",
         "      Add or replace an executor. CJSH sends the request to executor stdin.",
-        "  list|status               Show current executors, state, and activation key",
+        "  session <name> --protocol codex|acp --command <server> --trigger-prefix <prefix>",
+        "      --key <send> --review-key <review> [--steer] [--resume <id>] [--model <id>]",
+        "      Choose a display name, protocol, command, prefix and two keys.",
+        "      The name selects no settings. The first message starts the server.",
+        "      Choose codex for Codex App Server. Choose acp for Agent Client Protocol v1.",
+        "      Use --steer only if the server accepts input during a turn.",
+        "      Without --steer, cjsh keeps your draft while the server is busy.",
+        "      Use --model to require a specific model before cjsh sends a prompt.",
+        "      Confirm a grant with the review key.",
+        "      Configure more sessions with other names and prefixes. They can share keys.",
+        "      Type / after the prefix and press Tab to see the commands of the server.",
+        "  resume [<name>] [--id <id>]",
+        "      Choose a saved session of this directory, or load the session with this ID.",
+        "  interrupt [<name>]        Interrupt the turn and keep the conversation",
+        "                            Ctrl+C on an empty prompt also interrupts the turn.",
+        "  stop [<name>]             End the session and retain its configuration",
+        "  session <name> off        End the session and remove its configuration",
+        "  session off               End and remove all sessions",
+        "  list|status               Show executors, sessions, directories, requests and keys",
         "  on|off                    Enable or disable agent assistance",
         "  key <key|default|off|status> Configure the activation key (default: alt-a)",
         "  clear [--default|--trigger-prefix <prefix>|--all] Remove executor configuration",
         "  reset                     Clear executors and restore enabled/alt-a defaults",
+        "",
+        "History includes submitted queries with their prefixes. The default executor uses '@ '.",
+        "Persistent agents can use tools under their own permission policy.",
+        "A session keeps its original directory. Stop it before you change projects.",
         "",
         "Executor protocol:",
         "  Print a JSON array of objects with string fields `command` and `description`.",
@@ -934,7 +820,10 @@ void print_usage() {
         "  Press Enter again in the editor to run the command.",
         "",
         "Example:",
-        "  cjshopt agent-mode set --trigger-prefix '@@ ' \\",
+        "  cjshopt agent-mode session work --protocol codex --command 'codex app-server' \\",
+        "    --trigger-prefix '@@' --key alt-g --review-key alt-v --steer",
+        "  cjshopt agent-mode resume work",
+        "  cjshopt agent-mode set --trigger-prefix 'ask:' \\",
         "    --system-prompt 'Prefer portable commands and flag destructive behavior.' \\",
         "    --command '/path/to/agent-executor'",
     };
@@ -955,6 +844,22 @@ void print_status() {
         std::cout << " (overridden by a custom command binding)";
     }
     std::cout << '\n';
+    for (const auto& options : state.sessions) {
+        const auto& name = options.config.name;
+        std::cout << "Session: " << name << "  " << agent_session::status(name);
+        if (!agent_session::running(name) && !options.config.model.empty()) {
+            std::cout << "  Requested model " << options.config.model;
+        }
+        if (!options.config.resume_id.empty()) {
+            std::cout << "  Resume " << options.config.resume_id;
+        }
+        std::cout << "\nProtocol: " << options.config.protocol
+                  << "  Program: " << std::quoted(options.config.command.front())
+                  << "  Steering: " << (options.config.steering ? "on" : "off")
+                  << "\nPrefix: " << std::quoted(options.config.prefix)
+                  << "  Send: " << options.key_spec << "  Review: " << options.config.review_key
+                  << '\n';
+    }
     if (state.executors.empty()) {
         std::cout << "Executors: none\n";
         return;
@@ -965,7 +870,7 @@ void print_status() {
         if (executor.trigger_prefix.has_value()) {
             target << "prefix " << std::quoted(*executor.trigger_prefix);
         } else {
-            target << "default";
+            target << "default " << std::quoted(state.fallback_prefix);
         }
         std::cout << "  " << std::left << std::setw(18) << target.str() << std::right << ' '
                   << executor.command_display;
@@ -991,6 +896,194 @@ std::optional<std::string> option_value(const std::vector<std::string>& args, si
     }
     ++*index;
     return args[*index];
+}
+
+int session_error(const std::string& reason) {
+    print_error({ErrorType::INVALID_ARGUMENT,
+                 "agent-mode",
+                 reason,
+                 {"Use 'cjshopt agent-mode --help' for usage."}});
+    return 1;
+}
+
+int unknown_session(const std::string& name) {
+    return session_error("No session has the name '" + prompt::caret_notation(name, false) + "'.");
+}
+
+int remove_session(const std::string& name) {
+    auto& sessions = settings().sessions;
+    const auto* session = find_session(name);
+    if (session == nullptr) {
+        return unknown_session(name);
+    }
+    agent_session::stop(name);
+    (void)sessions.erase(sessions.begin() + (session - sessions.data()));
+    apply_key_bindings();
+    return 0;
+}
+
+int resume_session(const std::vector<std::string>& args) {
+    std::string name;
+    std::string id;
+    for (size_t i = 2; i < args.size(); ++i) {
+        if (args[i].rfind("--id", 0) == 0) {
+            const auto value = option_value(args, &i, "--id");
+            if (!id.empty() || !value || trim_copy(*value).empty() || value->size() > 256 ||
+                prompt::caret_notation(*value, false) != *value ||
+                !agent_json::valid_utf8(*value)) {
+                return session_error("Supply one session ID with --id.");
+            }
+            id = *value;
+        } else if (name.empty() && !args[i].empty()) {
+            name = args[i];
+        } else {
+            return session_error("Supply one session name.");
+        }
+    }
+    const auto names = session_names();
+    if (names.empty()) {
+        return session_error("Configure a session before you resume one.");
+    }
+    if (name.empty()) {
+        name = names.size() == 1 ? names.front() : agent_session::recent(names);
+    }
+    if (name.empty()) {
+        return session_error("Several sessions are available. Supply a session name.");
+    }
+    auto* session = find_session(name);
+    if (session == nullptr) {
+        return unknown_session(name);
+    }
+    if (!settings().enabled || config::is_posix_mode()) {
+        return session_error("Agent assistance is off.");
+    }
+    if (!config::interactive_mode || cjsh_env::startup_active()) {
+        return session_error("Resume a session from the interactive prompt.");
+    }
+    const auto error = agent_session::resume(session->config, id);
+    return error.empty() ? 0 : session_error(error);
+}
+
+// Run a session command with an optional name.
+int control_session(const std::vector<std::string>& args) {
+    const std::string name = args.size() == 3 ? args[2] : "";
+    if (args.size() > 3) {
+        return session_error("Supply one session name.");
+    }
+    if (args.size() == 3 && find_session(name) == nullptr) {
+        return unknown_session(name);
+    }
+    if (args[1] == "stop") {
+        agent_session::stop(name);
+        return 0;
+    }
+    return agent_session::interrupt(name) ? 0 : session_error("No turn accepts an interrupt.");
+}
+
+int configure_session(const std::vector<std::string>& args) {
+    if (args.size() == 3 && args[2] == "off") {
+        agent_session::stop();
+        settings().sessions.clear();
+        apply_key_bindings();
+        return 0;
+    }
+    if (args.size() == 4 && args[3] == "off") {
+        return remove_session(args[2]);
+    }
+    if (args.size() < 3 || args[2].empty() || args[2] == "off" || args[2].front() == '-' ||
+        args[2].size() > 64 || args[2].find_first_of("[]") != std::string::npos ||
+        trim_copy(args[2]).empty() || prompt::caret_notation(args[2], false) != args[2] ||
+        !agent_json::valid_utf8(args[2])) {
+        return session_error("Supply a short display name for the session.");
+    }
+    SessionConfig options;
+    auto& config = options.config;
+    config.name = args[2];
+    std::set<std::string> seen;
+    for (size_t i = 3; i < args.size(); ++i) {
+        const std::string option = args[i].substr(0, args[i].find('='));
+        if (!seen.insert(option).second) {
+            return session_error("Specify each session option once.");
+        }
+        if (args[i] == "--steer") {
+            config.steering = true;
+            continue;
+        }
+        if (args[i] == option && i + 1 < args.size() && args[i + 1].rfind("--", 0) == 0) {
+            return session_error(
+                "Supply a value. Use --option=value for values that start with --.");
+        }
+        const auto value = option_value(args, &i, option);
+        if (!value || trim_copy(*value).empty() ||
+            prompt::caret_notation(*value, false) != *value || !agent_json::valid_utf8(*value)) {
+            return session_error("Supply a single line of text for each session option.");
+        }
+        if (option == "--protocol") {
+            config.protocol = *value;
+        } else if (option == "--command") {
+            config.command = cjsh_env::parse_shell_command(*value);
+        } else if (option == "--trigger-prefix") {
+            config.prefix = *value;
+        } else if (option == "--resume" && value->size() <= 256) {
+            config.resume_id = *value;
+        } else if (option == "--model" && value->size() <= 256) {
+            config.model = *value;
+        } else if (option == "--key") {
+            options.key_spec = *value;
+        } else if (option == "--review-key") {
+            config.review_key = *value;
+        } else {
+            return session_error("Unknown session option.");
+        }
+    }
+    if (config.protocol != "acp" && config.protocol != "codex") {
+        return session_error("Specify --protocol codex or --protocol acp.");
+    }
+    if (config.command.empty() || config.command.front().empty()) {
+        return session_error("Specify the server command with --command.");
+    }
+    if (config.prefix.empty() || options.key_spec.empty() || config.review_key.empty()) {
+        return session_error("Specify --trigger-prefix, --key and --review-key.");
+    }
+    for (const auto& executor : settings().executors) {
+        if (trim_copy(prefix_for(executor)) == trim_copy(config.prefix)) {
+            return session_error("Choose a different session prefix.");
+        }
+    }
+    for (const auto& session : settings().sessions) {
+        if (session.config.name != config.name &&
+            trim_copy(session.config.prefix) == trim_copy(config.prefix)) {
+            return session_error("Session '" + session.config.name +
+                                 "' uses this prefix. Choose a different session prefix.");
+        }
+    }
+    auto valid_key = [&](const std::string& spec, ic_keycode_t& key) {
+        return ic_parse_key_spec(spec.c_str(), &key) && IC_KEY_NO_MODS(key) != IC_KEY_ENTER &&
+               (IC_KEY_MODS(key) != 0 || key >= IC_KEY_F1 || key < 32) && key != IC_KEY_CTRL_C &&
+               key != IC_KEY_CTRL_D && key != IC_KEY_WITH_ALT('a') &&
+               key != settings().activation_key && !has_custom_keybinding(key);
+    };
+    if (!valid_key(options.key_spec, options.key) ||
+        !valid_key(config.review_key, options.review) || options.key == options.review) {
+        return session_error("Choose two different available keys for the session.");
+    }
+    for (const auto& session : settings().sessions) {
+        if (session.config.name != config.name &&
+            (session.review == options.key || session.key == options.review)) {
+            return session_error("Session '" + session.config.name +
+                                 "' uses one of these keys for another purpose.");
+        }
+    }
+    if (agent_session::running(config.name)) {
+        return session_error("Stop the current session before you change its configuration.");
+    }
+    if (auto* session = find_session(config.name)) {
+        *session = std::move(options);
+    } else {
+        settings().sessions.push_back(std::move(options));
+    }
+    apply_key_bindings();
+    return 0;
 }
 
 int set_executor(const std::vector<std::string>& args) {
@@ -1027,6 +1120,9 @@ int set_executor(const std::vector<std::string>& args) {
                      "trigger prefix cannot be empty",
                      {"Omit --trigger-prefix to configure the fallback executor."}});
         return 1;
+    }
+    if (trigger_prefix && uses_session_prefix(*trigger_prefix)) {
+        return session_error("Choose a prefix that differs from the session prefix.");
     }
     std::vector<std::string> parsed_command = cjsh_env::parse_shell_command(*command_text);
     if (parsed_command.empty()) {
@@ -1102,6 +1198,10 @@ int configure_key(const std::vector<std::string>& args) {
                          {"Isocline reserves modified Enter for newline insertion.",
                           "Unmodified Enter automatically invokes matching trigger prefixes."}});
             return 1;
+        }
+        if (!session_names(&SessionConfig::key, key).empty() ||
+            !session_names(&SessionConfig::review, key).empty()) {
+            return session_error("Choose a key that differs from the session keys.");
         }
         new_key = key;
         char formatted[64];
@@ -1246,6 +1346,10 @@ void apply_key_bindings() {
     Settings& state = settings();
     release_binding(state.installed_activation_key);
     state.installed_activation_key.reset();
+    for (const auto key : state.installed_session_keys) {
+        release_binding(key);
+    }
+    state.installed_session_keys.clear();
     if (state.installed_enter) {
         release_binding(IC_KEY_ENTER);
         state.installed_enter = false;
@@ -1257,8 +1361,25 @@ void apply_key_bindings() {
         ic_bind_key(*state.activation_key, IC_KEY_ACTION_RUNOFF)) {
         state.installed_activation_key = state.activation_key;
     }
-    if (has_prefix_executor() && !has_custom_keybinding(IC_KEY_ENTER) &&
-        ic_bind_key(IC_KEY_ENTER, IC_KEY_ACTION_RUNOFF)) {
+    // Give a key-only executor a prefix for history recall. Preserve explicit prefixes.
+    state.fallback_prefix = "@ ";
+    while (uses_session_prefix(state.fallback_prefix) ||
+           std::any_of(state.executors.begin(), state.executors.end(), [&](const auto& executor) {
+               return executor.trigger_prefix &&
+                      trim_copy(*executor.trigger_prefix) == trim_copy(state.fallback_prefix);
+           })) {
+        state.fallback_prefix.insert(0, "@");
+    }
+    for (const auto& session : state.sessions) {
+        for (const auto key :
+             {session.key, session.review, static_cast<ic_keycode_t>(IC_KEY_CTRL_C)}) {
+            if (!has_custom_keybinding(key) && ic_bind_key(key, IC_KEY_ACTION_RUNOFF)) {
+                (void)state.installed_session_keys.insert(key);
+            }
+        }
+    }
+    if ((!state.sessions.empty() || !state.executors.empty()) &&
+        !has_custom_keybinding(IC_KEY_ENTER) && ic_bind_key(IC_KEY_ENTER, IC_KEY_ACTION_RUNOFF)) {
         state.installed_enter = true;
     }
 }
@@ -1269,15 +1390,30 @@ bool handle_runoff_key(ic_keycode_t key) {
         return false;
     }
     if (state.installed_enter && IC_KEY_NO_MODS(key) == IC_KEY_ENTER && IC_KEY_MODS(key) == 0) {
-        if (resolve_executor(ic_get_buffer() == nullptr ? "" : ic_get_buffer(), true).has_value()) {
-            return run_agent(true);
+        const char* input = ic_get_buffer();
+        return input && matching_trigger_prefix_length(input) && run_agent(true);
+    }
+    if (state.installed_session_keys.count(key) != 0) {
+        if (key == IC_KEY_CTRL_C) {
+            // Ctrl+C clears the input first, as it does without a session.
+            const char* input = ic_get_buffer();
+            return input != nullptr && *input == '\0' && agent_session::interrupt_recent();
         }
-        return false;
+        const auto reviewed = session_names(&SessionConfig::review, key);
+        if (!reviewed.empty()) {
+            agent_session::review(reviewed);
+            return true;
+        }
+        return run_agent(false, key);
     }
     if (state.installed_activation_key.has_value() && key == *state.installed_activation_key) {
         return run_agent(false);
     }
     return false;
+}
+
+bool interrupt_key_installed() {
+    return settings().installed_session_keys.count(IC_KEY_CTRL_C) != 0;
 }
 
 bool handle_palette_entry() {
@@ -1292,8 +1428,65 @@ std::optional<std::size_t> matching_trigger_prefix_length(std::string_view buffe
     if (!settings().enabled || config::is_posix_mode()) {
         return std::nullopt;
     }
+    if (const auto* session = find_prefix_session(buffer)) {
+        return session->config.prefix.size();
+    }
     const auto match = find_prefix_executor(buffer);
     return match.has_value() ? std::optional<std::size_t>(match->prefix_length) : std::nullopt;
+}
+
+agent_session::Config* session_for(std::string_view buffer) {
+    if (!settings().enabled || config::is_posix_mode()) {
+        return nullptr;
+    }
+    auto* session = find_prefix_session(buffer);
+    return session == nullptr ? nullptr : &session->config;
+}
+
+std::optional<std::pair<std::size_t, std::size_t>> command_range(std::string_view buffer) {
+    const auto* config = session_for(buffer);
+    if (config == nullptr) {
+        return std::nullopt;
+    }
+    const auto command = agent_session::parse_request(buffer.substr(config->prefix.size()));
+    if (!command || !agent_session::known_command(*config, command->name)) {
+        return std::nullopt;
+    }
+    return std::make_pair(buffer.find('/', config->prefix.size()), command->name.size() + 1);
+}
+
+std::optional<std::string> space_after_prefix(std::string_view input, std::size_t cursor,
+                                              std::string_view typed) {
+    // The input after the last added space.
+    static std::string spaced;
+    static std::size_t spaced_cursor = 0;
+    const auto previous = std::exchange(spaced, {});
+    if (!settings().enabled || config::is_posix_mode() || cursor > input.size() || typed.empty()) {
+        return std::nullopt;
+    }
+    const bool space = std::isspace(static_cast<unsigned char>(typed.front())) != 0;
+    if (space) {
+        // The user can type the space from habit.
+        return !previous.empty() && input == previous && cursor == spaced_cursor
+                   ? std::optional<std::string>("")
+                   : std::nullopt;
+    }
+    const std::string before(input.substr(0, cursor));
+    const auto after = input.substr(cursor);
+    const auto extended = before + std::string(typed);
+    if (starts_longer_prefix(extended)) {
+        return std::nullopt;
+    }
+    if (needs_space(extended)) {
+        if (!after.empty() && std::isspace(static_cast<unsigned char>(after.front())) != 0) {
+            return std::nullopt;
+        }
+        spaced = extended + " " + std::string(after);
+        spaced_cursor = extended.size() + 1;
+        return std::string(typed) + " ";
+    }
+    return needs_space(before) ? std::optional<std::string>(" " + std::string(typed))
+                               : std::nullopt;
 }
 
 int command(const std::vector<std::string>& args) {
@@ -1302,6 +1495,15 @@ int command(const std::vector<std::string>& args) {
         return 0;
     }
     const std::string& subcommand = args[1];
+    if (subcommand == "session") {
+        return configure_session(args);
+    }
+    if (subcommand == "resume") {
+        return resume_session(args);
+    }
+    if (subcommand == "stop" || subcommand == "interrupt") {
+        return control_session(args);
+    }
     if (subcommand == "set") {
         return set_executor(args);
     }
@@ -1320,6 +1522,8 @@ int command(const std::vector<std::string>& args) {
         settings().enabled = subcommand == "on";
         if (settings().enabled) {
             settings().disabled_for_startup = false;
+        } else {
+            agent_session::stop();
         }
         apply_key_bindings();
         if (!cjsh_env::startup_active()) {
@@ -1342,6 +1546,8 @@ int command(const std::vector<std::string>& args) {
                          {}});
             return 1;
         }
+        agent_session::stop();
+        settings().sessions.clear();
         settings().executors.clear();
         settings().enabled = true;
         settings().disabled_for_startup = false;
@@ -1353,7 +1559,7 @@ int command(const std::vector<std::string>& args) {
         settings().activation_key_initialized = true;
         apply_key_bindings();
         if (!cjsh_env::startup_active()) {
-            std::cout << "Agent mode reset; executor configuration cleared.\n";
+            std::cout << "Agent mode reset. cjsh cleared the executor and session settings.\n";
         }
         return 0;
     }

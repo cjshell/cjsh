@@ -108,7 +108,7 @@ def main() -> int:
         def clear_input() -> None:
             start = len(session.output)
             session.write(b"\x03")
-            session.wait_for_next_prompt(start)
+            session.wait_for_next_prompt(start, cancelled=True)
 
         def open_text(text: str, expected_url: str, args: list[str] | None = None) -> None:
             nonlocal checks

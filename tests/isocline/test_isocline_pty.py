@@ -2877,6 +2877,16 @@ def _part_2(binary: str) -> None:
         if "\x1b[?2004l" in output[:second]:
             raise AssertionError(f"{scenario}: notification released terminal modes: {output!r}")
 
+    actual, output = run_case(
+        binary, "notification_styled", b"\x1b[17~\r", capture_output=True
+    )
+    # The first copy is above the prompt. The second copy follows the submitted line.
+    styled = re.findall(
+        r"PLAIN \[b\]raw\[/b\]\r\n\x1b\[1mBOLD\x1b\[[0-9;]*m \[b\] back\\slash\r\n", output
+    )
+    if actual != "ab" or len(styled) != 2:
+        raise AssertionError(f"styled notifications: got {actual!r}, output {output!r}")
+
     insert = run_case(binary, "insert_backspace", b"ab\x7fcd\r")
     if insert != "acd":
         raise AssertionError(f"insert_backspace expected 'acd', got {insert!r}")
@@ -5151,6 +5161,14 @@ def _part_6(binary: str) -> None:
     ]
     for label, scenario, key_bytes, expected in vim_multiline_cases:
         assert_case(binary, label, scenario, key_bytes, expected)
+
+    for label, key_bytes, expected in [
+        ("typed_text_replaces", b"a" + LEFT + b"#b!\r", "<hash>ba"),
+        ("typed_text_receives_unicode", "#é!x\r".encode(), "<hash>ex"),
+        ("typed_text_is_one_undo_step", b"a#\x1fb\r", "ab"),
+        ("typed_text_ignores_paste", bp_start + b"#!" + bp_end + b"\r", "#!"),
+    ]:
+        assert_case(binary, label, "typed_text_callback", key_bytes, expected)
 
     paste_result, paste_output = run_case(
         binary,

@@ -4562,6 +4562,39 @@ static bool test_builtin_docs() {
     EXPECT_TRUE(has_entry(agent_mode_doc, "reset", builtin_completions::EntryKind::Subcommand),
                 test_name, "agent-mode should include reset subcommand");
 
+    for (const auto* command : {"session", "resume", "interrupt", "stop"}) {
+        EXPECT_TRUE(has_entry(agent_mode_doc, command, builtin_completions::EntryKind::Subcommand),
+                    test_name, "agent-mode should include session commands");
+    }
+    const auto* session_doc =
+        builtin_completions::lookup_builtin_command_doc("cjshopt-agent-mode-session");
+    EXPECT_TRUE(session_doc != nullptr, test_name, "agent-mode session should explain the options");
+    if (session_doc) {
+        EXPECT_TRUE(has_entry(session_doc, "off", builtin_completions::EntryKind::Subcommand),
+                    test_name, "session off should remove the configuration");
+        for (const auto* option : {"--protocol", "--command", "--trigger-prefix", "--key",
+                                   "--review-key", "--steer", "--model", "--resume"}) {
+            EXPECT_TRUE(has_entry(session_doc, option, builtin_completions::EntryKind::Option),
+                        test_name, "session completion should list configuration options");
+        }
+        const auto protocol =
+            std::find_if(session_doc->entries.begin(), session_doc->entries.end(),
+                         [](const auto& entry) { return entry.text == "--protocol"; });
+        EXPECT_TRUE(protocol != session_doc->entries.end() &&
+                        protocol->value.choices == std::vector<std::string>({"codex", "acp"}),
+                    test_name, "complete the supported protocols for a user-defined name");
+        for (const auto* name : {"codex", "opencode", "agy", "acp"}) {
+            EXPECT_TRUE(!has_entry(session_doc, name, builtin_completions::EntryKind::Subcommand),
+                        test_name, "session completion should not offer provider presets");
+        }
+    }
+
+    const auto* resume_doc =
+        builtin_completions::lookup_builtin_command_doc("cjshopt-agent-mode-resume");
+    EXPECT_TRUE(resume_doc != nullptr &&
+                    has_entry(resume_doc, "--id", builtin_completions::EntryKind::Option),
+                test_name, "agent-mode resume should explain the session ID");
+
     const auto* agent_mode_set_doc =
         builtin_completions::lookup_builtin_command_doc("cjshopt-agent-mode-set");
     EXPECT_TRUE(agent_mode_set_doc != nullptr, test_name,

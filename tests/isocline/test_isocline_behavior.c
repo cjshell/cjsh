@@ -39,6 +39,7 @@
 #include <fcntl.h>
 #include <signal.h>
 #include <stdarg.h>
+#include <stdatomic.h>
 #include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
@@ -2410,8 +2411,8 @@ struct tty_s {
     bool is_utf8;
     bool has_term_resize_event;
     volatile sig_atomic_t term_resize_event;
-    volatile sig_atomic_t readline_event;
-    volatile sig_atomic_t readline_wakeup_enabled;
+    atomic_int readline_event;
+    atomic_int readline_wakeup_enabled;
     bool lost_terminal;
     alloc_t* mem;
     code_t pushbuf[32];

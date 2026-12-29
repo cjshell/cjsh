@@ -308,6 +308,25 @@ static int check_terminal_keys(void) {
         (void)fprintf(stderr, "UTF-8 input did not preserve decoded and trailing keys\n");
         ok = false;
     }
+    // Simulate a new agent update on each redraw while a key awaits dispatch.
+    const unsigned long serial = tty_key_serial(tty);
+    ic_notify_readline();
+    const bool notified = tty_read_timeout(tty, 0, &decoded) && decoded == KEY_EVENT_READLINE;
+    ic_notify_readline();
+    if (!notified || !tty_replay_typeahead(tty, multibyte, sizeof(multibyte)) ||
+        !tty_read_timeout(tty, 0, &decoded) || decoded != 0x03BB ||
+        !tty_read_timeout(tty, 0, &decoded) || decoded != KEY_EVENT_READLINE ||
+        tty_key_serial(tty) != serial + 1) {
+        (void)fprintf(stderr, "Repeated notifications delayed a key or changed its serial\n");
+        ok = false;
+    }
+    ic_notify_resize();
+    ic_notify_readline();
+    if (!tty_read_timeout(tty, 0, &decoded) || decoded != KEY_EVENT_RESIZE ||
+        !tty_read_timeout(tty, 0, &decoded) || decoded != KEY_EVENT_READLINE) {
+        (void)fprintf(stderr, "Repeated notifications delayed a resize\n");
+        ok = false;
+    }
     tty_free(tty);
     (void)printf("KEYS:%d\n", ok);
     (void)printf("UTF8:%d\n", unicode_read && malformed_read);

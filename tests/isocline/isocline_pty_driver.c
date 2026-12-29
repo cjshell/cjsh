@@ -144,6 +144,21 @@ static const char* paste_status_callback(const char* input, void* arg) {
     return NULL;
 }
 
+// Replace "#" with a longer text, ignore "!", and accept other text after a check of the input.
+static const char* typed_text_callback(const char* input, size_t cursor, const char* typed,
+                                       void* arg) {
+    bool* valid = (bool*)arg;
+    if (cursor > strlen(input) || strlen(typed) == 0) {
+        *valid = false;
+    }
+    if (strcmp(typed, "é") == 0) {
+        // The text before the cursor contains the earlier replacement.
+        *valid = *valid && cursor == 6 && strncmp(input, "<hash>", 6) == 0;
+        return "e";
+    }
+    return strcmp(typed, "#") == 0 ? "<hash>" : strcmp(typed, "!") == 0 ? "" : NULL;
+}
+
 static void queue_test_notifications(void) {
     if (!ic_queue_notification("NOTICE-ONE [b]\n") || !ic_queue_notification("NOTICE-TWO")) {
         exit(9);
@@ -157,6 +172,23 @@ static bool notification_runoff_handler(ic_keycode_t key, void* arg) {
     }
     queue_test_notifications();
     return true;
+}
+
+static bool styled_notification_handler(ic_keycode_t key, void* arg) {
+    (void)arg;
+    if (key != IC_KEY_F6) {
+        return false;
+    }
+    if (!ic_queue_notification("PLAIN [b]raw[/b]") ||
+        !ic_queue_styled_notification("[b]BOLD[/b] \\[b] back\\\\slash")) {
+        exit(9);
+    }
+    return true;
+}
+
+static bool styled_notification_submit_handler(const char* input, void* arg) {
+    (void)input;
+    return styled_notification_handler(IC_KEY_F6, arg);
 }
 
 static bool notification_submit_handler(const char* input, void* arg) {
@@ -860,6 +892,16 @@ static int run_case(const char* scenario) {
         return 0;
     }
 
+    if (strcmp(scenario, "typed_text_callback") == 0) {
+        bool valid = true;
+        ic_set_typed_text_callback(typed_text_callback, &valid);
+        char* line = ic_readline("pty> ", NULL, NULL);
+        ic_set_typed_text_callback(NULL, NULL);
+        emit_result(valid ? line : "invalid-callback");
+        ic_free(line);
+        return 0;
+    }
+
     if (strcmp(scenario, "paste_status_callback") == 0) {
         paste_status_t state = {false, false};
         ic_set_status_message_callback(paste_status_callback, &state);
@@ -1056,6 +1098,11 @@ static int run_case(const char* scenario) {
         inline_right_text = "NOTICE-RIGHT";
         (void)ic_set_status_hint_mode(IC_STATUS_HINT_PERSISTENT);
         ic_set_unhandled_key_handler(notification_runoff_handler, NULL);
+        if (strcmp(scenario, "notification_styled") == 0) {
+            ic_set_unhandled_key_handler(styled_notification_handler, NULL);
+            ic_set_check_for_continuation_or_return_callback(styled_notification_submit_handler,
+                                                             NULL);
+        }
         (void)ic_bind_key(IC_KEY_F6, IC_KEY_ACTION_RUNOFF);
         if (strcmp(scenario, "notification_completion") == 0) {
             initial_input = "pla";

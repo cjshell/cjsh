@@ -29,10 +29,16 @@
 #ifndef CJSH_CORE_SRC_INTERACTIVE_STATUS_LINE_H
 #define CJSH_CORE_SRC_INTERACTIVE_STATUS_LINE_H
 
+#include <chrono>
 #include <cstddef>
 #include <string>
 
 namespace status_line {
+
+constexpr unsigned int kActivityFrameMs = 40;
+bool animate_activity();
+std::string activity_message(const std::string& label, std::chrono::steady_clock::duration elapsed,
+                             bool animate);
 
 const char* create_below_syntax_message(const char* input_buffer, void* user_data);
 // Explicit byte-offset variant for callers without an active line editor.

@@ -187,6 +187,9 @@ target_link_libraries(history_expansion_tests PRIVATE cjsh_core cjsh_isocline)
 add_executable(agent_mode_tests "${CMAKE_CURRENT_SOURCE_DIR}/core/test_agent_mode.cpp")
 target_link_libraries(agent_mode_tests PRIVATE cjsh_core cjsh_isocline)
 
+add_executable(agent_markdown_tests "${CMAKE_CURRENT_SOURCE_DIR}/core/test_agent_markdown.cpp")
+target_link_libraries(agent_markdown_tests PRIVATE cjsh_core cjsh_isocline)
+
 add_executable(function_syntax_tests "${CMAKE_CURRENT_SOURCE_DIR}/core/test_function_syntax.cpp")
 target_link_libraries(function_syntax_tests PRIVATE cjsh_core cjsh_isocline)
 
@@ -240,6 +243,7 @@ foreach(suite IN ITEMS
         syntax_highlighting_tests
         history_expansion_tests
         agent_mode_tests
+        agent_markdown_tests
         function_syntax_tests
         loop_syntax_tests
         system_paths_tests
@@ -521,6 +525,12 @@ if(Python3_Interpreter_FOUND)
     )
 
     cjsh_add_test(
+        NAME persistent_agent_interactive_tests
+        COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/core/test_persistent_agent.py"
+                $<TARGET_FILE:cjsh>
+    )
+
+    cjsh_add_test(
         NAME browser_interactive_tests
         COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/core/test_browser_interactive.py"
                 $<TARGET_FILE:cjsh>
@@ -657,6 +667,7 @@ if(Python3_Interpreter_FOUND)
             build_system_configuration_tests:380
             completion_tests:70
             agent_mode_interactive_tests:60
+            persistent_agent_interactive_tests:80
             completion_round_trip_tests:55
             isocline_input_scrollbar_tests:45
             completion_latency_tests:42

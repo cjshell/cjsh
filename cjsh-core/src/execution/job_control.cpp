@@ -27,6 +27,7 @@
 */
 
 #include "job_control.h"
+#include "agent_session.h"
 
 #include "cjsh_filesystem.h"
 #include "exec.h"
@@ -931,6 +932,9 @@ void JobManager::notify_job_finished(const std::shared_ptr<JobControlJob>& job) 
 // apply a waitpid report, not a signal-handler callback. retain a bounded cache of
 // terminal statuses even for pids no longer visible, for later wait calls to consume.
 void JobManager::handle_child_status(pid_t pid, int status, Exec* executor) {
+    if (agent_session::owns_child(pid)) {
+        return;
+    }
     if (WIFEXITED(status) || WIFSIGNALED(status)) {
         if (completed_pid_statuses.size() >= 256) {
             completed_pid_statuses.erase(completed_pid_statuses.begin());

@@ -332,6 +332,111 @@ shows the key-binding summary.
 Use
 .B cjshopt keybind profile set vi
 for modal Vi editing.
+.PP
+Persistent sessions have no preset servers or controls.
+Choose a display name, protocol, server command, prefix and two keys.
+.PP
+.nf
+cjshopt agent\-mode session work \-\-protocol codex \e
+  \-\-command 'codex app\-server' \-\-trigger\-prefix '@@' \e
+  \-\-key alt\-g \-\-review\-key alt\-v \-\-steer
+.fi
+.PP
+Use
+.B \-\-protocol acp
+for Agent Client Protocol servers.
+Add
+.B \-\-steer
+only if the server accepts messages during an active turn.
+Otherwise, cjsh keeps the draft until you send it.
+.PP
+In the example, type
+.B @@
+before a message or press
+.B Alt+G
+to send the current buffer.
+When you type the prefix, cjsh adds a space after it.
+The first message starts the server in the current directory.
+The server keeps that directory after you change directories.
+Only the first line of each reply shows the local time.
+cjsh formats the Markdown in each reply if the terminal has colors.
+It summarizes completed tools and file changes.
+Review requests still show the action and scope.
+The status line shows the current activity and elapsed time.
+The next line shows the model, reasoning effort and usage figures
+that the server supplies.
+When the turn ends, cjsh prints these figures below the reply.
+The line with the figures stays until you leave the session with
+.BR /quit .
+.PP
+The server reads the same rules, skills and MCP configuration as its CLI.
+Type
+.B /
+after the prefix and press
+.B Tab
+to see the commands and the skills of the server.
+Use
+.B /model
+to select a model,
+.B /new
+to start a new conversation, and
+.B /status
+to inspect the current one.
+.PP
+Press
+.B Alt+V
+to review requests that the server sends.
+The server can run tools under its own permission policy.
+Use
+.B cjshopt agent\-mode status
+to inspect the session.
+Press
+.B Ctrl+C
+on an empty prompt or use
+.B cjshopt agent\-mode interrupt
+to interrupt the current turn.
+Use
+.B cjshopt agent\-mode stop
+to end the session.
+.PP
+Use
+.B cjshopt agent\-mode resume
+to choose a saved session of the current directory.
+Add
+.BI \-\-id " ID"
+to load a specific session.
+.PP
+You can configure more sessions with other names and prefixes.
+They can share the two keys.
+Without a prefix, the send key uses the session that you used last.
+Add the session name to
+.BR resume ,
+.B interrupt
+or
+.B stop
+to select one session.
+.PP
+By default,
+.B exit
+and
+.B Ctrl+D
+warn you if the agent is working or waiting for review.
+Repeat
+.B exit
+immediately to confirm.
+Use
+.B exit \-\-force
+or
+.B exit \-f
+to skip confirmation.
+.PP
+.B Alt+A
+uses a one\-shot executor.
+Shell history includes submitted prompts from both modes with their prefixes.
+Avoid secrets in prompts.
+Run
+.B cjshopt agent\-mode \-\-help
+for all options.
 .SH FILES
 Each native configuration file also has an alternate location under
 .I ~/.config/cjsh/

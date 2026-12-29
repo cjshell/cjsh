@@ -389,7 +389,8 @@ int exit_confirmation_command(const std::vector<std::string>& args) {
     static const std::vector<std::string> usage_lines = {
         cjshopt_subcommand_usage("exit-confirmation"),
         "Examples:",
-        "  exit-confirmation smart   Confirm only when running or stopped jobs exist (default)",
+        "  exit-confirmation smart   Confirm for running or stopped jobs and active agent turns "
+        "(default)",
         "  exit-confirmation always  Confirm every exit request",
         "  exit-confirmation never   Never confirm exit requests",
         "  exit-confirmation status  Show the current mode"};
@@ -409,13 +410,13 @@ int exit_confirmation_command(const std::vector<std::string>& args) {
     const auto describe_mode = [](config::ExitConfirmationMode mode) -> const char* {
         switch (mode) {
             case config::ExitConfirmationMode::Smart:
-                return "confirm only when running or stopped jobs exist";
+                return "confirm for running or stopped jobs and active agent turns";
             case config::ExitConfirmationMode::Always:
                 return "confirm every exit request";
             case config::ExitConfirmationMode::Never:
                 return "never confirm exit requests";
         }
-        return "confirm only when running or stopped jobs exist";
+        return "confirm for running or stopped jobs and active agent turns";
     };
 
     const auto parse_mode =

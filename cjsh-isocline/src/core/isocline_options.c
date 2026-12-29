@@ -1200,6 +1200,22 @@ ic_public void ic_set_insertion_braces(const char* brace_pairs) {
     }
 }
 
+ic_public void ic_set_literal_input_callback(ic_literal_input_fun_t* callback, void* arg) {
+    ic_env_t* env = ic_get_env();
+    if (env != NULL) {
+        env->literal_input = callback;
+        env->literal_input_arg = arg;
+    }
+}
+
+ic_public void ic_set_typed_text_callback(ic_typed_text_fun_t* callback, void* arg) {
+    ic_env_t* env = ic_get_env();
+    if (env != NULL) {
+        env->typed_text = callback;
+        env->typed_text_arg = arg;
+    }
+}
+
 ic_public bool ic_add_abbreviation(const char* trigger, const char* expansion) {
     ic_env_t* env = ic_get_env();
     if (env == NULL || trigger == NULL || expansion == NULL) {

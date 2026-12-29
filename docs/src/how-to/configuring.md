@@ -77,7 +77,7 @@ Run `cjshopt --help` for the full list. The options used most often:
 | `smart-cd` | Directory suggestions |
 | `history-directory`, `history-directory-subdirs`, `history-directory-parents` | History scope |
 | `history-search-case`, `set-history-max`, `set-completion-max` | History and completion limits |
-| `exit-confirmation` | When `exit` asks for confirmation |
+| `exit-confirmation` | When `exit` asks for confirmation, including while an [agent](editing.md#control-a-conversation) works |
 | `keybind` | Key bindings and profiles |
 | `style_def` | Syntax and prompt styles |
 | `dialect` | Select `cjsh`, `posix` (alias `sh`), `bash`, or `zsh` at runtime. Use `cjshopt dialect status` to check the selection. |
@@ -179,6 +179,8 @@ Use `ic-*` style names directly in both `style_def` and `PS1`.
 
 ```text
 unknown-command  agent-prefix  agent-request  colon  file-argument
+agent-name  agent-heading  agent-strong  agent-emphasis  agent-code
+agent-link  agent-quote  agent-marker  agent-dim  agent-success  agent-failure  agent-command
 path-exists  path-not-exists  glob-pattern  operator  keyword  builtin  system
 variable  assignment-value  string  comment  heredoc-delimiter
 command-substitution  arithmetic  option  number

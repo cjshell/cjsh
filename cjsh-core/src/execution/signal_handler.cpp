@@ -47,6 +47,7 @@
 #include <utility>
 #include <vector>
 
+#include "agent_session.h"
 #include "error_out.h"
 #include "exec.h"
 #include "interpreter_error.h"
@@ -1378,6 +1379,7 @@ void SignalHandler::reap_pending_children(Exec* executor, bool managed_jobs_only
         return;
     }
     s_sigchld_received = 0;
+    agent_session::check_child_exit();
     if (managed_jobs_only) {
         // prompt workers own their captured children. the editor must only poll shell jobs.
         JobManager::instance().update_job_statuses();

@@ -572,7 +572,8 @@ static bool edit_try_expand_abbreviation(ic_env_t* env, editor_t* eb, bool bound
     }
 
     const char* buffer = sbuf_string(eb->input);
-    if (buffer == NULL) {
+    if (buffer == NULL ||
+        (env->literal_input != NULL && env->literal_input(buffer, false, env->literal_input_arg))) {
         return false;
     }
 
@@ -665,4 +666,45 @@ static void edit_insert_char(ic_env_t* env, editor_t* eb, char c) {
         }
     }
     edit_refresh_hint(env, eb);
+}
+
+// Let the application replace typed text.
+static bool edit_insert_replacement(ic_env_t* env, editor_t* eb, code_t c) {
+    unicode_t typed = 0;
+    if (env->typed_text == NULL || !code_is_unicode(c, &typed)) {
+        return false;
+    }
+    uint8_t utf8[5];
+    unicode_to_qutf8(typed, utf8);
+    const char* text = env->typed_text(sbuf_string(eb->input), to_size_t(eb->pos),
+                                       (const char*)utf8, env->typed_text_arg);
+    if (text == NULL) {
+        return false;
+    }
+    if (*text != '\0') {
+        editor_start_modify(eb);
+        const ssize_t nextpos = sbuf_insert_at(eb->input, text, eb->pos);
+        if (nextpos >= 0) {
+            eb->pos = nextpos;
+        }
+        edit_refresh_hint(env, eb);
+    }
+    return true;
+}
+
+// Insert a key that represents text. Return false for other keys.
+static bool edit_insert_typed(ic_env_t* env, editor_t* eb, code_t c) {
+    char chr = 0;
+    unicode_t uchr = 0;
+    if (edit_insert_replacement(env, eb, c)) {
+        return true;
+    }
+    if (code_is_ascii_char(c, &chr)) {
+        edit_insert_char(env, eb, chr);
+    } else if (code_is_unicode(c, &uchr)) {
+        edit_insert_unicode(env, eb, uchr);
+    } else {
+        return false;
+    }
+    return true;
 }

@@ -53,6 +53,8 @@ std::string render_trace_prompt();
 // Write PS4, the text, and a newline to standard error in one write.
 void write_trace_line(std::string_view text);
 
+std::string format_time(const char* fmt);
+
 std::string default_primary_prompt_template();
 
 std::string default_secondary_prompt_template();

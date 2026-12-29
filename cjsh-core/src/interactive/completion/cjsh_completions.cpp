@@ -54,6 +54,7 @@
 #include <utility>
 #include <vector>
 
+#include "agent_completions.h"
 #include "bash/programmable_completion.h"
 #include "builtin.h"
 #include "builtins_completions_handler.h"
@@ -2033,11 +2034,7 @@ void add_history_file_completions(ic_completion_env_t* cenv, const HistoryComple
 
 void cjsh_filename_completer(ic_completion_env_t* cenv, const char* prefix,
                              bool directory_slot = false) {
-    if (ic_stop_completing(cenv)) {
-        return;
-    }
-
-    if (completion_tracker::completion_limit_hit()) {
+    if (ic_stop_completing(cenv) || completion_tracker::completion_limit_hit()) {
         return;
     }
 
@@ -2321,6 +2318,9 @@ void cjsh_default_completer(ic_completion_env_t* cenv, const char* prefix) {
     long raw_cursor = 0;
     const char* raw_input = ic_completion_input(cenv, &raw_cursor);
     if (raw_input != nullptr && raw_cursor >= 0) {
+        if (complete_agent_request(cenv, effective_prefix, cjsh_filename_completer)) {
+            return;
+        }
         command_context =
             completion_context::parse(raw_input, static_cast<std::size_t>(raw_cursor));
         if (command_context.cursor_in_assignment_lhs ||

@@ -250,6 +250,7 @@ static bool test_terminal_queries_without_environment(void) {
     CHECK(!ic_current_loop_refresh_status());
     CHECK(ic_term_get_color_bits() == 4);
     CHECK(!ic_queue_notification("editor unavailable"));
+    CHECK(!ic_queue_styled_notification("[b]editor unavailable[/b]"));
     CHECK(!ic_enable_terminal_region_marking(true));
 
     FILE* output = tmpfile();

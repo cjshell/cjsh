@@ -652,6 +652,28 @@ const std::unordered_map<std::string, CommandDoc>& builtin_command_docs() {
                  make_option("--system-prompt", "Guidance added after CJSH's protocol prompt"),
                  make_option("--trigger-prefix", "Input prefix that selects this executor")});
 
+        auto protocol =
+            make_value_option("--protocol", {}, "Select a protocol", ValueRequirement::Required,
+                              ValueType::Enum, "PROTOCOL", ValueSeparator::Either);
+        protocol.value.choices = {"codex", "acp"};
+        auto session_value = [](const char* option, const char* description, const char* name) {
+            return make_value_option(option, {}, description, ValueRequirement::Required,
+                                     ValueType::Text, name, ValueSeparator::Either);
+        };
+        add_doc("cjshopt-agent-mode-session", "Choose a display name and configure the session",
+                {make_subcommand("off", "Stop all sessions and remove their configuration"),
+                 std::move(protocol),
+                 session_value("--command", "Specify the server command", "COMMAND"),
+                 session_value("--trigger-prefix", "Select the session with this prefix", "PREFIX"),
+                 session_value("--key", "Send the current buffer", "KEY"),
+                 session_value("--review-key", "Review a pending request", "KEY"),
+                 make_option("--steer", "Send messages during a turn if the server supports it"),
+                 session_value("--model", "Require this model before sending a prompt", "MODEL"),
+                 session_value("--resume", "Resume this session in its original directory", "ID")});
+
+        add_doc("cjshopt-agent-mode-resume", "Choose and load a saved agent session",
+                {session_value("--id", "Load the session with this ID", "ID")});
+
         add_doc("cjshopt-agent-mode-key", "Configure the agent activation key",
                 {make_subcommand("default", "Restore the default Alt+A binding"),
                  make_subcommand("off", "Disable direct key activation"),

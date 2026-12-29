@@ -63,6 +63,7 @@
 #endif
 
 #include "agent_mode.h"
+#include "agent_session.h"
 #include "bash/readline_keys.h"
 #include "browser.h"
 #include "cjsh_completions.h"
@@ -224,6 +225,27 @@ bool ignore_history_command(std::string_view submitted, const std::string& expan
     return false;
 }
 
+void record_history(const std::string& command, const std::string& expanded_command,
+                    const std::string& command_directory, int exit_code, long long elapsed_ms) {
+    if (config::history_enabled) {
+        completion_history::apply_environment_history_limits();
+    }
+    if (config::history_enabled && !ignore_history_command(command, expanded_command)) {
+        const std::string exit_code_str = std::to_string(exit_code);
+        const std::string elapsed_ms_str = std::to_string(elapsed_ms);
+        const ic_history_metadata_t metadata[] = {
+            {"timestamp", "0"},
+            {"frequency", "0"},
+            {"code", exit_code_str.c_str()},
+            {"ms", elapsed_ms_str.c_str()},
+            {"cwd", command_directory.c_str()},
+        };
+        history_command_record_entry(expanded_command);
+        ic_history_add_with_metadata(expanded_command.c_str(), metadata,
+                                     sizeof(metadata) / sizeof(metadata[0]));
+    }
+}
+
 CommandProcessResult process_command_line(const std::string& command) {
     // an empty submission should not run hooks or advance exit-warning tracking.
     if (command.empty()) {
@@ -256,22 +278,7 @@ CommandProcessResult process_command_line(const std::string& command) {
                 std::cout << expanded_command << '\n';
             }
             if (expansion_result.print_only) {
-                if (config::history_enabled) {
-                    completion_history::apply_environment_history_limits();
-                }
-                if (config::history_enabled && !ignore_history_command(command, expanded_command)) {
-                    const std::string command_directory = history_working_directory();
-                    const ic_history_metadata_t metadata[] = {
-                        {"timestamp", "0"},
-                        {"frequency", "0"},
-                        {"code", "0"},
-                        {"ms", "0"},
-                        {"cwd", command_directory.c_str()},
-                    };
-                    history_command_record_entry(expanded_command);
-                    ic_history_add_with_metadata(expanded_command.c_str(), metadata,
-                                                 sizeof(metadata) / sizeof(metadata[0]));
-                }
+                record_history(command, expanded_command, history_working_directory(), 0, 0);
                 pipeline_status_utils::set_last_status_env(0);
                 return {cjsh_env::exit_requested(), 0};
             }
@@ -329,23 +336,7 @@ CommandProcessResult process_command_line(const std::string& command) {
 
     // history is added explicitly after execution so its metadata includes status,
     // elapsed time, and the directory from which this command was invoked.
-    if (config::history_enabled) {
-        completion_history::apply_environment_history_limits();
-    }
-    if (config::history_enabled && !ignore_history_command(command, expanded_command)) {
-        const std::string exit_code_str = std::to_string(exit_code);
-        const std::string elapsed_ms_str = std::to_string(static_cast<long long>(elapsed_ms));
-        const ic_history_metadata_t metadata[] = {
-            {"timestamp", "0"},
-            {"frequency", "0"},
-            {"code", exit_code_str.c_str()},
-            {"ms", elapsed_ms_str.c_str()},
-            {"cwd", command_directory.c_str()},
-        };
-        history_command_record_entry(expanded_command);
-        ic_history_add_with_metadata(expanded_command.c_str(), metadata,
-                                     sizeof(metadata) / sizeof(metadata[0]));
-    }
+    record_history(command, expanded_command, command_directory, exit_code, elapsed_ms);
     // amortize allocator maintenance across commands instead of trimming after each builtin.
     static auto last_memory_cleanup = command_end_time;
     if (command_end_time - last_memory_cleanup >= std::chrono::seconds(5)) {
@@ -367,6 +358,9 @@ void update_job_management(bool at_prompt = true) {
     JobManager::instance().cleanup_finished_jobs(at_prompt);
 }
 
+bool reading_command = false;
+bool agent_event = false;
+
 // wake readline through editor events instead of running shutdown or interrupt
 // handling inside its polling callback. the outer loop dispatches pending signals.
 void handle_readline_event(void*) {
@@ -382,6 +376,7 @@ void handle_readline_event(void*) {
     // poll children without executing signal traps inside the editor. notifications
     // are copied into isocline's queue and printed after this callback returns.
     update_job_management(false);
+    agent_event = true;
 }
 
 std::string generate_prompt() {
@@ -472,12 +467,14 @@ std::optional<std::string> get_next_command() {
         cjsh_filesystem::reset_interactive_path_cache();
         (void)ic_set_history_directory(history_working_directory().c_str());
         prompt::set_prompt_refresh_allowed(true);
+        reading_command = true;
         ic_readline_result_t readline_result =
             resuming_after_idle ? ic_readline_with_status_at_cursor(
                                       prompt_state.prompt_text.c_str(), inline_right_ptr,
                                       resume_input.c_str(), resume_cursor_pos)
                                 : ic_readline_with_status(prompt_state.prompt_text.c_str(),
                                                           inline_right_ptr, nullptr);
+        reading_command = false;
         // leave editor terminal modes before dispatching hooks or shell code.
         // async prompt refresh is allowed only while readline owns the display.
         prompt::set_prompt_refresh_allowed(false);
@@ -916,12 +913,35 @@ void initialize_isocline() {
     (void)ic_enable_multiline_continuation_retention(true);
     ic_set_prompt_marker("", nullptr);
     ic_set_unhandled_key_handler(handle_runoff_bind, nullptr);
+    ic_set_literal_input_callback(
+        [](const char* input, bool submit, void*) {
+            return input && agent_mode::matching_trigger_prefix_length(input) &&
+                   (!submit || agent_mode::handle_runoff_key(IC_KEY_ENTER));
+        },
+        nullptr);
+    ic_set_typed_text_callback(
+        [](const char* input, size_t cursor, const char* typed, void*) -> const char* {
+            static std::string text;
+            auto spaced = agent_mode::space_after_prefix(input, cursor, typed);
+            text = std::move(spaced).value_or("");
+            return spaced ? text.c_str() : nullptr;
+        },
+        nullptr);
     ic_set_readline_event_callback(handle_readline_event, nullptr);
     ic_set_command_palette_entry_handler(handle_command_palette_entry, nullptr);
     refresh_command_palette_entries();
     (void)ic_bind_key(IC_KEY_EVENT_PROMPT_REFRESH, IC_KEY_ACTION_RUNOFF);
     agent_mode::apply_key_bindings();
-    ic_set_status_message_callback(status_line::create_below_syntax_message, nullptr);
+    // Only the outer editor can flush a batch. Nested menus also receive signal callbacks.
+    ic_set_status_message_callback(
+        [](const char* input, void* arg) {
+            if (reading_command && agent_event) {
+                agent_event = false;
+                agent_session::drain();
+            }
+            return status_line::create_below_syntax_message(input, arg);
+        },
+        nullptr);
     ic_set_status_message_debounce(IC_STATUS_MESSAGE_DEBOUNCE_MS);
     ic_set_check_for_continuation_or_return_callback(continuation_or_return_callback, nullptr);
     (void)ic_enable_terminal_region_marking(true);
@@ -980,12 +1000,17 @@ void main_process_loop() {
         }
     }
 
+    agent_session::stop();
     (void)ic_enable_typeahead(false);
 }
 
 // transition from startup into a real prompt session. interactive -c and script
 // invocations bypass this path even though they can load interactive startup files.
 }  // namespace
+
+void record_agent_query(const std::string& entry) {
+    record_history(entry, entry, history_working_directory(), 0, 0);
+}
 
 void start_interactive_process() {
     shell->begin_interactive_input();

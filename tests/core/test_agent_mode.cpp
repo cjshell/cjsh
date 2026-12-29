@@ -28,21 +28,29 @@
 
 #include <algorithm>
 #include <chrono>
+#include <condition_variable>
 #include <cstdio>
 #include <cstdlib>
 #include <fstream>
 #include <iostream>
 #include <memory>
+#include <mutex>
 #include <optional>
 #include <sstream>
 #include <stdexcept>
 #include <string>
+#include <string_view>
 #include <utility>
 #include <vector>
 
+#include <fcntl.h>
+#include <sys/wait.h>
 #include <unistd.h>
 
+#include "agent_json.h"
 #include "agent_mode.h"
+#include "agent_session.h"
+#include "agent_transport.h"
 #include "cjshopt_command.h"
 #include "exec.h"
 #include "isocline.h"
@@ -519,10 +527,11 @@ bool test_literal_control_display() {
 bool test_configuration_validation_and_state() {
     bool ok = true;
     int status = -1;
-    ok &= expect(capture_command_output({"agent-mode", "reset"}, &status)
-                             .find("executor configuration cleared") != std::string::npos &&
-                     status == 0,
-                 "reset reports that it cleared executor configuration");
+    ok &= expect(
+        capture_command_output({"agent-mode", "reset"}, &status)
+                    .find("cleared the executor and session settings") != std::string::npos &&
+            status == 0,
+        "reset reports that it cleared executor configuration");
     ok &= expect(agent_mode::palette_entry_enabled(), "agent mode should default to enabled");
     ok &= expect(capture_command_output({"agent-mode", "status"}).find("Executors: none") !=
                      std::string::npos,
@@ -674,6 +683,198 @@ bool test_key_configuration_and_precedence() {
     return ok;
 }
 
+bool test_protocol_frames() {
+    const std::string query = "two lines\n\"quote\"\\\t🙂" + std::string("\0", 1);
+    const std::string frame = R"({"id":"\uD83D\uDE00","data":[-0.15e+3,null,true,false,)" +
+                              agent_json::quote(query) + "]}";
+    agent_json::Value value;
+    if (!expect(agent_json::Reader(frame).parse(value), "parse the protocol frame") ||
+        !expect(value["id"].text == "😀" && value["data"].items.size() == 5,
+                "preserve IDs and array entries") ||
+        !expect(
+            value["data"].items[0].raw == "-0.15e+3" && value["data"].items.back().text == query,
+            "preserve raw numbers and literal query bytes")) {
+        return false;
+    }
+    for (const auto& invalid : std::vector<std::string>{
+             "1e+", "-.0", "03", "2.", ".5", "1 2", "{}x", R"({"id":1,"\u0069d":2})", "[true,]",
+             R"({"name":"\uDC00"})", "\"\xC0\xAC\"", "\"\xF4\x90\x80\x80\"",
+             std::string(66, '[') + std::string(66, ']')}) {
+        agent_json::Value item;
+        if (!expect(!agent_json::Reader(invalid).parse(item), "reject malformed protocol frames")) {
+            return false;
+        }
+    }
+    return true;
+}
+
+bool test_private_pipes() {
+    std::mutex mutex;
+    std::condition_variable ready;
+    std::string received;
+    auto receive = [&](std::string_view data) {
+        std::lock_guard<std::mutex> lock(mutex);
+        received = data;
+        ready.notify_one();
+        return true;
+    };
+    agent_session::Transport transport;
+    std::vector<int> free_descriptors;
+    for (int fd = 3; fd < 128; ++fd) {
+        if (fcntl(fd, F_GETFD) == -1) {
+            free_descriptors.push_back(fd);
+        }
+    }
+    const std::string payload(256 * 1024, 'a');
+    if (!expect(
+            !transport.start({}, receive) && !transport.start({"/missing/cjsh-server"}, receive),
+            "reject an empty or missing command") ||
+        !expect(transport.start({"/bin/cat"}, receive), "open private pipes") ||
+        !expect(!transport.send(std::string(agent_session::max_frame, 'b')),
+                "reject excess data") ||
+        !expect(transport.send(payload), "queue a frame larger than a pipe")) {
+        return false;
+    }
+    {
+        std::unique_lock<std::mutex> lock(mutex);
+        if (!expect(
+                ready.wait_for(lock, std::chrono::seconds(5), [&] { return received == payload; }),
+                "return every byte after partial writes")) {
+            return false;
+        }
+    }
+    // Subshells can run builtins before exec closes descriptors with FD_CLOEXEC.
+    const pid_t child = fork();
+    if (child == 0) {
+        for (int fd : free_descriptors) {
+            if (fcntl(fd, F_GETFD) != -1) {
+                _exit(1);
+            }
+        }
+        _exit(0);
+    }
+    int status = 0;
+    if (!expect(child > 0 && waitpid(child, &status, 0) == child && WIFEXITED(status) &&
+                    WEXITSTATUS(status) == 0,
+                "keep session descriptors out of builtin subshells")) {
+        return false;
+    }
+    transport.stop();
+    if (!expect(transport.start({"/bin/sh", "-c", "exec sleep 20"}, receive),
+                "start an unresponsive reader") ||
+        !expect(transport.send(payload), "queue a message without blocking the caller")) {
+        return false;
+    }
+    const auto start = std::chrono::steady_clock::now();
+    transport.stop();
+    return expect(std::chrono::steady_clock::now() - start < std::chrono::seconds(4),
+                  "bound shutdown even with a full pipe");
+}
+
+bool test_session_controls() {
+    bool ok = expect_command({"agent-mode", "reset"}, 0, "prepare the session settings");
+    ok &= expect_command({"agent-mode", "session"}, 1, "require a label");
+    for (const auto* name : {"codex", "opencode", "agy", "acp"}) {
+        ok &= expect_command({"agent-mode", "session", name}, 1, "never infer session settings");
+    }
+    const std::vector<std::string> setup{"agent-mode",
+                                         "session",
+                                         "review",
+                                         "--protocol=codex",
+                                         "--command=codex app-server",
+                                         "--trigger-prefix=@@",
+                                         "--key=alt-g",
+                                         "--review-key=alt-v"};
+    for (auto it = setup.begin() + 2; it != setup.end(); ++it) {
+        auto missing = setup;
+        missing.erase(missing.begin() + (it - setup.begin()));
+        ok &= expect_command(missing, 1, "require each session setting");
+    }
+    for (const auto* label : {"off", "--command", "[spoof]", "bad\nname", ""}) {
+        auto invalid = setup;
+        invalid[2] = label;
+        ok &= expect_command(invalid, 1, "reject a reserved or invalid display name");
+    }
+    auto missing_value = setup;
+    missing_value.insert(missing_value.end(), {"--model", "--steer"});
+    ok &= expect_command(missing_value, 1, "a switch cannot supply a missing option value");
+    ok &= expect(
+        !agent_mode::matching_trigger_prefix_length("@@ prompt") &&
+            !key_uses_action("alt-g", IC_KEY_ACTION_RUNOFF) &&
+            !key_uses_action("alt-v", IC_KEY_ACTION_RUNOFF) &&
+            capture_command_output({"agent-mode", "status"}).find("Session:") == std::string::npos,
+        "incomplete configurations must leave the prefix and bindings free");
+    ok &= expect_command({"agent-mode", "interrupt"}, 1, "require a running turn");
+    ok &= expect_command({"agent-mode", "stop"}, 0, "allow repeated stop requests");
+    for (const auto* option : {"--unknown=1", "--command", "--command=''", "--review-key=alt-a",
+                               "--trigger-prefix=  ", "--trigger-prefix=a\nb", "--key=enter",
+                               "--key=ctrl-c", "--key=ctrl-d", "--key=x", "--key=alt-v",
+                               "--resume=", "--protocol=other", "--steer=yes"}) {
+        auto invalid = setup;
+        const std::string name = std::string(option).substr(0, std::string_view(option).find('='));
+        invalid.erase(
+            std::remove_if(invalid.begin(), invalid.end(),
+                           [&](const auto& word) { return word.rfind(name + "=", 0) == 0; }),
+            invalid.end());
+        invalid.emplace_back(option);
+        ok &= expect_command(invalid, 1, "reject an invalid session option");
+    }
+    for (const auto* option : {"--steer", "--protocol=acp", "--resume=x"}) {
+        auto duplicate = setup;
+        duplicate.insert(duplicate.end(), {option, option});
+        ok &= expect_command(duplicate, 1, "reject duplicate session options");
+    }
+    ok &= expect_command(setup, 0, "configure a session with an arbitrary label");
+    ok &= expect(!agent_session::running() && !agent_session::interrupt(),
+                 "configuration must leave the harness stopped");
+    ok &= expect(agent_mode::matching_trigger_prefix_length("@@ prompt") == 2 &&
+                     !agent_mode::matching_trigger_prefix_length("@ prompt") &&
+                     key_uses_action("alt-g", IC_KEY_ACTION_RUNOFF) &&
+                     key_uses_action("alt-v", IC_KEY_ACTION_RUNOFF) &&
+                     key_uses_action("alt-a", IC_KEY_ACTION_RUNOFF),
+                 "reserve separate session and one-shot controls");
+    ok &= expect_command({"agent-mode", "set", "--command=true", "--trigger-prefix=@@ "}, 1,
+                         "reject a one-shot prefix that would intercept session history");
+    ok &= expect_command({"agent-mode", "key", "alt-v"}, 1, "reserve the review key");
+    ok &= expect_command({"agent-mode", "session", "agy"}, 1, "reject a partial reconfiguration");
+    const auto status = capture_command_output({"agent-mode", "status"});
+    ok &= expect(status.find("review  stopped") != std::string::npos &&
+                     status.find("Protocol: codex") != std::string::npos &&
+                     status.find("Steering: off") != std::string::npos,
+                 "retain the explicit settings after a rejected change");
+    config::set_shell_dialect(config::ShellDialect::Posix);
+    ok &= expect(!agent_mode::matching_trigger_prefix_length("@@ prompt"), "respect POSIX mode");
+    config::set_shell_dialect(config::ShellDialect::Cjsh);
+    ok &= expect_command({"agent-mode", "session", "off"}, 0, "remove the session settings");
+    ok &= expect(!key_uses_action("alt-g", IC_KEY_ACTION_RUNOFF) &&
+                     !key_uses_action("alt-v", IC_KEY_ACTION_RUNOFF) &&
+                     !key_uses_action("enter", IC_KEY_ACTION_RUNOFF),
+                 "release session bindings");
+    ok &= expect_command({"agent-mode", "set", "--command=true", "--trigger-prefix=@@"}, 0,
+                         "configure an existing one-shot prefix");
+    ok &= expect_command(setup, 1, "keep the one-shot prefix");
+    ok &= expect_command(
+        {"agent-mode", "session", "custom-agent", "--protocol=acp", "--command=wrapper --stdio",
+         "--trigger-prefix=ask:", "--key=F3", "--review-key=F4", "--steer"},
+        0, "accept distinct custom controls");
+    ok &= expect(
+        capture_command_output({"agent-mode", "status"}).find("Steering: on") != std::string::npos,
+        "enable steering only on request");
+    ok &= expect(agent_mode::matching_trigger_prefix_length("ask:hello") == 4 &&
+                     key_uses_action("F3", IC_KEY_ACTION_RUNOFF) &&
+                     key_uses_action("F4", IC_KEY_ACTION_RUNOFF),
+                 "install custom controls");
+    ok &= expect_command({"agent-mode", "reset"}, 0, "reset the session");
+    ok &= expect(!agent_mode::matching_trigger_prefix_length("ask:hello"), "clear the prefix");
+    ok &= expect_command({"agent-mode", "set", "--command=true", "--trigger-prefix=@"}, 0,
+                         "configure an existing short prefix");
+    ok &= expect_command({"agent-mode", "set", "--command=false"}, 0, "add a fallback executor");
+    ok &= expect(agent_mode::matching_trigger_prefix_length("@ text") == 1,
+                 "preserve an explicit executor prefix when choosing a history prefix");
+    ok &= expect_command({"agent-mode", "reset"}, 0, "restore the default controls");
+    return ok;
+}
+
 bool test_clear_selectors() {
     bool ok = true;
     ok &= expect_command({"agent-mode", "reset"}, 0, "reset should prepare clear tests");
@@ -746,6 +947,9 @@ int main() {
         {"configuration validation and state", test_configuration_validation_and_state},
         {"key configuration and precedence", test_key_configuration_and_precedence},
         {"clear selectors", test_clear_selectors},
+        {"protocol frames", test_protocol_frames},
+        {"private pipes", test_private_pipes},
+        {"session controls", test_session_controls},
     };
     size_t failed = 0;
     for (const auto& [name, test] : tests) {

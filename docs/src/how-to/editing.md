@@ -125,7 +125,9 @@ string  comment  variable  number  operator
 file-argument  option  glob-pattern  path-exists  path-not-exists
 assignment-value  command-substitution  arithmetic  heredoc-delimiter
 function-definition  history-expansion
-agent-prefix  agent-request
+agent-prefix  agent-request  agent-name  agent-heading  agent-strong
+agent-emphasis  agent-code  agent-link  agent-quote  agent-marker
+agent-dim  agent-success  agent-failure  agent-command
 ic-prompt  ic-hint  ic-error  ic-info  ic-emphasis
 ic-source  ic-diminish  ic-bracematch  ic-whitespace-char
 ic-linenumbers  ic-linenumber-current
@@ -323,28 +325,32 @@ cjsh-widget accept
 
 ## Agent-assisted command writing
 
-cjsh sends the current buffer to an AI executor that reads standard input. It does not pick a
-provider or store credentials. The executor returns JSON. cjsh shows command suggestions in a menu
-or prints a text answer to a general question.
+For a single request, cjsh sends the current buffer to an executor through standard input.
+The executor returns JSON. cjsh shows suggestions in a menu or prints a text answer.
+Your executor supplies the provider and manages its credentials.
 
 ```bash
 cjshopt agent-mode set \
-  --trigger-prefix '@@ ' \
+  --trigger-prefix 'ask:' \
   --system-prompt 'Prefer portable commands and flag destructive behavior.' \
   --command '/path/to/agent-executor'
 ```
 
 Replace `/path/to/agent-executor` with a command that reads standard input and writes the JSON response.
 
-Then type:
+Type a request with the configured prefix. cjsh adds a space after the prefix.
 
 ```text
-@@ find the largest files under this directory
+ask: find the largest files under this directory
 ```
 
-Press `Enter`, pick a suggestion with `Up`/`Down`, and press `Tab` or `Enter` to load it into the
-editor for review. `Esc` keeps the original buffer. Press `Alt+A` to invoke the agent on the current
-buffer, or use **Ask agent** from the command palette. Other controls:
+1. Press `Enter` to send the request.
+2. Select a suggestion with `Up` or `Down`.
+3. Press `Tab` or `Enter` to insert the suggestion for review. `Esc` keeps the original buffer.
+4. Press `Enter` again to run the command.
+
+You can also press `Alt+A` or choose **Ask agent** from the command palette.
+Use these commands to inspect or change the configuration.
 
 ```bash
 cjshopt agent-mode status
@@ -354,9 +360,303 @@ cjshopt agent-mode clear --all
 cjshopt agent-mode reset
 ```
 
-Start with `--no-agent` to keep agent mode off even when configured. cjsh sends the protocol,
-configured instructions, and request to the executor's standard input. Existing executors must
-read standard input instead of a final command argument.
+Start cjsh with `--no-agent` to disable both modes during startup. Use `cjshopt agent-mode on` to enable them explicitly.
+An executor must read the protocol, instructions and request from standard input.
+
+## Persistent agent sessions
+
+You can keep one conversation open while you work at the prompt.
+cjsh has no preset servers, prefixes or keys for persistent sessions.
+Install and authenticate the CLI you want to use. Choose a display name and supply all five settings.
+
+| Setting | Purpose |
+| --- | --- |
+| `--protocol` | Use `codex` for Codex App Server or `acp` for Agent Client Protocol v1. |
+| `--command` | Specify the server executable and its arguments. cjsh does not interpret shell operators in this string. |
+| `--trigger-prefix` | Select the session when you type this prefix before a message. |
+| `--key` | Send the current buffer. |
+| `--review-key` | Review a request or recover a rejected message. |
+
+cjsh uses the name to label requests and notices. The name selects no program, protocol or settings.
+Use up to 64 bytes for the name. Avoid square brackets and an initial `-`. The word `off` removes the configuration.
+Use one of these examples in your shell or adapt it for `~/.cjshrc`.
+
+This Codex example enables steering and uses the label `[work]` for notices.
+
+```bash
+cjshopt agent-mode session work --protocol codex --command 'codex app-server' \
+  --trigger-prefix '@@' --key alt-g --review-key alt-v --steer
+```
+
+For OpenCode, omit `--steer`. cjsh then keeps a second message in the editor until the current turn ends.
+
+```bash
+cjshopt agent-mode session build --protocol acp --command 'opencode acp' \
+  --trigger-prefix 'build:' --key alt-g --review-key alt-v
+```
+
+For Antigravity, this example enables steering over ACP.
+
+```bash
+cjshopt agent-mode session pair --protocol acp --command 'agy acp' \
+  --trigger-prefix 'talk:' --key alt-g --review-key alt-v --steer
+```
+
+You can configure all three. See [Use several sessions](#use-several-sessions).
+
+The first message starts the server in the current directory. Startup and noninteractive commands do not start it.
+With the Codex example, type `@@` before a message or press `Alt+G` to send the current buffer.
+When you type the prefix, cjsh adds a space after it. If you also type the space, cjsh keeps one.
+The following requests use one conversation.
+
+```text
+@@ identify the test for alias expansion
+git status --short
+@@ explain the first assertion in that test
+```
+
+cjsh sends the message as text. The intervening shell command and its output stay in the terminal.
+Replies appear above the editor. Only the first line of each reply shows the local time.
+The remaining lines align with the reply text. When a tool finishes, cjsh prints one short summary.
+When a turn ends, cjsh prints the model, the usage figures and the duration of the turn.
+
+```text
+10:42:08  I found the alias test.
+          I will check the assertion.
+  • Read test_alias.sh
+10:42:10  The assertion checks the expanded command.
+          Model small · Effort low · Tokens 12345 · 14s
+```
+
+cjsh omits raw tool output and completed patches from the transcript.
+A failed command shows its exit code when the server supplies one.
+Review requests still show the action and scope.
+During a foreground command, cjsh reads the server pipes and waits to display replies.
+cjsh reports excess output that it omits.
+
+!!! warning "History and tool access"
+    Shell history includes submitted prompts from both modes, with their prefixes. Avoid secrets in prompts.
+    The server inherits the environment and can read or change files under its own policy.
+    It can run a tool without asking cjsh for approval. Check the server policy before you send a prompt.
+    Avoid editing the same files as the agent.
+
+### Use commands, skills and files
+
+The server reads the same user and project configuration as its CLI.
+Your rules, skills, MCP servers, permission policy and login apply to the messages that you send from cjsh.
+
+Type these forms after the prefix. Press `Tab` to see the available names with their descriptions.
+
+| Text | Effect |
+| --- | --- |
+| `/name` | Run a command or a skill of the server, or one of the commands below. |
+| `$name` | Mention a Codex skill in a message. |
+| `@path` | Complete the path of a file in a message. |
+
+```text
+@@ /model small
+@@ /status
+@@ $release Prepare the notes for @CHANGELOG.md
+```
+
+If no server runs, `Tab` after `/` starts it in the current directory and waits for its commands.
+`Tab` starts no conversation with Codex. An ACP server supplies its commands only after cjsh opens a conversation.
+A path such as `/usr/bin` at the start of a message stays text.
+
+cjsh supplies these commands for every server. They replace server commands with the same name.
+
+| Command | Effect |
+| --- | --- |
+| `/new`, `/clear` | Start a new conversation in the current directory. Keep the model and the other settings that you selected. |
+| `/resume` | [Choose a saved session](#resume-a-saved-session) of this directory. |
+| `/status` | Show the directory, the settings, the usage and the conversation ID. |
+| `/quit`, `/exit` | Leave the session and keep the shell. The status line of the session clears. |
+
+These commands change a setting. Without a value, each command opens a menu if the server supplies the choices.
+
+| Command | Server | Effect |
+| --- | --- | --- |
+| `/model` | All | Select a model. |
+| `/effort` | Codex, and ACP servers that offer it | Select the reasoning effort. |
+| `/mode` and other names | ACP servers that offer them | Select a mode, such as `plan`, or another setting of the server. |
+
+Codex applies a new setting with your next message. ACP servers apply it immediately.
+To change the approval policy or the sandbox of Codex, edit its `config.toml` file.
+
+All other commands come from the server. An ACP server lists its own commands.
+Codex App Server lists its skills and models, but not the commands of the Codex CLI, such as `/compact` and `/review`.
+Use the Codex CLI for those commands.
+
+### Read formatted replies
+
+If the terminal has colors, cjsh formats the Markdown in each reply:
+
+- Headings, emphasis, inline code and links have styles.
+- Lists and quotes keep their indentation when a line wraps.
+- Tables have aligned columns that fit the terminal.
+- Code blocks have syntax colors for the language that the reply names. A `diff` block shows added and removed lines in different colors.
+
+A file change that awaits review also shows its diff in color.
+cjsh prints each line when it is complete. A table appears when its last row arrives.
+
+Use `cjshopt style_def` to change the [`agent-*` styles](configuring.md#named-styles).
+Start cjsh with `--no-syntax-highlighting` to remove the syntax colors from code blocks.
+Without colors, such as with `--no-colors`, cjsh prints the Markdown source.
+
+### Read the status line
+
+During a turn, the moving highlight shows the current activity and elapsed time.
+For example, you can see a command, a plan step, a request for review or a partial reply.
+The next line shows the model, reasoning effort and usage figures that the server supplies.
+
+```text
+Running [2s]: git status  Ctrl+C to interrupt
+Model small · Effort low · Tokens 12345 · Quota 5h 75% left, 7d 92% left
+```
+
+- `Effort` shows the current reasoning level. If the server omits the level, cjsh omits this field.
+- Codex can report the token total for the thread and the percentage of quota left for each window.
+- ACP servers can report context use, context capacity and cost.
+- cjsh omits unavailable figures.
+
+When the turn ends, cjsh prints its figures and its duration below the reply.
+The activity line clears. The other line stays until you leave the session, so you can see that the conversation is open.
+
+```text
+Model small · Effort low · Tokens 12345  @@ /quit to leave
+```
+
+- To continue the conversation, type the prefix and a message.
+- To leave the session, use `/quit` or `/exit` after the prefix, or run `cjshopt agent-mode stop`. The server stops and keeps the conversation. Use `/resume` to continue it later.
+- If several sessions are open, each one has a line with its name.
+
+On narrow terminals, cjsh shortens the labels and marks clipped text with `...`.
+Run `cjshopt agent-mode status` to see all available figures.
+Use `--no-color` to keep the timer without the moving highlight.
+Use `cjshopt status-line off` to hide both lines.
+
+### Control a conversation
+
+| Action | Effect |
+| --- | --- |
+| `cjshopt agent-mode status` | Show the name, program, protocol, steering setting and controls. An active session also shows its directory, state, ID, pending requests, model, reasoning effort and available usage figures. |
+| `Ctrl+C` on an empty prompt | Interrupt the turn of the session that you used last. The conversation stays open. |
+| `cjshopt agent-mode interrupt [NAME]` | Interrupt the turn from a command. Without a name, interrupt each active turn. |
+| `cjshopt agent-mode stop [NAME]` | End the session. The next message starts a new conversation in the current directory. |
+| `cjshopt agent-mode resume [NAME]` | Choose a saved session. See [Resume a saved session](#resume-a-saved-session). |
+| `cjshopt agent-mode session NAME off` | End the session and remove its settings. Keep the other sessions. |
+| `cjshopt agent-mode session off` | End all sessions and remove their settings. Keep the one-shot executors. |
+| `cjshopt agent-mode off` | Stop the servers and disable both modes. `on` restores their settings. |
+| `cjshopt agent-mode reset` | Stop the servers and clear both configurations. Restore the default one-shot key. |
+
+If the prompt contains text, `Ctrl+C` clears that text and the turn continues.
+During a foreground command, `Ctrl+C` interrupts that command and not the agent.
+After an interrupt, cjsh waits until the server confirms it. If the server does not reply, use `stop`.
+If you interrupt a session before the server accepts your first message, cjsh keeps the message.
+Press your review key at an empty prompt to recover it.
+
+By default, `exit` and `Ctrl+D` warn you if an agent is still working or waiting for review.
+Repeat `exit` immediately to confirm. Use `exit --force` or `exit -f` to skip the warning.
+An idle conversation does not trigger this warning. `cjshopt exit-confirmation never` disables it.
+
+The session keeps its original directory after `cd`. cjsh shows that directory when it differs.
+Use `/new` to start a conversation in the current directory.
+Stop the session before you change its `cjshopt` settings.
+
+### Resume a saved session
+
+The server keeps the conversations. cjsh can list and load those of the current directory.
+
+1. Change to the original directory of the conversation.
+2. Run `cjshopt agent-mode resume`. Add the session name if you configured more than one.
+3. Select a conversation with `Up` or `Down`. The newest is first.
+4. Press `Enter` to load it. `Esc` closes the menu and changes nothing.
+
+```bash
+cjshopt agent-mode resume work
+```
+
+cjsh prints your last message and the last reply. The next message continues the conversation.
+If you type while cjsh waits for the list, the menu does not open. Press your review key to open it.
+Finish or interrupt the current turn before you resume another conversation.
+
+The menu shows up to 200 conversations. To load any other conversation, supply its ID.
+`cjshopt agent-mode status` shows the ID of the current conversation.
+
+```bash
+cjshopt agent-mode resume work --id THREAD_ID
+```
+
+You can also add `--resume THREAD_ID` to the `session` command. cjsh then loads the conversation with your first message.
+It uses that ID once.
+
+cjsh checks the saved directory before it sends a message.
+If the session disconnects, check any file changes before you retry. cjsh never resends a request automatically.
+
+### Use several sessions
+
+Give each session its own name and prefix. The sessions can share the send key and the review key.
+
+```bash
+cjshopt agent-mode session work --protocol codex --command 'codex app-server' \
+  --trigger-prefix '@@' --key alt-g --review-key alt-v --steer
+cjshopt agent-mode session build --protocol acp --command 'opencode acp' \
+  --trigger-prefix 'build:' --key alt-g --review-key alt-v
+```
+
+- A prefix selects its session.
+- The send key uses the session that you used last if the text has no prefix. Before the first message, it uses the first session that you configured.
+- The review key opens the oldest request of all sessions that use the key.
+- `Ctrl+C` interrupts one turn. The status line shows which one.
+
+While more than one server runs, a line such as `[build]` shows which session wrote the text below it.
+The status line shows the name before each activity.
+
+### Choose controls, steering and a model
+
+Use a different prefix for each executor and session. The longest matching prefix wins.
+The send key, the review key and the one-shot key must differ from each other.
+Add `--steer` only if the server accepts messages during an active turn.
+Without this option, cjsh keeps the second message in the editor. It never sends a draft automatically.
+
+Add `--model MODEL_ID` to require a specific model. Check the requested model and resume ID with `cjshopt agent-mode status` before the first message.
+If the server cannot select the model, cjsh withholds the prompt.
+Without that option the server chooses its default, which can differ from its interactive CLI.
+
+Both keys and typed prefixes create recallable history entries. A one-shot executor without an explicit prefix uses `@ ` for recall.
+cjsh adds another `@` if a prefix already uses that name. Normal history filters and duplicate rules apply.
+Use `Up` or `Ctrl+R` to recall a prompt with the same configuration.
+If the server rejects a message, press your review key at an empty prompt to recover it.
+
+### Review a request
+
+1. Read the request ID, action and scope above the prompt.
+2. Press your review key to inspect the oldest pending request. The Codex example uses `Alt+V`.
+3. Choose a response. The default leaves the request pending.
+4. To confirm a grant, press the review key again as your next key.
+
+Ordinary typing and pasted text cannot approve requests. A command or patch grant applies once.
+A Codex permission grant applies to the current turn. cjsh offers no permanent grant.
+cjsh displays single-choice questions separately and declines unsupported forms, including secret input.
+
+### Server differences
+
+| Server | During an active turn | Recovery and controls |
+| --- | --- | --- |
+| [Codex App Server](https://learn.chatgpt.com/docs/app-server) 0.180.0 | Enable `--steer` to send a message to the current turn. | List and resume saved threads. Review commands, patches and permissions separately. |
+| [OpenCode ACP](https://opencode.ai/docs/cli/acp/) 2.5.1 | Keep the draft until the turn ends. | List and resume saved sessions. In testing, a denied tool ended the turn as cancelled. |
+| [Antigravity ACP](https://antigravity.google/docs/ide/extensions/acp/) 1.6.4 | Enable `--steer` to send a message to the current turn. | List and resume saved CLI sessions. The test server ran workspace commands without an approval request. |
+| Other [ACP servers](https://agentclientprotocol.com/protocol/v1/prompt-turn) | Check the server before you enable `--steer`. | Require ACP v1 over standard input and output. Resume requires a directory listing and load or resume support. |
+
+cjsh summarizes tools and file changes from the events that the server supplies. The native CLI retains its full-screen panels.
+Use the native CLI for these features:
+
+- Image attachments
+- The plan mode of Codex, which its stable protocol does not offer
+- Questions that need free text or more than one answer, and forms of MCP servers
+- The slash commands of the Codex CLI that this page does not list
+
+cjsh offers no ACP client file or terminal services.
 
 ## Open the buffer in a browser
 

@@ -30,7 +30,9 @@
 #define CJSH_CORE_SRC_INTERACTIVE_MAIN_LOOP_H
 
 #include <chrono>
+#include <string>
 
+void record_agent_query(const std::string& entry);
 void start_interactive_process();
 std::chrono::steady_clock::time_point& startup_begin_time();
 

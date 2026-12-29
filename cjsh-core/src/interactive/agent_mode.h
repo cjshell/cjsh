@@ -34,9 +34,14 @@
 #include <optional>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 using ic_keycode_t = unsigned int;
+
+namespace agent_session {
+struct Config;
+}
 
 namespace agent_mode {
 
@@ -81,6 +86,9 @@ void apply_key_bindings();
 // Handle an isocline runoff key. Returns true only when the feature consumed it.
 bool handle_runoff_key(ic_keycode_t key);
 
+// Whether Ctrl+C on an empty prompt interrupts a busy session.
+bool interrupt_key_installed();
+
 // Run agent assistance from the command palette.
 bool handle_palette_entry();
 
@@ -91,6 +99,17 @@ bool palette_entry_enabled();
 // of the buffer. The syntax highlighter uses this to render agent requests as
 // natural language instead of attempting to parse them as shell commands.
 std::optional<std::size_t> matching_trigger_prefix_length(std::string_view buffer);
+
+// Return the session that receives this input, or null. Its prefix starts the input.
+agent_session::Config* session_for(std::string_view buffer);
+
+// Return the offset and the size of the slash command that the session can run now.
+std::optional<std::pair<std::size_t, std::size_t>> command_range(std::string_view buffer);
+
+// Return the text to insert for a typed character, so that one space follows a trigger prefix.
+// Return nothing if the character needs no change.
+std::optional<std::string> space_after_prefix(std::string_view input, std::size_t cursor,
+                                              std::string_view typed);
 
 }  // namespace agent_mode
 

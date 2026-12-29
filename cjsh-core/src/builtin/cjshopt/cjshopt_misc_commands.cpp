@@ -70,6 +70,42 @@ std::string style_preview_sample(const std::string& token_type) {
     if (token_type == "agent-request") {
         return "list files changed today";
     }
+    if (token_type == "agent-command") {
+        return "/status";
+    }
+    if (token_type == "agent-name") {
+        return "[work]";
+    }
+    if (token_type == "agent-heading") {
+        return "Summary";
+    }
+    if (token_type == "agent-strong") {
+        return "important";
+    }
+    if (token_type == "agent-emphasis") {
+        return "note";
+    }
+    if (token_type == "agent-code") {
+        return "make test";
+    }
+    if (token_type == "agent-link") {
+        return "https://example.com";
+    }
+    if (token_type == "agent-quote") {
+        return "quoted text";
+    }
+    if (token_type == "agent-marker") {
+        return "@@ -1 +1 @@";
+    }
+    if (token_type == "agent-dim") {
+        return "12:30:00";
+    }
+    if (token_type == "agent-success") {
+        return "+added";
+    }
+    if (token_type == "agent-failure") {
+        return "-removed";
+    }
     if (token_type == "colon") {
         return ":";
     }

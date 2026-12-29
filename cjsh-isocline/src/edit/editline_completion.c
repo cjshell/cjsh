@@ -978,18 +978,12 @@ read_key:
         }
     } else if (c == KEY_BACKSP || c == KEY_DEL || !code_is_virt_key(c) || c == ' ') {
         bool edited = true;
-        char chr = 0;
-        unicode_t uchr = 0;
         if (c == KEY_BACKSP) {
             edit_backspace(env, eb);
         } else if (c == KEY_DEL) {
             edit_delete_char(env, eb);
-        } else if (code_is_ascii_char(c, &chr)) {
-            edit_insert_char(env, eb, chr);
-        } else if (code_is_unicode(c, &uchr)) {
-            edit_insert_unicode(env, eb, uchr);
         } else {
-            edited = false;
+            edited = edit_insert_typed(env, eb, c);
         }
         if (edited) {
             if (!edit_recompute_completion_list(env, eb, &count, &selected, &scroll_offset,

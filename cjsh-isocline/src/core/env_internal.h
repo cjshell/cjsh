@@ -55,5 +55,7 @@ ic_private void ic_term_mark_prompt_start(ic_env_t* env, bool continuation_line)
 ic_private void ic_term_mark_inline_prompt(ic_env_t* env, bool continuation_line);
 ic_private void ic_term_mark_input_start(ic_env_t* env);
 ic_private void ic_term_abort_input_region(ic_env_t* env);
+// Write the queued notifications with their attributes, and empty the queue.
+ic_private void ic_term_write_notifications(ic_env_t* env);
 
 #endif  // IC_INTERNAL_ENV_H

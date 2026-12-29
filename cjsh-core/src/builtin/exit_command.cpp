@@ -28,6 +28,7 @@
 
 #include "exit_command.h"
 
+#include "agent_session.h"
 #include "builtin_help.h"
 #include "error_out.h"
 #include "job_control.h"
@@ -186,8 +187,9 @@ int exit_command(const std::vector<std::string>& args) {
         }
 
         const bool has_blocking_jobs = has_stopped_jobs || has_running_jobs;
+        const bool agent_busy = agent_session::busy();
         const bool confirmation_required =
-            has_blocking_jobs ||
+            has_blocking_jobs || agent_busy ||
             (!posix && config::exit_confirmation_mode == config::ExitConfirmationMode::Always);
         if (!confirmation_required) {
             g_last_exit_warning = ExitWarningState::NONE;
@@ -204,8 +206,14 @@ int exit_command(const std::vector<std::string>& args) {
                     warning = "There are stopped jobs.";
                 } else if (has_running_jobs) {
                     warning = "There are running jobs.";
-                } else {
+                } else if (!agent_busy) {
                     warning = "Exit confirmation is required.";
+                }
+                if (agent_busy) {
+                    if (!warning.empty()) {
+                        warning += ' ';
+                    }
+                    warning += "An agent is still running. Exiting will stop it.";
                 }
 
                 g_last_exit_warning = ExitWarningState::CONFIRMATION_REQUIRED;
@@ -213,6 +221,10 @@ int exit_command(const std::vector<std::string>& args) {
                 g_pending_exit_status = exit_code;
 
                 std::vector<std::string> suggestions;
+                if (agent_busy) {
+                    suggestions.push_back(
+                        "Run `cjshopt agent-mode status` to inspect the session.");
+                }
                 if (has_blocking_jobs) {
                     suggestions.push_back("Use `jobs` to inspect them.");
                     suggestions.push_back(
