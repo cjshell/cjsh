@@ -33,6 +33,7 @@
 
 #include "interpreter_utils.h"
 #include "parser_utils.h"
+#include "shell_dialect.h"
 #include "syntax_tree.h"
 #include "validation_common.h"
 #include "word_scanner.h"
@@ -224,7 +225,8 @@ void collect_leading_assignments_from_tokens(const std::vector<TokenInfo>& token
     bool command_started = false;
     bool in_double_bracket_test = false;
 
-    for (const auto& token : tokens) {
+    for (size_t i = 0; i < tokens.size(); ++i) {
+        const auto& token = tokens[i];
         if (token.text.empty()) {
             continue;
         }
@@ -244,6 +246,15 @@ void collect_leading_assignments_from_tokens(const std::vector<TokenInfo>& token
         }
 
         if (!command_started) {
+            if (token.text == "cjshopt" && i + 3 < tokens.size() &&
+                tokens[i + 1].text == "dialect" && tokens[i + 3].text == "{" &&
+                config::parse_shell_dialect(tokens[i + 2].text)) {
+                i += 3;
+                continue;
+            }
+            if (token.text == "for" && i + 1 < tokens.size()) {
+                line.record(extract_identifier_from_token(tokens[i + 1].text), tokens[i + 1].start);
+            }
             // Reserved words introduce commands only at command positions, never as arguments.
             if (token.text == "if" || token.text == "elif" || token.text == "else" ||
                 token.text == "while" || token.text == "until" || token.text == "then" ||
@@ -576,15 +587,6 @@ std::vector<ShellScriptInterpreter::SyntaxError> ShellScriptInterpreter::validat
         std::optional<syntax::QuoteMap> line_quotes;
         if (include_usage) {
             const DefinitionLine line{original_line, display_line, defined_vars};
-            if (starts_with_keyword_token(trimmed_line, "for")) {
-                auto tokens = tokenize_whitespace(trimmed_line);
-                if (tokens.size() >= 2) {
-                    std::string loop_var = extract_identifier_from_token(tokens[1]);
-                    const size_t offset = line_without_comments.find(loop_var);
-                    line.record(loop_var, offset == std::string::npos ? 0 : offset);
-                }
-            }
-
             line_quotes.emplace(line_without_comments);
             const auto tokens = tokenize_shell_segment(line_without_comments, 0,
                                                        line_without_comments.size(), &*line_quotes);

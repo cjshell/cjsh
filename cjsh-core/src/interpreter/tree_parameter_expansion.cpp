@@ -140,8 +140,7 @@ size_t parameter_end(std::string_view expr, size_t subscript_end) {
 }
 
 std::optional<ArrayFields> array_fields(std::string_view text) {
-    if (parameter_open_brace(text) == std::string_view::npos &&
-        (!config::is_zsh_mode() || shell->get_shell_option(ShellOption::KshArrays))) {
+    if (parameter_open_brace(text) == std::string_view::npos && !config::uses_one_based_arrays()) {
         return std::nullopt;
     }
     std::string_view expr = parameter_name(text);
@@ -453,7 +452,7 @@ bool posix_parameter_supported(std::string_view expression) {
 
 std::optional<ArrayFields> nameref_array_fields(const VariableManager& variables,
                                                 std::string_view name) {
-    if (config::is_posix_mode() || !variables.has_any_nameref() || !is_valid_identifier(name)) {
+    if (!variables.has_any_nameref() || !is_valid_identifier(name)) {
         return std::nullopt;
     }
     const std::string name_str(name);
@@ -507,6 +506,14 @@ std::vector<std::string> array_values(const VariableManager& variables, const Ar
     }
     if (!array.operation.empty() && array.operation.front() == '[') {
         return {};  // A Zsh subscript reads only the selected range.
+    }
+    if (array.parameter_type) {
+        auto type = variables.zsh_parameter_type(array.name);
+        return type.empty() ? std::vector<std::string>{}
+                            : std::vector<std::string>{std::move(type)};
+    }
+    if (array.implicit_element) {
+        return {variables.get_variable_value(array.name)};
     }
     if (array.prefix_names) {
         std::vector<std::string> matches;
@@ -583,6 +590,28 @@ void check_parameter_set(std::string_view name) {
 
 }  // namespace cjsh::tree_detail
 
+std::optional<long long> ShellScriptInterpreter::zsh_write_index(std::string_view name,
+                                                                 std::string_view key,
+                                                                 long long size) const {
+    const auto flags = zsh_search_flags(key);
+    if (flags.empty()) {
+        return std::nullopt;
+    }
+    std::optional<size_t> position;
+    (void)zsh_search(variable_manager, pattern_matcher,
+                     {std::string(name), false, false, {}, false}, key, &position);
+    if (position) {
+        return static_cast<long long>(*position);
+    }
+    if (flags.front() == 'R') {
+        throw InterpreterError("invalid subscript range", InterpreterError::Kind::InputAbort);
+    }
+    if (flags.front() == 'I') {
+        return 0;
+    }
+    return size + (config::uses_one_based_arrays() ? 1 : 0);
+}
+
 std::string ShellScriptInterpreter::expand_tree_parameter(
     const syntax::WordPart& part, std::string_view source, bool quoted,
     const std::function<void(const syntax::Word&, const std::optional<std::string>&)>& emit_default,
@@ -658,7 +687,9 @@ std::string ShellScriptInterpreter::expand_tree_parameter(
                 return "1";
             }
             const auto index = evaluate_subscript(key);
-            const bool zero_based = shell->get_shell_option(ShellOption::KshArrays);
+            const bool zero_based =
+                !config::uses_one_based_arrays() ||
+                (index == 0 && shell->get_shell_option(ShellOption::KshZeroSubscript));
             if (!array) {
                 return index != 0 || zero_based ? "1" : "0";
             }
@@ -1209,6 +1240,11 @@ std::optional<ArrayFields> ShellScriptInterpreter::parameter_array(
             }
             return std::nullopt;
         }
+        if (flag == "t" && (target == "#" || target == "?")) {
+            ArrayFields info{std::string(target), false, true, {}, false};
+            info.parameter_type = true;
+            return info;
+        }
         const auto base = target.substr(0, target.find_first_of("[:+-=?#%/"));
         const bool positional = !flag.empty() && !base.empty() &&
                                 (base == "@" || base == "*" ||
@@ -1246,6 +1282,7 @@ std::optional<ArrayFields> ShellScriptInterpreter::parameter_array(
                 ArrayFields array{name, false, subscript != "[@]", all ? modifier : operation,
                                   false};
                 set_zsh_array_flags(array, flag, associative);
+                array.implicit_element = zero_based && !indexed_form && (indexed || associative);
                 return array;
             }
         }
@@ -1327,8 +1364,18 @@ std::optional<syntax::Span> ShellScriptInterpreter::apply_array_operation(
                         source_subscript != "*" &&
                         source_subscript.find(',') == std::string_view::npos;
         const bool length = parameter_name(text).front() == '#';
-        if (config::is_zsh_mode() && !zsh_search_flags(source_subscript).empty() &&
-            !zsh_search_flags(key).empty()) {
+        if (array.parameter_type) {
+            const auto type = variable_manager.zsh_parameter_type(array.name);
+            const auto size = static_cast<long long>(type.size());
+            const auto [begin, end] = zsh_subscript(key, size, {}, type);
+            const auto first = std::max(0LL, begin);
+            const auto last = std::min(end, size - 1);
+            if (first <= last) {
+                values.push_back(
+                    type.substr(static_cast<size_t>(first), static_cast<size_t>(last - first + 1)));
+            }
+        } else if (config::is_zsh_mode() && !zsh_search_flags(source_subscript).empty() &&
+                   !zsh_search_flags(key).empty()) {
             values = zsh_search(variable_manager, pattern_matcher, array, key);
         } else if (variable_manager.is_associative_array(array.name) ||
                    (variable_manager.is_indexed_array(array.name) &&
@@ -1341,7 +1388,7 @@ std::optional<syntax::Span> ShellScriptInterpreter::apply_array_operation(
             if (size > static_cast<size_t>(std::numeric_limits<long long>::max())) {
                 throw SubscriptError(array.name + ": array index overflow");
             }
-            const auto [first, end] = zsh_subscript(key, static_cast<long long>(size), false);
+            const auto [first, end] = zsh_subscript(key, static_cast<long long>(size));
             const auto last = std::min(end, static_cast<long long>(size) - 1);
             const auto count = first < 0 || first > last ? 0LL : last - first + 1;
             if (length) {

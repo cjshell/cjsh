@@ -693,6 +693,7 @@ bool ShellScriptInterpreter::expand_value_part(const syntax::WordPart& part,
                 }
             };
             const bool backquote = part.kind == syntax::WordPartKind::Backquote;
+            const ZshEvaluation evaluation("cmdsubst");
             const std::string_view body_source = backquote ? substitution->text : source;
             const ExpandedAliasCopy copy(expanded_alias_source, source,
                                          backquote ? body_source : std::string_view());

@@ -48,6 +48,7 @@
 #include "error_out.h"
 #include "grammar_rules.h"
 #include "interpreter.h"
+#include "job_control.h"
 #include "job_control_commands.h"
 #include "numeric_utils.h"
 #include "pipeline_status_utils.h"
@@ -165,14 +166,19 @@ void trap_manager_enter_subshell(TrapSubshell context) {
     }
 
     const bool pipeline = context == TrapSubshell::Pipeline;
+    const bool zsh = config::is_zsh_mode();
+    const bool bash_substitution = config::is_bash_mode() && context == TrapSubshell::Substitution;
+    if (!zsh && !bash_substitution) {
+        JobManager::instance().discard_wait_statuses();
+    }
+
     // Keep the parent's listing separate from the handlers that the child can run.
-    if (config::is_zsh_mode()) {
+    if (zsh) {
         state.inherited_traps_for_display.reset();
     } else if (!state.inherited_traps_for_display && !state.traps.empty()) {
         state.inherited_traps_for_display = state.traps;
     }
 
-    const bool zsh = config::is_zsh_mode();
     const bool keep_err_trap = zsh || (!config::is_posix_mode() && state.shell != nullptr &&
                                        state.shell->get_shell_option(ShellOption::Errtrace));
     for (auto it = state.traps.begin(); it != state.traps.end();) {

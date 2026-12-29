@@ -29,17 +29,98 @@
 #ifndef CJSH_CORE_SRC_EXECUTION_EXEC_INTERNAL_H
 #define CJSH_CORE_SRC_EXECUTION_EXEC_INTERNAL_H
 
+#include <fcntl.h>
 #include <sys/types.h>
 
 #include <array>
+#include <atomic>
+#include <cstdint>
+#include <cstdlib>
+#include <optional>
 #include <string>
+#include <utility>
 #include <vector>
 
+#include "cjsh_filesystem.h"
+
+enum class CommandRedirectionType : std::uint8_t;
+enum class ErrorType : std::uint8_t;
+struct Command;
 struct CommandRedirection;
 
 // Helpers that exec.cpp shares with other shell core files. They are not part of the Exec
 // interface.
 namespace exec_internal {
+
+struct PtyPair {
+    int master_fd{-1};
+    int slave_fd{-1};
+};
+
+inline void close_output_pty(const std::optional<PtyPair>& output_pty) {
+    if (output_pty.has_value()) {
+        cjsh_filesystem::safe_close(output_pty->master_fd);
+        cjsh_filesystem::safe_close(output_pty->slave_fd);
+    }
+}
+
+struct PipelineDescriptors {
+    const std::vector<std::array<int, 2>>& pipes;
+    const std::array<int, 2>& launch_barrier;
+    const std::optional<PtyPair>& output_pty;
+
+    void close_pipes() const {
+        for (const auto& ends : pipes) {
+            cjsh_filesystem::safe_close(ends[0]);
+            cjsh_filesystem::safe_close(ends[1]);
+        }
+    }
+};
+
+struct RunningSubstitution {
+    pid_t pid{-1};
+    bool is_input{false};  // true for <( ), false for >( )
+    bool is_argument{false};
+    int descriptor{-1};  // the end of the pipe that the command uses, or -1 with a FIFO
+    std::string fifo_path;
+    int readiness_read_fd{-1};
+};
+
+struct ProcessSubstitutionResources {
+    std::string directory_path;
+    std::vector<RunningSubstitution> children;
+
+    // Only the command itself may inherit the descriptors of its arguments.
+    void pass_argument_descriptors() const {
+        for (const auto& child : children) {
+            if (child.is_argument && child.descriptor >= 0) {
+                (void)fcntl(child.descriptor, F_SETFD, 0);
+            }
+        }
+    }
+
+    void close_descriptors(bool keep_arguments = false) {
+        for (auto& child : children) {
+            if (!keep_arguments || !child.is_argument) {
+                cjsh_filesystem::safe_close(std::exchange(child.descriptor, -1));
+            }
+        }
+    }
+};
+
+ProcessSubstitutionResources setup_process_substitutions(
+    Command& cmd, const PipelineDescriptors* pipeline_descriptors = nullptr);
+void cleanup_process_substitutions(ProcessSubstitutionResources& resources,
+                                   bool terminate_children = false);
+void apply_child_redirections(const Command& command);
+int append_flags(CommandRedirectionType type);
+
+inline std::atomic<int> g_command_not_found_handler_depth{0};
+
+pid_t fork_command_child(bool background = false);
+[[noreturn]] void child_exit_with_error(ErrorType type, const std::string& command,
+                                        const std::string& message, int status = EXIT_FAILURE);
+[[noreturn]] void report_exec_failure(const std::vector<std::string>& args, int saved_errno);
 
 int extract_exit_code(int status);
 

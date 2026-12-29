@@ -553,6 +553,16 @@ int wait_command(const std::vector<std::string>& args) {
         }
     };
 
+    const auto add_job = [&](const std::shared_ptr<JobControlJob>& job,
+                             const std::string& operand) {
+        if (job->waitable) {
+            targets.push_back({job, -1, operand});
+        } else if (!operand.empty()) {
+            unknown_child(operand);
+            targets.push_back({nullptr, -1, operand, 127});
+        }
+    };
+
     for (size_t i = operand_index; i < args.size(); ++i) {
         const std::string& operand = args[i];
         if (!operand.empty() && operand[0] == '%') {
@@ -562,7 +572,7 @@ int wait_command(const std::vector<std::string>& args) {
                 targets.push_back({nullptr, -1, operand, 127});
                 continue;
             }
-            targets.push_back({resolved->job, -1, operand});
+            add_job(resolved->job, operand);
             continue;
         }
 
@@ -583,7 +593,7 @@ int wait_command(const std::vector<std::string>& args) {
             continue;
         }
         if (auto job = job_manager.get_job_by_pid_or_pgid(*parsed_pid)) {
-            targets.push_back({job, -1, operand});
+            add_job(job, operand);
         } else {
             targets.push_back({nullptr, *parsed_pid, operand});
         }
@@ -592,7 +602,7 @@ int wait_command(const std::vector<std::string>& args) {
     const bool had_operands = operand_index < args.size();
     if (!had_operands) {
         for (const auto& job : job_manager.get_all_jobs()) {
-            targets.push_back({job, -1, {}});
+            add_job(job, {});
         }
     }
 

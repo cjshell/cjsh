@@ -29,11 +29,24 @@
 #ifndef CJSH_CORE_SRC_BUILTIN_DECLARE_COMMAND_H
 #define CJSH_CORE_SRC_BUILTIN_DECLARE_COMMAND_H
 
+#include <cstddef>
 #include <string>
+#include <unordered_map>
 #include <vector>
 
-class Shell;
+#include "variable_manager.h"
 
-int declare_command(const std::vector<std::string>& args, Shell* shell);
+class Shell;
+class VariableManager;
+
+void print_zsh_value(const std::string& name, const VariableManager& variables,
+                     bool explicit_name = false);
+
+// Literal arrays retain their fields and their position among the scalar operands.
+using DeclarationArrays = std::unordered_map<size_t, std::vector<VariableManager::ArrayElement>>;
+
+int declare_command(const std::vector<std::string>& args, Shell* shell,
+                    const DeclarationArrays& arrays = {},
+                    size_t first_assignment = std::string::npos);
 
 #endif  // CJSH_CORE_SRC_BUILTIN_DECLARE_COMMAND_H

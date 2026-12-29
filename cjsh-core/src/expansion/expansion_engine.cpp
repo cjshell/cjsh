@@ -261,7 +261,7 @@ bool component_has_wildcards(const std::string& text) {
 }
 
 bool component_has_extglob(const std::string& text) {
-    if (config::is_zsh_mode() && has_zsh_pattern(text)) {
+    if (config::dialect_policy().zsh_globbing && has_zsh_pattern(text)) {
         return true;
     }
     if (!config::extglob_enabled) {
@@ -342,8 +342,9 @@ ParsedGlobPattern parse_glob_pattern(const std::string& pattern, bool globstar) 
         const size_t end = std::min(pattern.find('/', pos), pattern.size());
         const size_t next = std::min(pattern.find_first_not_of('/', end), pattern.size());
         // Zsh recurses for **/ and treats a final ** as a single *.
-        append_component(parsed, pattern.substr(pos, end - pos), pattern.substr(end, next - end),
-                         globstar && (end < pattern.size() || !config::is_zsh_mode()));
+        append_component(
+            parsed, pattern.substr(pos, end - pos), pattern.substr(end, next - end),
+            globstar && (end < pattern.size() || !config::dialect_policy().zsh_globbing));
         pos = next;
     }
     return parsed;
@@ -399,7 +400,8 @@ void append_tree(const std::string& head, const GlobComponent& globstar,
         std::error_code type_ec;
         const bool is_dir = entry.is_directory(type_ec);
         const bool link = is_dir && entry.is_symlink(type_ec);
-        if ((is_dir && (!link || !config::is_zsh_mode())) || globstar.after.empty()) {
+        if ((is_dir && (!link || !config::dialect_policy().zsh_globbing)) ||
+            globstar.after.empty()) {
             matches.push_back(head + name + globstar.after);
         }
         if (is_dir && !link) {
@@ -447,7 +449,8 @@ void walk_pattern(const ParsedGlobPattern& pattern, size_t index, const std::str
             // The walk does not go below a symbolic link to a directory. After a directory
             // prefix, the link itself is a match, as in bash.
             const bool link = entry.is_symlink(type_ec);
-            if (!link || (!config::is_zsh_mode() && (index > 0 || !pattern.root.empty()))) {
+            if (!link ||
+                (!config::dialect_policy().zsh_globbing && (index > 0 || !pattern.root.empty()))) {
                 walk_pattern(pattern, index + (link ? 1 : 0), head + name + '/', matches, opts);
             }
         });
@@ -630,7 +633,8 @@ std::optional<size_t> ExpansionEngine::brace_range_size(std::string_view text) {
 }
 
 std::vector<std::string> ExpansionEngine::expand_braces(const std::string& pattern) {
-    if (config::is_posix_mode() || (shell && !shell->get_shell_option(ShellOption::BraceExpand))) {
+    if (!config::dialect_policy().brace_expansion ||
+        (shell && !shell->get_shell_option(ShellOption::BraceExpand))) {
         return {pattern};
     }
 
@@ -841,7 +845,8 @@ std::vector<std::string> ExpansionEngine::expand_wildcards(const std::string& pa
         result.push_back(pattern);
         return result;
     }
-    if (config::is_zsh_mode() &&
+    const auto policy = config::dialect_policy();
+    if (policy.zsh_globbing &&
         ((!config::extglob_enabled && syntax::has_zsh_ksh_glob_operator(pattern)) ||
          syntax::has_zsh_unclosed_glob_bracket(pattern))) {
         if (shell != nullptr && !shell->get_shell_option(ShellOption::BadPattern)) {
@@ -905,13 +910,13 @@ std::vector<std::string> ExpansionEngine::expand_wildcards(const std::string& pa
             break;
         }
     }
-    if (config::is_zsh_mode() && has_zsh_pattern(pattern)) {
+    if (policy.zsh_globbing && has_zsh_pattern(pattern)) {
         has_wildcards = true;
     }
 
     std::string unescaped = remove_escape_markers(pattern);
     std::string_view qualifiers;
-    if (config::is_zsh_mode() && (!shell || !shell->get_shell_option(ShellOption::ShGlob))) {
+    if (policy.zsh_globbing && (!shell || !shell->get_shell_option(ShellOption::ShGlob))) {
         const size_t open = pattern.rfind('(');
         if (open != std::string::npos &&
             syntax::is_zsh_glob_qualifier(std::string_view(pattern).substr(open))) {
@@ -933,7 +938,7 @@ std::vector<std::string> ExpansionEngine::expand_wildcards(const std::string& pa
 
     // A top-level Zsh exclusion matches the complete path, including directory separators.
     std::vector<std::string> excluded_paths;
-    if (config::is_zsh_mode() && shell && shell->get_shell_option(ShellOption::Extglob) &&
+    if (policy.zsh_globbing && shell && shell->get_shell_option(ShellOption::Extglob) &&
         matching_pattern.find('~') != std::string::npos) {
         auto parts = split_pattern_list(matching_pattern, '~');
         if (parts.size() > 1 && !parts.front().empty() && !parts.back().empty()) {
@@ -951,7 +956,7 @@ std::vector<std::string> ExpansionEngine::expand_wildcards(const std::string& pa
     const bool failglob_enabled =
         non_posix && shell != nullptr && shell->get_shell_option(ShellOption::Failglob);
     const std::string globignore =
-        config::uses_bash_variables() ? cjsh_env::active_globignore() : std::string{};
+        policy.bash_dynamic_vars ? cjsh_env::active_globignore() : std::string{};
     const bool has_globignore = !globignore.empty();
     const bool globasciiranges_enabled =
         shell != nullptr && shell->get_shell_option(ShellOption::Globasciiranges);
@@ -964,7 +969,7 @@ std::vector<std::string> ExpansionEngine::expand_wildcards(const std::string& pa
         globskipdots_enabled, globasciiranges_enabled};
 
     auto finish_no_match = [&]() -> std::vector<std::string> {
-        if (failglob_enabled && !(config::is_zsh_mode() && nullglob_enabled)) {
+        if (failglob_enabled && !(policy.zsh_globbing && nullglob_enabled)) {
             throw InterpreterError("no match: " + unescaped, InterpreterError::Kind::GlobNoMatch);
         }
         if (nullglob_enabled) {

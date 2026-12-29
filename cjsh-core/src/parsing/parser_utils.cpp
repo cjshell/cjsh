@@ -715,7 +715,7 @@ bool parse_env_assignment(const std::string& arg, std::string& name, std::string
     }
 
     parsed_name = trim_whitespace(parsed_name);
-    if (!is_valid_identifier(parsed_name)) {
+    if (!is_valid_identifier(parsed_name) && !(config::is_zsh_mode() && parsed_name == "0")) {
         return false;
     }
 
@@ -825,6 +825,55 @@ bool is_assignment_lhs(const std::string& lhs) {
 }
 
 }  // namespace
+
+bool declaration_utility(std::string_view name) {
+    return name == "export" || name == "local" || name == "declare" || name == "typeset" ||
+           name == "readonly" || (config::is_zsh_mode() && (name == "integer" || name == "float"));
+}
+
+size_t declaration_operand_prefix(std::string_view text) {
+    size_t i = 0;
+    while (i < text.size() &&
+           (std::isalnum(static_cast<unsigned char>(text[i])) != 0 || text[i] == '_')) {
+        ++i;
+    }
+    if (i == 0 || std::isdigit(static_cast<unsigned char>(text[0])) != 0) {
+        return 0;
+    }
+    if (i < text.size() && text[i] == '[') {
+        int depth = 0;
+        char quote = '\0';
+        for (; i < text.size(); ++i) {
+            const char ch = text[i];
+            if (ch == '\\' && quote != '\'' && i + 1 < text.size()) {
+                ++i;
+                continue;
+            }
+            if (quote != '\0') {
+                if (ch == quote) {
+                    quote = '\0';
+                }
+                continue;
+            }
+            if (ch == '\'' || ch == '"') {
+                quote = ch;
+                continue;
+            }
+            if (ch == '[') {
+                ++depth;
+            } else if (ch == ']' && --depth == 0) {
+                break;
+            }
+        }
+        if (i++ == text.size()) {
+            return 0;
+        }
+    }
+    if (i < text.size() && text[i] == '+') {
+        ++i;
+    }
+    return i < text.size() && text[i] == '=' ? i + 1 : 0;
+}
 
 bool looks_like_assignment(const std::string& value) {
     std::string name;

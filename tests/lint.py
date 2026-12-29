@@ -48,6 +48,12 @@ ROOT = Path(__file__).resolve().parents[1]
 SOURCE_ROOTS = ("cjsh-core", "cjsh-isocline", "tests")
 SOURCE_SUFFIXES = {".c", ".cc", ".cpp", ".cxx"}
 HEADER_SUFFIXES = {".h", ".hh", ".hpp", ".hxx"}
+CORE_LINE_LIMIT = 2000
+# Lower each cap as the file shrinks. Remove the entry when the file meets the limit.
+CORE_LINE_EXCEPTIONS = {
+    "cjsh-core/src/interactive/completion/cjsh_completions.cpp": 2601,
+    "cjsh-core/src/shell/cjsh_filesystem.cpp": 2216,
+}
 # These implementation fragments require their owner's private types and macros.
 # Analyze them through that translation unit, not as independent C programs.
 INCLUDED_SOURCES = {
@@ -463,6 +469,22 @@ def store_cached_pass(cache_dir: Path, label: str, key: str) -> None:
         pass
 
 
+def check_core_line_limits(files: list[Path]) -> bool:
+    failures = []
+    for path in files:
+        if not path.is_relative_to(ROOT / "cjsh-core/src"):
+            continue
+        name = path.relative_to(ROOT).as_posix()
+        limit = CORE_LINE_EXCEPTIONS.get(name, CORE_LINE_LIMIT)
+        count = len(path.read_bytes().splitlines())
+        if count > limit:
+            failures.append(f"{name} has {count} lines. The limit is {limit}.")
+    if failures:
+        print("\nFAIL core file length\n" + "\n".join(failures) +
+              "\nSplit each file by responsibility.", flush=True)
+    return not failures
+
+
 def check_deferrals(files: list[Path]) -> bool:
     found = [
         f"{path.relative_to(ROOT)}:{number}: {line.strip()}"
@@ -589,7 +611,7 @@ def main(argv: list[str] | None = None) -> int:
             }
             commands.update(headers)
             add_macos_sdk(commands)
-        passed = check_deferrals(files) & check_name_headers(ROOT)
+        passed = check_deferrals(files) & check_name_headers(ROOT) & check_core_line_limits(files)
         if "format" in tools:
             tasks = [
                 (path, [tools["format"], "--dry-run", "--Werror", "--style=file", str(path)])

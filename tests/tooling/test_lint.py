@@ -183,6 +183,51 @@ class LintTests(unittest.TestCase):
         self.assertIn("--Werror", tasks[0][1])
         self.assertIn("--dry-run", tasks[0][1])
 
+    def test_core_line_limit_in_each_lint_mode(self):
+        with patch.object(lint.shutil, "which", return_value="/fake/tool"), \
+                patch.object(lint, "run_checks", return_value=True):
+            self.cpp.write_bytes(b"\r\n" * 2000)
+            self.assertEqual(self.run_main(), 0)
+            self.cpp.write_bytes(b"\r\n" * 2000 + b"int last;")
+            for args in ((), ("--format-only",), ("--tidy-only",)):
+                with self.subTest(args=args):
+                    self.assertEqual(self.run_main(*args), 1)
+
+    def test_core_line_limit_covers_only_core_sources_and_headers(self):
+        long_file = "\n" * 2001
+        for name in ("cjsh-core/src/notes.py", "cjsh-core/src-other/sample.cpp",
+                     "cjsh-isocline/src/example.c", "tests/example.h"):
+            self.make_file(name, long_file)
+        with patch.object(lint.shutil, "which", return_value="/fake/tool"), \
+                patch.object(lint, "run_checks", return_value=True):
+            self.assertEqual(self.run_main("--format-only"), 0)
+            for suffix in sorted(lint.SOURCE_SUFFIXES | lint.HEADER_SUFFIXES):
+                with self.subTest(suffix=suffix):
+                    source = self.make_file("cjsh-core/src/nested/sample" + suffix, long_file)
+                    self.assertEqual(self.run_main("--format-only"), 1)
+                    source.unlink()
+
+    def test_core_line_exceptions_do_not_allow_growth_or_other_paths(self):
+        name = "cjsh-core/src/nested/large.cpp"
+        with patch.dict(lint.CORE_LINE_EXCEPTIONS, {name: 2002}, clear=True), \
+                patch.object(lint.shutil, "which", return_value="/fake/tool"), \
+                patch.object(lint, "run_checks", return_value=True):
+            self.make_file(name, "\n" * 2002)
+            self.assertEqual(self.run_main("--format-only"), 0)
+            self.make_file(name, "\n" * 2003)
+            self.assertEqual(self.run_main("--format-only"), 1)
+            self.make_file(name, "\n" * 2002)
+            self.make_file("cjsh-core/src/large.cpp", "\n" * 2001)
+            self.assertEqual(self.run_main("--format-only"), 1)
+
+    def test_core_line_exceptions_match_the_remaining_large_files(self):
+        for name, limit in lint.CORE_LINE_EXCEPTIONS.items():
+            with self.subTest(name=name):
+                self.assertTrue((ROOT / name).is_file(), "Remove the exception for the missing file.")
+                self.assertGreater(limit, 2000)
+                self.assertEqual(len((ROOT / name).read_bytes().splitlines()), limit,
+                                 "Update the cap when the file shrinks. Remove it at 2,000 lines.")
+
     def test_deferral_marker_fails_when_tools_pass(self):
         with patch.object(lint.shutil, "which", return_value="/fake/tool"), \
                 patch.object(lint, "run_checks", return_value=True):

@@ -83,7 +83,6 @@ extern bool newline_after_execution;
 extern bool suppress_sh_warning;
 extern bool status_line_enabled;
 extern bool status_reporting_enabled;
-extern bool script_extension_interpreter_enabled;
 extern bool error_suggestions_enabled;
 extern bool prompt_vars_enabled;
 extern long idle_timeout_seconds;
@@ -262,6 +261,7 @@ class TemporaryEnvAssignmentScope {
     Shell* shell_;
     bool mirror_process_env_ = true;
     std::vector<Backup> backups_;
+    std::vector<VariableManager::TiedPrefix> tied_backups_;
     size_t depth_ = 0;
     size_t saved_exports_ = 0;
     TemporaryEnvAssignmentScope* outer_ = nullptr;

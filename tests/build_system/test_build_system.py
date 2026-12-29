@@ -501,6 +501,39 @@ class BuildSystemConfigurationTests(unittest.TestCase):
 
         self.assertEqual(definitions["CJSH_BUILD_ARCH"], "universal2")
 
+    @unittest.skipUnless(platform.system() == "Darwin", "Ad hoc signatures are macOS-only")
+    def test_adhoc_signature_depends_on_linker_support(self) -> None:
+        def signs_binary(build_dir: Path) -> bool:
+            link_files = [*build_dir.glob("build.ninja"), *build_dir.rglob("cjsh.dir/link.txt")]
+            self.assertTrue(link_files, f"No link commands under {build_dir}")
+            has_flag = any("-adhoc_codesign" in path.read_text(encoding="utf-8")
+                           for path in link_files)
+            tests = subprocess.run(["ctest", "--test-dir", str(build_dir), "-N"],
+                                   text=True, capture_output=True, check=True).stdout
+            self.assertEqual("macos_code_signature" in tests, has_flag)
+            return has_flag
+
+        release_tree, _args, _definitions = self.release_tree_definitions()
+        self.assertTrue(signs_binary(release_tree))
+
+        # Linkers from before macOS 11 stop at the option.
+        with tempfile.TemporaryDirectory(prefix="cjsh-old-linker-") as directory:
+            compiler = Path(directory) / "c++"
+            real_compiler = parse_cmake_cache(release_tree / "CMakeCache.txt")["CMAKE_CXX_COMPILER"]
+            write_executable(compiler, f"""#!/bin/sh
+case "$*" in
+*-adhoc_codesign*)
+    echo "ld: unknown option: -adhoc_codesign" >&2
+    exit 1
+    ;;
+esac
+exec {shlex.quote(real_compiler)} "$@"
+""")
+            build_dir = self.configure_project(
+                ["-DCMAKE_BUILD_TYPE=Release", f"-DCMAKE_CXX_COMPILER={compiler}"]
+            )
+            self.assertFalse(signs_binary(build_dir))
+
     def test_metadata_compiler_and_standard_are_populated(self) -> None:
         build_dir, _args, definitions = self.release_tree_definitions()
         cache = parse_cmake_cache(build_dir / "CMakeCache.txt")

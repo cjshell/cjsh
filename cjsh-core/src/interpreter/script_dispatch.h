@@ -29,14 +29,10 @@
 #ifndef CJSH_CORE_SRC_INTERPRETER_SCRIPT_DISPATCH_H
 #define CJSH_CORE_SRC_INTERPRETER_SCRIPT_DISPATCH_H
 
-#include <optional>
 #include <string>
 #include <vector>
 
 namespace script_dispatch {
-
-std::optional<std::vector<std::string>> build_extension_interpreter_args(
-    const std::vector<std::string>& args, const char* cached_path = nullptr);
 
 // Replace the process with the command in `args`. Use `cached_path` as the file when it is not
 // empty. A text file that the kernel cannot execute (ENOEXEC) runs as a script of /bin/sh. A binary

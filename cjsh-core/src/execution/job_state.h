@@ -76,6 +76,7 @@ struct JobControlJob {
     bool notified{false};
     std::atomic<bool> stop_notified{false};
     std::atomic<bool> background{false};
+    bool waitable{true};
     bool suppress_notifications{false};
     bool process_group{true};
     bool hup_protected{false};

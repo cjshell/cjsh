@@ -57,6 +57,22 @@ printf '#!\n\0\1\n' >"$BIN_DIR/binary_after_marker"
 printf 'echo text\nexit\n\0\1' >"$BIN_DIR/late_nul"
 chmod +x "$BIN_DIR/binary_cmd" "$BIN_DIR/binary_after_marker" "$BIN_DIR/late_nul"
 
+# A shebang can select a command from PATH. A file extension cannot.
+for name in sh bash zsh ksh; do
+    cat > "$BIN_DIR/$name" <<'EOF'
+#!/bin/sh
+printf 'interpreter=%s arg=%s\n' "${0##*/}" "$2"
+EOF
+    chmod +x "$BIN_DIR/$name"
+    cp "$SCRIPT" "$BIN_DIR/plain.$name"
+done
+cp "$SCRIPT" "$BIN_DIR/upper.SH"
+cp "$SCRIPT" "$BIN_DIR/-dash.sh"
+cp "$SCRIPT" "$BIN_DIR/blocked.bash"
+chmod 644 "$BIN_DIR/blocked.bash"
+printf '#!/usr/bin/env bash\nexit 1\n' > "$BIN_DIR/explicit.zsh"
+chmod +x "$BIN_DIR/explicit.zsh"
+
 check() {
     description=$1
     expected=$2
@@ -107,6 +123,24 @@ for OPTIONS in "" "--posix"; do
     # shellcheck disable=SC2086
     EXIT_WITH=7 "$CJSH_PATH" --no-config $OPTIONS -c "\"$SCRIPT\"" >/dev/null 2>&1
     check "exit status $OPTIONS" "7" "$?"
+
+    for COMMAND in "plain.sh 'a b'" "exec plain.bash 'a b'" "plain.zsh 'a b' | cat" \
+        "upper.SH 'a b' </dev/null" "plain.ksh 'a b'" 'echo "$(plain.bash "a b")"' \
+        "cd '$BIN_DIR' && PATH=.:\$PATH -dash.sh 'a b'"; do
+        # shellcheck disable=SC2086
+        OUT=$(PATH="$BIN_DIR:$PATH" "$CJSH_PATH" --no-config --no-system-paths $OPTIONS -c "$COMMAND" 2>&1)
+        check "standard fallback for $COMMAND $OPTIONS" "args=1 first=a b" "$OUT"
+    done
+
+    for COMMAND in "explicit.zsh arg" "exec explicit.zsh arg" "explicit.zsh arg | cat"; do
+        # shellcheck disable=SC2086
+        OUT=$(PATH="$BIN_DIR:$PATH" "$CJSH_PATH" --no-config --no-system-paths $OPTIONS -c "$COMMAND" 2>&1)
+        check "shebang for $COMMAND $OPTIONS" "interpreter=bash arg=arg" "$OUT"
+    done
+
+    # shellcheck disable=SC2086
+    "$CJSH_PATH" --no-config $OPTIONS -c "'$BIN_DIR/blocked.bash'" >/dev/null 2>&1
+    check "script requires execute permission $OPTIONS" "126" "$?"
 
     for COMMAND in "'$BIN_DIR/binary_cmd'" "'$BIN_DIR/binary_after_marker'" "binary_cmd" \
         "command binary_cmd" "exec binary_cmd" "exec '$BIN_DIR/binary_cmd'" "x=\$(binary_cmd)"; do

@@ -782,6 +782,7 @@ while IFS='|' read -r args diagnostic; do
         esac
     fi
 done <<'EOF'
+script-extension-interpreter status|unknown subcommand 'script-extension-interpreter'
 set-completion-max|expected 1 argument
 set-completion-max 7 8|too many arguments
 set-completion-max text|invalid number
@@ -794,7 +795,7 @@ EOF
 for setting in hint title-line auto-tab history-search-case history-tag-expansion history-directory \
     history-directory-subdirs history-directory-parents completion-case completion-spell \
     completion-spell-enter completion-learning completion-auto-menu completion-click-accept \
-    smart-cd script-extension-interpreter scrollbars line-numbers-continuation \
+    smart-cd scrollbars line-numbers-continuation \
     line-numbers-replace-prompt current-line-number-highlight visible-whitespace word-wrap multiline-indent \
     multiline multiline-expand-on-submit inline-help menu-controls status-line status-line-under-menu \
     status-reporting mouse-clicking-status-line prompt-newline right-prompt-follow-cursor; do

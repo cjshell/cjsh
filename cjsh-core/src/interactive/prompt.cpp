@@ -1432,9 +1432,19 @@ std::string render_trace_prompt() {
 void write_trace_line(std::string_view text) {
     // One write keeps each trace line whole when other processes write to the same file.
     std::string line = render_trace_prompt();
+    int output = STDERR_FILENO;
+    if (config::is_zsh_mode() && shell) {
+        auto& trace = shell->zsh.trace;
+        output = trace.output;
+        // The first command of a substitution inherits the partial assignment.
+        if (const auto* partial = std::exchange(trace.assignment, nullptr)) {
+            line += *partial;
+            line += render_trace_prompt();
+        }
+    }
     line.append(text);
     line.push_back('\n');
-    (void)cjsh_filesystem::write_all(STDERR_FILENO, line);
+    (void)cjsh_filesystem::write_all(output, line);
 }
 
 std::string render_right_prompt() {

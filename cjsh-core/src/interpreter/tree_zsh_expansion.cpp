@@ -458,7 +458,8 @@ std::string_view zsh_search_flags(std::string_view key) {
 }
 
 std::vector<std::string> zsh_search(const VariableManager& variables, const PatternMatcher& matcher,
-                                    const ArrayFields& array, std::string_view key) {
+                                    const ArrayFields& array, std::string_view key,
+                                    std::optional<size_t>* position) {
     const auto flags = zsh_search_flags(key);
     const bool index = flags.front() == 'i' || flags.front() == 'I';
     const bool reverse = flags.front() == 'I' || flags.front() == 'R';
@@ -482,6 +483,10 @@ std::vector<std::string> zsh_search(const VariableManager& variables, const Patt
                                  ? (*matches)[start] != std::string::npos
                                  : matcher.matches_pattern(scalar->substr(start), pattern + "*");
             if (hit) {
+                if (position != nullptr) {
+                    *position = i + base;
+                    return {};
+                }
                 if (index) {
                     return {std::to_string(i + base)};
                 }
@@ -504,6 +509,10 @@ std::vector<std::string> zsh_search(const VariableManager& variables, const Patt
             continue;
         }
         if (!associative) {
+            if (position != nullptr) {
+                *position = i + base;
+                return {};
+            }
             return {index ? std::to_string(i + base) : value};
         }
         if (array.key_values) {
@@ -627,6 +636,8 @@ void set_zsh_array_flags(ArrayFields& array, std::string_view flags, bool associ
                 ++i;
             }
             array.quote = flags.substr(begin, i + 1 - begin);
+        } else if (ch == 't') {
+            array.parameter_type = true;
         } else if (ch == 'k' && associative) {
             array.key_values = flags.find('v') != std::string_view::npos;
             array.keys = !array.key_values;

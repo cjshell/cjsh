@@ -83,6 +83,7 @@ GrammarRules grammar_rules(config::ShellDialect dialect, bool extended_glob) {
 }
 
 GrammarRules with_runtime_extensions(GrammarRules rules) {
+    rules.runtime_extensions = true;
     // Zsh defers bad substitutions until the command actually expands the word.
     rules.check_zsh_substitutions = false;
     rules.arithmetic_subshell_with_separator = true;
@@ -163,7 +164,7 @@ std::string_view zsh_parameter_flags(std::string_view& expr) {
             end = close + 1;
         } else if (ch == 'q' && end < expr.size() && (expr[end] == '-' || expr[end] == '+')) {
             ++end;
-        } else if (std::string_view("@kvPuULCoOqfzQpMbnia").find(ch) == std::string_view::npos) {
+        } else if (std::string_view("t@kvPuULCoOqfzQpMbnia").find(ch) == std::string_view::npos) {
             return {};
         }
     }

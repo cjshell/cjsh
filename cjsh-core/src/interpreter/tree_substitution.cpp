@@ -58,7 +58,6 @@
 #include "numeric_utils.h"
 #include "parser.h"
 #include "parser_utils.h"
-#include "script_dispatch.h"
 #include "shell.h"
 #include "shell_dialect.h"
 #include "shell_env.h"
@@ -193,8 +192,15 @@ ShellScriptInterpreter::SubstitutionRead ShellScriptInterpreter::substitution_re
         !shell->get_shell_option(ShellOption::ExpandAliases)) {
         return SubstitutionRead::Tree;
     }
-    if (!shell->get_aliases().empty() && parser->expand_aliases(std::string(text)) != text) {
-        return SubstitutionRead::AliasText;
+    if (parser->has_aliases()) {
+        std::string error;
+        const auto expanded = parser->expand_aliases(std::string(text), true, &error);
+        if (!error.empty()) {
+            throw InterpreterError(error, InterpreterError::Kind::InputAbort);
+        }
+        if (expanded != text) {
+            return SubstitutionRead::AliasText;
+        }
     }
     // One command takes the aliases of the time before it runs, on one line or on more.
     if (body.items.size() < 2) {
@@ -728,8 +734,7 @@ bool ShellScriptInterpreter::try_spawn_substitution(const syntax::List& body,
     }
 
     const std::string exec_path = cjsh_filesystem::resolve_executable_readonly(name);
-    if (exec_path.empty() ||
-        script_dispatch::build_extension_interpreter_args(args, exec_path.c_str()).has_value()) {
+    if (exec_path.empty()) {
         return false;
     }
 

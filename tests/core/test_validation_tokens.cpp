@@ -384,6 +384,8 @@ bool test_assignment_diagnostics() {
         "while __audit_value=1; do : $__audit_value; break; done",
         "until __audit_value=1; do : $__audit_value; done",
         "{ __audit_value=1; : $__audit_value; }",
+        "cjshopt dialect bash { __audit_value=1; : $__audit_value; }",
+        "cjshopt dialect zsh { for __audit_item (one two) { print $__audit_item } }",
         "(__audit_value=1; : $__audit_value)",
         "__audit_value='two; words'; : $__audit_value",
         "__audit_value==literal; : $__audit_value",
@@ -399,6 +401,7 @@ bool test_assignment_diagnostics() {
 
     const std::vector<std::string> arguments = {
         "echo __audit_argument=1",
+        "echo cjshopt dialect bash { __audit_argument=1",
         "echo '__audit_argument=1'",
         "echo \"text; __audit_argument=1\"",
         "echo do __audit_argument=1",

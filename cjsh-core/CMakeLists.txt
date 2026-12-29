@@ -92,7 +92,12 @@ elseif(CMAKE_SYSTEM_NAME STREQUAL "Linux" AND CMAKE_CXX_COMPILER_ID MATCHES "^(G
     target_link_options(cjsh PRIVATE "$<$<NOT:$<CONFIG:Debug>>:-static-libstdc++;-static-libgcc>")
 elseif(CMAKE_SYSTEM_NAME STREQUAL "Darwin")
     # The macOS linker omits the ad hoc signature on Intel by default.
-    target_link_options(cjsh PRIVATE "LINKER:-adhoc_codesign")
+    # Linkers from before macOS 11 reject the option, and those systems run unsigned binaries.
+    include(CheckLinkerFlag)
+    check_linker_flag(CXX "LINKER:-adhoc_codesign" CJSH_HAVE_ADHOC_CODESIGN)
+    if(CJSH_HAVE_ADHOC_CODESIGN)
+        target_link_options(cjsh PRIVATE "LINKER:-adhoc_codesign")
+    endif()
 endif()
 
 if(CJSH_STRIP_BINARY)

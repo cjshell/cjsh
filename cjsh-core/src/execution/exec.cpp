@@ -30,44 +30,27 @@
 
 #include <fcntl.h>
 #include <limits.h>
-#include <poll.h>
 #include <signal.h>
-#include <spawn.h>
-#if defined(__GLIBC__)
-#include <stdio_ext.h>
-#endif
-#if defined(__APPLE__)
-#include <sys/spawn.h>  // POSIX_SPAWN_* flags on macOS
-#endif
-#include <paths.h>
 #include <sys/ioctl.h>
 #include <sys/resource.h>
-#include <sys/select.h>
-#include <sys/stat.h>
 #include <sys/types.h>
 #include <sys/wait.h>
 #include <sysexits.h>
 #include <termios.h>
-#include <time.h>
 #include <unistd.h>
 
 #include <algorithm>
 #include <array>
 #include <atomic>
 #include <cerrno>
-#include <chrono>
-#include <cstdint>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
 #include <exception>
-#include <functional>
 #include <iostream>
-#include <limits>
 #include <memory>
 #include <mutex>
 #include <optional>
-#include <stdexcept>
 #include <string>
 #include <string_view>
 #include <thread>
@@ -83,15 +66,14 @@
 #include "job_control.h"
 #include "parser.h"
 #include "read_command.h"
-#include "script_dispatch.h"
 #include "shell.h"
 #include "shell_dialect.h"
 #include "shell_env.h"
 #include "signal_handler.h"
 #include "string_utils.h"
-#include "suggestion_utils.h"
 #include "trap_command.h"
 #include "wait_status_utils.h"
+#include "zsh_multios.h"
 
 // execute prepared commands and pipelines in the appropriate process context.
 // this layer owns launch-time descriptors, child setup, and redirection scopes.
@@ -99,14 +81,7 @@
 // execution-side job transitions after launch. parser expansion must not be
 // repeated from display text.
 
-#if !defined(__GLIBC__) || !defined(_GNU_SOURCE)
-extern "C" char** environ;
-#endif
-
-using exec_internal::exec_external_child;
-using exec_internal::extract_exit_code;
-using exec_internal::flush_standard_streams_before_fork;
-using exec_internal::signal_substitutions;
+using namespace exec_internal;
 
 namespace {
 
@@ -129,88 +104,6 @@ int save_fd_high(int fd) {
         }
     }
     return cjsh_filesystem::dup_cloexec(fd, 10);
-}
-
-// Check for pending bytes and errors without a stream lock after each builtin.
-bool stream_is_clean(FILE* stream) {
-#if defined(__APPLE__)
-    return stream->_p == stream->_bf._base && ferror_unlocked(stream) == 0;
-#elif defined(__GLIBC__)
-    return __fpending(stream) == 0 && ferror_unlocked(stream) == 0;
-#else
-    (void)stream;
-    return false;
-#endif
-}
-
-// Flush the C++ and C standard streams. When a write failed, as to a closed stdout,
-// drop the unwritten bytes and clear the error state, so later output still works.
-// Return the errno of the failure, or 0.
-int flush_output_streams() {
-    // cjsh keeps the standard C++ streams synchronized with stdio.
-    if (stream_is_clean(stdout) && stream_is_clean(stderr) && std::cout.good() &&
-        std::cerr.good() && std::clog.good()) {
-        return 0;
-    }
-    int error = 0;
-    (void)std::cout.flush();
-    (void)std::cerr.flush();
-    (void)std::clog.flush();
-    for (FILE* stream : {stdout, stderr}) {
-        errno = 0;
-        if (fflush(stream) != 0 || ferror(stream) != 0) {
-            if (error == 0) {
-                error = errno != 0 ? errno : EIO;
-            }
-#if defined(__APPLE__) || defined(__FreeBSD__) || defined(__OpenBSD__) || defined(__NetBSD__)
-            (void)fpurge(stream);
-#elif defined(__GLIBC__)
-            __fpurge(stream);
-#endif
-            clearerr(stream);
-        }
-    }
-    for (std::ostream* stream : {&std::cout, &std::cerr, &std::clog}) {
-        if (stream->fail()) {
-            if (error == 0) {
-                error = EIO;
-            }
-            stream->clear();
-        }
-    }
-    return error;
-}
-
-// Report a failed write of a command's output and return the command's final status.
-int report_write_error(const std::string& command_name, int write_error, int status) {
-    if (write_error == 0) {
-        return status;
-    }
-    print_error({ErrorType::RUNTIME_ERROR,
-                 command_name,
-                 std::string("write error: ") + std::strerror(write_error),
-                 {}});
-    return status == 0 ? EXIT_FAILURE : status;
-}
-
-pid_t fork_command_child(bool background = false) {
-    // a signal can arrive before fork finishes restoring the child's runtime.
-    // keep it pending until reset_child_signals installs the command's defaults;
-    // inherited handlers (including raise on macOS) are not safe in that window.
-    sigset_t blocked_signals{};
-    sigset_t previous_mask{};
-    sigfillset(&blocked_signals);
-    if (sigprocmask(SIG_BLOCK, &blocked_signals, &previous_mask) < 0) {
-        return -1;
-    }
-
-    const pid_t pid = SignalHandler::fork_substitution_member(background);
-    const int fork_errno = errno;
-    if (pid != 0) {
-        (void)sigprocmask(SIG_SETMASK, &previous_mask, nullptr);
-    }
-    errno = fork_errno;
-    return pid;
 }
 
 #if defined(__APPLE__) || defined(__linux__)
@@ -307,11 +200,6 @@ bool try_write_inline_pipe_stage(int write_fd, std::string_view payload) {
 std::string join_arguments(const std::vector<std::string>& args) {
     return string_utils::join_strings(args, " ");
 }
-
-struct PtyPair {
-    int master_fd{-1};
-    int slave_fd{-1};
-};
 
 // preserve terminal-like output for silent auto-background jobs without giving
 // the relay a controlling terminal. copy presentation settings when available.
@@ -541,37 +429,6 @@ bool prints_job_notices() {
     return config::interactive_mode || config::force_interactive;
 }
 
-struct RunningSubstitution {
-    pid_t pid{-1};
-    bool is_input{false};  // true for <( ), false for >( )
-    bool is_argument{false};
-    int descriptor{-1};  // the end of the pipe that the command uses, or -1 with a FIFO
-    std::string fifo_path;
-    int readiness_read_fd{-1};
-};
-
-struct ProcessSubstitutionResources {
-    std::string directory_path;
-    std::vector<RunningSubstitution> children;
-
-    // Only the command itself may inherit the descriptors of its arguments.
-    void pass_argument_descriptors() const {
-        for (const auto& child : children) {
-            if (child.is_argument && child.descriptor >= 0) {
-                (void)fcntl(child.descriptor, F_SETFD, 0);
-            }
-        }
-    }
-
-    void close_descriptors(bool keep_arguments = false) {
-        for (auto& child : children) {
-            if (!keep_arguments || !child.is_argument) {
-                cjsh_filesystem::safe_close(std::exchange(child.descriptor, -1));
-            }
-        }
-    }
-};
-
 bool open_pipeline_pipe(std::array<int, 2>& ends) {
     if (pipe(ends.data()) == -1) {
         return false;
@@ -590,60 +447,6 @@ bool open_pipeline_pipe(std::array<int, 2>& ends) {
         }
     }
     return true;
-}
-
-struct PipelineDescriptors {
-    const std::vector<std::array<int, 2>>& pipes;
-    const std::array<int, 2>& launch_barrier;
-    const std::optional<PtyPair>& output_pty;
-
-    void close_pipes() const {
-        for (const auto& ends : pipes) {
-            cjsh_filesystem::safe_close(ends[0]);
-            cjsh_filesystem::safe_close(ends[1]);
-        }
-    }
-};
-
-void cleanup_process_substitutions(ProcessSubstitutionResources& resources,
-                                   bool terminate_children = false);
-
-// isolate named FIFOs in a private directory rather than predictable shared paths.
-// callers remove the directory only after substitution children have been handled.
-std::string create_process_substitution_directory() {
-    const char* configured_temp_dir = std::getenv("TMPDIR");
-    std::string temp_dir = configured_temp_dir != nullptr && configured_temp_dir[0] != '\0'
-                               ? configured_temp_dir
-                               : "/tmp";
-    while (temp_dir.size() > 1 && temp_dir.back() == '/') {
-        temp_dir.pop_back();
-    }
-
-    std::string directory_template = temp_dir + "/cjsh_procsub_XXXXXX";
-    std::vector<char> directory_buffer(directory_template.begin(), directory_template.end());
-    directory_buffer.push_back('\0');
-
-    char* created_directory = mkdtemp(directory_buffer.data());
-    if (created_directory == nullptr) {
-        throw std::runtime_error("cjsh: failed to create private process substitution directory: " +
-                                 std::string(strerror(errno)));
-    }
-
-    if (chmod(created_directory, S_IRWXU) == -1) {
-        int saved_errno = errno;
-        (void)rmdir(created_directory);
-        throw std::runtime_error("cjsh: failed to secure process substitution directory: " +
-                                 std::string(strerror(saved_errno)));
-    }
-
-    return created_directory;
-}
-
-[[noreturn]] void child_exit_with_error(ErrorType type, const std::string& command,
-                                        const std::string& message, int status = EXIT_FAILURE) {
-    ErrorInfo info{type, ErrorSeverity::ERROR, command, message, {}};
-    print_error(info);
-    _exit(status);
 }
 
 std::array<int, 2> make_launch_barrier(bool foreground_job_control, int shell_terminal) {
@@ -670,13 +473,6 @@ void wait_for_launch_and_reset_signals(const std::array<int, 2>& barrier) {
         (void)close(barrier[0]);
     }
     reset_child_signals();
-}
-
-void close_output_pty(const std::optional<PtyPair>& output_pty) {
-    if (output_pty.has_value()) {
-        cjsh_filesystem::safe_close(output_pty->master_fd);
-        cjsh_filesystem::safe_close(output_pty->slave_fd);
-    }
 }
 
 void prepare_single_command_child(bool monitor_mode, const std::array<int, 2>& launch_barrier,
@@ -706,162 +502,6 @@ void prepare_single_command_child(bool monitor_mode, const std::array<int, 2>& l
     }
 }
 
-std::atomic<int> g_command_not_found_handler_depth{0};
-
-bool special_handlers_enabled() {
-    return !config::minimal_mode && !config::secure_mode && !config::is_posix_mode();
-}
-
-std::vector<std::string> build_command_not_found_suggestions(const std::string& command_name) {
-    return suggestion_utils::generate_command_suggestions_if_enabled(command_name);
-}
-
-bool handler_defers_to_default_command_not_found_output(
-    const std::optional<int>& handler_exit_code) {
-    return handler_exit_code.has_value() &&
-           handler_exit_code.value() == ShellScriptInterpreter::exit_command_not_found;
-}
-
-// native command-not-found hooks may themselves launch missing commands. guard
-// recursive invocation and retain depth for suppressing helper-job notifications.
-std::optional<int> maybe_invoke_command_not_found_handler(const std::vector<std::string>& args) {
-    if (!special_handlers_enabled() || args.empty() || !shell) {
-        return std::nullopt;
-    }
-
-    ShellScriptInterpreter* interpreter = shell->get_interpreter();
-    if (interpreter == nullptr || !interpreter->has_function("command_not_found_handler")) {
-        return std::nullopt;
-    }
-
-    static thread_local bool handler_active = false;
-    if (handler_active) {
-        return std::nullopt;
-    }
-
-    std::vector<std::string> handler_args;
-    handler_args.reserve(args.size() + 1);
-    (void)handler_args.emplace_back("command_not_found_handler");
-    (void)handler_args.insert(handler_args.end(), args.begin(), args.end());
-
-    handler_active = true;
-    (void)g_command_not_found_handler_depth.fetch_add(1, std::memory_order_relaxed);
-    int handler_exit_code = ShellScriptInterpreter::exit_command_not_found;
-    try {
-        handler_exit_code = interpreter->invoke_function(handler_args);
-    } catch (...) {
-        (void)g_command_not_found_handler_depth.fetch_sub(1, std::memory_order_relaxed);
-        handler_active = false;
-        return std::nullopt;
-    }
-
-    (void)g_command_not_found_handler_depth.fetch_sub(1, std::memory_order_relaxed);
-    handler_active = false;
-    return handler_exit_code;
-}
-
-bool should_try_command_not_found_handler(const std::vector<std::string>& args, bool is_builtin,
-                                          const std::string& cached_exec_path) {
-    if (!special_handlers_enabled() || args.empty() || is_builtin || !cached_exec_path.empty()) {
-        return false;
-    }
-
-    return args[0].find('/') == std::string::npos;
-}
-
-// True when a directory of PATH holds NAME as a file that is not a directory. Without PATH,
-// execvp searches the default path.
-bool path_holds_file(const std::string& name) {
-    const char* path = getenv("PATH");
-    std::string_view rest = path != nullptr ? path : _PATH_DEFPATH;
-    for (;;) {
-        const size_t colon = rest.find(':');
-        const std::string_view directory = rest.substr(0, colon);
-        const std::string candidate =
-            directory.empty() ? name : std::string(directory).append("/").append(name);
-        struct stat info{};
-        if (stat(candidate.c_str(), &info) == 0 && !S_ISDIR(info.st_mode)) {
-            return true;
-        }
-        if (colon == std::string_view::npos) {
-            return false;
-        }
-        rest.remove_prefix(colon + 1);
-    }
-}
-
-// classify exec failure in the child using errno captured before diagnostics.
-// explicit missing paths are file errors; bare names may use the native handler.
-// all paths terminate here instead of returning into parent-side launch logic.
-[[noreturn]] void report_exec_failure(const std::vector<std::string>& args, int saved_errno) {
-    const std::string command_name = args.empty() ? std::string{} : args[0];
-
-    // A directory of PATH with the name of the command is not a command. The search gives
-    // "not found" for it, as in Bash and yash.
-    if ((saved_errno == EACCES || saved_errno == EISDIR) &&
-        command_name.find('/') == std::string::npos && !path_holds_file(command_name)) {
-        saved_errno = ENOENT;
-    }
-
-    if (saved_errno == ENOENT) {
-        const bool has_explicit_path = command_name.find('/') != std::string::npos;
-        if (has_explicit_path) {
-            const char* err_detail = strerror(saved_errno);
-            std::string message_detail = err_detail ? err_detail : "no such file or directory";
-            print_error({ErrorType::FILE_NOT_FOUND,
-                         ErrorSeverity::ERROR,
-                         command_name,
-                         message_detail,
-                         {"try checking the file path or creating the file."}});
-            _exit(ShellScriptInterpreter::exit_command_not_found);
-        }
-
-        std::vector<std::string> suggestions;
-        suggestions = build_command_not_found_suggestions(command_name);
-
-        auto handler_exit_code = maybe_invoke_command_not_found_handler(args);
-        if (handler_exit_code.has_value() &&
-            !handler_defers_to_default_command_not_found_output(handler_exit_code)) {
-            _exit(handler_exit_code.value());
-        }
-
-        print_error(
-            {ErrorType::COMMAND_NOT_FOUND, ErrorSeverity::ERROR, command_name, "", suggestions});
-        _exit(ShellScriptInterpreter::exit_command_not_found);
-    }
-
-    const bool permission_error = (saved_errno == EACCES || saved_errno == EISDIR);
-    const bool exec_format_error = (saved_errno == ENOEXEC);
-    const int exit_code = exec_utils::exec_failure_exit_code(saved_errno);
-
-    std::string detail = permission_error    ? "permission denied"
-                         : exec_format_error ? "exec format error"
-                                             : "execution failed";
-
-    std::string message_detail;
-    if (exec_format_error) {
-        message_detail = "exec format error";
-    } else if (!permission_error) {
-        message_detail = detail;
-        if (saved_errno != 0) {
-            message_detail += ": ";
-            message_detail += strerror(saved_errno);
-        }
-    }
-
-    ErrorType error_type = permission_error    ? ErrorType::PERMISSION_DENIED
-                           : exec_format_error ? ErrorType::UNKNOWN_ERROR
-                                               : ErrorType::RUNTIME_ERROR;
-
-    std::vector<std::string> suggestions;
-    if (config::error_suggestions_enabled && !message_detail.empty()) {
-        suggestions.push_back("Detail: " + message_detail);
-    }
-
-    print_error({error_type, ErrorSeverity::ERROR, command_name, message_detail, suggestions});
-    _exit(exit_code);
-}
-
 bool strip_temporary_env_assignments(
     Command& cmd, size_t cmd_start_idx, size_t original_arg_count,
     const std::vector<std::pair<std::string, std::string>>& assignments) {
@@ -883,855 +523,12 @@ bool strip_temporary_env_assignments(
 
 using cjsh_env::TemporaryEnvAssignmentScope;
 
-// Connect a substitution by a pipe, and give the command its /dev/fd path. macOS can lose the
-// end-of-file of a FIFO, and the reader then waits forever. A >( ) argument keeps a FIFO: a
-// background process of the command would hold the pipe open. The cleanup handles its end-of-file.
-bool substitution_uses_pipe(const ProcessSubstitution& substitution) {
-    return (substitution.spelling.front() == '<' ||
-            substitution.destination == ProcessSubstitutionDestination::Redirection) &&
-           access("/dev/fd", X_OK) == 0;
-}
-
-// Keep the descriptor away from the numbers that scripts use.
-int move_to_high_descriptor(int fd) {
-    int moved = cjsh_filesystem::dup_cloexec(fd, 63);
-    if (moved < 0) {
-        moved = cjsh_filesystem::dup_cloexec(fd, 10);
-    }
-    const int saved_errno = errno;
-    cjsh_filesystem::safe_close(fd);
-    errno = saved_errno;
-    return moved;
-}
-
-// replace process-substitution syntax with /dev/fd or private FIFO paths and launch producers
-// or consumers in forked shell contexts. update argv and redirection records alike;
-// callers must retain these resources until the command no longer needs the paths.
-ProcessSubstitutionResources setup_process_substitutions(
-    Command& cmd, const PipelineDescriptors* pipeline_descriptors = nullptr) {
-    ProcessSubstitutionResources resources;
-
-    if (!shell || cmd.process_substitutions.empty()) {
-        return resources;
-    }
-
-    try {
-        std::vector<std::string> paths;
-        resources.children.reserve(cmd.process_substitutions.size());
-        for (size_t i = 0; i < cmd.process_substitutions.size(); ++i) {
-            const auto& substitution = cmd.process_substitutions[i];
-            const std::string& proc_sub = substitution.spelling;
-            RunningSubstitution running;
-            running.is_input = proc_sub.front() == '<';
-            running.is_argument =
-                substitution.destination == ProcessSubstitutionDestination::Argument;
-
-            int child_descriptor = -1;
-            int readiness_pipe[2]{-1, -1};
-            if (substitution_uses_pipe(substitution)) {
-                int ends[2]{-1, -1};
-                auto pipe_result = cjsh_filesystem::create_pipe_cloexec(ends);
-                if (pipe_result.is_error()) {
-                    throw std::runtime_error(
-                        "cjsh: failed to create pipe for process substitution '" + proc_sub +
-                        "': " + pipe_result.error());
-                }
-                child_descriptor = ends[running.is_input ? 1 : 0];
-                running.descriptor = move_to_high_descriptor(ends[running.is_input ? 0 : 1]);
-                if (running.descriptor < 0) {
-                    const int move_error = errno;
-                    cjsh_filesystem::safe_close(child_descriptor);
-                    throw std::runtime_error(
-                        "cjsh: failed to create pipe for process substitution '" + proc_sub +
-                        "': " + std::string(strerror(move_error)));
-                }
-                paths.push_back("/dev/fd/" + std::to_string(running.descriptor));
-            } else {
-                if (resources.directory_path.empty()) {
-                    resources.directory_path = create_process_substitution_directory();
-                }
-                running.fifo_path = resources.directory_path + "/fifo_" + std::to_string(i);
-                if (mkfifo(running.fifo_path.c_str(), 0600) == -1) {
-                    throw std::runtime_error(
-                        "cjsh: failed to create FIFO for process substitution '" + proc_sub +
-                        "': " + std::string(strerror(errno)));
-                }
-                if (!running.is_input) {
-                    auto pipe_result = cjsh_filesystem::create_pipe_cloexec(readiness_pipe);
-                    if (pipe_result.is_error()) {
-                        (void)unlink(running.fifo_path.c_str());
-                        throw std::runtime_error(
-                            "cjsh: failed to create process-substitution readiness pipe: " +
-                            pipe_result.error());
-                    }
-                }
-                paths.push_back(running.fifo_path);
-            }
-
-            pid_t pid = fork_command_child();
-            if (pid == -1) {
-                const int fork_error = errno;
-                cjsh_filesystem::safe_close(readiness_pipe[0]);
-                cjsh_filesystem::safe_close(readiness_pipe[1]);
-                cjsh_filesystem::safe_close(child_descriptor);
-                cjsh_filesystem::safe_close(running.descriptor);
-                if (!running.fifo_path.empty()) {
-                    (void)unlink(running.fifo_path.c_str());
-                }
-                throw std::runtime_error("cjsh: failed to fork for process substitution '" +
-                                         proc_sub + "': " + std::string(strerror(fork_error)));
-            }
-
-            if (pid == 0) {
-                if (pipeline_descriptors != nullptr) {
-                    pipeline_descriptors->close_pipes();
-                    cjsh_filesystem::safe_close(pipeline_descriptors->launch_barrier[0]);
-                    cjsh_filesystem::safe_close(pipeline_descriptors->launch_barrier[1]);
-                    close_output_pty(pipeline_descriptors->output_pty);
-                }
-                resources.close_descriptors();
-                for (const auto& sibling : resources.children) {
-                    cjsh_filesystem::safe_close(sibling.readiness_read_fd);
-                }
-                cjsh_filesystem::safe_close(running.descriptor);
-                cjsh_filesystem::safe_close(readiness_pipe[0]);
-                reset_child_signals();
-                auto exit_with_error = [&](ErrorType type, const std::string& message) {
-                    child_exit_with_error(type, proc_sub, message);
-                };
-
-                if (child_descriptor < 0) {
-                    auto fifo_result = cjsh_filesystem::safe_open(
-                        running.fifo_path, running.is_input ? O_WRONLY : O_RDONLY);
-                    if (fifo_result.is_error()) {
-                        exit_with_error(ErrorType::FILE_NOT_FOUND,
-                                        "open: failed to open FIFO: " + fifo_result.error());
-                    }
-                    child_descriptor = fifo_result.value();
-                }
-                auto dup_result = cjsh_filesystem::move_fd(
-                    child_descriptor, running.is_input ? STDOUT_FILENO : STDIN_FILENO);
-                if (dup_result.is_error()) {
-                    exit_with_error(
-                        ErrorType::RUNTIME_ERROR,
-                        "dup2: failed to connect process substitution: " + dup_result.error());
-                }
-
-                if (readiness_pipe[1] >= 0) {
-                    cjsh_filesystem::safe_close(readiness_pipe[1]);
-                }
-
-                int result = 0;
-                try {
-                    shell->suspend_job_control();
-                    SignalHandler::prepare_substitution_child();
-                    result = shell->run_exit_trap(read_exit_code_or(substitution.execute()));
-                } catch (...) {
-                    exec_utils::exit_child_after_exception();
-                }
-                read_command_flush_buffer();
-                exec_utils::exit_child_with_status(result);
-            }
-
-            cjsh_filesystem::safe_close(readiness_pipe[1]);
-            cjsh_filesystem::safe_close(child_descriptor);
-            running.pid = pid;
-            running.readiness_read_fd = readiness_pipe[0];
-            resources.children.push_back(std::move(running));
-        }
-        // Replace each field from right to left to preserve its original byte offsets.
-        std::vector<size_t> order;
-        order.reserve(cmd.process_substitutions.size());
-        for (size_t i = 0; i < cmd.process_substitutions.size(); ++i) {
-            order.push_back(i);
-        }
-        std::sort(order.begin(), order.end(), [&](size_t left, size_t right) {
-            return cmd.process_substitutions[left].byte_offset >
-                   cmd.process_substitutions[right].byte_offset;
-        });
-        for (const size_t i : order) {
-            const auto& slot = cmd.process_substitutions[i];
-            auto& field = slot.destination == ProcessSubstitutionDestination::Argument
-                              ? cmd.args.at(slot.index)
-                              : cmd.redirection_order.at(slot.index).value;
-            if (slot.byte_offset > field.size() ||
-                field.compare(slot.byte_offset, slot.spelling.size(), slot.spelling) != 0) {
-                throw std::runtime_error("cjsh: invalid process substitution destination");
-            }
-            field.replace(slot.byte_offset, slot.spelling.size(), paths[i]);
-        }
-        // The trace shows the path that the command gets, as in Bash.
-        if (!cmd.args.empty() && !cmd.tree_action) {
-            shell->trace_command(cmd.args, cmd.assignment_word_count);
-        }
-    } catch (...) {
-        // roll back helpers already launched before propagating a partial setup
-        // failure; otherwise a child may remain waiting for a FIFO peer forever.
-        cleanup_process_substitutions(resources, true);
-        throw;
-    }
-
-    return resources;
-}
-
-// Keep the worker waitable while checking its group. Its PID reserves the group ID.
-bool signal_substitution_member(pid_t pid, int signum) {
-    siginfo_t status{};
-    int result;
-    do {
-        result = waitid(P_PID, static_cast<id_t>(pid), &status, WEXITED | WNOHANG | WNOWAIT);
-    } while (result < 0 && errno == EINTR);
-    if (result < 0) {
-        return false;
-    }
-    const bool group_exists = kill(-pid, signum) == 0 || errno != ESRCH;
-    if (signum != 0 && status.si_pid == 0 &&
-        (signum == SIGKILL || !group_exists || getpgid(pid) != pid)) {
-        (void)kill(pid, signum);
-    }
-    return group_exists || status.si_pid == 0;
-}
-
-void stop_substitution_child(pid_t pid) {
-    if (pid <= 0) {
-        return;
-    }
-
-    auto has_exited = [&] {
-        int status = 0;
-        while (true) {
-            const pid_t waited = waitpid(pid, &status, WNOHANG);
-            if (waited == pid || (waited < 0 && errno == ECHILD)) {
-                return true;
-            }
-            if (waited < 0 && errno == EINTR) {
-                continue;
-            }
-            return false;
-        }
-    };
-
-    if (has_exited()) {
-        return;
-    }
-
-    (void)kill(pid, SIGTERM);
-    const auto deadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(100);
-    while (std::chrono::steady_clock::now() < deadline) {
-        if (has_exited()) {
-            return;
-        }
-        std::this_thread::sleep_for(std::chrono::milliseconds(10));
-    }
-
-    if (!has_exited()) {
-        (void)kill(pid, SIGKILL);
-    }
-}
-
-bool open_unused_output_substitution_fifo(const std::string& path, int readiness_fd) {
-    const auto unopened_deadline =
-        std::chrono::steady_clock::now() + std::chrono::milliseconds(250);
-    bool helper_finished_opening = false;
-    while (true) {
-        const int fd = open(path.c_str(), O_WRONLY | O_NONBLOCK | O_CLOEXEC);
-        if (fd >= 0) {
-            (void)close(fd);
-            return true;
-        }
-
-        const int open_error = errno;
-        if ((open_error != ENXIO && open_error != EINTR) ||
-            SignalHandler::pending_exit_signal() != 0) {
-            return false;
-        }
-
-        if (helper_finished_opening) {
-            if (open_error == ENXIO) {
-                return true;
-            }
-            continue;
-        }
-
-        // The readiness pipe reports a helper that opened the FIFO or exited, however late.
-        // Only without that pipe is a time limit necessary.
-        if (readiness_fd < 0 && std::chrono::steady_clock::now() >= unopened_deadline) {
-            return false;
-        }
-
-        if (readiness_fd >= 0) {
-            struct pollfd readiness_poll{};
-            readiness_poll.fd = readiness_fd;
-            readiness_poll.events = POLLHUP;
-            const int poll_result = poll(&readiness_poll, 1, 5);
-            if (poll_result < 0 && errno != EINTR) {
-                return false;
-            }
-            if (poll_result > 0 && (readiness_poll.revents & (POLLHUP | POLLERR)) != 0) {
-                // A pipe hangup confirms the helper opened the FIFO or exited.
-                helper_finished_opening = true;
-            }
-        } else {
-            (void)poll(nullptr, 0, 5);
-        }
-    }
-}
-
-void cleanup_process_substitutions(ProcessSubstitutionResources& resources,
-                                   bool terminate_children) {
-    // The reader of a >( ) pipe sees the end of its input when the last writer closes it.
-    resources.close_descriptors();
-    std::vector<pid_t> child_pids;
-    child_pids.reserve(resources.children.size());
-    for (const auto& child : resources.children) {
-        child_pids.push_back(child.pid);
-    }
-    bool cancelled = false;
-    const auto cancel_if_pending = [&] {
-        if (!cancelled) {
-            const int pending = SignalHandler::pending_exit_signal();
-            const int signum = pending ? pending : SignalHandler::termination_signal();
-            if (signum == SIGHUP || signum == SIGTERM) {
-                signal_substitutions(child_pids, signum);
-                cancelled = true;
-            }
-        }
-        return cancelled;
-    };
-
-    for (const auto& child : resources.children) {
-        if (cancel_if_pending()) {
-            break;
-        }
-        // A peer may never have opened the FIFO. Release the writer or supply EOF to the reader.
-        if (!terminate_children && !child.is_input &&
-            (child.fifo_path.empty() ||
-             open_unused_output_substitution_fifo(child.fifo_path, child.readiness_read_fd))) {
-            continue;
-        }
-        stop_substitution_child(child.pid);
-    }
-
-    SignalMask mask({SIGCHLD, SIGHUP, SIGTERM});
-    for (const auto& child : resources.children) {
-        int status = 0;
-        while (child.pid > 0) {
-            (void)cancel_if_pending();
-            const pid_t waited = waitpid(child.pid, &status, WNOHANG);
-            if (waited == child.pid) {
-                SignalHandler::note_child_ended();
-            }
-            if (waited == child.pid || (waited < 0 && errno != EINTR)) {
-                break;
-            }
-            // macOS can lose the end-of-file of a FIFO, and the consumer then blocks in
-            // read forever. Each open and close of the write end supplies it again.
-            if (!child.is_input && !child.fifo_path.empty()) {
-                const int fd = open(child.fifo_path.c_str(), O_WRONLY | O_NONBLOCK | O_CLOEXEC);
-                if (fd >= 0) {
-                    (void)close(fd);
-                }
-            }
-            const timespec interval{0, 10'000'000};
-            (void)pselect(0, nullptr, nullptr, nullptr, &interval, mask.previous_mask());
-        }
-    }
-
-    for (const auto& child : resources.children) {
-        if (!child.fifo_path.empty()) {
-            (void)unlink(child.fifo_path.c_str());
-        }
-        cjsh_filesystem::safe_close(child.readiness_read_fd);
-    }
-    resources.children.clear();
-    if (!resources.directory_path.empty()) {
-        (void)rmdir(resources.directory_path.c_str());
-        resources.directory_path.clear();
-    }
-}
-
-// Descriptors that stay open after "exec" keep their substitutions running, as in bash.
-void detach_redirected_substitutions(ProcessSubstitutionResources& resources) {
-    auto& children = resources.children;
-    for (const auto& child : children) {
-        if (!child.is_argument) {
-            cjsh_filesystem::safe_close(child.descriptor);
-            cjsh_filesystem::safe_close(child.readiness_read_fd);
-            if (!child.fifo_path.empty()) {
-                (void)unlink(child.fifo_path.c_str());
-            }
-        }
-    }
-    children.erase(std::remove_if(children.begin(), children.end(),
-                                  [](const auto& child) { return !child.is_argument; }),
-                   children.end());
-}
-
-bool descriptor_available(int fd) {
-    const int flags = fcntl(fd, F_GETFD);
-    return flags >= 0;
-}
-
-int append_flags(CommandRedirectionType type) {
-    const bool require_file = config::is_zsh_mode() && type == CommandRedirectionType::Append &&
-                              shell && shell->get_shell_option(ShellOption::Noclobber) &&
-                              !shell->get_shell_option(ShellOption::AppendCreate);
-    return O_WRONLY | O_APPEND | (require_file ? 0 : O_CREAT);
-}
-
-// apply operations left to right, including repeated targets and descriptor closes.
-// descriptor duplication observes the source as it exists at that point, so summary
-// fields cannot replace this sequence. callers decide how to report or unwind errors.
-template <typename ErrorHandler>
-bool apply_ordered_redirections(const Command& cmd, ErrorHandler&& on_error) {
-    auto fail = [&](ErrorType type, const std::string& message) {
-        on_error(type, message);
-        return false;
-    };
-
-    auto redirect_file = [&](const std::string& path, int fd, int flags, bool force_overwrite) {
-        if ((flags & O_WRONLY) != 0 && (flags & O_TRUNC) != 0 &&
-            cjsh_filesystem::should_noclobber_prevent_overwrite(path, force_overwrite)) {
-            return fail(ErrorType::PERMISSION_DENIED,
-                        path + ": cannot overwrite existing file (noclobber is set)");
-        }
-
-        auto redirect_result = cjsh_filesystem::redirect_fd(path, fd, flags, force_overwrite);
-        if (redirect_result.is_error()) {
-            return fail(ErrorType::UNKNOWN_ERROR, redirect_result.error());
-        }
-        return true;
-    };
-
-    for (size_t i = 0; i < cmd.redirection_order.size(); ++i) {
-        // A sibling can exit while this open waits for its FIFO peer.
-        std::optional<SignalMask> fifo_mask;
-        for (const auto& substitution : cmd.process_substitutions) {
-            if (substitution.destination == ProcessSubstitutionDestination::Redirection &&
-                substitution.index == i) {
-                fifo_mask.emplace(SIGCHLD);
-                break;
-            }
-        }
-        const auto& redirection = cmd.redirection_order[i];
-        switch (redirection.type) {
-            case CommandRedirectionType::ReadWrite:
-                if (!redirect_file(redirection.value, redirection.fd, O_RDWR | O_CREAT, true)) {
-                    return false;
-                }
-                break;
-            case CommandRedirectionType::Input:
-                if (!redirect_file(redirection.value, STDIN_FILENO, O_RDONLY, false)) {
-                    return false;
-                }
-                break;
-            case CommandRedirectionType::Output:
-                if (!redirect_file(redirection.value, STDOUT_FILENO, O_WRONLY | O_CREAT | O_TRUNC,
-                                   false)) {
-                    return false;
-                }
-                break;
-            case CommandRedirectionType::ForceAppend:
-            case CommandRedirectionType::Append:
-                if (!redirect_file(redirection.value,
-                                   redirection.fd >= 0 ? redirection.fd : STDOUT_FILENO,
-                                   append_flags(redirection.type), true)) {
-                    return false;
-                }
-                break;
-            case CommandRedirectionType::ForceOutput:
-                if (!redirect_file(redirection.value,
-                                   redirection.fd >= 0 ? redirection.fd : STDOUT_FILENO,
-                                   O_WRONLY | O_CREAT | O_TRUNC, true)) {
-                    return false;
-                }
-                break;
-            case CommandRedirectionType::StderrOutput:
-                if (!redirect_file(redirection.value, STDERR_FILENO, O_WRONLY | O_CREAT | O_TRUNC,
-                                   false)) {
-                    return false;
-                }
-                break;
-            case CommandRedirectionType::Duplicate: {
-                // Check after preceding opens and closes.
-
-                // A descriptor onto itself needs no call, even when closed.
-                if (redirection.target_fd == redirection.fd) {
-                    break;
-                }
-                auto dup_result = cjsh_filesystem::safe_dup2(redirection.target_fd, redirection.fd);
-                if (dup_result.is_error()) {
-                    return fail(ErrorType::RUNTIME_ERROR,
-                                "dup2 failed for " + std::to_string(redirection.fd) + ">&" +
-                                    std::to_string(redirection.target_fd) + ": " +
-                                    dup_result.error());
-                }
-                break;
-            }
-            case CommandRedirectionType::Close:
-                cjsh_filesystem::safe_close(redirection.fd);
-                break;
-            case CommandRedirectionType::BothOutput: {
-                if (!redirect_file(redirection.value, STDOUT_FILENO, O_WRONLY | O_CREAT | O_TRUNC,
-                                   false)) {
-                    return false;
-                }
-                auto dup_result = cjsh_filesystem::safe_dup2(STDOUT_FILENO, STDERR_FILENO);
-                if (dup_result.is_error()) {
-                    return fail(ErrorType::RUNTIME_ERROR,
-                                "dup2 failed for stderr in &> redirection: " + dup_result.error());
-                }
-                break;
-            }
-            case CommandRedirectionType::HereDoc:
-            case CommandRedirectionType::HereString: {
-                const bool is_document = redirection.type == CommandRedirectionType::HereDoc;
-                const int target_fd = redirection.fd >= 0 ? redirection.fd : STDIN_FILENO;
-                auto result =
-                    is_document
-                        ? cjsh_filesystem::setup_here_document_stdin(redirection.value, target_fd)
-                        : cjsh_filesystem::setup_here_string_stdin(redirection.value, target_fd);
-                if (result.is_error()) {
-                    const char* input = is_document ? "here document" : "here string";
-                    return fail(ErrorType::RUNTIME_ERROR,
-                                "Cannot redirect " + std::string(input) + ": " + result.error());
-                }
-                break;
-            }
-            case CommandRedirectionType::FdInput:
-                if (!redirect_file(redirection.value, redirection.fd, O_RDONLY, false)) {
-                    return false;
-                }
-                break;
-            case CommandRedirectionType::FdOutput:
-                if (!redirect_file(redirection.value, redirection.fd, O_WRONLY | O_CREAT | O_TRUNC,
-                                   false)) {
-                    return false;
-                }
-                break;
-        }
-    }
-
-    return true;
-}
-
-void apply_child_redirections(const Command& command) {
-    (void)apply_ordered_redirections(command, [](ErrorType type, const std::string& message) {
-        child_exit_with_error(type, "", message, EXIT_FAILURE);
-    });
-}
-
 }  // namespace
 
 namespace exec_internal {
 
-#if defined(__APPLE__) || defined(__linux__)
-pid_t spawn_external_command_with_actions(
-    const std::vector<std::string>& args, const std::string& path, int stdin_fd, int stdout_fd,
-    const std::vector<CommandRedirection>& redirections,
-    const std::vector<std::array<int, 2>>* forbidden_dup_pipes, bool separate_process_group) {
-    const bool noclobber = shell && shell->get_shell_option(ShellOption::Noclobber);
-    std::vector<std::pair<int, bool>> fd_state;
-    const auto set_fd_state = [&](int fd, bool open_state) {
-        for (auto& entry : fd_state) {
-            if (entry.first == fd) {
-                entry.second = open_state;
-                return;
-            }
-        }
-        fd_state.emplace_back(fd, open_state);
-    };
-    const auto find_fd_state = [&](int fd) -> std::optional<bool> {
-        for (const auto& entry : fd_state) {
-            if (entry.first == fd) {
-                return entry.second;
-            }
-        }
-        return std::nullopt;
-    };
-    const auto is_forbidden_pipe_fd = [&](int fd) -> bool {
-        if (forbidden_dup_pipes == nullptr || find_fd_state(fd).has_value()) {
-            return false;
-        }
-        return std::any_of(
-            forbidden_dup_pipes->begin(), forbidden_dup_pipes->end(),
-            [fd](const auto& pipe_ends) { return fd == pipe_ends[0] || fd == pipe_ends[1]; });
-    };
-    const auto is_fd_open_now = [&](int fd) -> bool {
-        if (const auto tracked = find_fd_state(fd)) {
-            return *tracked;
-        }
-        return descriptor_available(fd);
-    };
-
-    if (stdin_fd >= 0) {
-        set_fd_state(STDIN_FILENO, true);
-    }
-    if (stdout_fd >= 0) {
-        set_fd_state(STDOUT_FILENO, true);
-    }
-
-    struct PlannedAction {
-        enum class Kind : std::uint8_t {
-            Open,
-            Dup2,
-            Close
-        };
-        Kind kind = Kind::Open;
-        int fd = -1;
-        int target_fd = -1;
-        int open_flags = 0;
-        const char* path = nullptr;
-    };
-    std::vector<PlannedAction> planned;
-    if (!redirections.empty()) {
-        planned.reserve(redirections.size() + 1);
-    }
-    for (const auto& redirection : redirections) {
-        switch (redirection.type) {
-            case CommandRedirectionType::Input:
-                if (redirection.value.empty()) {
-                    return -1;
-                }
-                planned.push_back({PlannedAction::Kind::Open, STDIN_FILENO, -1, O_RDONLY,
-                                   redirection.value.c_str()});
-                set_fd_state(STDIN_FILENO, true);
-                break;
-            case CommandRedirectionType::FdInput:
-                if (redirection.fd < 0 || redirection.value.empty()) {
-                    return -1;
-                }
-                planned.push_back({PlannedAction::Kind::Open, redirection.fd, -1, O_RDONLY,
-                                   redirection.value.c_str()});
-                set_fd_state(redirection.fd, true);
-                break;
-            case CommandRedirectionType::Output:
-                if (noclobber || redirection.value.empty()) {
-                    return -1;
-                }
-                planned.push_back({PlannedAction::Kind::Open, STDOUT_FILENO, -1,
-                                   O_WRONLY | O_CREAT | O_TRUNC, redirection.value.c_str()});
-                set_fd_state(STDOUT_FILENO, true);
-                break;
-            case CommandRedirectionType::StderrOutput:
-                if (noclobber || redirection.value.empty()) {
-                    return -1;
-                }
-                planned.push_back({PlannedAction::Kind::Open, STDERR_FILENO, -1,
-                                   O_WRONLY | O_CREAT | O_TRUNC, redirection.value.c_str()});
-                set_fd_state(STDERR_FILENO, true);
-                break;
-            case CommandRedirectionType::FdOutput:
-                if (noclobber || redirection.fd < 0 || redirection.value.empty()) {
-                    return -1;
-                }
-                planned.push_back({PlannedAction::Kind::Open, redirection.fd, -1,
-                                   O_WRONLY | O_CREAT | O_TRUNC, redirection.value.c_str()});
-                set_fd_state(redirection.fd, true);
-                break;
-            case CommandRedirectionType::ForceOutput: {
-                if (redirection.value.empty()) {
-                    return -1;
-                }
-                const int target_fd = redirection.fd >= 0 ? redirection.fd : STDOUT_FILENO;
-                planned.push_back({PlannedAction::Kind::Open, target_fd, -1,
-                                   O_WRONLY | O_CREAT | O_TRUNC, redirection.value.c_str()});
-                set_fd_state(target_fd, true);
-                break;
-            }
-            case CommandRedirectionType::ForceAppend:
-            case CommandRedirectionType::Append: {
-                if (redirection.value.empty()) {
-                    return -1;
-                }
-                const int target_fd = redirection.fd >= 0 ? redirection.fd : STDOUT_FILENO;
-                planned.push_back({PlannedAction::Kind::Open, target_fd, -1,
-                                   append_flags(redirection.type), redirection.value.c_str()});
-                set_fd_state(target_fd, true);
-                break;
-            }
-            case CommandRedirectionType::ReadWrite:
-                if (redirection.fd < 0 || redirection.value.empty()) {
-                    return -1;
-                }
-                planned.push_back({PlannedAction::Kind::Open, redirection.fd, -1, O_RDWR | O_CREAT,
-                                   redirection.value.c_str()});
-                set_fd_state(redirection.fd, true);
-                break;
-            case CommandRedirectionType::BothOutput:
-                if (noclobber || redirection.value.empty()) {
-                    return -1;
-                }
-                planned.push_back({PlannedAction::Kind::Open, STDOUT_FILENO, -1,
-                                   O_WRONLY | O_CREAT | O_TRUNC, redirection.value.c_str()});
-                planned.push_back(
-                    {PlannedAction::Kind::Dup2, STDERR_FILENO, STDOUT_FILENO, 0, nullptr});
-                set_fd_state(STDOUT_FILENO, true);
-                set_fd_state(STDERR_FILENO, true);
-                break;
-            case CommandRedirectionType::Duplicate:
-                if (redirection.fd < 0 || redirection.target_fd < 0 ||
-                    redirection.fd == redirection.target_fd ||
-                    is_forbidden_pipe_fd(redirection.target_fd) ||
-                    !is_fd_open_now(redirection.target_fd)) {
-                    return -1;
-                }
-                planned.push_back(
-                    {PlannedAction::Kind::Dup2, redirection.fd, redirection.target_fd, 0, nullptr});
-                set_fd_state(redirection.fd, true);
-                break;
-            case CommandRedirectionType::Close:
-                if (redirection.fd < 0) {
-                    return -1;
-                }
-                if (is_fd_open_now(redirection.fd) && !is_forbidden_pipe_fd(redirection.fd)) {
-                    planned.push_back({PlannedAction::Kind::Close, redirection.fd, -1, 0, nullptr});
-                }
-                set_fd_state(redirection.fd, false);
-                break;
-            case CommandRedirectionType::HereDoc:
-            case CommandRedirectionType::HereString:
-                return -1;
-        }
-    }
-
-    read_command_flush_buffer();
-    auto argv = cjsh_env::build_exec_argv(args);
-    posix_spawnattr_t attributes;
-    if (posix_spawnattr_init(&attributes) != 0) {
-        return -1;
-    }
-    posix_spawn_file_actions_t file_actions;
-    const bool use_file_actions = (stdin_fd >= 0 || stdout_fd >= 0 || !planned.empty());
-    if (use_file_actions && posix_spawn_file_actions_init(&file_actions) != 0) {
-        (void)posix_spawnattr_destroy(&attributes);
-        return -1;
-    }
-
-    bool actions_ok = true;
-    if (use_file_actions) {
-        if (stdin_fd >= 0 &&
-            posix_spawn_file_actions_adddup2(&file_actions, stdin_fd, STDIN_FILENO) != 0) {
-            actions_ok = false;
-        }
-        if (actions_ok && stdout_fd >= 0 &&
-            posix_spawn_file_actions_adddup2(&file_actions, stdout_fd, STDOUT_FILENO) != 0) {
-            actions_ok = false;
-        }
-        for (const auto& action : planned) {
-            if (!actions_ok) {
-                break;
-            }
-            if (action.kind == PlannedAction::Kind::Open) {
-                actions_ok = posix_spawn_file_actions_addopen(&file_actions, action.fd, action.path,
-                                                              action.open_flags, 0666) == 0;
-            } else if (action.kind == PlannedAction::Kind::Dup2) {
-                actions_ok = posix_spawn_file_actions_adddup2(&file_actions, action.target_fd,
-                                                              action.fd) == 0;
-            } else {
-                actions_ok = posix_spawn_file_actions_addclose(&file_actions, action.fd) == 0;
-            }
-        }
-    }
-
-    sigset_t mask;
-    (void)sigemptyset(&mask);
-    const auto defaults = SignalHandler::child_default_signals();
-    short spawn_flags = POSIX_SPAWN_SETSIGMASK | POSIX_SPAWN_SETSIGDEF;
-    if (separate_process_group) {
-        spawn_flags |= POSIX_SPAWN_SETPGROUP;
-        if (posix_spawnattr_setpgroup(&attributes, 0) != 0) {
-            actions_ok = false;
-        }
-    }
-    pid_t pid = -1;
-    // macOS and glibc 2.24 or later report exec errors to the caller, and musl does too.
-    // On an error, the fork path handles script fallback and diagnostics.
-    if (!actions_ok || posix_spawnattr_setsigmask(&attributes, &mask) != 0 ||
-        posix_spawnattr_setsigdefault(&attributes, &defaults) != 0 ||
-        posix_spawnattr_setflags(&attributes, spawn_flags) != 0 ||
-        posix_spawn(&pid, path.c_str(), use_file_actions ? &file_actions : nullptr, &attributes,
-                    argv.data(), environ) != 0) {
-        pid = -1;
-    }
-    if (use_file_actions) {
-        (void)posix_spawn_file_actions_destroy(&file_actions);
-    }
-    (void)posix_spawnattr_destroy(&attributes);
-    return pid;
-}
-#endif
-
 int extract_exit_code(int status) {
     return wait_status_utils::to_exit_code(status);
-}
-
-int flush_command_output(const std::string& command_name, int status) {
-    // Most builtins write nothing.
-    if (stream_is_clean(stdout) && !std::cout.fail()) {
-        return status;
-    }
-    // stderr has no buffer, so only stdout can hold output.
-    errno = 0;
-    if (fflush(stdout) == 0 && ferror(stdout) == 0 && !std::cout.fail()) {
-        return status;
-    }
-    const int flush_error = errno;
-    const int stream_error = flush_output_streams();
-    return report_write_error(command_name, flush_error != 0 ? flush_error : stream_error, status);
-}
-
-// captured children inherit stdio buffers as well as descriptors. drain parent
-// output before fork so a child's later flush cannot duplicate already pending text.
-void flush_standard_streams_before_fork() {
-    read_command_flush_buffer();
-    (void)std::cout.flush();
-    (void)std::cerr.flush();
-    (void)std::clog.flush();
-    (void)std::fflush(nullptr);
-}
-
-// native extension dispatch can select an interpreter before ordinary exec. use
-// the cached executable path when supplied, otherwise defer search to execvp;
-// any failed attempt reports and exits rather than returning to the shell caller.
-[[noreturn]] void exec_external_child(const std::vector<std::string>& args,
-                                      const char* cached_path) {
-    if (auto interpreter_args =
-            script_dispatch::build_extension_interpreter_args(args, cached_path)) {
-        auto c_interp_args = cjsh_env::build_exec_argv(*interpreter_args);
-        (void)execvp((*interpreter_args)[0].c_str(), c_interp_args.data());
-        int saved_errno = errno;
-        report_exec_failure(*interpreter_args, saved_errno);
-    }
-    script_dispatch::exec_command_file(args, cached_path);
-    int saved_errno = errno;
-    // As in bash, a script whose interpreter does not exist is found but cannot start.
-    if (saved_errno == ENOENT && !config::is_posix_mode() && cached_path != nullptr &&
-        access(cached_path, F_OK) == 0) {
-        print_error({ErrorType::RUNTIME_ERROR,
-                     args[0],
-                     std::string("bad interpreter: ") + strerror(saved_errno),
-                     {}});
-        _exit(126);
-    }
-    report_exec_failure(args, saved_errno);
-}
-
-void signal_substitutions(const std::vector<pid_t>& pids, int signum) {
-    for (pid_t pid : pids) {
-        (void)signal_substitution_member(pid, signum);
-    }
-    const auto deadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(100);
-    while (std::any_of(pids.begin(), pids.end(),
-                       [](pid_t pid) { return signal_substitution_member(pid, 0); })) {
-        if (std::chrono::steady_clock::now() >= deadline) {
-            for (pid_t pid : pids) {
-                (void)signal_substitution_member(pid, SIGKILL);
-            }
-            return;
-        }
-        (void)poll(nullptr, 0, 2);
-    }
 }
 
 }  // namespace exec_internal
@@ -1809,35 +606,6 @@ std::optional<int> Exec::handle_prepared_assignments(const cjsh_env::PreparedCom
     last_exit_code = 0;
     set_last_pipeline_statuses({0});
     return 0;
-}
-
-// run a parent-context missing-command handler under the command's assignment
-// prefix. status 127 requests default diagnostics; other results belong to the hook.
-std::optional<int> Exec::run_command_not_found_handler(
-    const std::vector<std::string>& args,
-    const std::vector<std::pair<std::string, std::string>>& assignments, bool is_builtin,
-    const std::string& cached_exec_path) {
-    if (!should_try_command_not_found_handler(args, is_builtin, cached_exec_path)) {
-        return std::nullopt;
-    }
-
-    TemporaryEnvAssignmentScope temp_scope(shell.get(), assignments);
-    const auto handler_exit_code = maybe_invoke_command_not_found_handler(args);
-    if (!handler_exit_code.has_value()) {
-        return std::nullopt;
-    }
-
-    const std::string command_name = args.empty() ? std::string{} : args[0];
-    std::vector<std::string> suggestions = build_command_not_found_suggestions(command_name);
-    const bool use_default_output =
-        handler_defers_to_default_command_not_found_output(handler_exit_code);
-    if (use_default_output) {
-        print_error(
-            {ErrorType::COMMAND_NOT_FOUND, ErrorSeverity::ERROR, command_name, "", suggestions});
-    }
-    set_error(ErrorType::COMMAND_NOT_FOUND, command_name, "", suggestions);
-    return use_default_output ? ShellScriptInterpreter::exit_command_not_found
-                              : handler_exit_code.value();
 }
 
 // flag commands that need more than direct builtin dispatch. this predicate also
@@ -1928,52 +696,6 @@ int Exec::execute_builtin_with_redirections(Command cmd) {
     return exit_code;
 }
 
-int Exec::pin_command_redirections(Command& cmd, const std::function<int()>& action,
-                                   std::vector<int>& kept, bool& invoked) {
-    std::vector<int> changed;
-    for (const auto& redirection : cmd.redirection_order) {
-        changed.push_back(redirection.destination_fd());
-        if (redirection.type == CommandRedirectionType::BothOutput) {
-            changed.push_back(STDERR_FILENO);
-        }
-    }
-    std::sort(changed.begin(), changed.end());
-    changed.erase(std::unique(changed.begin(), changed.end()), changed.end());
-    // A copy must not take the number of a descriptor that the command names.
-    const int first_copy = std::max(changed.empty() ? 0 : changed.back(), 9) + 1;
-    std::vector<CommandRedirection> pinned;
-    const auto pin_and_run = [&]() -> int {
-        for (const int fd : changed) {
-            if (fd < 0) {
-                continue;
-            }
-            const int copy = cjsh_filesystem::dup_cloexec(fd, first_copy);
-            if (copy >= 0) {
-                kept.push_back(copy);
-                pinned.push_back({CommandRedirectionType::Duplicate, fd, copy, {}});
-            } else if (errno == EBADF) {
-                pinned.push_back({CommandRedirectionType::Close, fd, -1, {}});
-            } else {
-                throw std::runtime_error(std::string("cannot keep file descriptor: ") +
-                                         std::strerror(errno));
-            }
-        }
-        return action();
-    };
-    const std::string command_name = cmd.args.empty() ? std::string() : cmd.args.front();
-    const int status =
-        run_with_command_redirections(cmd, pin_and_run, command_name, false, &invoked);
-    if (!invoked) {
-        last_exit_code = status;
-        if (config::is_posix_mode() && is_posix_special_builtin(command_name)) {
-            (void)cjsh_env::script_error_exit(status);
-        }
-        return status;
-    }
-    cmd.redirection_order = std::move(pinned);
-    return status;
-}
-
 void Exec::warn_parent_setpgid_failure() {
     if (errno != EACCES && errno != ESRCH) {
         set_error(ErrorType::RUNTIME_ERROR, "setpgid",
@@ -2035,9 +757,7 @@ int Exec::execute_prepared_command_sync(cjsh_env::PreparedCommand command) {
 #if defined(__APPLE__) || defined(__linux__)
     // Substitutions use the fork path to manage process groups and relay signals.
     if (!monitor_mode && !shell_is_interactive && !is_builtin && env_assignments.empty() &&
-        !cached_exec_path.empty() && !SignalHandler::in_substitution() &&
-        !script_dispatch::build_extension_interpreter_args(cmd_args_value, cached_exec_path.c_str())
-             .has_value()) {
+        !cached_exec_path.empty() && !SignalHandler::in_substitution()) {
         pid = spawn_external_command(cmd_args_value, cached_exec_path);
     }
 #endif
@@ -2257,10 +977,11 @@ int Exec::execute_pipeline(const std::vector<Command>& input_commands) {
         !is_background_command_job(commands[0])) {
         Command cmd = commands[0];
         if (cmd.tree_action) {
-            const int status =
-                requires_fork(cmd)
-                    ? run_with_command_redirections(cmd, cmd.tree_action, cmd.original_text, false)
-                    : cmd.tree_action();
+            const auto action = [&] { return cmd.tree_action(cmd); };
+            const bool persist = config::is_zsh_mode() && exec_keeps_redirections(cmd.args);
+            const int status = requires_fork(cmd) ? run_with_command_redirections(
+                                                        cmd, action, cmd.original_text, persist)
+                                                  : action();
             set_last_single_pipeline_status(status);
             return finalize_exit(status);
         }
@@ -2392,11 +1113,10 @@ int Exec::execute_pipeline(const std::vector<Command>& input_commands) {
 
         pid_t pid = -1;
 #if defined(__APPLE__) || defined(__linux__)
-        if (!monitor_mode && !shell_is_interactive && !commands.back().background &&
-            !has_temporary_env && cmd.process_substitutions.empty() && !output_pty.has_value() &&
-            !cached_exec_path.empty() && !SignalHandler::in_substitution() &&
-            !script_dispatch::build_extension_interpreter_args(cmd.args, cached_exec_path.c_str())
-                 .has_value()) {
+        if (!(cmd.pipeline_input && ZshMultios::enabled()) && !monitor_mode &&
+            !shell_is_interactive && !commands.back().background && !has_temporary_env &&
+            !cmd.zsh_trace && cmd.process_substitutions.empty() && !output_pty.has_value() &&
+            !cached_exec_path.empty() && !SignalHandler::in_substitution()) {
             pid = exec_internal::spawn_external_command_with_actions(cmd.args, cached_exec_path, -1,
                                                                      -1, cmd.redirection_order);
         }
@@ -2705,9 +1425,7 @@ int Exec::execute_pipeline(const std::vector<Command>& input_commands) {
                         config::is_bash_mode()
                             ? cjsh_filesystem::resolve_executable_readonly(cmd.args[0])
                             : cjsh_filesystem::resolve_executable_for_execution(cmd.args[0]);
-                    if (!path.empty() &&
-                        !script_dispatch::build_extension_interpreter_args(cmd.args, path.c_str())
-                             .has_value()) {
+                    if (!path.empty()) {
                         const int stage_stdin = (i > 0) ? pipes[i - 1][0] : -1;
                         const int stage_stdout = (i + 1 < commands.size()) ? pipes[i][1] : -1;
                         pid = exec_internal::spawn_external_command_with_actions(
@@ -2794,6 +1512,10 @@ int Exec::execute_pipeline(const std::vector<Command>& input_commands) {
                         shell->inherit_job_process_group();
                     }
 
+                    // A stage with process substitutions can run in a nested executor.
+                    // Its original pipe ends still participate in multiple redirections.
+                    cmd.pipeline_input = cmd.pipeline_input || i > 0;
+                    cmd.pipeline_output = cmd.pipeline_output || i + 1 < commands.size();
                     if ((output_pty.has_value() && i == commands.size() - 1 &&
                          !command_has_stdout_redirection(cmd)) &&
                         (dup2(output_pty->slave_fd, STDOUT_FILENO) == -1)) {
@@ -2827,7 +1549,9 @@ int Exec::execute_pipeline(const std::vector<Command>& input_commands) {
                     if (!cmd.tree_action && !has_temporary_env && prefix == cmd.args.size()) {
                         // The words expand to nothing. The redirections still apply.
                         cmd.args.clear();
-                        cmd.tree_action = [status = cmd.empty_command_status] { return status; };
+                        cmd.tree_action = [status = cmd.empty_command_status](Command&) {
+                            return status;
+                        };
                     }
                     if (!cjsh_env::remove_readonly_assignments(env_assignments, true)) {
                         _exit(1);
@@ -2859,7 +1583,7 @@ int Exec::execute_pipeline(const std::vector<Command>& input_commands) {
                         if (cmd.subshell_stage && interpreter) {
                             interpreter->run_next_subshell_in_place();
                         }
-                        finish_shell_child(cmd.tree_action());
+                        finish_shell_child(cmd.tree_action(cmd));
                     }
                     if (interpreter && interpreter->resolves_to_function(cmd.args[0])) {
                         SignalHandler::enter_subshell();
@@ -2966,6 +1690,7 @@ int Exec::execute_pipeline(const std::vector<Command>& input_commands) {
                 }
                 if (ready) {
                     stage.negate_pipeline = false;
+                    stage.pipeline_input = true;
                     const auto last_argument = stage.tree_action || stage.args.empty()
                                                    ? std::nullopt
                                                    : std::optional<std::string>(stage.args.back());
@@ -3125,7 +1850,7 @@ int Exec::execute_pipeline(const std::vector<Command>& input_commands) {
     if (job->background) {
         put_job_in_background(job_id);
         if (!job->suppress_notifications && prints_job_notices()) {
-            if (config::is_posix_mode() || config::is_bash_mode()) {
+            if (config::dialect_policy().posix_job_notices) {
                 // POSIX: the format is "[%d] %d\n". Like Bash, the process ID is the value of $!.
                 std::cerr << "[" << new_job_id << "] " << (pids.empty() ? pgid : pids.back())
                           << '\n';
@@ -3160,182 +1885,4 @@ int Exec::execute_pipeline(const std::vector<Command>& input_commands) {
     }
 
     return finalize_exit(raw_exit);
-}
-
-// run an action with parent-process redirections, restoring descriptors on normal
-// return or caught failure unless persistence was requested. action_invoked reports
-// that the action returned, distinguishing setup failure from its numeric status.
-int Exec::run_with_command_redirections(Command& cmd, const std::function<int()>& action,
-                                        const std::string& command_name, bool persist_fd_changes,
-                                        bool* action_invoked, bool preserve_action_fds) {
-    if (action_invoked) {
-        *action_invoked = false;
-    }
-
-    std::vector<int> redirected_fds;
-    redirected_fds.reserve(cmd.redirection_order.size() + (preserve_action_fds ? 3U : 1U));
-    if (preserve_action_fds) {
-        redirected_fds = {STDIN_FILENO, STDOUT_FILENO, STDERR_FILENO};
-    }
-    int highest_fd = 9;
-    auto record_fd = [&](int fd, bool redirected) {
-        if (fd >= 0) {
-            highest_fd = std::max(highest_fd, fd);
-            if (redirected && std::find(redirected_fds.begin(), redirected_fds.end(), fd) ==
-                                  redirected_fds.end()) {
-                redirected_fds.push_back(fd);
-            }
-        }
-    };
-    // Bash leaves the descriptor of {name}>file open unless varredir_close is set.
-    const bool close_named =
-        (shell != nullptr && shell->get_shell_option(ShellOption::VarredirClose));
-    for (const auto& redirection : cmd.redirection_order) {
-        const int fd = redirection.destination_fd();
-        const bool keep = !close_named && std::find(cmd.named_fds.begin(), cmd.named_fds.end(),
-                                                    fd) != cmd.named_fds.end();
-        record_fd(fd, !keep);
-        record_fd(redirection.target_fd, false);
-        if (redirection.type == CommandRedirectionType::BothOutput) {
-            record_fd(STDERR_FILENO, true);
-        }
-    }
-    std::sort(redirected_fds.begin(), redirected_fds.end());
-    if (highest_fd == std::numeric_limits<int>::max()) {
-        set_error(ErrorType::RUNTIME_ERROR, command_name, "file descriptor is too large", {});
-        return EX_OSERR;
-    }
-
-    // backups must not occupy any descriptor named by the command, including duplication
-    // sources: otherwise saving stdout could make an invalid `1>&10` unexpectedly succeed.
-    const int min_fd = highest_fd + 1;
-
-    // a loop or function can launch foreground jobs while its redirections are active.
-    // keep the owned terminal handle usable even when the command redirects or closes it,
-    // including persistent `exec` redirections.
-    if (owns_shell_terminal &&
-        std::binary_search(redirected_fds.begin(), redirected_fds.end(), shell_terminal)) {
-        const int terminal_copy = cjsh_filesystem::dup_cloexec(shell_terminal, min_fd);
-        if (terminal_copy == -1) {
-            set_error(ErrorType::RUNTIME_ERROR, command_name,
-                      "failed to preserve the controlling terminal", {});
-            return EX_OSERR;
-        }
-        cjsh_filesystem::safe_close(shell_terminal);
-        shell_terminal = terminal_copy;
-    }
-
-    struct SavedDescriptor {
-        int fd;
-        int backup;
-        int flags;
-    };
-    std::vector<SavedDescriptor> saved_descriptors;
-    saved_descriptors.reserve(redirected_fds.size());
-    auto close_backups = [&] {
-        for (const auto& saved : saved_descriptors) {
-            cjsh_filesystem::safe_close(saved.backup);
-        }
-    };
-    for (int fd : redirected_fds) {
-        const int flags = fcntl(fd, F_GETFD);
-        // originally closed descriptors must become closed again, not copies of
-        // stdin or some arbitrary backup. retain flags for descriptors that were open.
-        if (flags == -1 && errno == EBADF) {
-            saved_descriptors.push_back({fd, -1, -1});
-            continue;
-        }
-        const int backup = flags == -1 ? -1 : cjsh_filesystem::dup_cloexec(fd, min_fd);
-        if (backup == -1) {
-            close_backups();
-            set_error(ErrorType::RUNTIME_ERROR, command_name,
-                      "failed to save original file descriptors", {});
-            return EXIT_FAILURE;
-        }
-        saved_descriptors.push_back({fd, backup, flags});
-    }
-
-    ProcessSubstitutionResources proc_resources;
-    // The descriptors close before the wait, so a >( ) reader sees the end of its input.
-    auto restore_descriptors = [&](bool terminate_process_subs) {
-        read_command_flush_buffer();
-        if (terminate_process_subs) {
-            for (const int fd : cmd.named_fds) {
-                cjsh_filesystem::safe_close(fd);
-            }
-        }
-        if (!persist_fd_changes) {
-            for (const auto& saved : saved_descriptors) {
-                if (saved.backup == -1) {
-                    cjsh_filesystem::safe_close(saved.fd);
-                } else {
-                    (void)cjsh_filesystem::safe_dup2(saved.backup, saved.fd);
-                    // dup2 clears FD_CLOEXEC, so only a set flag needs restoring.
-                    if (saved.flags != 0) {
-                        (void)fcntl(saved.fd, F_SETFD, saved.flags);
-                    }
-                }
-            }
-        }
-        close_backups();
-        if (persist_fd_changes && !terminate_process_subs) {
-            detach_redirected_substitutions(proc_resources);
-        }
-        cleanup_process_substitutions(proc_resources, terminate_process_subs);
-    };
-
-    try {
-        // earlier output belongs to the current descriptors, not to the redirections.
-        read_command_flush_buffer();
-        (void)flush_output_streams();
-        proc_resources = setup_process_substitutions(cmd);
-
-        ErrorInfo redirection_error;
-        if (!apply_ordered_redirections(cmd, [&](ErrorType type, const std::string& message) {
-                redirection_error = {type, "", message, {}};
-            })) {
-            // Report the error while the earlier redirections of the command apply, as Bash does.
-            // A negated pipeline gives status 0, and no later step prints the
-            // error of a status 0.
-            set_error(redirection_error);
-            print_last_error();
-            restore_descriptors(true);
-            if (cmd.rollback_named_fds) {
-                cmd.rollback_named_fds();
-            }
-            return EXIT_FAILURE;
-        }
-        proc_resources.close_descriptors(true);
-        proc_resources.pass_argument_descriptors();
-
-        int exit_code = 0;
-        try {
-            exit_code = action();
-        } catch (const std::runtime_error& error) {
-            auto* interpreter = shell ? shell->get_interpreter() : nullptr;
-            if (interpreter == nullptr) {
-                throw;
-            }
-            // Report the error here, so the redirections of the command apply to it.
-            exit_code = interpreter->handle_runtime_exception(error);
-        }
-        if (action_invoked) {
-            *action_invoked = true;
-        }
-
-        // flush the action's output before returning descriptors to their caller;
-        // buffered bytes must not leak to the restored destination afterward.
-        read_command_flush_buffer();
-        exit_code = report_write_error(command_name, flush_output_streams(), exit_code);
-
-        restore_descriptors(false);
-        return exit_code;
-    } catch (const std::exception& e) {
-        restore_descriptors(true);
-        if (cmd.rollback_named_fds) {
-            cmd.rollback_named_fds();
-        }
-        set_error(ErrorType::RUNTIME_ERROR, command_name, std::string(e.what()));
-        return EX_OSERR;
-    }
 }

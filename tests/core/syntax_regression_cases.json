@@ -28,6 +28,24 @@
   ],
   "cases": [
     {
+      "name": "dialect block/inline function",
+      "script": "cjshopt dialect bash { f() { cjshopt dialect status; }; }; f",
+      "complete": true,
+      "status": 0,
+      "stdout": "bash\n"
+    },
+    {
+      "name": "dialect block/check the inner grammar",
+      "script": "cjshopt dialect posix { [[ x ]]; }",
+      "complete": true,
+      "invalid": true
+    },
+    {
+      "name": "dialect block/missing closing brace",
+      "script": "cjshopt dialect bash {\n:\n",
+      "complete": false
+    },
+    {
       "name": "inline prime loop/single-line quote",
       "script": "for n in $(seq 2 100); do d=2; p=1; while [ $((d*d)) -le $n ]; do if [ $((n%d)) -eq 0 ]; then p=0; break; fi; d=$((d+1)); done; [ $p -eq 1 ] && printf '%s ' \"$n\"; done; echo",
       "complete": true,

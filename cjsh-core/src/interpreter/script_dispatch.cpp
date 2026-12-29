@@ -33,48 +33,19 @@
 
 #include <cerrno>
 #include <cstdlib>
-#include <filesystem>
 #include <fstream>
 #include <ios>
-#include <optional>
 #include <string>
 #include <string_view>
-#include <system_error>
 #include <utility>
 #include <vector>
 
 #include "cjsh_filesystem.h"
-#include "shell_dialect.h"
 #include "shell_env.h"
-#include "string_utils.h"
 
 namespace script_dispatch {
 
 namespace {
-
-std::optional<std::string> interpreter_for_script_extension(const std::filesystem::path& path) {
-    std::string extension = string_utils::to_lower_copy(path.extension().string());
-    if (extension == ".sh") {
-        return std::string("sh");
-    }
-    if (extension == ".bash") {
-        return std::string("bash");
-    }
-    if (extension == ".zsh") {
-        return std::string("zsh");
-    }
-    return std::nullopt;
-}
-
-bool file_has_shebang(const std::filesystem::path& path) {
-    std::ifstream file(path);
-    if (!file) {
-        return false;
-    }
-    char prefix[2] = {0, 0};
-    (void)file.read(prefix, 2);
-    return file.gcount() == 2 && prefix[0] == '#' && prefix[1] == '!';
-}
 
 // Bash refuses a file with a NUL byte in its first line, or in its first two lines after "#!".
 bool file_is_binary(const std::string& path) {
@@ -168,39 +139,6 @@ void exec_command_file(const std::vector<std::string>& args, const char* cached_
     auto c_shell_args = cjsh_env::build_exec_argv(shell_args);
     (void)execv("/bin/sh", c_shell_args.data());
     errno = ENOEXEC;
-}
-
-std::optional<std::vector<std::string>> build_extension_interpreter_args(
-    const std::vector<std::string>& args, const char* cached_path) {
-    if (args.empty() || !config::script_extension_interpreter_enabled || config::is_posix_mode()) {
-        return std::nullopt;
-    }
-
-    auto script_path = resolve_script_path(args.front(), cached_path);
-    if (script_path.empty()) {
-        return std::nullopt;
-    }
-
-    const std::filesystem::path script_fs(script_path);
-    auto interpreter = interpreter_for_script_extension(script_fs);
-    std::error_code ec;
-    if (!interpreter || !std::filesystem::is_regular_file(script_fs, ec) ||
-        access(script_path.c_str(), X_OK) != 0 || file_has_shebang(script_fs)) {
-        return std::nullopt;
-    }
-
-    // sh, bash, and zsh read a leading '-' or '+' as an option.
-    if (script_path.front() == '-' || script_path.front() == '+') {
-        script_path.insert(0, "./");
-    }
-    std::vector<std::string> interpreter_args;
-    interpreter_args.reserve(args.size() + 1);
-    interpreter_args.push_back(*interpreter);
-    interpreter_args.push_back(std::move(script_path));
-    if (args.size() > 1) {
-        (void)interpreter_args.insert(interpreter_args.end(), args.begin() + 1, args.end());
-    }
-    return interpreter_args;
 }
 
 }  // namespace script_dispatch

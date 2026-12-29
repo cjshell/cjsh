@@ -164,7 +164,7 @@ CommandOutput execute_with_stdout_capture_impl(const std::function<int()>& child
 
     flush_standard_streams_before_fork();
 
-    // without job control, $(...) stays in the shell's group so a group SIGINT reaches it.
+    // Keep terminal readers in the foreground group unless the caller needs separate cancellation.
     const bool private_group = (shell && shell->monitor_groups_substitutions()) ||
                                static_cast<bool>(cancellation_callback);
     const pid_t parent_pid = getpid();
@@ -185,8 +185,7 @@ CommandOutput execute_with_stdout_capture_impl(const std::function<int()>& child
             (void)set_process_group(0, 0);
         }
         if (shell) {
-            // captured commands must keep descendants in this private group so
-            // cancellation reaches them even in an interactive parent shell.
+            // Descendants must stay in the group that receives terminal or cancellation signals.
             shell->suspend_job_control();
         }
 

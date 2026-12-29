@@ -533,7 +533,7 @@ ReadInputStatus collect_input(const ReadOptions& options, std::string& input) {
         char c = 0;
         int remaining = options.nchars;
         bool escaped = false;
-        const bool count_chars = remaining > 0 && MB_CUR_MAX > 1 && config::is_zsh_mode();
+        const bool count_chars = remaining > 0 && MB_CUR_MAX > 1;
         std::mbstate_t state{};
         while (remaining != 0 && read_char(c)) {
             if (!options.exact_nchars && !escaped && options.delim.find(c) != std::string::npos) {
@@ -542,15 +542,22 @@ ReadInputStatus collect_input(const ReadOptions& options, std::string& input) {
             if (c == '\0' && !config::is_zsh_mode()) {
                 continue;
             }
-            input += c;
-            if (!escaped && !options.raw_mode && c == '\\') {
+            const bool mid_char = count_chars && std::mbsinit(&state) == 0;
+            if (!escaped && !options.raw_mode && c == '\\' && !mid_char) {
+                input += c;
                 escaped = true;
                 continue;
             }
+            if (!escaped && !options.raw_mode && c == '\\' && mid_char) {
+                // Keep a backslash that ends an invalid multibyte sequence literal during unescape.
+                input += '\\';
+            }
+            input += c;
             if (remaining > 0 && (!escaped || c != '\n')) {
                 if (count_chars) {
                     const size_t used = std::mbrlen(&c, 1, &state);
                     if (used == static_cast<size_t>(-2)) {
+                        escaped = false;
                         continue;
                     }
                     if (used == static_cast<size_t>(-1)) {
@@ -835,7 +842,11 @@ bool assign_read_fields(const std::vector<std::string>& args, size_t var_begin, 
 
     if (options.array_name) {
         const std::string& name = *options.array_name;
-        if (options.echo != 'e' && !readonly_manager_can_assign(name, kReadCommandName)) {
+        auto* interpreter = shell->get_interpreter();
+        auto& variables = interpreter->get_variable_manager();
+        const std::string resolved = variables.resolve_nameref_reference(name);
+        if (options.echo != 'e' && (!readonly_manager_can_assign(resolved, kReadCommandName) ||
+                                    !variables.writable(resolved, kReadCommandName))) {
             return false;
         }
         std::vector<std::string> values;
@@ -857,10 +868,15 @@ bool assign_read_fields(const std::vector<std::string>& args, size_t var_begin, 
                 return true;
             }
         }
-        auto* interpreter = shell->get_interpreter();
+        if (config::uses_bash_variables() && variables.is_associative_array(name)) {
+            print_error({ErrorType::INVALID_ARGUMENT,
+                         kReadCommandName,
+                         name + ": not an indexed array",
+                         {}});
+            return false;
+        }
         // Zsh keeps the read status when a special parameter rejects the array.
-        return interpreter->get_variable_manager().set_indexed_array_elements(name, values,
-                                                                              false) ||
+        return variables.set_indexed_array_elements(name, values, false) ||
                (config::is_zsh_mode() && interpreter->line_stopped());
     }
     // These shells trim IFS whitespace even after a backslash in the final variable.

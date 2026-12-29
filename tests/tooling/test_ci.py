@@ -288,9 +288,10 @@ class WorkflowTests(unittest.TestCase):
             "## Summary",
             "## Local Checks",
             "## AI Assistance",
-            "## Checklist",
         ):
             self.assertIn(heading, pr_template)
+        self.assertNotIn("## Checklist", pr_template)
+        self.assertNotIn("- [ ]", pr_template)
         self.assertIn("CONTRIBUTING.md", pr_template)
 
         template_dir = ROOT / ".github/ISSUE_TEMPLATE"

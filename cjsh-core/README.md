@@ -55,13 +55,31 @@ and the [test guide](../tests/README.md) for regression-test placement.
 | `interactive/highlighting/` | Token classification and interactive syntax highlighting |
 | `utils/` | Shared command lookup, history files, file snapshots, and generic C++ helpers |
 
+### Command processing
+
+| Responsibility | Files |
+| --- | --- |
+| Dialect defaults and option overrides | [`shell_dialect.h`](src/shell/shell_dialect.h), [`shell_dialect.cpp`](src/shell/shell_dialect.cpp), [`shell.cpp`](src/shell/shell.cpp) |
+| Tokens and command grammar | [`syntax_lexer.cpp`](src/parsing/syntax_lexer.cpp), [`syntax_parser.cpp`](src/parsing/syntax_parser.cpp) |
+| Command lists, pipelines, and POSIX checks | [`tree_executor.cpp`](src/interpreter/tree_executor.cpp), [`tree_posix_validation.cpp`](src/interpreter/tree_posix_validation.cpp) |
+| Assignments and compound commands | [`tree_assignments.cpp`](src/interpreter/tree_assignments.cpp), [`tree_compound_executor.cpp`](src/interpreter/tree_compound_executor.cpp) |
+| Command, process, and arithmetic substitution | [`tree_substitution.cpp`](src/interpreter/tree_substitution.cpp) |
+| Parameter and array expansion | [`tree_parameter_expansion.cpp`](src/interpreter/tree_parameter_expansion.cpp), [`tree_zsh_expansion.cpp`](src/interpreter/tree_zsh_expansion.cpp) |
+| Argument fields, braces, and glob patterns | [`tree_word_expansion.cpp`](src/interpreter/tree_word_expansion.cpp) |
+| Single values, prompts, here-documents, and redirection targets | [`tree_word_values.cpp`](src/interpreter/tree_word_values.cpp) |
+| Scalar storage, scopes, and attributes | [`variable_manager.cpp`](src/interpreter/variable_manager.cpp), [`variable_attributes.cpp`](src/interpreter/variable_attributes.cpp) |
+| Array storage, name references, and dynamic variables | [`variable_arrays.cpp`](src/interpreter/variable_arrays.cpp), [`variable_references.cpp`](src/interpreter/variable_references.cpp) |
+| Pipeline execution, redirections, and external commands | [`exec.cpp`](src/execution/exec.cpp), [`exec_redirections.cpp`](src/execution/exec_redirections.cpp), [`exec_spawn.cpp`](src/execution/exec_spawn.cpp) |
+| Shared implementation details | [`syntax_parser_internal.h`](src/parsing/syntax_parser_internal.h), [`tree_executor_internal.h`](src/interpreter/tree_executor_internal.h), [`variable_manager_internal.h`](src/interpreter/variable_manager_internal.h), [`exec_internal.h`](src/execution/exec_internal.h) |
+
 ## Following a command
 
 Start with these entry points when tracing behavior:
 
 1. `src/cjsh.cpp` starts the shell. `src/interactive/main_loop.cpp` handles interactive input.
 2. `Shell::execute()` and `Shell::execute_script_content()` in `src/shell/shell.cpp` send input to `ShellScriptInterpreter::execute_source()`.
-3. `src/interpreter/tree_executor.cpp` runs complete commands from the syntax tree. It expands simple command words, scalar assignments, and loop lists from their word parts.
+3. `execute_source()` parses the input. `execute_tree_list()` runs the commands in each list.
+   `expand_arguments()` prepares argument fields for simple commands.
 4. Simple prepared commands reach `Shell::execute_prepared_command()`, which dispatches
    builtins or the execution layer. Pipeline execution also enters `Exec` from the interpreter.
 5. The execution and job-control layers manage children, descriptors, wait statuses, and

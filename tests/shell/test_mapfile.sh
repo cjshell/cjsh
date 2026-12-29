@@ -90,6 +90,14 @@ check "callback quantum" "[2 l3][5 l6]<l1><l2><l3><l4><l5><l6><l7>" \
     'cb() { printf "[%s %s]" "$1" "$2"; }; mapfile -t -C cb -c 3 a < seven; printf "<%s>" "${a[@]}"'
 check "descriptor option with count" "<l1><l2><l3>" \
     'exec 3< seven; mapfile -t -u 3 -n 2 a; IFS= read -r -u 3 z; exec 3<&-; printf "<%s>" "${a[@]}" "$z"'
+check "mapfile preserves the array on a closed descriptor" "1:keep more:diagnostic" \
+    'a=(keep more); mapfile -u 9 a 9<&- 2>err; printf "%s:%s" "$?" "${a[*]}"; test -s err && printf ":diagnostic"'
+check "readarray preserves the array on a closed descriptor" "1:keep more:diagnostic" \
+    'a=(keep more); readarray -u 9 a 9<&- 2>err; printf "%s:%s" "$?" "${a[*]}"; test -s err && printf ":diagnostic"'
+check "mapfile clears the array on an empty descriptor" "0:0" \
+    'a=(keep more); mapfile -u 9 a 9</dev/null; printf "%s:%s" "$?" "${#a[@]}"'
+check "readarray clears the array on an empty descriptor" "0:0" \
+    'a=(keep more); readarray -u 9 a 9</dev/null; printf "%s:%s" "$?" "${#a[@]}"'
 check "skip and origin" "<l3><l4><0><1><5><6><7><8><9><10><11>" \
     'mapfile -t -s 2 -n 2 a < seven; printf "<%s>" "${a[@]}"; mapfile -t -O 5 a < seven; printf "<%s>" "${!a[@]}"'
 check "strip keeps carriage returns" "2:2" \

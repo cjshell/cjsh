@@ -26,6 +26,7 @@
   SOFTWARE.
 */
 
+#include <fcntl.h>
 #include <sys/stat.h>
 #include <unistd.h>
 
@@ -173,7 +174,8 @@ int mapfile_command(const std::vector<std::string>& args, Shell* shell) {
                         return 2;
                     }
                     int parsed = 0;
-                    if (!numeric_utils::parse_int_strict(val, parsed) || parsed < 0) {
+                    if (!numeric_utils::parse_int_strict(val, parsed) || parsed < 0 ||
+                        fcntl(parsed, F_GETFD) < 0) {
                         print_error({ErrorType::INVALID_ARGUMENT,
                                      command_name,
                                      val + ": invalid file descriptor",

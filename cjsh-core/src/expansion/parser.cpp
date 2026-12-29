@@ -244,11 +244,16 @@ class AliasExpander {
     // With substitutions set, the expander also replaces the aliases in each command
     // substitution of the text.
     AliasExpander(const std::unordered_map<std::string, std::string>& aliases,
-                  const syntax::GrammarRules& rules, bool substitutions)
-        : aliases_(aliases), rules_(rules), substitutions_(substitutions) {
+                  const syntax::GrammarRules& rules, bool substitutions, const ZshState* zsh,
+                  bool posix_aliases)
+        : aliases_(aliases),
+          zsh_(zsh),
+          posix_aliases_(posix_aliases),
+          rules_(rules),
+          substitutions_(substitutions) {
     }
 
-    std::string run(const std::string& source);
+    std::string run(const std::string& source, std::string* error = nullptr);
 
    private:
     // The part of a for or select loop that comes next.
@@ -295,6 +300,7 @@ class AliasExpander {
     Slot slot() const;
     bool is_active(const std::string& name) const;
     const std::string* word(std::string_view raw, std::string* name);
+    const std::string* operator_alias(std::string_view raw, std::string& name) const;
     void pass_word(Slot at, std::string_view raw, const std::string& name, bool quoted);
     void pass_command_word(std::string_view raw, const std::string& name, bool quoted);
     void pass_operator(std::string_view op);
@@ -311,6 +317,11 @@ class AliasExpander {
     static constexpr size_t kWholeBody = static_cast<size_t>(-1) / 2;
 
     const std::unordered_map<std::string, std::string>& aliases_;
+    const ZshState* zsh_;
+    bool posix_aliases_;
+    std::string suffix_value_;
+    std::string function_alias_;
+    std::string* function_error_ = nullptr;
     const syntax::GrammarRules rules_;
 
     const bool substitutions_;
@@ -324,6 +335,7 @@ class AliasExpander {
     // The values that end in the current line, with offsets of the line.
     std::vector<Active> inner_;
 
+    bool array_literal_ = false;
     bool command_ = true;         // the next word can be a command name or a reserved word
     bool operand_ = false;        // the next word is the operand of a redirection
     bool check_next_ = false;     // the value of the last alias ended in a blank
@@ -334,6 +346,9 @@ class AliasExpander {
 };
 
 AliasExpander::Slot AliasExpander::slot() const {
+    if (array_literal_) {
+        return Slot::Argument;
+    }
     if (operand_) {
         return Slot::Operand;
     }
@@ -385,16 +400,31 @@ bool AliasExpander::is_active(const std::string& name) const {
 const std::string* AliasExpander::word(std::string_view raw, std::string* name) {
     const Slot at = slot();
     const bool checked = std::exchange(check_next_, false);
-    const bool has_keywords = at == Slot::Command || at == Slot::LoopInOrDo || at == Slot::LoopDo ||
-                              at == Slot::CaseIn || at == Slot::CaseItem || at == Slot::Condition;
-    if (!has_keywords && !checked) {
+    const bool has_keywords = at == Slot::Command || at == Slot::FunctionName ||
+                              at == Slot::LoopInOrDo || at == Slot::LoopDo || at == Slot::CaseIn ||
+                              at == Slot::CaseItem || at == Slot::Condition;
+    if (!has_keywords && !checked && (!zsh_ || zsh_->global_aliases.empty())) {
         pass_word(at, raw, {}, true);
         return nullptr;
     }
     const bool quoted = has_quote(raw);
-    *name = quoted ? std::string() : without_line_continuations(raw);
-    // A reserved word in its position is not an alias. In the other positions, only
-    // the blank at the end of an alias value lets an alias apply.
+    *name = quoted && !zsh_ ? std::string() : without_line_continuations(raw);
+    // Zsh normally matches the spelling of the word, including quotes.
+    if (posix_aliases_ && (quoted || name->find_first_of("#$*-?[]^`{~") != std::string::npos ||
+                           (!name->empty() && name->back() == '}') ||
+                           (*name != "in" && syntax::is_keyword(*name, rules_)) ||
+                           *name == "nocorrect" || declaration_utility(*name))) {
+        pass_word(at, raw, *name, quoted);
+        return nullptr;
+    }
+    if (zsh_ && !zsh_->global_aliases.empty()) {
+        const auto global = zsh_->global_aliases.find(*name);
+        if (global != zsh_->global_aliases.end() && !is_active(*name)) {
+            check_next_ = checked;
+            return &global->second;
+        }
+    }
+    // Outside Zsh a regular alias cannot replace a reserved word in its grammar position.
     bool reserved = false;
     bool by_position = false;
     switch (at) {
@@ -420,12 +450,22 @@ const std::string* AliasExpander::word(std::string_view raw, std::string* name) 
         default:
             break;
     }
-    if (!quoted && !reserved && (by_position || checked)) {
+    if ((zsh_ || (!quoted && !reserved)) && (by_position || checked)) {
         const auto alias = aliases_.find(*name);
         if (alias != aliases_.end() && !is_active(*name)) {
             // The first word of the value has the same position as this word.
             check_next_ = checked;
             return &alias->second;
+        }
+        if (zsh_ && at == Slot::Command && !looks_like_assignment(*name)) {
+            if (const auto* suffix = zsh_->suffix_alias(*name)) {
+                const auto key = "." + suffix->first;
+                if (!is_active(key)) {
+                    suffix_value_ = suffix->second + " " + *name;
+                    *name = key;
+                    return &suffix_value_;
+                }
+            }
         }
     }
     pass_word(at, raw, *name, quoted);
@@ -442,8 +482,9 @@ void AliasExpander::pass_word(Slot at, std::string_view raw, const std::string& 
             condition_ = quoted || name != "]]";
             break;
         case Slot::FunctionName:
-            function_name_ = false;
-            command_ = true;
+            // Zsh accepts several names before a single function body.
+            function_name_ = zsh_ && (quoted || raw.empty() || raw.front() != '{');
+            command_ = !function_name_;
             break;
         case Slot::LoopName:
             loop_ = Loop::InOrDo;
@@ -523,7 +564,27 @@ void AliasExpander::pass_command_word(std::string_view raw, const std::string& n
     }
 }
 
+const std::string* AliasExpander::operator_alias(std::string_view raw, std::string& name) const {
+    if (!zsh_ || posix_aliases_ || zsh_->global_aliases.empty() ||
+        (raw == "(" && slot() != Slot::Command)) {
+        return nullptr;
+    }
+    // The alias table uses the canonical spelling of each Zsh operator.
+    name = without_line_continuations(raw);
+    if (!name.empty() && name.back() == '!') {
+        name.back() = '|';
+    }
+    if (name.compare(0, 3, "&>>") == 0) {
+        name.replace(0, 3, ">>&");
+    } else if (name == ">&|") {
+        name = "&>|";
+    }
+    const auto it = zsh_->global_aliases.find(name);
+    return it != zsh_->global_aliases.end() && !is_active(name) ? &it->second : nullptr;
+}
+
 void AliasExpander::pass_operator(std::string_view op) {
+    function_alias_.clear();
     check_next_ = false;
     if (condition_) {
         return;
@@ -570,6 +631,7 @@ void AliasExpander::pass_operator(std::string_view op) {
 }
 
 void AliasExpander::pass_newline() {
+    function_alias_.clear();
     check_next_ = false;
     operand_ = false;
     function_name_ = false;
@@ -645,7 +707,10 @@ bool AliasExpander::expand_line(size_t line_begin, size_t line_end, const syntax
             inner_.pop_back();
         }
         const std::string_view raw = line.substr(begin, end - begin);
-        if (kind == syntax::ScanTokenKind::Word && begin >= pos) {
+        std::string name;
+        const std::string* op =
+            kind == syntax::ScanTokenKind::Operator ? operator_alias(raw, name) : nullptr;
+        if ((kind == syntax::ScanTokenKind::Word || op) && begin >= pos) {
             // A number or {name} before a redirection operator is a descriptor.
             const bool before_redirection =
                 i + 1 < count && tokens[i + 1].kind == syntax::ScanTokenKind::Operator &&
@@ -656,18 +721,39 @@ bool AliasExpander::expand_line(size_t line_begin, size_t line_end, const syntax
                 (raw.find_first_not_of("0123456789") == std::string_view::npos ||
                  (rules_.named_descriptor && raw.size() > 2 && raw.front() == '{' &&
                   raw.back() == '}'));
-            std::string name;
-            const std::string* value = descriptor ? nullptr : word(raw, &name);
+            if (descriptor && raw.size() == 1 &&
+                operator_alias(line.substr(end, tokens[i + 1].span.end - shift - end), name)) {
+                // The lexer consumes a one-digit descriptor with the operator.
+                output_.append(line, pos, begin - pos);
+                pos = end;
+                continue;
+            }
+            const auto at = slot();
+            const std::string* value = op ? op : descriptor ? nullptr : word(raw, &name);
+            if (function_error_ && !descriptor && !value) {
+                if (function_name_ || command_) {
+                    function_alias_.clear();
+                } else if ((at == Slot::Command || at == Slot::Argument) && !inner_.empty()) {
+                    function_alias_ = inner_.front().name;
+                }
+            }
             if (value != nullptr) {
                 output_.append(line, pos, begin - pos);
                 pos = begin;
                 std::string next;
                 next.reserve(line.size() - raw.size() + value->size());
-                next.append(line, 0, begin).append(*value).append(line, end);
-                const size_t value_end = begin + value->size();
+                next.append(line, 0, begin);
+                if (op && begin > 0 && !is_blank(line[begin - 1])) {
+                    next += ' ';
+                }
+                next += *value;
+                if (zsh_ && end < line.size() && !is_blank(line[end])) {
+                    next += ' ';
+                }
+                const size_t value_end = next.size();
+                next.append(line, end);
                 for (auto& active : inner_) {
-                    active.end =
-                        active.end >= end ? active.end - raw.size() + value->size() : value_end;
+                    active.end = active.end >= end ? active.end - end + value_end : value_end;
                 }
                 inner_.push_back(
                     {std::move(name), value_end, !value->empty() && is_blank(value->back())});
@@ -697,6 +783,12 @@ bool AliasExpander::expand_line(size_t line_begin, size_t line_end, const syntax
                 continue;
             }
         } else if (kind == syntax::ScanTokenKind::Operator) {
+            // A complete definition in an alias can use its own parentheses.
+            if (function_error_ && !function_alias_.empty() && raw == "(" && i + 1 < count &&
+                tokens[i + 1].kind == syntax::ScanTokenKind::Operator &&
+                line[tokens[i + 1].span.begin - shift] == ')' && !is_active(function_alias_)) {
+                *function_error_ = "cannot define a function from alias '" + function_alias_ + "'";
+            }
             pass_operator(raw);
         } else if (kind == syntax::ScanTokenKind::Arithmetic) {
             // A (( )) command, or the (( )) of a for loop.
@@ -728,8 +820,12 @@ void AliasExpander::append(std::string_view text, size_t from, size_t to,
     size_t quotes_end = quoted ? to : 0;
     size_t read_end = 0;  // the end of the last substitution, as a region offset
     for (const auto& region : regions) {
-        if (!substitutions_) {
-            break;
+        const bool array = zsh_ && region.kind == syntax::RegionKind::ArrayLiteral;
+        if (!substitutions_ && !array) {
+            if (!zsh_ || zsh_->global_aliases.empty()) {
+                break;
+            }
+            continue;
         }
         if (region.span.begin < shift + from || region.span.begin < read_end) {
             continue;  // before the range, or inside a substitution that a child expander reads
@@ -759,12 +855,12 @@ void AliasExpander::append(std::string_view text, size_t from, size_t to,
             continue;
         }
         const bool backquote = region.kind == syntax::RegionKind::Backquote;
-        if (!backquote && region.kind != syntax::RegionKind::CommandSubstitution &&
+        if (!array && !backquote && region.kind != syntax::RegionKind::CommandSubstitution &&
             region.kind != syntax::RegionKind::ProcessSubstitution) {
             continue;
         }
         read_end = region.span.end;
-        const size_t body_begin = begin + (backquote ? 1 : 2);
+        const size_t body_begin = begin + (backquote || array ? 1 : 2);
         if (!region.closed || end > to || end <= body_begin) {
             continue;  // the text does not complete this substitution
         }
@@ -775,7 +871,8 @@ void AliasExpander::append(std::string_view text, size_t from, size_t to,
             backquote ? backquote_command(raw, in_double_quotes) : std::string(raw);
 
         // An alias does not apply in a part of the body that is in its own value.
-        AliasExpander child(aliases_, rules_, true);
+        AliasExpander child(aliases_, rules_, substitutions_, zsh_, posix_aliases_);
+        child.array_literal_ = array;
         const auto inherit = [&](const Active& active) {
             if (active.end >= body_end) {
                 child.outer_.push_back({active.name, kWholeBody, false});
@@ -808,7 +905,8 @@ void AliasExpander::append(std::string_view text, size_t from, size_t to,
     output_.append(text, pos, to - pos);
 }
 
-std::string AliasExpander::run(const std::string& source) {
+std::string AliasExpander::run(const std::string& source, std::string* error) {
+    function_error_ = error;
     text_ = source;
     for (bool again = true; again;) {
         again = false;
@@ -841,15 +939,28 @@ std::string AliasExpander::run(const std::string& source) {
 
 }  // namespace
 
-std::string Parser::expand_aliases(const std::string& source, bool require_option) const {
-    if (aliases.empty() ||
+bool Parser::has_aliases() const {
+    return !aliases.empty() ||
+           (shell && config::is_zsh_mode() &&
+            (!shell->zsh.global_aliases.empty() || !shell->zsh.suffix_aliases.empty()));
+}
+
+std::string Parser::expand_aliases(const std::string& source, bool require_option,
+                                   std::string* error) const {
+    if (!has_aliases() ||
         (require_option && shell && !shell->get_shell_option(ShellOption::ExpandAliases))) {
         return source;
     }
     // The compatibility dialects read aliases in substitutions when the body runs.
-    return AliasExpander(aliases, syntax::current_grammar_rules(),
-                         config::shell_dialect() == config::ShellDialect::Cjsh)
-        .run(source);
+    return AliasExpander(
+               aliases, syntax::current_grammar_rules(),
+               config::shell_dialect() == config::ShellDialect::Cjsh,
+               shell && config::is_zsh_mode() ? &shell->zsh : nullptr,
+               shell && config::is_zsh_mode() && shell->get_shell_option(ShellOption::PosixAliases))
+        .run(source,
+             shell && config::is_zsh_mode() && !shell->get_shell_option(ShellOption::AliasFuncDef)
+                 ? error
+                 : nullptr);
 }
 
 void Parser::expand_env_vars(std::string& arg, const PromptLiterals* literals) {

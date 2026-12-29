@@ -857,7 +857,7 @@ void JobManager::notify_job_stopped(const std::shared_ptr<JobControlJob>& job) c
     }
 
     std::ostringstream message;
-    if (config::is_posix_mode() || config::is_bash_mode()) {
+    if (config::dialect_policy().posix_job_notices) {
         message << job_line(*job, false);
     } else {
         message << '[' << job->job_id << "]" << status_char << "  Stopped\t"
@@ -901,7 +901,7 @@ void JobManager::notify_job_finished(const std::shared_ptr<JobControlJob>& job) 
         return;
     }
 
-    if (config::is_posix_mode() || config::is_bash_mode()) {
+    if (config::dialect_policy().posix_job_notices) {
         print_job_notification(job_line(*job, false));
         job->notified = true;
         return;
@@ -995,6 +995,14 @@ void JobManager::cleanup_finished_jobs(bool at_prompt) {
         remove_finished_job(job_id);
     }
     allow_deferred_notifications = false;
+}
+
+// The jobs builtin can still list the jobs of the parent.
+void JobManager::discard_wait_statuses() {
+    completed_pid_statuses.clear();
+    for (const auto& [id, job] : jobs) {
+        job->waitable = false;
+    }
 }
 
 // gate editor typeahead using the current foreground job's stdin-signal state.
