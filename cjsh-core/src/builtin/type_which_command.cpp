@@ -97,9 +97,14 @@ bool emit_which_match(const ResolutionEntries& entries, ResolutionKind kind, boo
 std::optional<std::set<char>> lookup_flags(const std::vector<std::string>& args, size_t& first_name,
                                            const char* command, std::string_view allowed) {
     std::set<char> flags;
+    const bool bash_type = config::is_bash_mode() && std::string_view(command) == "type";
     if (!builtin_parse_short_options(args, first_name, command, [&](char option) {
             if (allowed.find(option) == std::string_view::npos) {
                 return false;
+            }
+            // The last output option wins in Bash. Keep -P for the search even after -t.
+            if (bash_type && (option == 'p' || option == 'P')) {
+                flags.erase('t');
             }
             flags.insert(option);
             return true;
