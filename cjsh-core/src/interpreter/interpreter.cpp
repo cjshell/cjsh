@@ -310,6 +310,10 @@ int ShellScriptInterpreter::handle_runtime_exception(const std::runtime_error& e
 }
 
 ShellScriptInterpreter::ShellScriptInterpreter() : parser(nullptr) {
+    if (config::is_zsh_mode()) {
+        variable_manager.set_variable_attribute("KEYTIMEOUT", VariableManager::AttrInteger, true,
+                                                false, true);
+    }
 }
 
 ShellScriptInterpreter::~ShellScriptInterpreter() = default;

@@ -360,6 +360,10 @@ if(Python3_Interpreter_FOUND)
         set_tests_properties(bash.${plugin} PROPERTIES SKIP_RETURN_CODE 77 LABELS "bash")
     endforeach()
     if(UNIX)
+        cjsh_add_test(NAME zsh.widgets
+            COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/zsh/test_zsh_widgets.py"
+                    $<TARGET_FILE:cjsh>)
+        set_tests_properties(zsh.widgets PROPERTIES LABELS "zsh" ENVIRONMENT "TERM=xterm-256color")
         cjsh_add_test(NAME zsh.prompts
             COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/zsh/test_zsh_prompts.py"
                     $<TARGET_FILE:cjsh>)

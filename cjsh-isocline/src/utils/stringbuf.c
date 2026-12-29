@@ -962,13 +962,22 @@ ic_private ssize_t sbuf_append_n(stringbuf_t* sbuf, const char* s, ssize_t n) {
 }
 
 ic_private bool sbuf_append_bytes(stringbuf_t* sbuf, const uint8_t* data, size_t length) {
+    return sbuf_insert_bytes(sbuf, data, length, sbuf_len(sbuf));
+}
+
+ic_private bool sbuf_insert_bytes(stringbuf_t* sbuf, const uint8_t* data, size_t length,
+                                  ssize_t pos) {
     if (length == 0) {
         return true;
     }
-    if (data == NULL || length > SIZE_MAX / 2 || !sbuf_ensure_extra(sbuf, (ssize_t)length)) {
+    if (pos < 0 || pos > sbuf->count || data == NULL || length > SIZE_MAX / 2 ||
+        !sbuf_ensure_extra(sbuf, (ssize_t)length)) {
         return false;
     }
-    ic_memcpy(sbuf->buf + sbuf->count, data, (ssize_t)length);
+    if (pos < sbuf->count) {
+        ic_memmove(sbuf->buf + pos + length, sbuf->buf + pos, sbuf->count - pos);
+    }
+    ic_memcpy(sbuf->buf + pos, data, (ssize_t)length);
     sbuf->count += (ssize_t)length;
     sbuf->buf[sbuf->count] = 0;
     return true;

@@ -31,6 +31,6 @@ test('mobile drawer and recording dialog', async ({ page }) => {
   await checkAccessibility(page, 'drawer')
   await close.click()
   await page.getByRole('button', { name: 'Enlarge recording' }).click()
-  await expect(page.getByRole('dialog', { name: 'Completions' })).toBeVisible()
+  await expect(page.getByRole('dialog', { name: 'Tour' })).toBeVisible()
   await checkAccessibility(page, 'recording')
 })

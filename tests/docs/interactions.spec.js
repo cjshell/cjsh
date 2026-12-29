@@ -247,7 +247,7 @@ async function expectRecording(page, filename, state) {
   })).toEqual([filename, state])
 }
 
-test('all nine recordings load and update their captions and guide links', async ({ page }) => {
+test('all ten recordings load and update their captions and guide links', async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 })
   await page.goto('./')
   await page.getByRole('button', { name: 'Show more demos' }).click()
@@ -255,7 +255,7 @@ test('all nine recordings load and update their captions and guide links', async
   await previous.click()
   await expect(previous).toBeDisabled()
   const choices = page.locator('.demo-controls input')
-  await expect(choices).toHaveCount(9)
+  await expect(choices).toHaveCount(10)
   for (const choice of await choices.all()) {
     const { recording, guide, description } = await choice.evaluate(el => ({ ...el.dataset }))
     await choice.locator('..').click()
@@ -290,9 +290,39 @@ test('keyboard selection and playback survive the enlarged view', async ({ page 
 
 test.describe('normal motion', () => {
   test.use({ reducedMotion: 'no-preference' })
+  test('recordings play in order until the reader selects one, which then repeats', async ({ page }) => {
+    await page.setViewportSize({ width: 390, height: 844 })
+    await page.goto('./')
+    const finish = () => page.locator('.terminal').evaluate(element => {
+      const [animation] = element.contentDocument.getAnimations()
+      animation.currentTime = animation.effect.getTiming().duration - 100
+    })
+    const iteration = () => page.locator('.terminal').evaluate(element =>
+      element.contentDocument.getAnimations()[0]?.effect.getComputedTiming().currentIteration)
+    const choices = page.locator('.demo-controls input')
+    for (const index of [1, 2]) {
+      await expectRecording(page, (await choices.nth(index - 1).getAttribute('data-recording')).split('/').pop(), 'running')
+      await finish()
+      await expect(choices.nth(index)).toBeChecked()
+      await expect(page.locator('.demo-info p span')).toHaveText(await choices.nth(index).getAttribute('data-description'))
+    }
+    expect(await page.evaluate(() => window.scrollY)).toBe(0)
+    await expectRecording(page, 'highlighting.svg', 'running')
+    // A click on the recording that plays already also selects it.
+    await choices.nth(2).locator('..').click()
+    await finish()
+    await expect.poll(iteration).toBe(1)
+    await expect(choices.nth(2)).toBeChecked()
+    await choices.nth(2).press('ArrowLeft')
+    await expectRecording(page, 'completions.svg', 'running')
+    await finish()
+    await expect.poll(iteration).toBe(1)
+    await expect(choices.nth(1)).toBeChecked()
+  })
+
   test('autoplay and animated theme change', async ({ page }) => {
     await page.goto('./')
-    await expectRecording(page, 'completions.svg', 'running')
+    await expectRecording(page, 'cjsh_recording.svg', 'running')
     await expect(page.locator('body')).toHaveCSS('transition-property', /background-color/)
     await page.locator('.md-header__option label:visible').click()
     await expect(page.locator('body')).toHaveAttribute('data-md-color-scheme', 'default')

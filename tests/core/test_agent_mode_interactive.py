@@ -112,6 +112,7 @@ class Session:
         term: str = "xterm-256color",
         colorterm: str | None = "truecolor",
         shell_args: tuple[str, ...] = (),
+        reference_args: tuple[str, ...] | None = None,
     ) -> None:
         self.master_fd, slave_fd = os.openpty()
         # The default width keeps long executor paths on one row for style checks.
@@ -130,7 +131,9 @@ class Session:
         env["HOME"] = home
         env["XDG_CONFIG_HOME"] = os.path.join(home, ".config")
         arguments = [binary, "--no-titleline", *shell_args]
-        if not prompt_vars:
+        if reference_args is not None:
+            arguments = [binary, *reference_args]
+        elif not prompt_vars:
             arguments.append("--no-prompt-vars")
         # CTest supplies the binary. This fixture supplies the editor flags.
         self.process = subprocess.Popen(

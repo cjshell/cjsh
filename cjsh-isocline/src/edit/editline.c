@@ -122,12 +122,15 @@ typedef struct edit_highlight_cache_entry_s {
 #define EDIT_HIGHLIGHT_CACHE_MAX (128)
 
 typedef struct editor_s {
-    stringbuf_t* input;                   // current user input
-    stringbuf_t* extra;                   // extra displayed info (for completion menu etc)
-    stringbuf_t* status;                  // transient status message below the prompt
-    stringbuf_t* status_shortcuts;        // shortcuts for the prompt
-    stringbuf_t* mouse_status;            // mouse status for the prompt and menus
-    stringbuf_t* hint;                    // hint displayed as part of the input
+    stringbuf_t* input;             // current user input
+    stringbuf_t* extra;             // extra displayed info (for completion menu etc)
+    stringbuf_t* status;            // transient status message below the prompt
+    stringbuf_t* status_shortcuts;  // shortcuts for the prompt
+    stringbuf_t* mouse_status;      // mouse status for the prompt and menus
+    stringbuf_t* hint;              // hint displayed as part of the input
+    char* display_prefix;
+    char* display_suffix;
+    size_t pending_input;
     stringbuf_t* hint_help;               // help for a hint.
     stringbuf_t* history_prefix;          // cached prefix before history navigation
     history_snapshot_t history_snapshot;  // shared by repeated Up/Down navigation

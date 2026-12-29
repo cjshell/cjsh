@@ -234,6 +234,12 @@ bool VariableManager::writable(const std::string& name, const char* command_name
         !is_local_variable(name)) {
         (void)shell->zsh.modules.parameter(name);
     }
+    if (config::is_zsh_mode() && shell &&
+        shell->zsh.editor.parameter_type(name).find("readonly") != std::string_view::npos &&
+        !is_local_variable(name)) {
+        print_error({ErrorType::INVALID_ARGUMENT, command_name, name + ": readonly variable", {}});
+        return false;
+    }
     if (!readonly_manager_is_declared(name) &&
         (!config::is_readonly_dialect_variable(name) || zsh_hides_special(name))) {
         return true;
@@ -890,6 +896,11 @@ bool VariableManager::unset_variable(const std::string& target, bool* invalid_su
     }
     const bool local_scope = is_local_variable(parsed.name);
 
+    if (!local_scope && !parsed.has_index && parsed.name == "NUMERIC" && config::is_zsh_mode() &&
+        shell && shell->zsh.editor.has_parameter(parsed.name)) {
+        shell->zsh.editor.unset_numeric();
+        return true;
+    }
     if (!local_scope && zsh_association(parsed.name)) {
         if (parsed.has_index) {
             return write_zsh_table(parsed.name,
@@ -1171,7 +1182,8 @@ VariableManager::ScalarLookupView VariableManager::find_plain_scalar_ptr(
         (config::is_zsh_mode() &&
          (is_indexed_array(name) || is_associative_array(name) ||
           (get_variable_attributes(name) &
-           (AttrLowercase | AttrUppercase | AttrInteger | AttrJustify)) != 0))) {
+           (AttrLowercase | AttrUppercase | AttrInteger | AttrJustify)) != 0 ||
+          (shell && shell->zsh.editor.has_parameter(name))))) {
         return {};
     }
     for (size_t depth = local_variable_stack.size(); depth > 0; --depth) {
@@ -1224,7 +1236,8 @@ VariableManager::ScalarLookupView VariableManager::find_plain_scalar_ptr(
 }
 
 bool VariableManager::assign_numeric_variable(const std::string& name, long long value) {
-    if (zsh_tie(name)) {
+    if (zsh_tie(name) ||
+        (config::is_zsh_mode() && shell && shell->zsh.editor.has_parameter(name))) {
         return assign_variable(name, std::to_string(value));
     }
     if (config::is_zsh_mode() && is_valid_identifier(name) &&
@@ -1513,6 +1526,15 @@ VariableManager::VariableLookup VariableManager::lookup_variable(const std::stri
         return index && *index == 0 ? result : VariableLookup{};
     };
 
+    if (config::is_zsh_mode() && shell && frame == local_variable_stack.size()) {
+        if (auto value = shell->zsh.editor.value(key)) {
+            auto result = value_result(&*value);
+            return indexed ? scalar_element(std::move(result)) : result;
+        }
+        if (key == "NUMERIC" && shell->zsh.editor.has_parameter(key)) {
+            return {};
+        }
+    }
     if (key == "argv" && config::dialect_policy().zsh_dynamic_vars && is_dynamic_array(key)) {
         return indexed_value(zsh_arguments());
     }
@@ -1730,6 +1752,10 @@ bool VariableManager::assign_scalar_in_frame(const std::string& name, const std:
                                              bool append, size_t frame) {
     if (!writable(name)) {
         return false;
+    }
+    if (frame == local_variable_stack.size() && config::is_zsh_mode() && shell &&
+        shell->zsh.editor.has_parameter(name)) {
+        return shell->zsh.editor.assign(name, value, append);
     }
     if (frame == local_variable_stack.size() && zsh_association(name)) {
         throw InterpreterError(name + ": cannot assign a scalar to a special association",

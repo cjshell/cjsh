@@ -207,6 +207,23 @@ typedef bool(ic_unhandled_key_fun_t)(ic_keycode_t key, void* arg);
 /// @param arg User-provided argument that will be passed to the callback
 void ic_set_unhandled_key_handler(ic_unhandled_key_fun_t* callback, void* arg);
 
+/// Observe the editor lifecycle and handle keys before the default bindings.
+/// Return true for IC_EDITOR_KEY to consume the key.
+/// Return true for IC_EDITOR_PASTE_CONTROL to insert the control byte as text.
+typedef enum ic_editor_event_e {
+    IC_EDITOR_BEGIN,
+    IC_EDITOR_KEY,
+    IC_EDITOR_KEYMAP,
+    IC_EDITOR_END,
+    IC_EDITOR_PASTE_CONTROL
+} ic_editor_event_t;
+typedef bool(ic_editor_fun_t)(ic_editor_event_t event, ic_keycode_t key, void* arg);
+void ic_set_editor_callback(ic_editor_fun_t* callback, void* arg);
+
+/// Return the original bytes of the current key until the next key read.
+/// For example, CSI and SS3 can encode the same arrow key.
+const char* ic_key_bytes(size_t* length);
+
 /// Temporarily release the terminal owned by an active readline editor.
 /// Use this before launching an external interactive program from a runoff callback.
 /// @returns true when an active editor was suspended, false otherwise.
@@ -369,6 +386,13 @@ bool ic_push_key_sequence(const ic_keycode_t* keys, size_t count);
 /// On `false`, no bytes are queued.
 bool ic_push_raw_input(const uint8_t* data, size_t length);
 
+/// Insert a byte sequence before queued raw input. Preserve the order of its bytes.
+/// Return false if the terminal or memory is unavailable.
+bool ic_prepend_raw_input(const uint8_t* data, size_t length);
+
+/// Count unread bytes from ic_prepend_raw_input(). Exclude terminal typeahead.
+size_t ic_prepended_input_count(void);
+
 /// Read the next decoded key event from the terminal within `timeout_ms` milliseconds.
 /// Return `true` and store the key in `out_key` when a key arrives before timeout.
 bool ic_read_next_key_timeout(long timeout_ms, ic_keycode_t* out_key);
@@ -419,6 +443,9 @@ bool ic_vi_mode_is_enabled(void);
 /// Return the active Vi submode during readline, or IC_VI_MODE_INSERT otherwise.
 ic_vi_mode_t ic_get_vi_mode(void);
 
+/// Change the active Vi keymap without moving the cursor.
+bool ic_set_vi_mode(ic_vi_mode_t mode);
+
 /// Set the current input buffer to the specified string.
 /// This function can only be called while a readline operation is active.
 /// @param buffer The string to set as the current input buffer. If NULL, clears the buffer.
@@ -431,6 +458,21 @@ bool ic_set_buffer(const char* buffer);
 /// @returns A pointer to the current buffer content, or NULL if no readline operation is active.
 ///          The returned string should NOT be freed by the caller.
 const char* ic_get_buffer(void);
+
+/// Add display text before or after the editable buffer. Empty text clears it.
+bool ic_set_display_text(bool before, const char* text);
+
+/// Return the display text for this line, or NULL if the editor has none.
+const char* ic_get_display_text(bool before);
+
+/// Return the input height from the last redraw, including wrapped lines.
+size_t ic_input_rows(void);
+
+/// Count unread terminal bytes. Exclude keys from ic_prepend_raw_input().
+size_t ic_pending_input_count(void);
+
+/// Refresh the editor now. Show the optional message until the next redraw.
+bool ic_redraw_input(const char* message);
 
 /// Get the current cursor position in the input buffer.
 /// This function can only be called while a readline operation is active.

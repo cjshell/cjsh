@@ -716,6 +716,11 @@ void VariableManager::sync_zsh_prompt(const std::string& name, const std::string
 }
 
 std::string VariableManager::zsh_parameter_type(const std::string& name) const {
+    if (shell && !is_local_variable(name)) {
+        if (shell->zsh.editor.has_parameter(name)) {
+            return std::string(shell->zsh.editor.parameter_type(name));
+        }
+    }
     if (name == "@" || name == "*") {
         return "array-readonly-special";
     }

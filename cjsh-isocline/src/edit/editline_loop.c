@@ -272,6 +272,8 @@ static void edit_release_editor(ic_env_t* env, editor_t* eb) {
     sbuf_free(eb->mouse_status);
     sbuf_free(eb->hint);
     sbuf_free(eb->hint_help);
+    mem_free(env->mem, eb->display_prefix);
+    mem_free(env->mem, eb->display_suffix);
     sbuf_free(eb->history_prefix);
     history_snapshot_free(env->history, &eb->history_snapshot);
     mem_free(env->mem, eb->rendered_hint_snapshot);
@@ -418,6 +420,9 @@ static char* edit_line(ic_env_t* env, const char* prompt_text, const char* inlin
 
     // always a history entry for the current input
     history_begin_edit(env->history);
+    if (env->editor_callback != NULL) {
+        (void)env->editor_callback(IC_EDITOR_BEGIN, KEY_NONE, env->editor_arg);
+    }
 
     if (edit_update_status_message(env, &eb)) {
         if (eb.refresh_suppressed) {
@@ -626,13 +631,16 @@ edit_loop_entry:
 
             if (eb.refresh_suppressed && c != IC_KEY_PASTE_END && c != KEY_EVENT_STOP &&
                 c != KEY_EVENT_INTERRUPT) {
-                // pasted bytes are data: insert text literally and drop control keys,
-                // bindings, and abbreviations so a paste can never submit the line.
+                // Paste never dispatches a key binding or submits the line.
                 unicode_t uchr = 0;
                 if (c == KEY_TAB || (c == KEY_LINEFEED && !env->singleline_only)) {
                     edit_insert_unicode(env, &eb, c == KEY_TAB ? '\t' : '\n');
                 } else if (code_is_unicode(c, &uchr)) {
                     edit_insert_unicode(env, &eb, uchr);
+                } else if (c > 0 && c < KEY_SPACE && c != KEY_ESC && c != KEY_LINEFEED &&
+                           env->editor_callback != NULL &&
+                           env->editor_callback(IC_EDITOR_PASTE_CONTROL, c, env->editor_arg)) {
+                    edit_insert_unicode(env, &eb, c);
                 }
                 continue;
             }
@@ -715,6 +723,12 @@ edit_loop_entry:
                     continue;  // preserve input and wait for explicit completion to resume
                                // suggestions
                 }
+            }
+
+            if (env->editor_callback != NULL &&
+                env->editor_callback(IC_EDITOR_KEY, c, env->editor_arg)) {
+                mem_free(eb.mem, pending_hint);
+                continue;
             }
 
             if (env->vi_mode_enabled && edit_vi_handle_key(env, &eb, c)) {
@@ -1018,6 +1032,9 @@ edit_loop_entry:
 
     edit_scrollbar_release(env, &eb, &eb.input_scrollbar);
     eb.input_scrollbar_suppressed = true;
+    if (!idle_timeout_received && env->editor_callback != NULL) {
+        (void)env->editor_callback(IC_EDITOR_END, c, env->editor_arg);
+    }
     edit_process_readline_event(env);
     edit_flush_notifications(env, &eb);
 

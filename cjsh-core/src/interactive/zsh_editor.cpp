@@ -176,11 +176,11 @@ int ZshEditor::list_widgets(const std::vector<std::string>& args, size_t first, 
 int ZshEditor::zle(const std::vector<std::string>& args, Shell& owner) {
     owner.zsh.modules.load_editor();
     if (args.size() == 1) {
-        return 1;
+        return editing ? 0 : 1;
     }
     const auto& option = args[1];
-    if (option == "-I" || option == "-R") {
-        return 1;
+    if (option == "-I" || option == "-R" || option == "-M" || option == "-K") {
+        return editing ? dispatch(args, owner) : 1;
     }
     (void)widgets();
     if (option.size() > 1 && option.front() == '-' &&
@@ -200,7 +200,8 @@ int ZshEditor::zle(const std::vector<std::string>& args, Shell& owner) {
         }
     }
     if (option != "-N" && option != "-C" && option != "-A" && option != "-D") {
-        return zle_error("cannot call a widget outside the line editor");
+        return editing ? dispatch(args, owner)
+                       : zle_error("cannot call a widget outside the line editor");
     }
     const size_t first = args.size() > 2 && args[2] == "--" ? 3 : 2;
     const auto count = args.size() - first;

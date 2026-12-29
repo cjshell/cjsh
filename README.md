@@ -30,7 +30,7 @@
 
 cjsh combines POSIX shell scripting with fuzzy completion, syntax highlighting, multiline editing, and searchable history. One binary includes the shell and its editor.
 
-[![cjsh expands a Git abbreviation, suggests a correction, and indents a loop](docs/src/cjsh_recording.svg)](https://cjshell.github.io/cjsh/)
+[![A tour of cjsh: completion, abbreviations, spelling correction, multiline editing, history search, the command palette, and prompt styling](docs/src/cjsh_recording.svg)](https://cjshell.github.io/cjsh/)
 
 ## Why cjsh?
 

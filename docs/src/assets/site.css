@@ -292,7 +292,7 @@ body[data-md-color-scheme="slate"] {
 .changelog li::marker { color: var(--muted); }
 
 .showcase { container-type: inline-size; }
-.demo-frame { aspect-ratio: 872 / 416; }
+.demo-frame { aspect-ratio: 872 / 488; }
 .terminal {
   display: block;
   color-scheme: light;
@@ -349,7 +349,7 @@ body[data-md-color-scheme="slate"] {
 .full-recording .terminal {
   width: max(100%, 35rem);
   height: auto;
-  aspect-ratio: 872 / 416;
+  aspect-ratio: 872 / 488;
 }
 
 @media (min-width: 64em) {

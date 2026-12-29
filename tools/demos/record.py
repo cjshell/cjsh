@@ -56,7 +56,10 @@ import scenes  # noqa: E402
 
 ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
 SOCKET = f"cjsh-demo-{os.getpid()}"
+# The home page gives every recording the same frame.
+SIZE = (100, 24)
 BASE_RC = """cjshopt history-tag-expansion off
+HISTIGNORE='#*'
 abbr gs='git status --short --branch'
 abbr gl='git log --oneline --decorate'
 """
@@ -67,8 +70,7 @@ def tmux(*args):
 
 
 def git(cwd, *args):
-    subprocess.run(["git", "-c", "user.name=demo", "-c", "user.email=demo@example.com", *args],
-                   cwd=cwd, check=True, capture_output=True)
+    subprocess.run(["git", *args], cwd=cwd, check=True, capture_output=True)
 
 
 def make_home(tmp, scene, cjsh, env):
@@ -77,19 +79,35 @@ def make_home(tmp, scene, cjsh, env):
     project = os.path.join(home, "projects", "demo")
     for sub in ("src", "docs"):
         os.makedirs(os.path.join(project, sub))
-    files = {
-        "main.c": "int main(void) { return 0; }\n",
-        "Makefile": "all:\n\tcc -o demo main.c\n",
-        "README.md": "# demo\n",
-        "src/util.c": "int add(int a, int b) { return a + b; }\n",
-        "docs/guide.md": "# guide\n",
+    commits = {
+        "Add the program": {
+            "main.c": "int main(void) { return 0; }\n",
+            "Makefile": "all:\n\tcc -o demo main.c src/*.c\n",
+        },
+        "Add the search module": {
+            "src/search.c": "int found(int a, int b)\n{\n    if (a == b)\n        return 1;\n"
+                            "    return 0;\n}\n",
+            "src/util.c": "int add(int a, int b) { return a + b; }\n",
+        },
+        "Write the guides": {
+            "README.md": "# demo\n\nA small project for the cjsh recordings.\n",
+            "docs/guide.md": "# guide\n",
+            "docs/install.md": "# install\n",
+            "run.sh": "#!/bin/sh\nmake && ./demo\n",
+        },
     }
-    for name, text in files.items():
-        with open(os.path.join(project, name), "w") as f:
-            f.write(text)
     git(project, "init", "-q", "-b", "master")
-    git(project, "add", "-A")
-    git(project, "commit", "-qm", "init")
+    # Git shows the login name of the recording user when the repository has no identity.
+    git(project, "config", "user.name", "demo")
+    git(project, "config", "user.email", "demo@example.com")
+    for message, files in commits.items():
+        for name, text in files.items():
+            with open(os.path.join(project, name), "w") as f:
+                f.write(text)
+        if "run.sh" in files:
+            os.chmod(os.path.join(project, "run.sh"), 0o755)
+        git(project, "add", "-A")
+        git(project, "commit", "-qm", message)
 
     cache = os.path.join(home, ".cache", "cjsh")
     os.makedirs(cache)
@@ -124,15 +142,15 @@ def make_home(tmp, scene, cjsh, env):
                         f"cwd={quote(project, safe='')}\n{command}\n")
     # a new HOME has no completion cache, so build it now instead of during the first Tab
     subprocess.run(["env", "-i", *[f"{k}={v}" for k, v in {**env, "HOME": home}.items()], cjsh,
-                    "-c", "generate-completions -q -s git cat ls grep"],
+                    "-c", "generate-completions -q -s git cat ls grep make tar wc sort"],
                    cwd=project, check=True, capture_output=True)
     return home, project
 
 
 def record(name, scene, cjsh):
-    w, h = scene["size"]
+    w, h = SIZE
     random.seed(7)
-    frames, stop = [], threading.Event()
+    frames, stop, started = [], threading.Event(), False
 
     def sample(t0):
         last = None
@@ -165,17 +183,32 @@ def record(name, scene, cjsh):
                 raise TimeoutError(f"{name}: waited {timeout}s for {text!r}. Screen:\n{screen}")
             time.sleep(0.2)
 
-    def typ(text, speed=0.075):
+    def typ(text, speed=0.05):
         # hex keys keep tmux from reading ";" as a command separator
         for ch in text:
             tmux("send-keys", "-t", "d", "-H", *[f"{b:02x}" for b in ch.encode()])
             time.sleep(speed * random.uniform(0.6, 1.5))
 
+    def part(title):
+        """Start a section: clear the input and the screen, then show a comment as the title."""
+        nonlocal started
+        wait(0.8)
+        if started:
+            key("C-e", "C-u", "C-l", gap=0.1)
+        else:
+            # Keep the startup lines above the first section.
+            wait(0.8)
+            started = True
+        tmux("send-keys", "-t", "d", "-l", f"# {title}")
+        wait(0.8)
+        key("Enter")
+        wait(0.5)
+
     tmp = os.path.realpath(tempfile.mkdtemp(prefix="cjsh-demo-"))
     try:
         env = {"TERM": "xterm-256color", "COLORTERM": "truecolor", "LANG": "en_US.UTF-8",
                "USER": "demo", "PATH": os.environ.get("PATH", "/usr/bin:/bin"),
-               **scene.get("env", {})}
+               "CJSH_SHOW_CREATED": "1", **scene.get("env", {})}
         home, project = make_home(tmp, scene, cjsh, env)
         env["HOME"] = home
         command = ["env", "-i", *[f"{k}={v}" for k, v in env.items()], cjsh, "-l",
@@ -186,7 +219,7 @@ def record(name, scene, cjsh):
         t0 = time.monotonic()
         sampler = threading.Thread(target=sample, args=(t0,), daemon=True)
         sampler.start()
-        scene["run"](typ=typ, key=key, wait=wait, wait_for=wait_for)
+        scene["run"](typ=typ, key=key, wait=wait, wait_for=wait_for, part=part)
         stop.set()
         sampler.join()
         end = time.monotonic() - t0
@@ -200,7 +233,8 @@ def record(name, scene, cjsh):
         for row in f["rows"]:
             leaked = [s for s in secrets if s in row]
             if leaked:
-                sys.exit(f"{name}: a frame shows {leaked[0]!r}; change the scene and record again")
+                sys.exit(f"{name}: a frame shows {leaked[0]!r}. Change the scene and record again. "
+                         f"Row: {row.strip()!r}")
 
     out = os.path.join(ROOT, scene["output"])
     os.makedirs(os.path.dirname(out), exist_ok=True)

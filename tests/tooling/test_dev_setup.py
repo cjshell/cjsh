@@ -595,6 +595,32 @@ class DemoRenderTests(unittest.TestCase):
             root = ET.fromstring(svg_text)
             self.assertTrue(root.tag.endswith("svg"))
 
+    def test_recordings_match_their_scenes(self) -> None:
+        spec = importlib.util.spec_from_file_location("cjsh_demo_scenes", ROOT / "tools/demos/scenes.py")
+        assert spec is not None and spec.loader is not None
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+
+        def ignore(*_args: object, **_options: object) -> None:
+            pass
+
+        for name, scene in module.SCENES.items():
+            with self.subTest(scene=name):
+                titles: list[str] = []
+                scene["run"](typ=ignore, key=ignore, wait=ignore, wait_for=ignore, part=titles.append)
+                # The tour shows many features briefly. Every other scene covers one feature in depth.
+                if name == "tour":
+                    self.assertEqual(titles, [])
+                else:
+                    self.assertGreaterEqual(len(titles), 4)
+                svg = (ROOT / scene["output"]).read_text(encoding="utf-8")
+                self.assertIn("Created 2024 @ ", svg, "keep the startup lines in the recording")
+                for title in titles:
+                    self.assertIn(f"># {title}</text>", svg, "record the scene again")
+                height = int(re.findall(r'<svg x=.* height="(\d+)">', svg)[0])
+                second = int(re.findall(r'<g transform="translate\(0 (\d+)\)">', svg)[1])
+                self.assertGreater(second, height, "leave a gap between the frames")
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -935,6 +935,34 @@ void initialize_isocline() {
     (void)ic_enable_multiline_continuation_retention(true);
     ic_set_prompt_marker("", nullptr);
     ic_set_unhandled_key_handler(handle_runoff_bind, nullptr);
+    if (config::is_zsh_mode()) {
+        (void)ic_enable_brace_insertion(false);
+        ic_set_editor_callback(
+            [](ic_editor_event_t event, ic_keycode_t key, void*) {
+                if (!shell || !config::is_zsh_mode() ||
+                    !shell->get_shell_option(ShellOption::Zle)) {
+                    return false;
+                }
+                auto& editor = shell->zsh.editor;
+                switch (event) {
+                    case IC_EDITOR_BEGIN:
+                        editor.begin(*shell);
+                        break;
+                    case IC_EDITOR_KEY:
+                        return editor.handle_key(key, *shell);
+                    case IC_EDITOR_PASTE_CONTROL:
+                        return true;
+                    case IC_EDITOR_KEYMAP:
+                        editor.mode_changed(*shell);
+                        break;
+                    case IC_EDITOR_END:
+                        editor.finish(*shell);
+                        break;
+                }
+                return false;
+            },
+            nullptr);
+    }
     ic_set_readline_event_callback(handle_readline_event, nullptr);
     ic_set_command_palette_entry_handler(handle_command_palette_entry, nullptr);
     refresh_command_palette_entries();

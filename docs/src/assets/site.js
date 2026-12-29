@@ -59,6 +59,8 @@ if (showcase) {
   const more = showcase.querySelector(".scroll-right")
   const caption = showcase.querySelector(".demo-info p")
   let selected = showcase.querySelector("input:checked")
+  // Play the recordings in order until the reader selects one. Then repeat that recording.
+  let repeat = false
   let paused = reducedMotion.matches
   // Start paused recordings on a frame that shows the command.
   let position = paused ? Number(selected.dataset.poster) : 0
@@ -84,6 +86,14 @@ if (showcase) {
   }
 
   function prepareRecording() {
+    // The animation in each recording never ends. A new iteration means that the recording is complete.
+    terminal.contentDocument.onanimationiteration = () => {
+      if (repeat) return
+      const choices = [...tabs.querySelectorAll("input")]
+      select(choices[(choices.indexOf(selected) + 1) % choices.length])
+      // Scroll only the row of choices. The page must not move while someone reads it.
+      tabs.scrollLeft += selected.labels[0].getBoundingClientRect().left - tabs.getBoundingClientRect().left
+    }
     for (const animation of terminal.contentDocument.getAnimations()) {
       animation.currentTime = position
     }
@@ -93,14 +103,26 @@ if (showcase) {
   terminal.addEventListener("load", prepareRecording)
   if (terminal.contentDocument) prepareRecording()
 
-  tabs.addEventListener("change", event => {
-    selected = event.target
-    selected.labels[0].scrollIntoView({ block: "nearest", inline: "nearest" })
+  function select(choice) {
+    selected = choice
+    selected.checked = true
+    // Announce the caption only when the reader selects a recording.
+    caption.ariaLive = repeat ? "polite" : "off"
+    dialog.querySelector("#demo-title").textContent = selected.labels[0].textContent.trim()
     caption.querySelector("span").textContent = selected.dataset.description
     caption.querySelector("a").href = selected.dataset.guide
     position = paused ? Number(selected.dataset.poster) : 0
     terminal.setAttribute("aria-label", selected.dataset.description)
     terminal.data = selected.dataset.recording
+  }
+
+  // A click event also follows a selection with the keyboard, and a click on the current choice.
+  tabs.addEventListener("click", event => {
+    if (!event.target.matches("input")) return
+    repeat = true
+    if (event.target === selected) return
+    select(event.target)
+    selected.labels[0].scrollIntoView({ block: "nearest", inline: "nearest" })
   })
 
   playback.addEventListener("click", () => {

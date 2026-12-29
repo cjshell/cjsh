@@ -84,12 +84,15 @@ struct tty_s {
     ssize_t cpush_count;
     stringbuf_t* typeahead_replay;
     ssize_t typeahead_replay_pos;
+    size_t prepended_count;
     bool typeahead_capture_mode;
     bool typeahead_crlf_swapped;
     long esc_initial_timeout;
     unsigned long key_serial;  // counts the codes that tty_read_timeout returned
 
     long esc_timeout;
+    stringbuf_t* key_bytes;
+    bool reading_key;
     struct termios orig_ios;
     struct termios raw_ios;
     struct termios typeahead_ios;
@@ -256,8 +259,28 @@ static bool tty_code_pending(const tty_t* tty);
 
 static bool tty_read_timeout_code(tty_t* tty, long timeout_ms, code_t* code);
 
+ic_private void tty_capture_keys(tty_t* tty, bool enable) {
+    if (tty != NULL && enable && tty->key_bytes == NULL) {
+        tty->key_bytes = sbuf_new(tty->mem);
+    } else if (tty != NULL && !enable && tty->key_bytes != NULL) {
+        sbuf_free(tty->key_bytes);
+        tty->key_bytes = NULL;
+    }
+}
+
+ic_private const char* tty_key_bytes(const tty_t* tty, size_t* length) {
+    if (tty == NULL || tty->key_bytes == NULL) {
+        *length = 0;
+        return NULL;
+    }
+    *length = to_size_t(sbuf_len(tty->key_bytes));
+    return sbuf_string(tty->key_bytes);
+}
+
 ic_private bool tty_read_timeout(tty_t* tty, long timeout_ms, code_t* code) {
+    tty->reading_key = tty->key_bytes != NULL;
     const bool read = tty_read_timeout_code(tty, timeout_ms, code);
+    tty->reading_key = false;
     if (read) {
         tty->key_serial++;
         // A key proves focus even when the terminal lost a focus-in report. Mouse events do
@@ -285,6 +308,9 @@ ic_private unsigned long tty_key_serial(const tty_t* tty) {
 static bool tty_read_timeout_code(tty_t* tty, long timeout_ms, code_t* code) {
     while (true) {
         tty_clear_last_mouse_event(tty);
+        if (tty->reading_key) {
+            sbuf_clear(tty->key_bytes);
+        }
 
         if (!tty->paste_mode && tty->readline_event != 0) {
             tty->readline_event = 0;
@@ -569,21 +595,22 @@ static bool tty_typeahead_replay_pop(tty_t* tty, uint8_t* c) {
 
     const ssize_t len = sbuf_len(tty->typeahead_replay);
     if (tty->typeahead_replay_pos < 0 || tty->typeahead_replay_pos >= len) {
-        sbuf_clear(tty->typeahead_replay);
-        tty->typeahead_replay_pos = 0;
+        tty_clear_typeahead_replay(tty);
         return false;
     }
 
     *c = (uint8_t)sbuf_char_at(tty->typeahead_replay, tty->typeahead_replay_pos);
     tty->typeahead_replay_pos++;
+    if (tty->prepended_count > 0) {
+        tty->prepended_count--;
+    }
     if (tty->typeahead_replay_pos >= len) {
-        sbuf_clear(tty->typeahead_replay);
-        tty->typeahead_replay_pos = 0;
+        tty_clear_typeahead_replay(tty);
     }
     return true;
 }
 
-ic_private bool tty_replay_typeahead(tty_t* tty, const uint8_t* data, size_t length) {
+static bool tty_queue_input(tty_t* tty, const uint8_t* data, size_t length, bool prepend) {
     if (tty == NULL || tty->typeahead_replay == NULL || (data == NULL && length > 0)) {
         return false;
     }
@@ -595,7 +622,26 @@ ic_private bool tty_replay_typeahead(tty_t* tty, const uint8_t* data, size_t len
         sbuf_delete_from_to(tty->typeahead_replay, 0, tty->typeahead_replay_pos);
         tty->typeahead_replay_pos = 0;
     }
-    return sbuf_append_bytes(tty->typeahead_replay, data, length);
+    if (!prepend) {
+        return sbuf_append_bytes(tty->typeahead_replay, data, length);
+    }
+    if (!sbuf_insert_bytes(tty->typeahead_replay, data, length, 0)) {
+        return false;
+    }
+    tty->prepended_count += length;
+    return true;
+}
+
+ic_private bool tty_replay_typeahead(tty_t* tty, const uint8_t* data, size_t length) {
+    return tty_queue_input(tty, data, length, false);
+}
+
+ic_private bool tty_prepend_input(tty_t* tty, const uint8_t* data, size_t length) {
+    return tty_queue_input(tty, data, length, true);
+}
+
+ic_private size_t tty_prepended_count(const tty_t* tty) {
+    return tty == NULL ? 0 : tty->prepended_count;
 }
 
 ic_private bool tty_discard_pushback(tty_t* tty) {
@@ -616,6 +662,7 @@ ic_private void tty_clear_typeahead_replay(tty_t* tty) {
     }
     sbuf_clear(tty->typeahead_replay);
     tty->typeahead_replay_pos = 0;
+    tty->prepended_count = 0;
 }
 
 ic_private ssize_t tty_typeahead_replay_count(const tty_t* tty) {
@@ -639,6 +686,10 @@ static void tty_cpush(tty_t* tty, const char* s) {
 }
 
 ic_private void tty_cpush_char(tty_t* tty, uint8_t c) {
+    if (tty->reading_key && sbuf_len(tty->key_bytes) > 0) {
+        const ssize_t n = sbuf_len(tty->key_bytes);
+        sbuf_delete_from_to(tty->key_bytes, n - 1, n);
+    }
     uint8_t buf[2];
     buf[0] = c;
     buf[1] = 0;
@@ -692,6 +743,9 @@ ic_private void tty_free(tty_t* tty) {
     tty_end_raw(tty);
     tty_done_raw(tty);
     tty_close_wakeup_channel(tty);
+    if (tty->key_bytes != NULL) {
+        sbuf_free(tty->key_bytes);
+    }
     sbuf_free(tty->typeahead_replay);
     mem_free(tty->mem, tty);
 }
@@ -717,11 +771,18 @@ ic_private bool tty_input_pending(const tty_t* tty) {
     if (tty_code_pending(tty) || tty->cpush_count > 0 || tty_typeahead_replay_count(tty) > 0) {
         return true;
     }
-    int navail = 0;
-    if (ioctl(tty->fd_in, FIONREAD, &navail) == 0) {
-        return (navail > 0);
+    return tty_pending_bytes(tty) > 0;
+}
+
+ic_private size_t tty_pending_bytes(const tty_t* tty) {
+    if (tty == NULL) {
+        return 0;
     }
-    return false;
+    int navail = 0;
+    const size_t read_ahead = (size_t)tty_typeahead_replay_count(tty) - tty->prepended_count;
+    const size_t input =
+        ioctl(tty->fd_in, FIONREAD, &navail) == 0 && navail > 0 ? (size_t)navail : 0;
+    return input + read_ahead + (size_t)tty->cpush_count;
 }
 
 ic_private bool tty_capture_pending_raw(tty_t* tty, stringbuf_t* out) {
@@ -939,7 +1000,19 @@ static bool tty_readc_blocking(tty_t* tty, uint8_t* c) {
     }
 }
 
+static bool tty_read_byte(tty_t* tty, uint8_t* c, long timeout_ms);
+
 ic_private bool tty_readc_noblock(tty_t* tty, uint8_t* c, long timeout_ms) {
+    if (!tty_read_byte(tty, c, timeout_ms)) {
+        return false;
+    }
+    if (tty->reading_key) {
+        (void)sbuf_append_bytes(tty->key_bytes, c, 1);
+    }
+    return true;
+}
+
+static bool tty_read_byte(tty_t* tty, uint8_t* c, long timeout_ms) {
     if (tty_cpop(tty, c)) {
         return true;
     }

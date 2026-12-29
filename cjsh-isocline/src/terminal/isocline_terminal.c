@@ -232,6 +232,21 @@ ic_public bool ic_push_raw_input(const uint8_t* data, size_t length) {
     return tty_replay_typeahead(env->tty, data, length);
 }
 
+ic_public bool ic_prepend_raw_input(const uint8_t* data, size_t length) {
+    const ic_env_t* env = ic_get_env();
+    return length == 0 || (env != NULL && tty_prepend_input(env->tty, data, length));
+}
+
+ic_public size_t ic_prepended_input_count(void) {
+    const ic_env_t* env = ic_get_env_if_initialized();
+    return env == NULL ? 0 : tty_prepended_count(env->tty);
+}
+
+ic_public const char* ic_key_bytes(size_t* length) {
+    const ic_env_t* env = ic_get_env();
+    return length == NULL ? NULL : tty_key_bytes(env == NULL ? NULL : env->tty, length);
+}
+
 ic_public bool ic_read_next_key_timeout(long timeout_ms, ic_keycode_t* out_key) {
     *out_key = IC_KEY_NONE;
     ic_env_t* env = ic_get_env();

@@ -2467,11 +2467,14 @@ struct tty_s {
     ssize_t cpush_count;
     stringbuf_t* typeahead_replay;
     ssize_t typeahead_replay_pos;
+    size_t prepended_count;
     bool typeahead_capture_mode;
     bool typeahead_crlf_swapped;
     long esc_initial_timeout;
     unsigned long key_serial;
     long esc_timeout;
+    stringbuf_t* key_bytes;
+    bool reading_key;
 };
 
 static bool test_tty_escape_delay_setting(void) {
@@ -2523,11 +2526,20 @@ static bool test_tty_replay_keeps_zero_bytes(void) {
     const uint8_t bytes[] = {'a', 0, 'b'};
     EXPECT_TRUE(tty_replay_typeahead(&tty_probe, bytes, sizeof(bytes)),
                 "queue the full byte range");
+    uint8_t next = 0;
+    EXPECT_TRUE(tty_readc_noblock(&tty_probe, &next, 0) && next == 'a', "read the first byte");
+    EXPECT_TRUE(tty_prepend_input(&tty_probe, bytes, sizeof(bytes)), "insert a binary sequence");
+    EXPECT_TRUE(tty_prepend_input(&tty_probe, (const uint8_t*)"x", 1), "insert a second sequence");
+    EXPECT_TRUE(tty_prepended_count(&tty_probe) == 4, "exclude typeahead from the count");
+    EXPECT_TRUE(tty_readc_noblock(&tty_probe, &next, 0) && next == 'x', "read the newest sequence");
     for (size_t i = 0; i < sizeof(bytes); ++i) {
         uint8_t byte = 0;
         EXPECT_TRUE(tty_readc_noblock(&tty_probe, &byte, 0) && byte == bytes[i],
                     "read queued bytes in order");
     }
+    EXPECT_TRUE(tty_prepended_count(&tty_probe) == 0, "consume both inserted sequences");
+    EXPECT_TRUE(tty_readc_noblock(&tty_probe, &next, 0) && next == 0, "preserve the zero byte");
+    EXPECT_TRUE(tty_readc_noblock(&tty_probe, &next, 0) && next == 'b', "preserve the last byte");
     EXPECT_TRUE(tty_typeahead_replay_count(&tty_probe) == 0, "empty the queue after the last byte");
     sbuf_free(tty_probe.typeahead_replay);
     return true;

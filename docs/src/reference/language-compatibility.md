@@ -700,6 +700,37 @@ Zsh mode sets `ZSH_VERSION` to `5.9` at startup.
   Use `bindkey -lL` or `zle -lL` to print reusable commands for keymaps or widgets.
   The `main` keymap selects `emacs` after `bindkey -e` and `viins` after `bindkey -v`.
   The `vicmd` keymap holds Vi command bindings.
+  Use `zle -f vichange` in a Vi command widget to record its keys and numeric argument.
+  The `vi-repeat-change` widget replays the keys with their current bindings.
+- The Zsh editor inserts only the characters you type for quotes, parentheses, brackets and braces.
+- A Zsh widget can edit `BUFFER` and the text on either side of the cursor.
+  Assign `LBUFFER` to move the cursor to the end of the replacement text.
+  Assign `RBUFFER` to keep the cursor in place.
+  The `CURSOR` parameter counts characters from zero.
+  Read `WIDGET`, `WIDGETFUNC`, `KEYS`, `KEYMAP`, and `LASTWIDGET` to identify the event.
+- Use `MARK` and `REGION_ACTIVE` to select text.
+  The `kill-region` widget moves that text to `CUTBUFFER`. The `yank` widget inserts it at the cursor.
+  Read `YANK_START` and `YANK_END` when `YANK_ACTIVE` is nonzero.
+  Use `zle -f kill` in a wrapper to combine successive cuts.
+  Use `zle -f yank` or `zle -f yankbefore` to mark the text that the widget inserted.
+- Set `NUMERIC` to supply a repeat count to the next widget.
+  Use `zle widget -n count` to override it for one call. Use `-N` to omit the count.
+  The `-K keymap` option selects a temporary keymap. The `-f nolast` option preserves `LASTWIDGET`.
+- Use `zle -U text` to queue input. The editor reads the most recent sequence first.
+  Read `KEYS_QUEUED_COUNT` to count the remaining bytes. The count excludes terminal input.
+  Read `PENDING` to count unread terminal bytes.
+- Set `PREDISPLAY` and `POSTDISPLAY` to show text around the buffer without editing it.
+  Read `BUFFERLINES` to get the input height at the last redraw.
+- Use `zle accept-line` to submit the line after the widget returns.
+  Use `zle push-line` to save the current line for the next prompt or `zle get-line` to retrieve it now.
+  Use `zle up-line` to move the cursor to the previous row.
+- Use `zle -I` to invalidate the display and `zle -R` or `zle redisplay` to refresh it.
+  Use `zle -M text` to display a message.
+  Use `zle reset-prompt` to expand the prompts again.
+  The `zle_bracketed_paste` array contains the terminal sequences that enable and disable bracketed paste.
+- Register `zle-line-init` or `zle-line-finish` to run a widget at the start or end of editing.
+  Register `zle-keymap-select` to receive the previous keymap name when the keymap changes.
+  Use `zle -K keymap` to change the active keymap.
 - Load `zsh/mathfunc` with `zmodload` to call math functions in arithmetic expressions.
   Use `int` to truncate a value or `rint` to round it to the nearest integer.
   Each nested call counts toward the CJsShell limit of 128 arithmetic levels.

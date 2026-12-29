@@ -549,7 +549,12 @@ static code_t tty_read_csi(tty_t* tty, uint8_t c1, uint8_t peek, code_t mods0, l
 
     // and translate
     code_t code = KEY_NONE;
-    if (c1 == '[' && final == 'I' && field == 0 && digits == 0) {
+    if (c1 == '[' && final == 'n') {
+        size_t length = 0;
+        if (tty_key_bytes(tty, &length) != NULL) {
+            code = IC_KEY_EVENT_DEVICE_STATUS;
+        }
+    } else if (c1 == '[' && final == 'I' && field == 0 && digits == 0) {
         code = KEY_EVENT_FOCUS_IN;
         tty_set_focus_lost(tty, false);
     } else if (c1 == '[' && final == 'O' && field == 0 && digits == 0) {

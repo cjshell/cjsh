@@ -196,6 +196,13 @@ int list_features(Shell& owner, const ModuleOptions& options, const Registry::va
 
 }  // namespace
 
+void ZshModules::load_editor() {
+    if (active.try_emplace("zsh/zle").second && shell && shell->get_interpreter()) {
+        (void)shell->get_interpreter()->get_variable_manager().set_indexed_array_elements(
+            "zle_bracketed_paste", {"\x1b[?2004h", "\x1b[?2004l"}, true);
+    }
+}
+
 bool ZshModules::loaded(std::string_view module) const {
     return active.count(module) != 0;
 }
@@ -218,7 +225,7 @@ ZshModules::Parameter ZshModules::parameter(std::string_view name, bool autoload
                 return Parameter::Autoload;
             }
             if (entry.module == "zsh/zleparameter") {
-                (void)active.try_emplace("zsh/zle");
+                load_editor();
             }
             (void)active[entry.module].insert(entry.feature);
         }
@@ -304,7 +311,7 @@ int ZshModules::command(const std::vector<std::string>& args, Shell& owner) {
             }
         }
         if (feature == "p:keymaps" || feature == "p:widgets") {
-            (void)active.try_emplace("zsh/zle");
+            load_editor();
         }
         (void)disabled.erase(feature);
         if (features.insert(feature).second) {
@@ -335,6 +342,9 @@ int ZshModules::command(const std::vector<std::string>& args, Shell& owner) {
                     result = module_error(name + ": module is not loaded");
                 }
             } else if (const auto module = registry().find(name); module != registry().end()) {
+                if (name == "zsh/zle") {
+                    load_editor();
+                }
                 auto& features = active[module->first];
                 for (const auto feature : module->second) {
                     enable(features, feature);
@@ -382,6 +392,9 @@ int ZshModules::command(const std::vector<std::string>& args, Shell& owner) {
     }
     if (options.list || options.reusable) {
         return list_features(owner, options, *module, active.at(module->first), selected);
+    }
+    if (!options.test && name == "zsh/zle") {
+        load_editor();
     }
     auto& features = active[module->first];
     for (const auto& [feature, sign] : selected) {

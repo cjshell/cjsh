@@ -30,9 +30,12 @@
 #define CJSH_CORE_SRC_INTERACTIVE_ZSH_EDITOR_H
 
 #include <cstddef>
+#include <cstdint>
 #include <map>
 #include <memory>
+#include <optional>
 #include <string>
+#include <string_view>
 #include <vector>
 
 class Shell;
@@ -51,6 +54,17 @@ class ZshEditor {
     int zle(const std::vector<std::string>& args, Shell& owner);
     int bindkey(const std::vector<std::string>& args, Shell& owner);
 
+    void begin(Shell& owner);
+    bool handle_key(std::uint32_t key, Shell& owner);
+    void mode_changed(Shell& owner);
+    void finish(Shell& owner);
+    std::string_view parameter_type(std::string_view name) const;
+    bool has_parameter(std::string_view name) const;
+    void unset_numeric();
+    std::optional<std::string> value(std::string_view name) const;
+    bool assign(std::string_view name, const std::string& text, bool append);
+    void push(std::string line, size_t cursor);
+
    private:
     std::map<std::string, Widget> functions;
     int list_widgets(const std::vector<std::string>& args, size_t first, bool all, bool commands);
@@ -66,6 +80,53 @@ class ZshEditor {
         std::map<std::string, Binding> bindings;
     };
     std::map<std::string, std::shared_ptr<Keymap>> maps;
+    struct Frame {
+        std::string name;
+        std::string function;
+        std::string keys;
+        std::optional<int>& numeric;
+        int yank = 0;
+        bool kill = false;
+        bool vi_change = false;
+    };
+    struct SavedLine {
+        std::string text;
+        size_t cursor;
+    };
+    std::vector<SavedLine> lines;
+    Frame* active = nullptr;
+    std::string keymap = "main";
+    std::string last_widget;
+    std::string pending_widget;
+    std::string last_keys;
+    std::string left_prompt;
+    std::string right_prompt;
+    std::string cut_buffer;
+    std::string vi_change;
+    std::optional<int> vi_argument;
+    bool vi_recording = false;
+    std::vector<std::string> messages;
+    std::optional<size_t> column;
+    std::optional<int> argument;
+    long long yank_start = 0;
+    long long yank_end = 0;
+    bool region_active = false;
+    int yank_active = 0;
+    bool last_kill = false;
+    size_t mark = 0;
+    size_t depth = 0;
+    size_t macro_depth = 0;
+    bool refresh_prompt = false;
+    bool refresh_line = false;
+    bool editing = false;
+    int invoke(const std::string& name, Shell& owner,
+               const std::vector<std::string>& arguments = {}, bool own_name = true,
+               std::optional<int>* numeric = nullptr, bool no_last = false);
+    void erase(size_t first, size_t end, bool kill, bool backward);
+    int insert(const std::string& text, long long count);
+    int run_builtin(const std::string& name, Shell& owner);
+    int dispatch(const std::vector<std::string>& args, Shell& owner);
+    void select_keymap(std::string name, Shell& owner);
     void reset_maps();
     int list_maps(const std::vector<std::string>& args, size_t first, bool commands) const;
     static void list_keys(const Keymap& map, const std::string& name, bool commands,

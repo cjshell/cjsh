@@ -47,8 +47,12 @@ assert pages[root / "how-to/editing/index.html"].find("a", href=isocline_url)
 home = pages[root / "index.html"]
 assert home.select_one('link[rel="canonical"]')["href"] == base
 recordings = {Path(tag["data-recording"]).name for tag in home.select("[data-recording]")}
-assets = {path.name for path in Path("docs/src/demos").glob("*.svg")}
+tour = "cjsh_recording.svg"
+assets = {tour} | {path.name for path in Path("docs/src/demos").glob("*.svg")}
 assert recordings == assets, recordings ^ assets
+# The first recording on the home page is the tour at the top of the README.
+assert Path(home.select_one(".terminal")["data"]).name == tour
+assert f"](docs/src/{tour})" in Path("README.md").read_text(encoding="utf-8")
 
 
 def pass_rate(score):

@@ -204,6 +204,8 @@ def render(data, out_path):
 
     rows, defs, film = {}, [], []
     fh = h * LH
+    # A gap between the frames keeps the next frame out of view when a browser scales the recording.
+    step = fh + LH
     for i, f in enumerate(frames):
         uses = []
         for r, row in enumerate(f["rows"]):
@@ -216,12 +218,12 @@ def render(data, out_path):
         if f["cur"]:
             uses.insert(0, f'<rect class="cur" x="{round(f["cx"] * CW, 2)}" y="{f["cy"] * LH}" '
                         f'width="{CW}" height="{LH}"/>')
-        film.append(f'<g transform="translate(0 {i * fh})">{"".join(uses)}</g>')
+        film.append(f'<g transform="translate(0 {i * step})">{"".join(uses)}</g>')
 
     keys = []
     for i, f in enumerate(frames):
-        keys.append(f"{(f['t'] - shift) / total * 100:.3f}%{{transform:translateY({-i * fh}px)}}")
-    keys.append(f"100%{{transform:translateY({-(len(frames) - 1) * fh}px)}}")
+        keys.append(f"{(f['t'] - shift) / total * 100:.3f}%{{transform:translateY({-i * step}px)}}")
+    keys.append(f"100%{{transform:translateY({-(len(frames) - 1) * step}px)}}")
 
     sw, sh = round(w * CW + 2 * PAD), round(fh + TOP + PAD)
     css = "".join(f".{n}{{{r}}}" for n, r in classes.values())
