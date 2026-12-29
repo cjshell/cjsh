@@ -155,6 +155,7 @@ void initialize_shell(int argc, char* argv[], const flags::ParseResult& parse_re
 
     cjsh_env::setup_environment_variables(argv[0]);
     flags::save_startup_arguments(argc, argv);
+    shell->zsh.process_argv = argv;
     cjsh_env::sync_env_vars_from_system(*shell);
     // Preserve the initial home for tilde expansion after unset HOME.
     (void)cjsh_filesystem::g_user_home_path();
@@ -245,7 +246,9 @@ int run_interactive_session(const std::string& script_file) {
     (void)cjsh_filesystem::initialize_cjsh_directories();
 
     prompt::initialize_colors();
-    (void)cjsh_env::update_terminal_dimensions();
+    if (!config::is_zsh_mode()) {
+        (void)cjsh_env::update_terminal_dimensions();
+    }
 
     cjsh_filesystem::process_source_files();
 

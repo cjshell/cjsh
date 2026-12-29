@@ -148,6 +148,9 @@ int hex_value(char ch) {
 }
 
 std::optional<std::string> decode_field(const std::string& value) {
+    if (value.find('\0') != std::string::npos) {
+        return std::nullopt;
+    }
     std::string decoded;
     decoded.reserve(value.size());
     for (std::size_t index = 0; index < value.size(); ++index) {
@@ -160,7 +163,7 @@ std::optional<std::string> decode_field(const std::string& value) {
         }
         int high = hex_value(value[index + 1]);
         int low = hex_value(value[index + 2]);
-        if (high < 0 || low < 0) {
+        if (high < 0 || low < 0 || (high == 0 && low == 0)) {
             return std::nullopt;
         }
         decoded.push_back(static_cast<char>((high << 4) | low));
@@ -391,6 +394,12 @@ std::vector<DynamicCompletionCandidate> request_dynamic_completions(
     }
 }
 
+bool valid_entry_name(const std::string& name) {
+    constexpr std::string_view name_chars =
+        "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789.-_+:@%/";
+    return !name.empty() && name.find_first_not_of(name_chars) == std::string::npos;
+}
+
 bool entry_matches_token(const CompletionEntry& entry, const std::string& token) {
     if (entry.text == token) {
         return true;
@@ -501,6 +510,11 @@ std::optional<CommandDoc> parse_command_doc(const std::string& command,
 
             CompletionEntry entry;
             entry.kind = entry_kind_from_code(fields[1]);
+            if ((entry.kind != EntryKind::Positional && !valid_entry_name(*text)) ||
+                !std::all_of(aliases->begin(), aliases->end(), valid_entry_name) ||
+                !std::all_of(scope->begin(), scope->end(), valid_entry_name)) {
+                return std::nullopt;
+            }
             entry.text = std::move(*text);
             entry.description = std::move(*description);
             entry.aliases = std::move(*aliases);

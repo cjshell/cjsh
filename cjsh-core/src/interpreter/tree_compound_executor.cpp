@@ -481,7 +481,11 @@ int ShellScriptInterpreter::execute_conditional(const std::vector<syntax::Word>&
 
 int ShellScriptInterpreter::execute_compound(const syntax::Command& command,
                                              std::string_view source, size_t line) try {
-    const bool compound_tail = std::exchange(subshell_tail_exec_allowed_, false);
+    std::optional<ZshJobScope> job;
+    if (config::is_zsh_mode() && (!command.lists.empty() || !command.items.empty())) {
+        job.emplace(command.kind == syntax::CommandKind::Group);
+    }
+    const auto compound_tail = std::exchange(tail_context_, TailContext::None);
     // Run a nested list of this command. Its lines count from the command.
     const auto run = [&](const syntax::List& list) {
         return execute_tree_list(list, source, command.span.begin, line);
@@ -549,7 +553,7 @@ int ShellScriptInterpreter::execute_compound(const syntax::Command& command,
         case syntax::CommandKind::Dialect: {
             const auto target = config::parse_shell_dialect(command.name).value();
             config::ScopedDialect scope(target, true, true);
-            subshell_tail_exec_allowed_ = compound_tail;
+            tail_context_ = compound_tail;
             const int status = run(command.lists.front());
             if (status != 0 || cjsh_env::exit_requested()) {
                 scope.discard_captured_options();
@@ -558,7 +562,7 @@ int ShellScriptInterpreter::execute_compound(const syntax::Command& command,
         }
         case syntax::CommandKind::Group: {
             if (command.lists.size() == 1) {
-                subshell_tail_exec_allowed_ = compound_tail;
+                tail_context_ = compound_tail;
                 return execute_tree_list(command.lists.front(), source, command.span.begin, line);
             }
             // A Zsh always list runs before a return, break, or continue takes effect.
@@ -612,12 +616,12 @@ int ShellScriptInterpreter::execute_compound(const syntax::Command& command,
                     return condition;
                 }
                 if (condition == 0) {
-                    subshell_tail_exec_allowed_ = compound_tail;
+                    tail_context_ = compound_tail;
                     return run(lists[i + 1]);
                 }
             }
             if (i < lists.size()) {
-                subshell_tail_exec_allowed_ = compound_tail;
+                tail_context_ = compound_tail;
                 return run(lists[i]);
             }
             return 0;
@@ -835,6 +839,10 @@ int ShellScriptInterpreter::execute_compound(const syntax::Command& command,
                 }
                 if (item.terminator == ";;&") {
                     own_subject();
+                }
+                if (item.body && compound_tail == TailContext::ZshCommand &&
+                    item.terminator != ";&" && item.terminator != ";;&") {
+                    tail_context_ = compound_tail;
                 }
                 status = item.body ? run(*item.body) : 0;
                 if (stopped(status) || item.terminator != ";&" && item.terminator != ";;&") {

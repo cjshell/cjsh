@@ -33,12 +33,16 @@
 
 #include <fcntl.h>
 #include <signal.h>
+#ifdef __APPLE__
+#include <sys/stdio.h>
+#else
+#include <stdio.h>
+#endif
 #include <algorithm>
 #include <cctype>
 #include <cerrno>
 #include <chrono>
 #include <cstddef>
-#include <cstdio>
 #include <cstdlib>
 #include <filesystem>
 #include <iterator>
@@ -149,13 +153,14 @@ std::string sanitize_command_for_cache(const std::string& command) {
     return sanitized;
 }
 
-std::optional<CommandDoc> read_cache_entries(const std::filesystem::path& path,
+std::optional<CommandDoc> read_cache_entries(std::filesystem::path path,
                                              const std::string& doc_target) {
-    auto result = cjsh_filesystem::read_file_content(path.string(), true);
-    if (result.is_error()) {
+    const auto file = cjsh_filesystem::open_storage_path(path, O_RDONLY, true);
+    std::string content;
+    if (file.get() < 0 || !cjsh_filesystem::read_to_end(file.get(), content)) {
         return std::nullopt;
     }
-    return completion_specs::parse_command_doc(doc_target, result.value());
+    return completion_specs::parse_command_doc(doc_target, content);
 }
 
 bool write_cache_entries(const std::filesystem::path& path, const std::string& doc_target,
@@ -163,9 +168,10 @@ bool write_cache_entries(const std::filesystem::path& path, const std::string& d
     if (!cjsh_filesystem::completion_cache_available()) {
         return false;
     }
-    std::error_code dir_error;
-    (void)std::filesystem::create_directories(path.parent_path(), dir_error);
-    if (dir_error) {
+    const auto directory = cjsh_filesystem::open_storage_directory(
+        path.parent_path(), cjsh_filesystem::DirectoryMode::Create);
+    const int dir = directory.get();
+    if (dir < 0) {
         return false;
     }
 
@@ -178,18 +184,20 @@ bool write_cache_entries(const std::filesystem::path& path, const std::string& d
     const bool written = cjsh_filesystem::set_close_on_exec(fd).is_ok() &&
                          cjsh_filesystem::write_all(fd, content).is_ok() && fsync(fd) == 0;
     const bool closed = close(fd) == 0;
+    const auto source = std::filesystem::path(temporary).filename();
+    const auto target = path.filename();
     bool published = false;
     if (written && closed) {
         // A simultaneous writer can install the first entry while generation runs.
-        published = (replace_existing ? rename(temporary.c_str(), path.c_str())
-                                      : link(temporary.c_str(), path.c_str())) == 0;
+        published = (replace_existing ? renameat(dir, source.c_str(), dir, target.c_str())
+                                      : linkat(dir, source.c_str(), dir, target.c_str(), 0)) == 0;
         // Replace an old or malformed entry, but keep a valid entry from another writer.
         if (!published && !replace_existing && errno == EEXIST &&
             !read_cache_entries(path, doc_target).has_value()) {
-            published = rename(temporary.c_str(), path.c_str()) == 0;
+            published = renameat(dir, source.c_str(), dir, target.c_str()) == 0;
         }
     }
-    (void)unlink(temporary.c_str());
+    (void)unlinkat(dir, source.c_str(), 0);
     return published;
 }
 
@@ -923,15 +931,16 @@ ArgumentFileCompletion handle_external_sub_completions(
                 added >= 120) {
                 break;
             }
-            if (candidate.value.empty() || !seen_values.insert(candidate.value).second ||
+            if (candidate.value.empty() || candidate.value.find('\0') != std::string::npos ||
+                !seen_values.insert(candidate.value).second ||
                 !completion_utils::matches_completion_prefix(candidate.value, value_prefix)) {
                 continue;
             }
 
-            std::string insert_text = replacement_base + candidate.value;
-            if (!insert_text.empty() && insert_text.back() != ' ') {
-                insert_text.push_back(' ');
-            }
+            // The replacement includes the entire word and any opening quote.
+            std::string insert_text =
+                completion_utils::quote_path_if_needed(replacement_base + candidate.value);
+            insert_text.push_back(' ');
             std::string source =
                 candidate.description.empty()
                     ? (!entry.description.empty() ? entry.description : entry.value.name)
@@ -1004,7 +1013,7 @@ ArgumentFileCompletion handle_external_sub_completions(
                 continue;
             }
 
-            std::string insert_text = candidate_name;
+            std::string insert_text = completion_utils::quote_path_if_needed(candidate_name);
             bool append_space = entry.kind == EntryKind::Subcommand;
             if (entry.kind == EntryKind::Option) {
                 if (entry.value.requirement != ValueRequirement::None &&

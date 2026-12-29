@@ -168,7 +168,9 @@ void trap_manager_enter_subshell(TrapSubshell context) {
     const bool pipeline = context == TrapSubshell::Pipeline;
     const bool zsh = config::is_zsh_mode();
     const bool bash_substitution = config::is_bash_mode() && context == TrapSubshell::Substitution;
-    if (!zsh && !bash_substitution) {
+    if (zsh) {
+        JobManager::instance().enter_zsh_subshell();
+    } else if (!bash_substitution) {
         JobManager::instance().discard_wait_statuses();
     }
 

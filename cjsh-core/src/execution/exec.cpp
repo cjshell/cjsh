@@ -608,6 +608,20 @@ std::optional<int> Exec::handle_prepared_assignments(const cjsh_env::PreparedCom
     return 0;
 }
 
+void exec_utils::disconnect_terminal_input() {
+    if (!isatty(STDIN_FILENO)) {
+        return;
+    }
+    const auto input = cjsh_filesystem::safe_open("/dev/null", O_RDONLY);
+    if (input.is_error()) {
+        child_exit_with_error(ErrorType::RUNTIME_ERROR, "/dev/null", input.error());
+    }
+    const auto result = cjsh_filesystem::move_fd(input.value(), STDIN_FILENO);
+    if (result.is_error()) {
+        child_exit_with_error(ErrorType::RUNTIME_ERROR, "/dev/null", result.error());
+    }
+}
+
 // flag commands that need more than direct builtin dispatch. this predicate also
 // selects scoped-redirection paths for functions/builtins; true does not by itself
 // guarantee that the caller will fork and discard parent-shell state.
@@ -1466,34 +1480,59 @@ int Exec::execute_pipeline(const std::vector<Command>& input_commands) {
                 wait_for_launch_and_reset_signals(launch_barrier);
                 if (!monitor_mode && commands.back().background) {
                     ignore_interrupts_in_async_list();
-                }
-                // POSIX assigns the null input before the redirections, so <&0 reads it too.
-                if (!monitor_mode && commands.back().background && i == 0 &&
-                    (config::is_posix_mode() || job_utils::command_consumes_terminal_stdin(cmd))) {
-                    int null_fd = open("/dev/null", O_RDONLY);
-                    if (null_fd >= 0) {
-                        (void)dup2(null_fd, STDIN_FILENO);
-                        (void)close(null_fd);
+                    if (config::is_zsh_mode()) {
+                        exec_utils::disconnect_terminal_input();
+                    } else if (i == 0 && (config::is_posix_mode() ||
+                                          job_utils::command_consumes_terminal_stdin(cmd))) {
+                        // POSIX assigns null input before redirections, so <&0 reads it too.
+                        int null_fd = open("/dev/null", O_RDONLY);
+                        if (null_fd >= 0) {
+                            (void)dup2(null_fd, STDIN_FILENO);
+                            (void)close(null_fd);
+                        }
                     }
                 }
-                if (i > 0 && dup2(pipes[i - 1][0], STDIN_FILENO) == -1) {
-                    const int saved_errno = errno;
-                    child_error(ErrorType::RUNTIME_ERROR,
-                                std::string("dup2 pipe input failed: ") + strerror(saved_errno));
-                }
+                const auto connect = [&](Command& expanded) {
+                    // Pipe substitutions start after the stage has expanded its redirections.
+                    // Keep the original stream for each substitution in the argument list.
+                    std::optional<int> input;
+                    std::optional<int> output;
+                    for (auto& part : expanded.process_substitutions) {
+                        const bool reader = part.spelling.front() == '<';
+                        if (reader ? i == 0 : i + 1 == commands.size()) {
+                            continue;
+                        }
+                        auto& saved = reader ? input : output;
+                        if (!saved) {
+                            saved = save_fd_high(reader ? STDIN_FILENO : STDOUT_FILENO);
+                            if (*saved < 0 && errno != EBADF) {
+                                child_error(ErrorType::RUNTIME_ERROR,
+                                            "cannot save the pipeline stream");
+                            }
+                        }
+                        part.caller_stream = saved;
+                    }
+                    if (i > 0 && dup2(pipes[i - 1][0], STDIN_FILENO) == -1) {
+                        const int saved_errno = errno;
+                        child_error(
+                            ErrorType::RUNTIME_ERROR,
+                            std::string("dup2 pipe input failed: ") + strerror(saved_errno));
+                    }
 
-                if (i + 1 < commands.size() && dup2(pipes[i][1], STDOUT_FILENO) == -1) {
-                    const int saved_errno = errno;
-                    child_error(ErrorType::RUNTIME_ERROR,
-                                std::string("dup2 pipe output failed: ") + strerror(saved_errno));
-                }
+                    if (i + 1 < commands.size() && dup2(pipes[i][1], STDOUT_FILENO) == -1) {
+                        const int saved_errno = errno;
+                        child_error(
+                            ErrorType::RUNTIME_ERROR,
+                            std::string("dup2 pipe output failed: ") + strerror(saved_errno));
+                    }
 
-                // inherited unused writers would keep downstream readers from
-                // seeing EOF even after the actual producing stage exits. close them
-                // before the redirections, which may reuse the same descriptor numbers.
-                pipeline_descriptors.close_pipes();
-                if (substitutions != nullptr) {
-                    substitutions->pass_argument_descriptors();
+                    pipeline_descriptors.close_pipes();
+                    if (substitutions != nullptr) {
+                        substitutions->pass_argument_descriptors();
+                    }
+                };
+                if (!cmd.prepare_in_child) {
+                    connect(cmd);
                 }
 
                 try {
@@ -1504,7 +1543,7 @@ int Exec::execute_pipeline(const std::vector<Command>& input_commands) {
                     if (cmd.prepare_in_child) {
                         Command expanded;
                         expanded.source_line = cmd.source_line;
-                        const int status = cmd.prepare_in_child(expanded);
+                        const int status = cmd.prepare_in_child(expanded, connect);
                         if (status != 0) {
                             finish_shell_child(status);
                         }
@@ -1661,6 +1700,7 @@ int Exec::execute_pipeline(const std::vector<Command>& input_commands) {
         if (lastpipe_command.has_value()) {
             const int saved_stdin = save_fd_high(STDIN_FILENO);
             const auto restore_stdin = [&] {
+                cjsh_filesystem::safe_close(std::exchange(lastpipe_stdin_fd, -1));
                 if (saved_stdin >= 0) {
                     (void)dup2(saved_stdin, STDIN_FILENO);
                     cjsh_filesystem::safe_close(saved_stdin);
@@ -1668,10 +1708,17 @@ int Exec::execute_pipeline(const std::vector<Command>& input_commands) {
                     (void)close(STDIN_FILENO);
                 }
             };
-            if (lastpipe_stdin_fd >= 0) {
-                (void)dup2(lastpipe_stdin_fd, STDIN_FILENO);
-                cjsh_filesystem::safe_close(std::exchange(lastpipe_stdin_fd, -1));
-            }
+            const auto connect = [&](Command& expanded) {
+                for (auto& part : expanded.process_substitutions) {
+                    if (part.spelling.front() == '<') {
+                        part.caller_stream = saved_stdin;
+                    }
+                }
+                if (lastpipe_stdin_fd >= 0) {
+                    (void)dup2(lastpipe_stdin_fd, STDIN_FILENO);
+                    cjsh_filesystem::safe_close(std::exchange(lastpipe_stdin_fd, -1));
+                }
+            };
             int last_status = 0;
             try {
                 Command stage = std::move(*lastpipe_command);
@@ -1680,13 +1727,15 @@ int Exec::execute_pipeline(const std::vector<Command>& input_commands) {
                 if (stage.prepare_in_child) {
                     Command expanded;
                     expanded.source_line = stage.source_line;
-                    const int prep_status = stage.prepare_in_child(expanded);
+                    const int prep_status = stage.prepare_in_child(expanded, connect);
                     if (prep_status != 0) {
                         last_status = prep_status;
                         ready = false;
                     } else {
                         stage = std::move(expanded);
                     }
+                } else {
+                    connect(stage);
                 }
                 if (ready) {
                     stage.negate_pipeline = false;
@@ -1817,6 +1866,13 @@ int Exec::execute_pipeline(const std::vector<Command>& input_commands) {
         return finalize_exit(raw_exit);
     }
 
+    if (commands.back().disowned) {
+        auto& manager = JobManager::instance();
+        manager.set_last_background_pid(pids.empty() ? -1 : pids.back());
+        manager.disown_processes(pids);
+        return finalize_exit(0);
+    }
+
     const std::string job_name =
         commands[0].args.empty() ? commands[0].original_text : commands[0].args.front();
     auto job =
@@ -1835,6 +1891,9 @@ int Exec::execute_pipeline(const std::vector<Command>& input_commands) {
     for (size_t i = 0; i < commands.size(); ++i) {
         if (i > 0) {
             pipeline_command += " | ";
+            if (config::is_zsh_mode()) {
+                job->stage_offsets.push_back(pipeline_command.size());
+            }
         }
         pipeline_command += job_display_text(commands[i]);
     }
@@ -1850,7 +1909,9 @@ int Exec::execute_pipeline(const std::vector<Command>& input_commands) {
     if (job->background) {
         put_job_in_background(job_id);
         if (!job->suppress_notifications && prints_job_notices()) {
-            if (config::dialect_policy().posix_job_notices) {
+            if (config::is_zsh_mode()) {
+                JobManager::instance().notify_zsh_started(*job);
+            } else if (config::dialect_policy().posix_job_notices) {
                 // POSIX: the format is "[%d] %d\n". Like Bash, the process ID is the value of $!.
                 std::cerr << "[" << new_job_id << "] " << (pids.empty() ? pgid : pids.back())
                           << '\n';

@@ -143,36 +143,6 @@ void close_fd_if_valid(int fd) {
     }
 }
 
-// own temporary descriptors across early returns. release is reserved for the
-// point where ownership passes to a caller or a redirection's target descriptor.
-class ScopedFd {
-   public:
-    explicit ScopedFd(int fd = -1) : fd_(fd) {
-    }
-
-    ~ScopedFd() {
-        close_fd_if_valid(fd_);
-    }
-
-    ScopedFd(const ScopedFd&) = delete;
-    ScopedFd& operator=(const ScopedFd&) = delete;
-
-    ScopedFd(ScopedFd&& other) noexcept : fd_(other.release()) {
-    }
-
-    int get() const {
-        return fd_;
-    }
-
-    int release() {
-        int released = fd_;
-        fd_ = -1;
-        return released;
-    }
-
-   private:
-    int fd_;
-};
 }  // namespace
 
 // settle relative overrides against the current directory without requiring the
@@ -276,6 +246,7 @@ namespace {
 struct HistoryPathState {
     std::filesystem::path path;
     std::optional<std::string> override_value;
+    std::optional<struct stat> parent;
     bool finalized = false;
 };
 
@@ -297,6 +268,17 @@ const std::filesystem::path& g_cjsh_history_path() {
             state.path = custom_history.empty() ? join_nonempty(g_cjsh_cache_path(), "history.txt")
                                                 : normalize_override_path(custom_history);
             state.override_value = std::move(custom_history);
+            state.parent.reset();
+        }
+    }
+    if (state.parent) {
+        struct stat current{};
+        const auto& saved = *state.parent;
+        if (lstat(state.path.parent_path().c_str(), &current) != 0 ||
+            current.st_dev != saved.st_dev || current.st_ino != saved.st_ino ||
+            current.st_uid != saved.st_uid || current.st_mode != saved.st_mode) {
+            static const std::filesystem::path unavailable;
+            return unavailable;
         }
     }
     return state.path;
@@ -1719,25 +1701,7 @@ void warn_persistence_unavailable(const std::filesystem::path& path) {
 }
 
 bool prepare_persistence_directory(const std::filesystem::path& path) {
-    std::error_code ec;
-    // A shared parent lets another user replace the directory after this check.
-    const auto parent = path.parent_path();
-    if (mkdir(parent.c_str(), 0700) != 0 && errno == ENOENT) {
-        std::filesystem::create_directories(parent.parent_path(), ec);
-        if (ec || (mkdir(parent.c_str(), 0700) != 0 && errno != EEXIST)) {
-            return false;
-        }
-    }
-    struct stat info{};
-    if (stat(parent.c_str(), &info) != 0 || (info.st_uid != geteuid() && info.st_uid != 0) ||
-        ((info.st_mode & (S_IWGRP | S_IWOTH)) != 0 && (info.st_mode & S_ISVTX) == 0)) {
-        return false;
-    }
-    if (mkdir(path.c_str(), 0700) != 0 && errno != EEXIST) {
-        return false;
-    }
-    return lstat(path.c_str(), &info) == 0 && S_ISDIR(info.st_mode) && info.st_uid == geteuid() &&
-           (info.st_mode & (S_IWGRP | S_IWOTH)) == 0 && access(path.c_str(), W_OK | X_OK) == 0;
+    return open_storage_directory(path, DirectoryMode::Create).get() >= 0;
 }
 }  // namespace
 
@@ -1815,31 +1779,32 @@ void initialize_history_storage() {
     if (prepared_path && *prepared_path == path) {
         return;
     }
-    prepared_path = path;
 
     // an early history command may have prepared a different path before .cjshrc.
     // retry for a changed selection, and let custom storage work even when the
     // default cache directory is unavailable.
     const bool custom = has_custom_history_path();
     const bool cache_ok = config::cache_persistence_enabled;
-    const bool directory_ok =
-        (custom || cache_ok) && prepare_persistence_directory(path.parent_path());
-    // append/create without truncating existing history. nonblocking open avoids
-    // waiting on a FIFO, and descriptor inspection rejects non-regular storage.
-    const int flags = O_WRONLY | O_APPEND | O_CREAT | O_CLOEXEC | O_NONBLOCK;
-    const int fd =
-        directory_ok ? open(path.c_str(), custom ? flags : flags | O_NOFOLLOW, 0600) : -1;
-    struct stat history_stat{};
     config::history_persistence_enabled =
-        fd >= 0 && fstat(fd, &history_stat) == 0 && S_ISREG(history_stat.st_mode);
-    close_fd_if_valid(fd);
-    if (!config::history_persistence_enabled && (custom || cache_ok)) {
-        warn_persistence_unavailable(path);
+        (custom || cache_ok) &&
+        open_storage_path(history_path_state().path, O_WRONLY | O_APPEND | O_CREAT, custom).get() >=
+            0;
+    if (config::history_persistence_enabled) {
+        struct stat parent{};
+        if (lstat(path.parent_path().c_str(), &parent) == 0 && S_ISDIR(parent.st_mode)) {
+            history_path_state().parent = parent;
+        } else {
+            config::history_persistence_enabled = false;
+        }
     }
-    if (!config::history_persistence_enabled && !custom) {
+    if (!config::history_persistence_enabled) {
+        if (custom || cache_ok) {
+            warn_persistence_unavailable(path);
+        }
         // Builtins also use this path when the editor has no history file.
         history_path_state().path.clear();
     }
+    prepared_path = path;
 }
 
 std::string find_executable_in_path(const std::string& name) {

@@ -29,12 +29,14 @@
 from __future__ import annotations
 
 import errno
+import fcntl
 import os
 from pathlib import Path
 import pty
 import re
 import shlex
 import signal
+import struct
 import subprocess
 import sys
 import tempfile
@@ -322,9 +324,14 @@ def run_controlling_terminal_case(
     extra_env: dict[str, str] | None = None,
     enable_tostop: bool = False,
     timeout_cleanup: Callable[[], None] | None = None,
+    options: tuple[str, ...] = ("--no-source", "--no-titleline", "--minimal"),
+    terminal_size: tuple[int, int] | None = None,
+    interactive: bool = True,
 ) -> JobControlResult:
     pid, master_fd = pty.fork()
     if pid == 0:
+        if terminal_size is not None:
+            fcntl.ioctl(0, termios.TIOCSWINSZ, struct.pack("HHHH", *terminal_size, 0, 0))
         if enable_tostop:
             terminal_modes = termios.tcgetattr(0)
             terminal_modes[3] |= termios.TOSTOP
@@ -332,22 +339,9 @@ def run_controlling_terminal_case(
         child_env = os.environ.copy()
         if extra_env is not None:
             child_env.update(extra_env)
-        # CTest supplies the locally built cjsh binary, while each command and
-        # environment override is defined by this test. The target shell's -c
-        # parsing is intentional and no intermediary host shell is invoked.
-        os.execve(  # nosemgrep
-            binary,
-            [
-                binary,
-                "--no-source",
-                "--no-titleline",
-                "--minimal",
-                "-i",
-                "-c",
-                command,
-            ],
-            child_env,
-        )
+        flags = [*options, "-i"] if interactive else list(options)
+        # Use only the test binary or the configured reference shell.
+        os.execve(binary, [binary, *flags, "-c", command], child_env)  # nosemgrep
 
     os.set_blocking(master_fd, False)
     return finish_pty_child(pid, master_fd, 5.0, timeout_cleanup)
@@ -396,6 +390,222 @@ def check_stopped_subshell(binary: str) -> None:
                 if not result.timed_out:
                     kill_test_children(pid_file)
                 raise
+
+
+def check_zsh_terminal_jobs(binary: str) -> None:
+    # A FIFO keeps the pipeline active until the shell lists its jobs.
+    suspend = "./stopper SIGSTOP; "
+    stopped = "suspended (signal)  ./stopper SIGSTOP"
+    running = "continued  ./stopper SIGSTOP"
+    detached = "./stopper SIGSTOP detach"
+    detach = detached + "; p=$(cat child.*.pid); old=$!; disown || exit 1; jobs; "
+    confirm = "read -r reply <gate; print -r -- $reply; exit 7"
+    cases = [
+        (
+            suspend + "p=$(cat child.*.pid); wait $p; print rc=$?; jobs; exit 7",
+            ["shell: " + stopped, "resumed background", "[1]  + exit 7     ./stopper SIGSTOP", "rc=7"],
+        ),
+        (
+            "unsetopt NOTIFY; " + suspend + "wait %1; print rc=$?; jobs; jobs; exit 7",
+            ["shell: " + stopped, "resumed background", "rc=7", "[1]  + exit 7     ./stopper SIGSTOP"],
+        ),
+        (
+            "unsetopt NOTIFY; ./stopper SIGSTOP gate; ./stopper SIGSTOP other; "
+            "bg %1 %2; print ok >gate; wait %1; print rc=$?; jobs; print ok >other; wait %2; jobs; exit 7",
+            [
+                "shell: " + stopped + " gate",
+                "shell: " + stopped + " other",
+                "[1]  - " + running + " gate",
+                "[2]  - " + running + " other",
+                "resumed background",
+                "rc=7",
+                "[1]  - exit 7     ./stopper SIGSTOP gate",
+                "[2]  + running    ./stopper SIGSTOP other",
+                "resumed background",
+                "[2]  + exit 7     ./stopper SIGSTOP other",
+            ],
+        ),
+        (
+            detach + '[[ $! == $old ]] || exit 1; kill -CONT $p; ' + confirm,
+            [
+                "shell: suspended (signal)  " + detached,
+                "zsh:disown:1: warning: job is suspended, use `kill -CONT -PGID' to resume",
+                "resumed",
+            ],
+        ),
+        (
+            "setopt AUTO_CONTINUE || exit 1; " + detach + '[[ $! == $p ]] || exit 1; ' + confirm,
+            [
+                "shell: suspended (signal)  " + detached,
+                "[1]  + continued  " + detached,
+                "resumed",
+            ],
+        ),
+        (
+            suspend + "alpha(){ read -r x <gate; }; alpha | cat & p=$!; "
+            "jobs; jobs -r; jobs -s; print ok >gate; wait $p; "
+            "fg >/dev/null 2>&1; exit $?",
+            [
+                "shell: " + stopped,
+                "[2] PID PID",
+                "[1]  + " + stopped,
+                "[2]  - running    alpha | cat",
+                "[2]  - running    alpha | cat",
+                "[1]  + " + stopped,
+                "[2]  - done       alpha | cat",
+                "[1]  + " + running,
+                "resumed foreground",
+            ],
+        ),
+        (
+            suspend + "bg; wait %1; exit $?",
+            [
+                "shell: " + stopped,
+                "[1]  + " + running,
+                "resumed background",
+                "[1]  + exit 7     ./stopper SIGSTOP",
+            ],
+        ),
+        (
+            suspend + suspend + "jobs; fg; jobs; fg; exit $?",
+            [
+                "shell: " + stopped,
+                "shell: " + stopped,
+                "[1]  - " + stopped,
+                "[2]  + " + stopped,
+                "[2]  - " + running,
+                "resumed foreground",
+                "[1]  + " + stopped,
+                "[1]  - " + running,
+                "resumed foreground",
+            ],
+        ),
+        (
+            suspend + suspend + "fg -- %1 %2; exit $?",
+            [
+                "shell: " + stopped,
+                "shell: " + stopped,
+                "[1]  - " + running,
+                "resumed foreground",
+                "[2]  - " + running,
+                "resumed foreground",
+            ],
+        ),
+        (
+            suspend + "fg %9 %1; print rc=$?; fg %1; exit $?",
+            [
+                "shell: " + stopped,
+                "zsh:fg:1: %9: no such job",
+                "rc=127",
+                "[1]  + " + running,
+                "resumed foreground",
+            ],
+        ),
+        (
+            suspend + "wait %1; exit $?",
+            ["shell: " + stopped, "resumed background", "[1]  + exit 7     ./stopper SIGSTOP"],
+        ),
+    ]
+    for name, label in (("SIGTSTP", ""), ("SIGTTIN", " (tty input)"), ("SIGTTOU", " (tty output)")):
+        state = f"suspended{label}  ./stopper {name}"
+        cases.append((
+            f"./stopper {name}; jobs -l; fg; exit $?",
+            [
+                "shell: " + state,
+                "[1]  + PID " + state,
+                f"[1]  + continued  ./stopper {name}",
+                "resumed foreground",
+            ],
+        ))
+
+    blocking = "./stopper SIGSTOP gate; bg; "
+    started = ["shell: " + stopped + " gate", "[1]  + " + running + " gate"]
+    hangup = "zsh:1: warning: 1 jobs SIGHUPed"
+    exit_cases = [
+        (blocking + "exit 7", [*started, "zsh:1: you have running jobs.", hangup], 0),
+        (blocking + "unsetopt CHECK_RUNNING_JOBS; exit 7", [*started, hangup], 7),
+        (blocking + "unsetopt CHECK_JOBS HUP; exit 7", started, 7),
+        (blocking + "jobs -s; exit 7", [*started, hangup], 7),
+        (suspend + "exit 7", ["shell: " + stopped, "zsh:1: you have suspended jobs."], 0),
+        (suspend + "unsetopt CHECK_JOBS; exit 7", ["shell: " + stopped], 7),
+    ]
+
+    shells = [(binary, ("--no-config", "--dialect=zsh", "--no-titleline", "--minimal"))]
+    if reference := os.environ.get("CJSH_ZSH_REFERENCE"):
+        shells.append((reference, ("-f",)))
+    for program, flags in shells:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            child = root / "stopper"
+            child.write_text(
+                f"#!{sys.executable}\n"
+                "import os, signal, sys\n"
+                "from pathlib import Path\n"
+                "assert os.tcgetpgrp(0) == os.getpgrp()\n"
+                "pid = Path(f'child.{os.getpid()}.pid')\n"
+                "pid.write_text(str(os.getpid()))\n"
+                "sig = getattr(signal, sys.argv[1])\n"
+                "if sig != signal.SIGSTOP: signal.signal(sig, signal.SIG_DFL)\n"
+                "os.kill(os.getpid(), sig)\n"
+                "if sys.argv[2:] == ['detach']:\n"
+                "    assert os.tcgetpgrp(0) != os.getpgrp()\n"
+                "    with open('gate', 'w') as gate: print('resumed', file=gate)\n"
+                "    pid.unlink()\n"
+                "    sys.exit(7)\n"
+                "if len(sys.argv) == 3:\n"
+                "    with open(sys.argv[2]) as gate: assert gate.read() == 'ok\\n'\n"
+                "pid.unlink()\n"
+                "print('resumed', 'foreground' if os.tcgetpgrp(0) == os.getpgrp() else 'background')\n"
+                "sys.exit(7)\n"
+            )
+            child.chmod(0o700)
+            os.mkfifo(root / "gate")
+            os.mkfifo(root / "other")
+            env = {"HOME": directory, "ZDOTDIR": directory, "HISTFILE": str(root / "history")}
+            for interactive, size, start, reset in (
+                (True, (29, 93), "29,93", "29,93"),
+                (False, (29, 93), "29,93", "29,93"),
+                (True, (0, 0), "33,99", "33,99"),
+                (False, (0, 0), "33,99", "24,80"),
+            ):
+                dimensions = run_controlling_terminal_case(
+                    program, 'print "$LINES,$COLUMNS"; LINES=2; COLUMNS=3; print "$LINES,$COLUMNS"; '
+                    'LINES=0; COLUMNS=-1; print "$LINES,$COLUMNS"; '
+                    'f(){ typeset -h COLUMNS=0; print "$COLUMNS"; }; f',
+                    {**env, "LINES": "33", "COLUMNS": "99", "TERM": "xterm-256color"},
+                    options=flags, terminal_size=size, interactive=interactive,
+                )
+                require(
+                    not dimensions.timed_out and dimensions.return_code == 0 and
+                    dimensions.output.split() == [start, "2,3", reset, "0"],
+                    f"{program} gave unexpected terminal dimensions: {dimensions.output}",
+                )
+            terminal_cases = [(cmd, lines, 7) for cmd, lines in cases] + exit_cases
+            for command, expected, status in terminal_cases:
+                try:
+                    result = run_controlling_terminal_case(
+                        program, 'cd "$HOME"; COLUMNS=80; ' + command, env,
+                        timeout_cleanup=lambda: kill_test_children(*root.glob("child.*.pid")),
+                        options=flags,
+                    )
+                    lines = []
+                    for line in result.output.splitlines():
+                        if not line:
+                            continue
+                        line = re.sub(r"^(?:cjsh|zsh): ", "shell: ", line)
+                        line = re.sub(r"kill -CONT -[1-9]\d*", "kill -CONT -PGID", line)
+                        if re.fullmatch(r"\[2\] \d+ \d+", line):
+                            line = "[2] PID PID"
+                        lines.append(re.sub(r"^(\[1\]  \+ )\d+ ", r"\1PID ", line))
+                    require(
+                        not result.timed_out and result.return_code == status and lines == expected,
+                        f"{program} returned {result.return_code} for {command}\n{result.output}",
+                    )
+                finally:
+                    children = list(root.glob("child.*.pid"))
+                    kill_test_children(*children)
+                    for pid_file in children:
+                        pid_file.unlink(missing_ok=True)
 
 
 def run_partial_pipeline_case(
@@ -1000,6 +1210,7 @@ def main(argv: list[str]) -> int:
             ),
         ),
         ("fg resumes a stopped subshell", lambda: check_stopped_subshell(argv[0])),
+        ("Zsh reports and resumes terminal jobs", lambda: check_zsh_terminal_jobs(argv[0])),
         (
             "function pipeline command completes",
             lambda: require(

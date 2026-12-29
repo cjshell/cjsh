@@ -59,6 +59,7 @@
 #include <sstream>
 #include <string>
 #include <string_view>
+#include <unordered_set>
 #include <utility>
 #include <vector>
 
@@ -180,6 +181,45 @@ std::shared_ptr<JobControlJob> find_job_by_command(const std::string& spec, JobM
     return nullptr;
 }
 
+// A Zsh name selects the newest match. Only a percent sign introduces a job number.
+std::shared_ptr<JobControlJob> resolve_zsh_job(std::string_view spec, JobManager& manager,
+                                               const std::unordered_set<int>& hidden) {
+    const bool marked = !spec.empty() && spec.front() == '%';
+    if (marked) {
+        spec.remove_prefix(1);
+        const auto by_id = [&](int id) {
+            return hidden.count(id) == 0 ? manager.get_job(id) : nullptr;
+        };
+        if (spec.empty() || spec.front() == '%' || spec.front() == '+') {
+            return by_id(manager.get_current_job());
+        }
+        if (spec.front() == '-') {
+            return by_id(manager.get_previous_job());
+        }
+        const auto digits = spec.substr(0, spec.find_first_not_of("0123456789"));
+        if (!digits.empty()) {
+            int id = 0;
+            return numeric_utils::parse_int_strict(digits, id) ? by_id(id) : nullptr;
+        }
+    }
+
+    const bool substring = marked && !spec.empty() && spec.front() == '?';
+    if (substring) {
+        spec.remove_prefix(1);
+    }
+    const auto jobs = manager.get_all_jobs();
+    for (auto it = jobs.rbegin(); it != jobs.rend(); ++it) {
+        const auto& job = *it;
+        if (hidden.count(job->job_id) == 0) {
+            const auto position = job->display_command().find(spec);
+            if (position == 0 || (substring && position != std::string::npos)) {
+                return job;
+            }
+        }
+    }
+    return nullptr;
+}
+
 std::shared_ptr<JobControlJob> resolve_job_argument(const std::vector<std::string>& args,
                                                     JobManager& job_manager, int& job_id_out) {
     job_id_out = job_manager.get_current_job();
@@ -191,7 +231,7 @@ std::shared_ptr<JobControlJob> resolve_job_argument(const std::vector<std::strin
         }
 
         const auto jobs = job_manager.get_all_jobs();
-        if (jobs.empty()) {
+        if (config::is_zsh_mode() || jobs.empty()) {
             print_error({ErrorType::UNKNOWN_ERROR, args[0], "no current job", {}});
             return nullptr;
         }
@@ -344,7 +384,31 @@ int parse_signal(const std::string& signal_str) {
 }
 
 std::optional<ResolvedJob> resolve_control_job_target(const std::vector<std::string>& args,
-                                                      JobManager& job_manager) {
+                                                      JobManager& job_manager,
+                                                      const std::unordered_set<int>& hidden) {
+    if (config::is_zsh_mode() && args.size() > 1) {
+        auto job = resolve_zsh_job(args[1], job_manager, hidden);
+        if (!job) {
+            std::string_view spec = args[1];
+            std::string message;
+            if (!spec.empty() && spec.front() == '%') {
+                spec.remove_prefix(1);
+                if (spec.empty() || spec.front() == '%' || spec.front() == '+') {
+                    message = "no current job";
+                } else if (spec.front() == '-') {
+                    message = "no previous job";
+                } else if (spec.front() >= '0' && spec.front() <= '9') {
+                    message = args[1] + ": no such job";
+                }
+            }
+            if (message.empty()) {
+                message = "job not found: " + std::string(spec);
+            }
+            print_error({ErrorType::UNKNOWN_ERROR, args[0], message, {}});
+            return std::nullopt;
+        }
+        return ResolvedJob{job->job_id, job};
+    }
     int job_id = job_manager.get_current_job();
     auto job = resolve_job_argument(args, job_manager, job_id);
     if (!job) {
@@ -556,6 +620,12 @@ JobControlJob::JobControlJob(int id, pid_t group_id, const std::vector<pid_t>& p
 void JobControlJob::mark_running() {
     state.store(JobState::RUNNING, std::memory_order_relaxed);
     stopped_pids.clear();
+    resumed_by_wait = false;
+    for (size_t i = 0; i < stage_signals.size(); ++i) {
+        if (remaining_pids.count(pids[i]) != 0) {
+            stage_signals[i] = 0;
+        }
+    }
     stop_signal = 0;
     stop_notified.store(false, std::memory_order_relaxed);
 }
@@ -564,6 +634,14 @@ void JobControlJob::record_wait_status(pid_t pid, int wait_status) {
     const auto position = std::find(pids.begin(), pids.end(), pid);
     if (position == pids.end()) {
         return;
+    }
+    const size_t index = static_cast<size_t>(std::distance(pids.begin(), position));
+    if (config::is_zsh_mode() && (WIFSTOPPED(wait_status) || WIFSIGNALED(wait_status))) {
+        stage_signals.resize(pids.size());
+        stage_signals[index] =
+            WIFSTOPPED(wait_status) ? WSTOPSIG(wait_status) : WTERMSIG(wait_status);
+    } else if (!stage_signals.empty()) {
+        stage_signals[index] = 0;
     }
     if (WIFSTOPPED(wait_status)) {
         stopped_pids.insert(pid);
@@ -577,7 +655,6 @@ void JobControlJob::record_wait_status(pid_t pid, int wait_status) {
         return;
     } else if (WIFEXITED(wait_status) || WIFSIGNALED(wait_status)) {
         status = wait_status;
-        const size_t index = static_cast<size_t>(std::distance(pids.begin(), position));
         pipeline_statuses[index] = exec_internal::extract_exit_code(wait_status);
         if (pid == last_pid || last_pid <= 0) {
             last_status = wait_status;
@@ -622,7 +699,13 @@ std::string JobManager::job_state_text(const JobControlJob& job) {
 
 // The line that the jobs utility prints for a job. POSIX requires the format without -l for
 // a job notice, and Bash prints its notices in the format of its jobs builtin.
-std::string JobManager::job_line(const JobControlJob& job, bool long_format) const {
+std::string JobManager::job_line(const JobControlJob& job, bool long_format, bool group_id) const {
+    if (job.pids.empty()) {
+        return {};
+    }
+    if (config::is_zsh_mode()) {
+        return zsh_job_line(job, long_format, group_id, ZshNotice::List);
+    }
     const char mark = job.job_id == current_job ? '+' : job.job_id == previous_job ? '-' : ' ';
     const std::string state_text = job_state_text(job);
     const pid_t leader = job.process_group ? job.pgid : job.pids.front();
@@ -667,16 +750,44 @@ int JobManager::add_job(pid_t pgid, const std::vector<pid_t>& pids, const std::s
         command);
 }
 
-int JobManager::add_job(const std::shared_ptr<JobControlJob>& job, const std::string& command) {
-    // The number after the largest one in use, as in Bash.
+int JobManager::next_job_id() const {
     int job_id = 1;
+    if (config::is_zsh_mode() && shell) {
+        const auto& reserved = shell->zsh.foreground_jobs;
+        while (jobs.count(job_id) != 0 || reserved.count(job_id) != 0) {
+            ++job_id;
+        }
+        return job_id;
+    }
+    // Bash chooses the number after the largest one in use.
     for (const auto& entry : jobs) {
         job_id = std::max(job_id, entry.first + 1);
     }
+    return job_id;
+}
+
+int JobManager::add_job(const std::shared_ptr<JobControlJob>& job, const std::string& command) {
+    const int job_id = next_job_id();
     job->job_id = job_id;
     job->command = command;
+    if (config::is_zsh_mode()) {
+        job->directory = cjsh_filesystem::safe_current_directory();
+    }
     jobs[job_id] = job;
-    update_current_previous(job_id);
+    if (config::is_zsh_mode() && shell) {
+        if (shell->zsh.update_job_marks && job->background) {
+            const auto current = get_job(current_job);
+            const auto previous = get_job(previous_job);
+            if (!current || !current->stopped()) {
+                current_job = job_id;
+                previous_job = highest_zsh_job(job_id);
+            } else if (!previous || !previous->stopped()) {
+                previous_job = job_id;
+            }
+        }
+    } else {
+        update_current_previous(job_id);
+    }
     return job_id;
 }
 
@@ -684,6 +795,15 @@ void JobManager::remove_job(int job_id) {
     auto it = jobs.find(job_id);
     if (it != jobs.end()) {
         (void)jobs.erase(it);
+        if (config::is_zsh_mode()) {
+            if (current_job == job_id) {
+                current_job = previous_job > 0 ? previous_job : highest_zsh_job(-1);
+                previous_job = highest_zsh_job(current_job);
+            } else if (previous_job == job_id) {
+                previous_job = highest_zsh_job(current_job);
+            }
+            return;
+        }
 
         if (current_job == job_id) {
             current_job = previous_job;
@@ -740,11 +860,13 @@ std::shared_ptr<JobControlJob> JobManager::get_job_by_pid_or_pgid(pid_t id) {
     return nullptr;
 }
 
-std::vector<std::shared_ptr<JobControlJob>> JobManager::get_all_jobs() {
+std::vector<std::shared_ptr<JobControlJob>> JobManager::get_all_jobs(bool include_shell) {
     std::vector<std::shared_ptr<JobControlJob>> result;
     result.reserve(jobs.size());
     for (const auto& pair : jobs) {
-        result.push_back(pair.second);
+        if (include_shell || !pair.second->shell_slot) {
+            result.push_back(pair.second);
+        }
     }
 
     std::sort(result.begin(), result.end(),
@@ -755,9 +877,36 @@ std::vector<std::shared_ptr<JobControlJob>> JobManager::get_all_jobs() {
     return result;
 }
 
+void JobManager::disown_processes(const std::vector<pid_t>& pids) {
+    for (const auto pid : pids) {
+        (void)completed_pid_statuses.erase(pid);
+        if (shell) {
+            auto& reports = shell->zsh.background_reports;
+            (void)reports.erase(
+                std::remove_if(reports.begin(), reports.end(),
+                               [pid](const auto& entry) { return entry.first == pid; }),
+                reports.end());
+        }
+        disowned_pids.insert(pid);
+    }
+}
+
+bool JobManager::is_disowned(pid_t pid) const {
+    return disowned_pids.count(pid) != 0;
+}
+
 // poll only registered live children, leaving captured prompt workers to their
 // own waiters. gather reports before applying state changes and notifications.
 void JobManager::update_job_statuses() {
+    // Reap disowned processes without publishing a job or a wait status.
+    for (auto it = disowned_pids.begin(); it != disowned_pids.end();) {
+        const auto pid = waitpid(*it, nullptr, WNOHANG);
+        if (pid > 0 || (pid < 0 && errno == ECHILD)) {
+            it = disowned_pids.erase(it);
+        } else {
+            ++it;
+        }
+    }
     std::vector<std::pair<pid_t, int>> status_changes;
 
     // poll a snapshot because handle_child_status mutates each job's live-process set.
@@ -849,6 +998,12 @@ void JobManager::notify_job_stopped(const std::shared_ptr<JobControlJob>& job) c
 
     job->state.store(JobState::STOPPED, std::memory_order_relaxed);
 
+    if (config::is_zsh_mode()) {
+        notify_zsh_status(*job);
+        job->stop_notified.store(true, std::memory_order_relaxed);
+        return;
+    }
+
     char status_char = ' ';
     if (job->job_id == current_job) {
         status_char = '+';
@@ -889,6 +1044,15 @@ void JobManager::notify_job_finished(const std::shared_ptr<JobControlJob>& job) 
         return;
     }
 
+    if (config::is_zsh_mode() && job->completed()) {
+        if (is_background && !allow_deferred_notifications && shell &&
+            !shell->get_shell_option(ShellOption::Notify)) {
+            return;
+        }
+        notify_zsh_status(*job);
+        job->notified = true;
+        return;
+    }
     if (state == JobState::DONE && !is_background) {
         job->notified = true;
         return;
@@ -931,6 +1095,12 @@ void JobManager::notify_job_finished(const std::shared_ptr<JobControlJob>& job) 
 // apply a waitpid report, not a signal-handler callback. retain a bounded cache of
 // terminal statuses even for pids no longer visible, for later wait calls to consume.
 void JobManager::handle_child_status(pid_t pid, int status, Exec* executor) {
+    if (is_disowned(pid)) {
+        if (WIFEXITED(status) || WIFSIGNALED(status)) {
+            (void)disowned_pids.erase(pid);
+        }
+        return;
+    }
     if (WIFEXITED(status) || WIFSIGNALED(status)) {
         if (completed_pid_statuses.size() >= 256) {
             completed_pid_statuses.erase(completed_pid_statuses.begin());
@@ -952,10 +1122,29 @@ void JobManager::handle_child_status(pid_t pid, int status, Exec* executor) {
         return;
     }
 
+    if (managed && config::is_zsh_mode() && shell && job->background &&
+        (WIFSTOPPED(status) || (WIFCONTINUED(status) && !job->resumed_by_wait))) {
+        auto& reports = shell->zsh.background_reports;
+        if (reports.size() >= 256) {
+            (void)reports.erase(reports.begin());
+        }
+        // Zsh saves the platform's status byte for a continuation report.
+        reports.emplace_back(pid,
+                             WIFSTOPPED(status) ? 128 + WSTOPSIG(status) : WEXITSTATUS(status));
+    }
     job->record_wait_status(pid, status);
     if (managed) {
+        if (config::is_zsh_mode() && job->stopped() && shell && shell->zsh.update_job_marks) {
+            current_job = job->job_id;
+            previous_job = highest_zsh_job(current_job);
+        }
         if (job->completed()) {
             notify_job_finished(job);
+            // Zsh keeps a process status after it prints the last notice for a job.
+            if (config::is_zsh_mode() && job->background && job->notified &&
+                (config::interactive_mode || config::force_interactive)) {
+                remove_finished_job(job->job_id);
+            }
         } else if (job->stopped() && !job->defer_stop_notification) {
             notify_job_stopped(job);
         }
@@ -999,6 +1188,9 @@ void JobManager::cleanup_finished_jobs(bool at_prompt) {
 
 // The jobs builtin can still list the jobs of the parent.
 void JobManager::discard_wait_statuses() {
+    if (shell) {
+        shell->zsh.background_reports.clear();
+    }
     completed_pid_statuses.clear();
     for (const auto& [id, job] : jobs) {
         job->waitable = false;
@@ -1009,8 +1201,12 @@ void JobManager::discard_wait_statuses() {
 // eligibility alone is insufficient; retain a short grace period after a signal
 // so the editor does not immediately consume input intended for that job.
 void JobManager::clear_all_jobs() {
+    if (shell) {
+        shell->zsh.background_reports.clear();
+    }
     jobs.clear();
     completed_pid_statuses.clear();
+    disowned_pids.clear();
     current_job = -1;
     previous_job = -1;
     last_background_pid = -1;
@@ -1019,6 +1215,16 @@ void JobManager::clear_all_jobs() {
 // explicit wait consumes a retained result once, unlike the non-consuming query.
 // these entries can outlive the notification and removal of the visible job.
 std::optional<int> JobManager::consume_completed_pid_status(pid_t pid) {
+    if (config::is_zsh_mode() && shell) {
+        auto& reports = shell->zsh.background_reports;
+        auto report = std::find_if(reports.begin(), reports.end(),
+                                   [pid](const auto& entry) { return entry.first == pid; });
+        if (report != reports.end()) {
+            const int result = report->second;
+            (void)reports.erase(report);
+            return result;
+        }
+    }
     auto it = completed_pid_statuses.find(pid);
     if (it == completed_pid_statuses.end()) {
         return std::nullopt;

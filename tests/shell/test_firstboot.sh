@@ -66,9 +66,11 @@ else
 fi
 
 expect_firstboot_error 2 "unexpected argument" "firstboot extra"
-touch "$TEST_HOME/.cache" || exit 1
+# Rosetta can create ~/.cache before the shell starts.
+touch "$TEST_HOME/cache-file" || exit 1
+export XDG_CACHE_HOME="$TEST_HOME/cache-file"
 expect_firstboot_error 1 "failed to prepare first-boot directory" "firstboot"
-rm "$TEST_HOME/.cache" || exit 1
+unset XDG_CACHE_HOME
 mkdir -p "$(dirname "$MARKER_PATH")" || exit 1
 ln -s missing "$MARKER_PATH" || exit 1
 expect_firstboot_error 1 "first-boot marker already exists" "firstboot"

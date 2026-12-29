@@ -371,3 +371,7 @@ cjsh --no-source # skip only ~/.cjshrc
 
 `--secure` is not a sandbox. Commands that you run still have your permissions. See
 [SECURITY.md](https://github.com/cjshell/cjsh/blob/master/SECURITY.md).
+
+Outside secure mode, set `CJSH_ERROR_LOG` to save diagnostics in a private file.
+cjsh creates the file with mode `0600`. It skips logging if other users can access the file or modify its directory.
+Use a regular file that you own, without symbolic links or additional hard links.

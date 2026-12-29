@@ -300,12 +300,14 @@ mkdir -p "$FC_TEST_DIR/home"
 cat > "$FC_EDITOR" <<'EOF'
 #!/bin/sh
 temp_file=$1
+temp_dir=$(dirname "$temp_file")
 if file_mode=$(stat -c %a "$temp_file" 2>/dev/null); then
-    :
+    dir_mode=$(stat -c %a "$temp_dir")
 else
     file_mode=$(stat -f %Lp "$temp_file" 2>/dev/null)
+    dir_mode=$(stat -f %Lp "$temp_dir")
 fi
-printf '%s|%s\n' "$temp_file" "$file_mode" > "$FC_PATH_RECORD"
+printf '%s|%s|%s\n' "$temp_file" "$file_mode" "$dir_mode" > "$FC_PATH_RECORD"
 printf '%s\n' 'printf secure-fc' > "$temp_file"
 exit "${FC_EDITOR_STATUS:-0}"
 EOF
@@ -316,13 +318,15 @@ FCEDIT="$FC_EDITOR" FC_PATH_RECORD="$FC_PATH_RECORD" HOME="$FC_TEST_DIR/home" \
 FC_STATUS=$?
 FC_TEMP_FILE=$(cut -d '|' -f 1 "$FC_PATH_RECORD" 2>/dev/null)
 FC_TEMP_MODE=$(cut -d '|' -f 2 "$FC_PATH_RECORD" 2>/dev/null)
-case "$(basename "$FC_TEMP_FILE" 2>/dev/null)" in
+FC_DIR_MODE=$(cut -d '|' -f 3 "$FC_PATH_RECORD" 2>/dev/null)
+FC_TEMP_DIR=$(dirname "$FC_TEMP_FILE")
+case "$(basename "$FC_TEMP_DIR")" in
     fc_edit_??????) FC_RANDOM_NAME=true ;;
     *) FC_RANDOM_NAME=false ;;
 esac
 if [ "$FC_STATUS" -eq 0 ] && [ "$FC_RANDOM_NAME" = true ] && \
-    [ "$FC_TEMP_MODE" = 600 ] && [ ! -e "$FC_TEMP_FILE" ]; then
-    pass_test "fc uses a private, exclusively created temporary file"
+    [ "$FC_TEMP_MODE" = 600 ] && [ "$FC_DIR_MODE" = 700 ] && [ ! -e "$FC_TEMP_DIR" ]; then
+    pass_test "fc creates a private directory and file and removes both"
 else
     fail_test "fc temporary file hardening"
     rm -rf "$FC_TEST_DIR"
@@ -333,7 +337,7 @@ FCEDIT="$FC_EDITOR" FC_PATH_RECORD="$FC_PATH_RECORD" FC_EDITOR_STATUS=7 HOME="$F
     "$CJSH_PATH" --no-source --no-history -c "fc -c 'printf unused'" >/dev/null 2>&1
 FC_STATUS=$?
 FC_TEMP_FILE=$(cut -d '|' -f 1 "$FC_PATH_RECORD" 2>/dev/null)
-if [ "$FC_STATUS" -eq 7 ] && [ -n "$FC_TEMP_FILE" ] && [ ! -e "$FC_TEMP_FILE" ]; then
+if [ "$FC_STATUS" -eq 7 ] && [ -n "$FC_TEMP_FILE" ] && [ ! -e "$(dirname "$FC_TEMP_FILE")" ]; then
     pass_test "fc removes its temporary file when the editor fails"
 else
     fail_test "fc editor failure cleanup (status=$FC_STATUS)"

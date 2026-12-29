@@ -259,6 +259,16 @@ The script builds cjsh from the current checkout and creates the temporary file 
 The output in `docs/src/assets/playground/runtime/` includes source archives for the guest software.
 Run the browser tests after you change an image, the startup files, or the terminal.
 
+The files `debian-{amd64,arm64}.sha256` and `alpine-x86.sha256` list the packages that the base images need.
+When you update an image or package, use its package manager to resolve all dependencies against the new base image.
+
+1. Download the packages through the distribution's signed repositories.
+2. Record each SHA-256 digest and full package URL in the corresponding file.
+3. Verify that the packages install without network access.
+
+If the runtime file list changes, update `runtime-manifest.sh` and its test in `tests/tooling/test_ci.py`.
+The deployment job checks the runtime against the files from the browser test build.
+
 ## Pull Requests
 
 Complete the pull request template in [.github/pull_request_template.md](.github/pull_request_template.md).

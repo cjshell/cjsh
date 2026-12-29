@@ -44,6 +44,9 @@ cjsh enters multiline mode automatically when a line is obviously unfinished:
 
 Continuation lines are indented automatically and use `PS2` (default `[ic-hint]> [/ic-hint]`).
 
+The editor ignores terminal reports with invalid or oversized parameters, including during a bracketed paste.
+It shows Unicode direction controls as labels such as `<U+2066>`. Normal Arabic and Hebrew letters keep their original display.
+
 Useful controls:
 
 ```bash
@@ -181,6 +184,10 @@ cjshopt set-completion-max <number|default|status>
 Completion data comes from builtins, `PATH`, your history, and man pages. The first time you ask for
 an external command's options, cjsh scrapes its manual page and caches the result under
 `~/.cache/cjsh/generated_completions/`. Command summaries include wrapped lines from the manual page's `NAME` section.
+The editor ignores malformed option names and subcommands. It quotes each suggested value as one shell word.
+In Bash mode, host aliases can contain ASCII letters, digits, dots, hyphens, and underscores.
+Menus replace invalid UTF-8 and terminal controls with spaces. They preserve tabs and line breaks.
+
 When a command's spec gives the type of the value under the cursor, the type controls the file
 candidates. A file slot shows files. A directory slot shows only directories. A branch, choice,
 command, or process slot shows no files, even when the word contains `/`. A slot from a man page
@@ -347,6 +354,9 @@ Then type:
 Press `Enter`, pick a suggestion with `Up`/`Down`, and press `Tab` or `Enter` to load it into the
 editor for review. `Esc` keeps the original buffer. Press `Alt+A` to invoke the agent on the current
 buffer, or use **Ask agent** from the command palette.
+
+cjsh rejects a suggestion list if a command contains a Unicode direction control.
+It shows these controls as labels in descriptions and messages.
 
 Press `Ctrl+C` to stop the executor and restore your request. The executor has two seconds to exit.
 Press `Ctrl+C` again to stop it immediately.

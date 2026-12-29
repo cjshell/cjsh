@@ -340,6 +340,10 @@ std::string_view Parser::match_operator(size_t& end) {
                     if (accept_gated("&>", rules_.redirect_output_and_error, p1 + 1)) {
                         return output_operator("&>", p1 + 1);
                     }
+                } else if (rules_.dialect == config::ShellDialect::Zsh &&
+                           (data[p1] == '!' || data[p1] == '|')) {
+                    end = p1 + 1;
+                    return "&|";
                 } else if (data[p1] == '^') {
                     const size_t p2 = next_pos(p1 + 1);
                     if (p2 < size && data[p2] == '!' &&

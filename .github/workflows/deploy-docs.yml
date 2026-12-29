@@ -58,6 +58,7 @@ jobs:
     timeout-minutes: 30
     outputs:
       refresh: ${{ steps.metrics.outputs.refresh }}
+      runtime: ${{ steps.manifest.outputs.runtime }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -84,6 +85,11 @@ jobs:
       - run: python tests/tooling/test_readme_metrics.py
       - name: Build the Linux playground
         run: bash .github/scripts/playground/build.sh
+      - id: manifest
+        name: Check the playground files before browser tests
+        run: |
+          digest=$(bash .github/scripts/playground/runtime-manifest.sh docs/src/assets/playground/runtime)
+          echo "runtime=$digest" >> "$GITHUB_OUTPUT"
       - run: mkdocs build --strict --config-file docs/mkdocs.yml
       - run: python tests/docs/check.py
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
@@ -180,7 +186,7 @@ jobs:
           retention-days: 1
 
   deploy:
-    needs: site
+    needs: [check, site]
     if: ${{ !cancelled() && needs.site.result == 'success' }}
     permissions:
       contents: write
@@ -190,6 +196,16 @@ jobs:
         with:
           name: docs-site
           path: site
+      - name: Verify the playground before publication
+        shell: bash
+        env:
+          EXPECTED: ${{ needs.check.outputs.runtime }}
+        run: |
+          export LC_ALL=C
+          cd site/assets/playground/runtime
+          shopt -s dotglob
+          actual=$(sha256sum -- * | sha256sum | cut -d' ' -f1)
+          test -n "$EXPECTED" && test "$actual" = "$EXPECTED"
       - name: Publish the tested site without previous playground images
         env:
           GH_TOKEN: ${{ github.token }}

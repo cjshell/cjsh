@@ -138,6 +138,7 @@ bool unregister_dynamic_completion_provider(const std::string& name);
 std::vector<DynamicCompletionCandidate> request_dynamic_completions(
     const std::string& name, const DynamicCompletionRequest& request);
 
+bool valid_entry_name(const std::string& name);
 bool entry_matches_token(const CompletionEntry& entry, const std::string& token);
 std::vector<std::string> entry_names(const CompletionEntry& entry);
 std::string default_provider_for_value_type(ValueType type);

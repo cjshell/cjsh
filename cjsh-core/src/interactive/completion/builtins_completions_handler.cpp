@@ -213,6 +213,18 @@ CommandDoc make_trap_command_doc() {
 }
 
 const CommandDoc* lookup_dynamic_builtin_doc(const std::string& doc_target) {
+    if (doc_target == "jobs" && config::is_zsh_mode()) {
+        static const CommandDoc zsh_jobs =
+            make_doc("List background jobs",
+                     {make_option("-d", "Show each job's working directory"),
+                      make_option("-l", "Show each process ID"),
+                      make_option("-p", "Show each process group ID"),
+                      make_option("-r", "Show running jobs only"),
+                      make_option("-s", "Show stopped jobs only"),
+                      make_value_option("-Z", {}, "Set the process title",
+                                        ValueRequirement::Required, ValueType::Text, "TITLE")});
+        return &zsh_jobs;
+    }
     if (doc_target == "kill") {
         thread_local CommandDoc kill_doc;
         kill_doc = make_kill_command_doc();

@@ -209,6 +209,7 @@ CASES = [
     Case("prompt dirtrim expansion", 'mkdir -p p1/p2/p3/p4; cd p1/p2/p3/p4; PROMPT_DIRTRIM=2; w="\\w"; printf "%s\\n" "${w@P}"'),
     Case("read -a preserves an associative array", 'declare -A words=([key]=keep); read -a words <<< one; echo "$?"; declare -p words', "words: not an indexed array"),
     Case("read -a through an associative nameref", 'declare -A words=([key]=keep); declare -n ref=words; read -a ref <<< one; echo "$?"; declare -p words', "ref: not an indexed array"),
+    Case("compgen lists the active shopt options", 'compgen -A shopt autoc; compgen -A shopt autol; echo $?; compgen -A shopt checkr; echo $?; compgen -A shopt checkw'),
     Case("compgen -V preserves an associative array", 'declare -A matches=([key]=keep); compgen -V matches -W "one two" o; echo "$?"; declare -p matches', "matches: not an indexed array"),
     Case("compgen -V through an associative nameref", 'declare -A matches=([key]=keep); declare -n ref=matches; compgen -V ref -W "one two" o; echo "$?"; declare -p matches', "ref: not an indexed array"),
     Case("compgen -V without matches preserves an associative array", 'declare -A a=([key]=keep); compgen -V a -W one z; echo "$?"; declare -p a', "a: not an indexed array"),

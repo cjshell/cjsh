@@ -385,8 +385,10 @@ Takes precedence over
 .BR HISTFILE .
 .TP
 .B CJSH_ERROR_LOG
-Write shell error diagnostics to this log path when set.
-Ignored in secure mode.
+Write diagnostics to a private regular file that you own.
+The file must have one link. Other users must have no permissions on the file.
+Use a directory that only you can modify.
+Secure mode ignores this variable.
 .TP
 .B CJSH_MAN_PATH
 Additional manual-page search path for completion learning.

@@ -1711,15 +1711,26 @@ std::string caret_notation(std::string_view text, bool keep_line_breaks) {
         ssize_t length = 1;
         if (codepoint >= 0x80) {
             const auto* bytes = reinterpret_cast<const uint8_t*>(text.data());
-            (void)unicode_decode_utf8(bytes, static_cast<ssize_t>(std::min(text.size(), size_t{4})),
-                                      &codepoint, &length);
-            if (!unicode_is_valid_codepoint(codepoint)) {
+            if (!unicode_decode_utf8(bytes, static_cast<ssize_t>(std::min(text.size(), size_t{4})),
+                                     &codepoint, &length) ||
+                !unicode_is_valid_codepoint(codepoint)) {
+                if (first >= 0xA0) {
+                    constexpr std::string_view upper = "0123456789ABCDEF";
+                    result += "\\x";
+                    result += upper[first >> 4];
+                    result += upper[first & 15];
+                    text.remove_prefix(1);
+                    continue;
+                }
                 codepoint = first;
                 length = 1;
             }
         }
-        if (!unicode_is_control_codepoint(codepoint) ||
-            (keep_line_breaks && (codepoint == '\n' || codepoint == '\t'))) {
+        char glyph[8];
+        if (codepoint >= 0x061C && unicode_bidi_glyph(codepoint, glyph) != 0) {
+            result.append(glyph, sizeof(glyph));
+        } else if (!unicode_is_control_codepoint(codepoint) ||
+                   (keep_line_breaks && (codepoint == '\n' || codepoint == '\t'))) {
             result.append(text.substr(0, static_cast<size_t>(length)));
         } else if (codepoint < 0x80) {
             result.push_back('^');

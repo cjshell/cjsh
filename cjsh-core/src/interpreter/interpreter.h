@@ -519,7 +519,13 @@ class ShellScriptInterpreter {
                        bool top_level_alternatives = false);
     bool skip_validation_mode = false;
     bool run_next_subshell_in_place_ = false;
-    bool subshell_tail_exec_allowed_ = false;
+    // Only a subshell can replace its process with an external command.
+    enum class TailContext : std::uint8_t {
+        None,
+        Subshell,
+        ZshCommand
+    };
+    TailContext tail_context_ = TailContext::None;
     // True after run_tree_node ran a compound command other than a subshell. Its
     // commands applied errexit and the ERR trap, so the status does not again.
     bool tree_status_exempt = false;

@@ -32,6 +32,7 @@
 #include <sys/types.h>
 
 #include <map>
+#include <optional>
 #include <vector>
 
 struct Command;
@@ -46,7 +47,8 @@ class ZshMultios {
     ZshMultios& operator=(const ZshMultios&) = delete;
 
     static bool enabled();
-    void before(const CommandRedirection& redirection);
+    // Return the descriptor if a redirection mixes input and output.
+    std::optional<int> before(const CommandRedirection& redirection);
     void connect();
     void wait(bool cancel = false);
     void supervise_child();
@@ -60,7 +62,7 @@ class ZshMultios {
         pid_t pid;
         bool input;
     };
-    void add(int fd, bool input);
+    std::optional<int> add(int fd, bool input);
     void connect(int fd, Group& group);
 
     int first_copy = 0;

@@ -1,7 +1,21 @@
+ARG ALPINE=alpine:3.23.8@sha256:469c9ea410b9215eaee7976ba6c0639039b444be8e5d638f7abbada189971eb2
+FROM --platform=$BUILDPLATFORM $ALPINE AS packages
+ARG BUILDARCH
+COPY debian-${BUILDARCH}.sha256 /deb.sha256
+COPY alpine-x86.sha256 /apk.sha256
+RUN set -eu; for kind in deb apk; do \
+        mkdir "/$kind"; cd "/$kind"; \
+        while read -r digest url; do \
+            file=${url##*/}; \
+            wget -q -O "$file" "$url"; \
+            printf '%s  %s\n' "$digest" "$file" | sha256sum -c -; \
+        done < "/$kind.sha256"; \
+    done
+
 # Build the 32-bit guest kernel with a native compiler, including on ARM hosts.
 FROM --platform=$BUILDPLATFORM debian:trixie-slim@sha256:faa19aad47c2bab02ff384beff2e98af8a452d6a089015a639b502e123d48979 AS linux
-RUN apt-get update && apt-get install -y --no-install-recommends \
-    bc bison build-essential flex gcc-i686-linux-gnu libelf-dev libssl-dev xz-utils
+RUN --network=none --mount=from=packages,source=/deb,target=/packages \
+    apt-get --no-install-recommends -y install /packages/*.deb
 ADD --checksum=sha256:d11c81147c62c5e79497a5b21c53e157cc76ffca768b677f52d8433664896536 \
     https://cdn.kernel.org/pub/linux/kernel/v6.x/linux-6.18.71.tar.xz /linux.tar.xz
 WORKDIR /linux
@@ -20,8 +34,9 @@ FROM scratch AS kernel
 COPY --from=linux /linux/arch/x86/boot/bzImage /linux-source.tar.xz /
 
 # v86 runs 32-bit x86 Linux. The website needs only the assets and the guest file system.
-FROM alpine:3.23.8@sha256:469c9ea410b9215eaee7976ba6c0639039b444be8e5d638f7abbada189971eb2
-RUN apk add --no-cache build-base cmake cpio git gzip linux-headers ninja tar
+FROM $ALPINE
+RUN --network=none --mount=from=packages,source=/apk,target=/packages \
+    apk add --no-network /packages/*.apk
 WORKDIR /assets
 ADD --checksum=sha256:34f9ea6ff8636f2c9241153b9114eefa9e65674a45318ae1ef95bb5f31c53bb2 \
     https://busybox.net/downloads/busybox-1.38.0.tar.bz2 ./

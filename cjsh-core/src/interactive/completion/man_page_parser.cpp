@@ -471,7 +471,8 @@ bool has_matching_outer_delimiters(std::string_view text, char open, char close)
 
 // A lone "-" is a list bullet, and "---o---A" is a diagram.
 bool is_option_name(const std::string& name) {
-    return name.size() >= 2 && name[0] == '-' && name.rfind("---", 0) != 0;
+    return name.size() >= 2 && name[0] == '-' && name.rfind("---", 0) != 0 &&
+           completion_specs::valid_entry_name(name);
 }
 
 ParsedOptionSpec parse_option_spec(const std::string& spec) {
@@ -822,7 +823,7 @@ std::optional<std::pair<std::string, std::string>> parse_command_line(
         return std::nullopt;
     }
 
-    if (!has_lowercase(name_part)) {
+    if (!has_lowercase(name_part) || !completion_specs::valid_entry_name(name_part)) {
         return std::nullopt;
     }
 

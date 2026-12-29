@@ -219,7 +219,7 @@ std::optional<std::string> VariableManager::read_dynamic_bash_scalar(std::string
         std::vector<std::string> enabled;
         if (shell != nullptr) {
             for (const auto& desc : get_shell_option_descriptors()) {
-                if (desc.shopt != want_shopt) {
+                if (desc.shopt != want_shopt || !desc.available()) {
                     continue;
                 }
                 if (shell->get_shell_option(desc.option)) {

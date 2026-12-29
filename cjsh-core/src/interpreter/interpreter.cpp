@@ -399,14 +399,14 @@ int ShellScriptInterpreter::execute_subshell_body(cjsh::FunctionRef<int()> body,
         loop_depth = 0;
     }
     int exit_code = 0;
-    subshell_tail_exec_allowed_ = true;
+    tail_context_ = TailContext::Subshell;
     try {
         exit_code = body();
     } catch (...) {
         // Run the EXIT trap below, as Bash does after an error.
         exit_code = exec_utils::exception_exit_status();
     }
-    subshell_tail_exec_allowed_ = false;
+    tail_context_ = TailContext::None;
     // A signal that ended the body is the status, also when the body ran in a capture child.
     // An EXIT trap cannot replace that status.
     const auto signal_status = [](int status) {
@@ -466,7 +466,7 @@ int ShellScriptInterpreter::execute_function_call(
         }
         zsh_traps.emplace();
     }
-    const bool saved_tail_exec = std::exchange(subshell_tail_exec_allowed_, false);
+    const auto saved_tail_exec = std::exchange(tail_context_, TailContext::None);
     // A loop of the caller does not enclose the body.
     struct RestoreLoopDepth {
         int& depth;
@@ -492,10 +492,10 @@ int ShellScriptInterpreter::execute_function_call(
         function_definition->tree_line + 1 - function_definition->header_lines);
     struct PopCallFrame {
         ShellScriptInterpreter& interp;
-        bool tail_exec;
+        TailContext tail_exec;
         ~PopCallFrame() {
             interp.variable_manager.pop_scope();
-            interp.subshell_tail_exec_allowed_ = tail_exec;
+            interp.tail_context_ = tail_exec;
             interp.pop_call_frame();
         }
     } pop_call_frame_guard{*this, saved_tail_exec};

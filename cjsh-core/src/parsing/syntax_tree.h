@@ -180,6 +180,7 @@ struct ListItem {
     Span span;
     AndOr and_or;
     bool background = false;
+    bool disowned = false;
 };
 
 struct List {

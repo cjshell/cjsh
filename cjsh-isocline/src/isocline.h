@@ -1709,7 +1709,8 @@ void* ic_malloc(size_t sz);
 const char* ic_strdup(const char* s);
 
 /// Escape text for literal display in bbcode markup.
-/// Put a backslash before each `[` and `\`. Replace C0 and DEL bytes with spaces.
+/// Put a backslash before each `[` and `\`.
+/// Replace control bytes and invalid UTF-8 with spaces. Show direction controls as Unicode numbers.
 /// Return a new string to release with ic_free().
 /// Return NULL if text is NULL or memory allocation fails.
 char* ic_escape_bbcode(const char* text);

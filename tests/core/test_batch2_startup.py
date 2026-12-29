@@ -1314,6 +1314,58 @@ printf '%s\\n' "$value"
         self.assertEqual(list(cache.iterdir()), [])
         self.assertEqual(cache.stat().st_mode & 0o777, 0o770)
 
+    def test_cache_requires_trusted_ancestors(self):
+        shared = self.home / "shared"
+        nested = shared / "private" / "cache"
+        nested.mkdir(parents=True)
+        shared.chmod(0o770)
+        alias = self.home / "alias"
+        alias.symlink_to(self.home, target_is_directory=True)
+        for root in (nested, alias / "cache"):
+            with self.subTest(root=root):
+                self.env["XDG_CACHE_HOME"] = str(root)
+                result = self.run_shell("-i", "--no-config", "-c", "echo usable")
+                self.assertEqual(result.stdout, "usable\n")
+                self.assertIn("persistence unavailable", result.stderr)
+                self.assertFalse((root / "cjsh").exists())
+
+    def test_fc_uses_a_private_directory_without_cache(self):
+        cache = self.home / ".cache" / "cjsh"
+        cache.mkdir(parents=True)
+        cache.chmod(0o770)
+        editor = self.home / "editor"
+        editor.write_text('#!/bin/sh\nprintf "%s\\n" "$1"\n: > "$1.new"\nmv "$1.new" "$1"\n')
+        editor.chmod(0o700)
+        for flag in ("--no-config", "--secure"):
+            with self.subTest(flag=flag):
+                result = self.run_shell(flag, "-c", f"fc -e {shlex.quote(str(editor))} -c ':'")
+                self.assertEqual(result.returncode, 0, result.stderr)
+                path = Path(result.stdout.strip())
+                self.assertTrue(path.is_absolute())
+                self.assertNotIn(cache, path.parents)
+                self.assertFalse(path.parent.exists())
+
+    def test_fc_requires_an_edited_regular_file(self):
+        target = self.home / "empty"
+        target.touch()
+        editor = self.home / "editor"
+        editor.write_text('#!/bin/sh\nrm "$1"\nln -s "$HOME/empty" "$1"\n')
+        editor.chmod(0o700)
+        result = self.run_shell("--no-config", "-c", f"fc -e {shlex.quote(str(editor))} -c ':'")
+        self.assertEqual(result.returncode, 1, result.stderr)
+        self.assertIn("Failed to read edited commands", result.stderr)
+        self.assertEqual(target.read_bytes(), b"")
+
+    def test_fc_removes_the_editor_file_before_execution(self):
+        editor = self.home / "editor"
+        editor.write_text('#!/bin/sh\nprintf "%s\\n" "$1" > "$HOME/editor-path"\n')
+        editor.chmod(0o700)
+        command = 'test ! -e "$(cat "$HOME/editor-path")"'
+        result = self.run_shell("--no-config", "-c",
+                                f"fc -e {shlex.quote(str(editor))} -c {shlex.quote(command)}")
+        self.assertTrue((self.home / "editor-path").is_file())
+        self.assertEqual(result.returncode, 0, result.stderr)
+
     def test_default_history_requires_a_regular_file(self):
         cache = self.home / ".cache/cjsh"
         cache.mkdir(parents=True)
@@ -1397,6 +1449,27 @@ printf '%s\\n' "$value"
         self.run_shell("--no-config", "-c", "cd /nonexistent-cjsh-dir")
         self.assertIn("nonexistent-cjsh-dir", (self.home / "real.log").read_text())
         self.assertEqual((self.home / "real.log").stat().st_mode & 0o777, 0o600)
+
+    def test_error_log_requires_private_storage(self):
+        shared = self.home / "shared"
+        shared.mkdir()
+        shared.chmod(0o770)
+        public = self.home / "public.log"
+        public.touch()
+        public.chmod(0o644)
+        for path in (public, shared / "inner" / "error.log"):
+            with self.subTest(path=path):
+                self.env["CJSH_ERROR_LOG"] = str(path)
+                result = self.run_shell("--no-config", "-c", "cd /nonexistent-cjsh-dir")
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn("nonexistent-cjsh-dir", result.stderr)
+                self.assertFalse(path.exists() and path.stat().st_size)
+        self.assertFalse((shared / "inner").exists())
+        fifo = self.home / "log-fifo"
+        os.mkfifo(fifo)
+        self.env["CJSH_ERROR_LOG"] = str(fifo)
+        result = self.run_shell("--no-config", "-c", "cd /nonexistent-cjsh-dir")
+        self.assertNotEqual(result.returncode, 0)
 
 
 if __name__ == "__main__":

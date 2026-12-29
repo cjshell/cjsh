@@ -519,10 +519,18 @@ List Parser::parse_list(bool top_level) {
         item.and_or = parse_and_or();
         item.span = item.and_or.span;
         bool more = false;
-        if (peek_operator(";") || peek_operator("&") || peek_operator("&^") ||
-            peek_operator("&^!")) {
+        if (peek_operator(";") || peek_operator("&") || peek_operator("&|") ||
+            peek_operator("&^") || peek_operator("&^!")) {
             const auto terminator = next();
-            item.background = terminator.text == "&";
+            item.disowned = terminator.text == "&|";
+            item.background = item.disowned || terminator.text == "&";
+            if (item.background && rules_.dialect == config::ShellDialect::Zsh && !discard_ast_) {
+                const auto& commands = item.and_or.pipelines.back().commands;
+                if (!commands.empty() && commands.back().kind == CommandKind::Simple &&
+                    commands.back().words.empty()) {
+                    unexpected(terminator);
+                }
+            }
             item.span.end = terminator.span.end;
             if (rules_.background_separator && terminator.text != ";" && peek_operator(";")) {
                 item.span.end = next().span.end;
@@ -623,8 +631,8 @@ Pipeline Parser::parse_pipeline() {
     if (pipeline.timed || (bangs > 0 && !resumed && rules_.repeated_bang)) {
         const TokenKind kind = peek().kind;
         if (kind == TokenKind::End || kind == TokenKind::Newline || peek_operator(";") ||
-            (pipeline.timed &&
-             (peek_operator("&") || peek_operator("&^") || peek_operator("&^!")))) {
+            (pipeline.timed && (peek_operator("&") || peek_operator("&|") || peek_operator("&^") ||
+                                peek_operator("&^!")))) {
             return pipeline;
         }
     }

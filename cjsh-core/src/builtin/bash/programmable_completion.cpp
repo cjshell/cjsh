@@ -92,7 +92,10 @@ void collect_host_completions(const std::string& word, std::vector<std::string>&
         std::string field;
         (void)(fields >> field);  // The first field is the address.
         while (fields >> field) {
-            if (starts_with(field, word)) {
+            constexpr std::string_view host_chars =
+                "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789.-_";
+            if (starts_with(field, word) &&
+                field.find_first_not_of(host_chars) == std::string::npos) {
                 (void)bash_completion::add_unique_item(out, field);
             }
         }
@@ -231,7 +234,7 @@ void collect_action_completions(const std::string& action, const std::string& wo
             names.insert({"interactive-comments", "posix"});
         }
         for (const auto& descriptor : get_shell_option_descriptors()) {
-            if (descriptor.shopt == shopt) {
+            if (descriptor.shopt == shopt && descriptor.available()) {
                 names.insert(descriptor.name);
             }
         }

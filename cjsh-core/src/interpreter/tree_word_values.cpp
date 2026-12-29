@@ -734,10 +734,10 @@ bool ShellScriptInterpreter::expand_value_part(const syntax::WordPart& part,
                             !shell->get_shell_option(ShellOption::InheritErrexit)) {
                             shell->set_shell_option(ShellOption::Errexit, false);
                         }
-                        subshell_tail_exec_allowed_ = true;
+                        tail_context_ = TailContext::Subshell;
                         ++substitution_depth;
                         const int status = run_body();
-                        subshell_tail_exec_allowed_ = false;
+                        tail_context_ = TailContext::None;
                         std::cout.flush();
                         std::cerr.flush();
                         std::clog.flush();

@@ -38,13 +38,14 @@
 #include <sstream>
 #include <string>
 #include <string_view>
-#include <system_error>
 #include <vector>
 
+#include "cjsh_filesystem.h"
 #include "error_out.h"
 #include "interpreter.h"
 #include "prompt.h"
 #include "shell.h"
+#include "shell_dialect.h"
 #include "shell_env.h"
 
 namespace {
@@ -74,6 +75,35 @@ std::string expand_log_path(const char* raw_path) {
     return home + path.substr(1);
 }
 
+void append_zsh_message(std::ostream& out, const ErrorInfo& error, std::string_view source,
+                        size_t line) {
+    const auto* frame = shell ? shell->zsh.active_frame() : nullptr;
+    if (frame) {
+        source = frame->name;
+        if (frame->context == "shfunc" && line) {
+            --line;
+        }
+    } else if (source.empty() && config::execute_command) {
+        source = "zsh";
+    }
+    if (source.empty()) {
+        line = 0;
+        if (error.command_used.empty()) {
+            source = "zsh";
+        }
+    }
+    if (!source.empty()) {
+        out << prompt::caret_notation(source, false) << ':';
+    }
+    if (!error.command_used.empty()) {
+        out << prompt::caret_notation(error.command_used, false) << ':';
+    }
+    if (line) {
+        out << line << ':';
+    }
+    out << ' ' << prompt::caret_notation(error.message, true);
+}
+
 void append_error_header(std::ostream& out, const ErrorInfo& error) {
     const size_t line = ActiveLineScope::current_line();
     ShellScriptInterpreter* interpreter = line > 0 && error.type != ErrorType::SYNTAX_ERROR && shell
@@ -82,6 +112,10 @@ void append_error_header(std::ostream& out, const ErrorInfo& error) {
     const std::string source = error.type != ErrorType::SYNTAX_ERROR && line > 0 && interpreter
                                    ? interpreter->get_error_source()
                                    : std::string{};
+    if (config::is_zsh_mode() && error.type == ErrorType::UNKNOWN_ERROR) {
+        append_zsh_message(out, error, source, line);
+        return;
+    }
     const bool add_line = error.type != ErrorType::SYNTAX_ERROR && line > 0 &&
                           (!config::interactive_mode || !source.empty());
     const bool use_source = add_line && !source.empty();
@@ -223,31 +257,15 @@ void append_error_log(const ErrorInfo& error) {
         return;
     }
 
-    std::filesystem::path path(log_path);
-    std::error_code ec;
-    std::filesystem::path parent = path.parent_path();
-    if (!parent.empty()) {
-        (void)std::filesystem::create_directories(parent, ec);
+    const std::filesystem::path path(log_path);
+    const auto parent = path.has_parent_path() ? path.parent_path() : std::filesystem::path(".");
+    const auto directory =
+        cjsh_filesystem::open_storage_directory(parent, cjsh_filesystem::DirectoryMode::Create);
+    const auto file = cjsh_filesystem::open_storage_file(directory.get(), path.filename(),
+                                                         O_WRONLY | O_APPEND | O_CREAT, true);
+    if (file.get() >= 0) {
+        (void)cjsh_filesystem::write_all(file.get(), build_error_log_message(error));
     }
-
-    const int fd =
-        open(log_path.c_str(), O_WRONLY | O_APPEND | O_CREAT | O_CLOEXEC | O_NOFOLLOW, 0600);
-    if (fd < 0) {
-        return;
-    }
-    const std::string message = build_error_log_message(error);
-    size_t written = 0;
-    while (written < message.size()) {
-        const ssize_t n = write(fd, message.data() + written, message.size() - written);
-        if (n < 0 && errno == EINTR) {
-            continue;
-        }
-        if (n <= 0) {
-            break;
-        }
-        written += static_cast<size_t>(n);
-    }
-    (void)close(fd);
 }
 
 const char* severity_to_color(ErrorSeverity severity) {

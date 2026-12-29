@@ -262,13 +262,18 @@ static bool test_caret_control_widths(void) {
                 "one cursor step should cross ESC as one two-column glyph");
     EXPECT_TRUE(sbuf_next(input, 7, &width) == 9 && width == 4,
                 "one cursor step should cross a C1 control as one four-column glyph");
-    char glyph[5];
+    char glyph[8];
     EXPECT_TRUE(
         str_caret_glyph(sbuf_string(input) + 1, glyph) == 2 && glyph[0] == '^' && glyph[1] == '[',
         "ESC should show as ^[");
     EXPECT_TRUE(
         str_caret_glyph(sbuf_string(input) + 7, glyph) == 4 && memcmp(glyph, "<9b>", 4) == 0,
         "a C1 control should show its code");
+    sbuf_replace(input, "\xe2\x81\xa6");
+    EXPECT_TRUE(sbuf_next(input, 0, &width) == 3 && width == 8 &&
+                    str_caret_glyph(sbuf_string(input), glyph) == 8 &&
+                    memcmp(glyph, "<U+2066>", 8) == 0,
+                "the cursor must cross the entire direction marker");
     // UTF-8 characters keep their bytes together, even when they contain 0x80..0x9f.
     sbuf_replace(input,
                  "\xe2\x82\xac"
@@ -707,6 +712,9 @@ static bool test_escape_bbcode(void) {
         const char* expected;
     } cases[] = {
         {"plain", "plain"},
+        {"a\x85\xffz", "a  z"},
+        {"a\xe2\x82\xac\xf0\x9f\x8e\xb5", "a\xe2\x82\xac\xf0\x9f\x8e\xb5"},
+        {"a\xe2\x81\xa7z", "a<U+2067>z"},
         {"[red]x\\", "\\[red]x\\\\"},
         {"a\x1b]0;T\x07z", "a ]0;T z"},
         {"[b]\tx\x7f", "\\[b] x "},

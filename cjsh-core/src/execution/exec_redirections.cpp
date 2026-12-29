@@ -332,8 +332,8 @@ void trace_redirected_command(const Command& cmd) {
 // fields cannot replace this sequence. callers decide how to report or unwind errors.
 template <typename ErrorHandler>
 bool apply_ordered_redirections(const Command& cmd, ZshMultios& multios, ErrorHandler&& on_error) {
-    auto fail = [&](ErrorType type, const std::string& message) {
-        on_error(type, message);
+    auto fail = [&](ErrorType type, const std::string& message, bool abort_input = false) {
+        on_error(type, message, abort_input);
         return false;
     };
 
@@ -354,7 +354,10 @@ bool apply_ordered_redirections(const Command& cmd, ZshMultios& multios, ErrorHa
     };
 
     for (const auto& redirection : cmd.redirection_order) {
-        multios.before(redirection);
+        if (auto conflict = multios.before(redirection)) {
+            return fail(ErrorType::UNKNOWN_ERROR,
+                        "file mode mismatch on fd " + std::to_string(*conflict), true);
+        }
         switch (redirection.type) {
             case CommandRedirectionType::ReadWrite:
                 if (!redirect_file(redirection.value, redirection.fd, O_RDWR | O_CREAT, true)) {
@@ -394,14 +397,18 @@ bool apply_ordered_redirections(const Command& cmd, ZshMultios& multios, ErrorHa
                 }
                 break;
             case CommandRedirectionType::Duplicate: {
-                // Check after preceding opens and closes.
-
-                // A descriptor onto itself needs no call, even when closed.
-                if (redirection.target_fd == redirection.fd) {
+                // Zsh checks the source even when both descriptor numbers match.
+                if (redirection.target_fd == redirection.fd && !config::is_zsh_mode()) {
                     break;
                 }
                 auto dup_result = cjsh_filesystem::safe_dup2(redirection.target_fd, redirection.fd);
                 if (dup_result.is_error()) {
+                    if (config::is_zsh_mode() && fcntl(redirection.target_fd, F_GETFD) == -1 &&
+                        errno == EBADF) {
+                        return fail(
+                            ErrorType::UNKNOWN_ERROR,
+                            std::to_string(redirection.target_fd) + ": bad file descriptor");
+                    }
                     return fail(ErrorType::RUNTIME_ERROR,
                                 "dup2 failed for " + std::to_string(redirection.fd) + ">&" +
                                     std::to_string(redirection.target_fd) + ": " +
@@ -599,6 +606,21 @@ ProcessSubstitutionResources setup_process_substitutions(
                         "dup2: failed to connect process substitution: " + dup_result.error());
                 }
 
+                if (substitution.caller_stream) {
+                    const int target = running.is_input ? STDIN_FILENO : STDOUT_FILENO;
+                    const int saved = *substitution.caller_stream;
+                    if (saved < 0) {
+                        cjsh_filesystem::safe_close(target);
+                    } else if (dup2(saved, target) < 0) {
+                        exit_with_error(ErrorType::RUNTIME_ERROR,
+                                        "cannot restore the caller's stream");
+                    }
+                }
+                if (running.is_input && config::is_zsh_mode() &&
+                    (substitution.destination == ProcessSubstitutionDestination::Redirection ||
+                     !shell->is_job_control_enabled())) {
+                    exec_utils::disconnect_terminal_input();
+                }
                 if (readiness_pipe[1] >= 0) {
                     cjsh_filesystem::safe_close(readiness_pipe[1]);
                 }
@@ -767,7 +789,7 @@ void apply_child_redirections(const Command& command) {
         shell->zsh.trace.output = copy;
     }
     ZshMultios multios(command);
-    const auto fail = [&](ErrorType type, const std::string& message) {
+    const auto fail = [&](ErrorType type, const std::string& message, bool = false) {
         multios.wait(true);
         child_exit_with_error(type, "", message, EXIT_FAILURE);
     };
@@ -958,10 +980,12 @@ int Exec::run_with_command_redirections(Command& cmd, const std::function<int()>
         proc_resources = setup_process_substitutions(cmd);
 
         ErrorInfo redirection_error;
-        if (!apply_ordered_redirections(cmd, multios,
-                                        [&](ErrorType type, const std::string& message) {
-                                            redirection_error = {type, "", message, {}};
-                                        })) {
+        bool abort_input = false;
+        if (!apply_ordered_redirections(
+                cmd, multios, [&](ErrorType type, const std::string& message, bool fatal) {
+                    abort_input = fatal;
+                    redirection_error = {type, "", message, {}};
+                })) {
             // Report the error while the earlier redirections of the command apply, as Bash does.
             // A negated pipeline gives status 0, and no later step prints the
             // error of a status 0.
@@ -970,6 +994,9 @@ int Exec::run_with_command_redirections(Command& cmd, const std::function<int()>
             restore_descriptors(true);
             if (cmd.rollback_named_fds) {
                 cmd.rollback_named_fds();
+            }
+            if (abort_input && shell && shell->get_interpreter()) {
+                return shell->get_interpreter()->stop_failed_expansion();
             }
             return EXIT_FAILURE;
         }

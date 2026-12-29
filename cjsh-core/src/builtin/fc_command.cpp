@@ -45,7 +45,8 @@
 #include <system_error>
 #include <vector>
 
-#include <unistd.h>  // IWYU pragma: keep
+#include <fcntl.h>
+#include <unistd.h>
 
 #include "cjsh_filesystem.h"
 #include "error_out.h"
@@ -246,66 +247,75 @@ std::string get_editor() {
     return "nano";
 }
 
+int edit_content(const std::string& initial_content, const std::string& editor, Shell* shell,
+                 std::string& edited_content) {
+    (void)cjsh_filesystem::initialize_cjsh_directories();
+    using cjsh_filesystem::DirectoryMode;
+    using cjsh_filesystem::open_storage_directory;
+    using cjsh_filesystem::open_storage_file;
+    std::filesystem::path base;
+    cjsh_filesystem::ScopedFd parent;
+    if (config::cache_persistence_enabled) {
+        base = cjsh_filesystem::g_cjsh_cache_path();
+        parent = open_storage_directory(base);
+    }
+    if (parent.get() < 0) {
+        std::error_code error;
+        base = std::filesystem::temp_directory_path(error);
+        if (!error && base.is_absolute()) {
+            parent = open_storage_directory(base, DirectoryMode::TemporaryRoot);
+        }
+        if (parent.get() < 0) {
+            base = "/tmp";
+            parent = open_storage_directory(base, DirectoryMode::TemporaryRoot);
+        }
+    }
+    std::string pattern = (base / "fc_edit_XXXXXX").string();
+    if (parent.get() < 0 || mkdtemp(pattern.data()) == nullptr) {
+        print_error({ErrorType::RUNTIME_ERROR, "fc", "Cannot create the editor directory.", {}});
+        return 1;
+    }
+    // Editors can leave backup files beside a replacement.
+    struct EditorDirectory {
+        std::filesystem::path path;
+        ~EditorDirectory() {
+            std::error_code error;
+            (void)std::filesystem::remove_all(path, error);
+        }
+    } temporary{pattern};
+
+    const auto directory = open_storage_directory(temporary.path);
+    constexpr const char* name = "commands";
+    {
+        const auto file = open_storage_file(directory.get(), name, O_WRONLY | O_CREAT | O_EXCL);
+        if (file.get() < 0 || cjsh_filesystem::write_all(file.get(), initial_content).is_error()) {
+            print_error({ErrorType::RUNTIME_ERROR, "fc", "Cannot write the editor file.", {}});
+            return 1;
+        }
+    }
+    const int editor_status = shell->execute_command({editor, (temporary.path / name).string()});
+    if (editor_status != 0) {
+        return editor_status;
+    }
+
+    const auto file = open_storage_file(directory.get(), name, O_RDONLY);
+    (void)unlinkat(directory.get(), name, 0);
+    if (file.get() < 0 || !cjsh_filesystem::read_to_end(file.get(), edited_content)) {
+        print_error({ErrorType::RUNTIME_ERROR, "fc", "Failed to read edited commands", {}});
+        return 1;
+    }
+    return 0;
+}
+
 int edit_and_execute_content(const std::string& initial_content, const std::string& editor,
                              Shell* shell) {
     if (editor == "-") {
         return shell->execute(initial_content);
     }
-
-    (void)cjsh_filesystem::initialize_cjsh_directories();
-    std::filesystem::path temp_dir = cjsh_filesystem::g_cjsh_cache_path();
-    if (temp_dir.empty()) {
-        // No home directory. Never create the file in the working directory.
-        std::error_code temp_error;
-        temp_dir = std::filesystem::temp_directory_path(temp_error);
-        if (temp_error) {
-            temp_dir = "/tmp";
-        }
-    }
-    std::string temp_template = (temp_dir / "fc_edit_XXXXXX").string();
-    std::vector<char> temp_template_buffer(temp_template.begin(), temp_template.end());
-    temp_template_buffer.push_back('\0');
-
-    int temp_fd = mkstemp(temp_template_buffer.data());
-    if (temp_fd == -1) {
-        print_error({ErrorType::RUNTIME_ERROR, "fc", "Failed to create temporary file", {}});
-        return 1;
-    }
-    std::filesystem::path temp_file(temp_template_buffer.data());
-    // the editor can replace the file, so a failed removal must not throw.
-    const auto remove_temp_file = [&temp_file] {
-        std::error_code remove_error;
-        (void)std::filesystem::remove(temp_file, remove_error);
-    };
-
-    auto write_result = cjsh_filesystem::write_all(temp_fd, initial_content);
-    cjsh_filesystem::safe_close(temp_fd);
-    if (write_result.is_error()) {
-        remove_temp_file();
-        print_error({ErrorType::RUNTIME_ERROR, "fc", "Failed to write temporary file", {}});
-        return 1;
-    }
-
-    std::vector<std::string> editor_args = {editor, temp_file.string()};
-    int editor_exit_code = shell->execute_command(editor_args);
-
-    if (editor_exit_code != 0) {
-        remove_temp_file();
-        return editor_exit_code;
-    }
-
-    auto read_result = cjsh_filesystem::read_file_content(temp_file.string());
-    remove_temp_file();
-
-    if (read_result.is_error()) {
-        print_error({ErrorType::RUNTIME_ERROR, "fc", "Failed to read edited commands", {}});
-        return 1;
-    }
-
-    const std::string& edited_content = read_result.value();
-
-    if (edited_content.empty()) {
-        return 0;
+    std::string edited_content;
+    const int status = edit_content(initial_content, editor, shell, edited_content);
+    if (status != 0 || edited_content.empty()) {
+        return status;
     }
 
     std::istringstream iss(edited_content);
@@ -316,9 +326,7 @@ int edit_and_execute_content(const std::string& initial_content, const std::stri
         }
     }
 
-    int exit_code = shell->execute(edited_content);
-
-    return exit_code;
+    return shell->execute(edited_content);
 }
 
 int edit_and_execute_string(const std::string& initial_content, const std::string& editor,

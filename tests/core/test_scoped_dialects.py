@@ -424,6 +424,16 @@ def check_options(check):
                   f"{setup}; echo init=$?; helper; shopt -q extglob; echo session=$?",
                   f"init={flag}\nflag={flag}\nsession=1\n")
 
+    for target in ("bash", "cjsh"):
+        check(f"{target} lists only its own options after a dialect switch",
+              f"setopt AUTO_CONTINUE MULTIOS CHECK_JOBS; cjshopt dialect {target}; "
+              'names=$(shopt -p | cut -d" " -f3 | sort); '
+              'test "$(compgen -A shopt | sort)" = "$names"; echo names=$?; '
+              'active=$(shopt -ps | cut -d" " -f3 | sort | paste -sd : -); '
+              'test "$BASHOPTS" = "$active"; echo active=$?; '
+              "cjshopt dialect zsh; [[ -o AUTO_CONTINUE && -o MULTIOS && -o CHECK_JOBS ]]; echo kept=$?",
+              "names=0\nactive=0\nkept=0\n", "zsh")
+
     # The harness creates a directory named nested. Zsh uses -f for NO_RCS.
     options = "echo nes*"
     for target in PROBES:
@@ -624,6 +634,14 @@ def check_dialect_blocks(check):
               f"  later() {{ {STATUS}; {probe}; }}\n  later\n}}\n"
               f"{STATUS}; later; {STATUS}; cjshopt dialect functions",
               (f"{target}\n{result}\n{session}\n" * 2) + f"later: {target}\n", session)
+    group = "( a & y=$!; jobs; print ok >a; wait $y )"
+    for source in ("command", "file", "stdin", "eval", "dot"):
+        for body in (group, f"( {group} )"):
+            for suffix in ("", "; :"):
+                marker = "+" if source == "command" and not suffix else " "
+                check(f"Zsh job marker in a scoped {source} block with {body}{suffix}",
+                      "mkfifo a; a(){ read x <a; }; " + f"cjshopt dialect zsh {{ {body}; }}{suffix}",
+                      f"[2]  {marker} running    a\n", "zsh", source=source)
     check("nested blocks parse each body and restore the sticky session",
           """cjshopt dialect sh --sticky
 cjshopt dialect bash {

@@ -33,13 +33,16 @@
 #include <cstdint>
 #include <functional>
 #include <memory>
+#include <optional>
 #include <string>
 #include <unordered_map>
 #include <utility>
 #include <vector>
 
-class Shell;
+#include "function_ref.h"
 #include "variable_expander.h"
+
+class Shell;
 
 enum class CommandRedirectionType : std::uint8_t {
     Input,
@@ -79,6 +82,8 @@ struct ProcessSubstitution {
     ProcessSubstitutionDestination destination = ProcessSubstitutionDestination::Argument;
     size_t index = 0;
     size_t byte_offset = 0;
+    // A Zsh argument can borrow a stream from before the stage connected its pipes.
+    std::optional<int> caller_stream;
 };
 
 struct Command {
@@ -92,14 +97,16 @@ struct Command {
     std::string job_text;
     // The action sees the command after the executor resolves process substitutions.
     std::function<int(Command&)> tree_action;
-    // Expand a downstream stage after its child connects the pipeline input.
-    std::function<int(Command&)> prepare_in_child;
+    // Word expansion and redirection expansion can use different input streams.
+    using ConnectPipes = cjsh::FunctionRef<void(Command&)>;
+    std::function<int(Command&, ConnectPipes)> prepare_in_child;
     bool zsh_simple_command = false;
     bool subshell_job = false;
     // The stage is a ( ... ) subshell: a forked stage child can run it without another fork.
     bool subshell_stage = false;
     size_t source_line = 0;
     bool background = false;
+    bool disowned = false;
     bool auto_background_on_stop = false;
     bool auto_background_on_stop_silent = false;
     bool negate_pipeline = false;

@@ -381,7 +381,8 @@ bool test_control_characters() {
     std::string error;
     for (const char* output :
          {R"([{"command":"touch x #\u001b[2K\recho hello","description":"Prints hello"}])",
-          R"([{"command":"pwd"},{"command":"echo \u007f"}])", R"([{"command":"echo \u009b2J"}])"}) {
+          R"([{"command":"pwd"},{"command":"echo \u007f"}])", R"([{"command":"echo \u009b2J"}])",
+          R"([{"command":"echo \u2066text\u2069"}])"}) {
         if (!expect(!agent_mode::parse_response(output, &response, &error) &&
                         error.find("control character") != std::string::npos,
                     "a command with a control character should be rejected") ||
@@ -608,7 +609,15 @@ bool test_executor_output_limits() {
 
 bool test_literal_control_display() {
     const std::string text = u8"café\t\u0085\n";
-    return expect(prompt::caret_notation(text, true) == u8"café\t<85>\n",
+    return expect(prompt::caret_notation(
+                      u8"\u061c\u200e\u200f\u202a\u202b\u202c\u202d\u202e\u2066\u2067\u2068\u2069",
+                      false) ==
+                      "<U+061C><U+200E><U+200F><U+202A><U+202B><U+202C><U+202D><U+202E>"
+                      "<U+2066><U+2067><U+2068><U+2069>",
+                  "the display must identify each direction control") &&
+           expect(prompt::caret_notation("a\xffz", false) == "a\\xFFz",
+                  "the display must show malformed text as bytes") &&
+           expect(prompt::caret_notation(text, true) == u8"café\t<85>\n",
                   "display preserves Unicode text and permitted whitespace") &&
            expect(prompt::caret_notation(text, false) == u8"café^I<85>^J",
                   "single-line display escapes control characters");

@@ -198,7 +198,7 @@ std::string sanitize_for_status(const std::string& text) {
         (void)sanitized.erase(end + 1);
     }
 
-    return sanitized;
+    return prompt::caret_notation(sanitized, false);
 }
 
 // Status content is parsed as BBCode. Show commands, paths, and messages as literal

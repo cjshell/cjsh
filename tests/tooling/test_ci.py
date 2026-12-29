@@ -84,6 +84,59 @@ class WorkflowTests(unittest.TestCase):
         self.assertIn("name: docs-site", deploy)
         for command in ("checkout@", "pip install", "mkdocs", "npm "):
             self.assertNotIn(command, deploy)
+        self.assertIn("runtime-manifest.sh", build)
+        self.assertIn("needs.check.outputs.runtime", deploy)
+        self.assertLess(deploy.index("sha256sum"), deploy.index("git init"))
+
+    def test_playground_packages(self):
+        source = ROOT / ".github/scripts/playground"
+        dockerfile = (source / "Dockerfile").read_text()
+        self.assertNotIn("apt-get update", dockerfile)
+        self.assertEqual(dockerfile.count("RUN --network=none"), 2)
+        for install in ("apt-get --no-install-recommends -y install /packages/*.deb",
+                        "apk add --no-network /packages/*.apk"):
+            self.assertLess(dockerfile.index("sha256sum -c"), dockerfile.index(install))
+        for arch in ("debian-amd64", "debian-arm64", "alpine-x86"):
+            packages = (source / f"{arch}.sha256").read_text().splitlines()
+            self.assertTrue(packages)
+            names = set()
+            for line in packages:
+                self.assertRegex(line, r"^[0-9a-f]{64}  https://[a-z.-]+/[a-zA-Z0-9_+.~/-]+\.(deb|apk)$")
+                name = line.rsplit("/", 1)[1]
+                self.assertNotIn(name, names)
+                names.add(name)
+
+    def test_playground_runtime_manifest(self):
+        script = ROOT / ".github/scripts/playground/runtime-manifest.sh"
+        with tempfile.TemporaryDirectory() as directory:
+            def manifest():
+                return subprocess.run(["bash", str(script), directory], capture_output=True,
+                                      text=True, timeout=10)
+
+            root = Path(directory)
+            for name in ("busybox-1.38.0.tar.bz2", "busybox-LICENSE", "busybox.config", "bzImage",
+                         "initrd.gz", "libv86.mjs", "linux-source.tar.xz", "seabios-1.16.2.tar.gz",
+                         "seabios.bin", "seabios.config", "v86-LICENSE", "v86-MIT",
+                         "v86-fallback.wasm", "v86.wasm"):
+                (root / name).write_text(name)
+            original = manifest()
+            self.assertEqual(original.returncode, 0, original.stderr)
+            self.assertRegex(original.stdout.strip(), "^[a-f0-9]{64}$")
+            (root / "initrd.gz").write_text("new")
+            self.assertNotEqual(manifest().stdout, original.stdout)
+            extra = root / ".extra"
+            extra.touch()
+            self.assertNotEqual(manifest().returncode, 0)
+            extra.unlink()
+            (root / "v86.wasm").unlink()
+            self.assertNotEqual(manifest().returncode, 0)
+
+    def test_musl_workspace(self):
+        ci = (ROOT / ".github/workflows/ci.yml").read_text()
+        job = ci.split("\n  build-linux-musl:\n")[1].split("\n  build-linux-musl-arm64:\n")[0]
+        self.assertIn('-v "$GITHUB_WORKSPACE:/src:ro"', job)
+        self.assertLess(job.index("cp -R /src/. /work/"), job.index("cmake --preset release-static"))
+        self.assertIn("su-exec cjsh-test", job)
 
     def test_musl_build_inputs(self):
         workflow = (ROOT / ".github/workflows/release.yml").read_text()

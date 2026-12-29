@@ -178,6 +178,9 @@ constexpr std::array<ShellOptionDescriptor, static_cast<size_t>(ShellOption::Cou
          {ShellOption::FunctionArgZero, 0, "functionargzero", true, false, true},
          {ShellOption::Rcs, 0, "rcs", true, false, true},
          {ShellOption::Beep, 0, "beep", true, false, true},
+         {ShellOption::CheckJobs, 0, "checkjobs", true, false, true},
+         {ShellOption::CheckRunningJobs, 0, "checkrunningjobs", true, false, true},
+         {ShellOption::AutoContinue, 0, "autocontinue", true, false, true},
          {ShellOption::AutoList, 0, "autolist", true, false, true},
          {ShellOption::BgNice, 0, "bgnice", true, false, true},
          {ShellOption::ListTypes, 0, "listtypes", true, false, true},
@@ -268,6 +271,38 @@ std::optional<ShellOption> parse_shell_option_short(char short_flag) {
     return std::nullopt;
 }
 
+void ZshState::set_job_title(std::string_view title) const {
+    // Restart and $0 use the original strings. Only the process argument bytes may change.
+    const auto& original = flags::startup_args();
+    if (!process_argv || original.empty()) {
+        return;
+    }
+    size_t capacity = original.front().size();
+    for (size_t i = 1; i < original.size(); ++i) {
+        if (process_argv[i - 1] + original[i - 1].size() + 1 != process_argv[i]) {
+            break;
+        }
+        capacity += original[i].size();
+#ifndef __APPLE__
+        ++capacity;
+#endif
+    }
+#ifdef __APPLE__
+    // Darwin reads argc strings. Keep one terminator per argument and a nonempty first string.
+    if (title.empty()) {
+        title = " ";
+    }
+#endif
+    title = title.substr(0, capacity);
+    for (size_t i = 0; i < original.size(); ++i) {
+        const size_t bytes = original[i].size() + 1;
+        const size_t used = std::min(bytes, title.size());
+        std::copy_n(title.begin(), used, process_argv[i]);
+        std::fill_n(process_argv[i] + used, bytes - used, '\0');
+        title.remove_prefix(used);
+    }
+}
+
 const ZshState::Frame* ZshState::active_frame() const {
     for (auto it = evaluations.rbegin(); it != evaluations.rend(); ++it) {
         if (!it->name.empty()) {
@@ -301,6 +336,9 @@ ZshEvaluation::ZshEvaluation(std::string_view context, std::string_view name,
         return;
     }
     owner_ = &shell->zsh;
+    if (context == "file" || context == "eval" || context == "shfunc") {
+        job.emplace(context == "shfunc", context == "file");
+    }
     ZshState::Frame frame{context, std::string(name), {}, {}, {}};
     if (!name.empty()) {
         size_t call_line = ActiveLineScope::current_line();
@@ -375,8 +413,10 @@ Shell::~Shell() {
     // or detach them according to the shutdown cause and huponexit setting.
     if (executor) {
         const int terminating_signal = SignalHandler::termination_signal();
-        const bool hang_up_on_exit = get_shell_option(ShellOption::Huponexit);
-        if (terminating_signal != 0 || hang_up_on_exit) {
+        const bool hang_up_on_exit =
+            !config::is_zsh_mode() && get_shell_option(ShellOption::Huponexit);
+        if ((terminating_signal != 0 && (!config::is_zsh_mode() || terminating_signal != SIGHUP)) ||
+            hang_up_on_exit) {
             executor->terminate_all_child_process(terminating_signal == SIGTERM ? SIGTERM : SIGHUP);
         } else {
             executor->abandon_all_child_processes();
@@ -480,6 +520,10 @@ void Shell::run_exit_handlers(int status) {
     }
     // A subshell that an exit hook started runs only its own EXIT trap.
     const bool inside_exit_hook = std::exchange(exit_handlers_pid, pid) != 0;
+    if (!inside_exit_hook && config::is_zsh_mode() && !SignalHandler::is_forked_child() &&
+        SignalHandler::termination_signal() != SIGTERM) {
+        JobManager::instance().hangup_zsh_jobs();
+    }
     read_command_flush_buffer();
 
     // each stage sees the original status, not the previous hook's return value.
@@ -1366,6 +1410,8 @@ bool Shell::get_dynamic_shell_option(ShellOption option) const {
             case ShellOption::Equals:
             case ShellOption::GlobalExport:
             case ShellOption::BgNice:
+            case ShellOption::CheckJobs:
+            case ShellOption::CheckRunningJobs:
             case ShellOption::AutoList:
             case ShellOption::Beep:
             case ShellOption::ListTypes:
@@ -1398,7 +1444,8 @@ bool Shell::get_dynamic_shell_option(ShellOption option) const {
             case ShellOption::ExpandAliases:
                 return !config::is_bash_mode() || config::interactive_mode;
             case ShellOption::Huponexit:
-                return !config::is_bash_mode() && config::interactive_mode;
+                return config::is_zsh_mode() ||
+                       (!config::is_bash_mode() && config::interactive_mode);
             case ShellOption::BraceExpand:
                 return config::dialect_policy().brace_expansion;
             default:

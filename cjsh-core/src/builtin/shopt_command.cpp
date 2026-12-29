@@ -114,9 +114,7 @@ int shopt_command(const std::vector<std::string>& args, Shell* shell) {
     };
     std::vector<SelectedOption> selected;
     const auto available = [set_options](const ShellOptionDescriptor& descriptor) {
-        return descriptor.shopt == !set_options &&
-               (!descriptor.bash_only || config::is_bash_mode()) &&
-               (!descriptor.zsh_only || config::is_zsh_mode());
+        return descriptor.shopt == !set_options && descriptor.available();
     };
     int status = 0;
     if (first == args.size()) {
@@ -185,6 +183,7 @@ constexpr ZshOption zsh_options[] = {
     {"allexport", ShellOption::Allexport, 'a'},
     {"appendcreate", ShellOption::AppendCreate},
     {"autocd", ShellOption::Autocd, 'J'},
+    {"autocontinue", ShellOption::AutoContinue},
     {"autolist", ShellOption::AutoList, '9', true},
     {"badpattern", ShellOption::BadPattern, '2', true, false, true},
     {"beep", ShellOption::Beep, 'B', true, false, true},
@@ -193,6 +192,8 @@ constexpr ZshOption zsh_options[] = {
     {"caseglob", ShellOption::Nocaseglob, 0, true, true},
     {"casematch", ShellOption::CaseMatch, 0, true},
     {"cdablevars", ShellOption::CdableVars, 'T'},
+    {"checkjobs", ShellOption::CheckJobs, 0, true},
+    {"checkrunningjobs", ShellOption::CheckRunningJobs, 0, true},
     {"clobber", ShellOption::Noclobber, 'C', true, true},
     {"clobberempty", ShellOption::ClobberEmpty},
     {"cshnullcmd", ShellOption::CshNullCmd},
@@ -209,6 +210,7 @@ constexpr ZshOption zsh_options[] = {
     {"hashcmds", ShellOption::Hashall, 0, true},
     {"hashdirs", ShellOption::HashDirs, 0, true},
     {"ignorebraces", ShellOption::BraceExpand, 'I', false, true, true},
+    {"hup", ShellOption::Huponexit, 0, true},
     {"interactive", ShellOption::Interactive},
     {"interactivecomments", ShellOption::InteractiveComments},
     {"ksharrays", ShellOption::KshArrays},
@@ -281,6 +283,9 @@ bool emulation_default(const ZshOption& entry, std::string_view mode) {
         case ShellOption::LocalTraps:
         case ShellOption::PromptBang:
             return mode == "ksh";
+        case ShellOption::CheckJobs:
+        case ShellOption::CheckRunningJobs:
+        case ShellOption::Huponexit:
         case ShellOption::Multios:
         case ShellOption::Notify:
             return mode == "zsh";
@@ -299,6 +304,7 @@ bool reset_option(ShellOption option, bool all) {
             return false;
         case ShellOption::Emacs:
         case ShellOption::Vi:
+        case ShellOption::AutoContinue:
         case ShellOption::AutoList:
         case ShellOption::Beep:
         case ShellOption::ClobberEmpty:

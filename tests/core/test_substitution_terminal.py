@@ -156,6 +156,51 @@ class SubstitutionTerminalTests(unittest.TestCase):
             time.sleep(0.01)
         return status, [gone(pid) for pid in pids]
 
+    def test_zsh_background_input(self) -> None:
+        reader = """import os
+try:
+    info = os.fstat(0)
+except OSError:
+    print("closed")
+else:
+    print("tty" if os.isatty(0) else "null" if os.path.samestat(info, os.stat("/dev/null")) else "input")
+"""
+        probe = f"{shlex.quote(sys.executable)} -S input.py"
+        cases = [
+            ("@ >>result & wait", "null", "tty"),
+            ("@ <&0 >>result & wait", "null", "tty"),
+            ("@ <&3 >>result & wait", "tty", "tty"),
+            ("{ @ >>result & wait; } <file", "input", "input"),
+            ("{ @ >>result & wait; } <&-", "closed", "closed"),
+            ("@ >>result && @ >>result & wait", "tty null", "tty tty"),
+            ("@ >>result || : & wait", "tty", "tty"),
+            ("{ @ >>result; } & wait", "null", "tty"),
+            ('echo "$(@)" >>result & wait', "null", "tty"),
+            ('echo pipe | echo "$(@)" >>result & wait', "null", "tty"),
+            ("cat <(@) >>result", "null", "tty"),
+            ("cat <(@) >>result & wait", "null", "null"),
+            ("cat < <(@) >>result", "null", "null"),
+            ("cat <(@ <&3) >>result", "tty", "tty"),
+        ]
+        expected = [word for mode in (1, 2) for case in cases for word in case[mode].split()]
+        shells = [(self.binary, ["--no-source", "--minimal", "--dialect", "zsh"])]
+        if reference := os.environ.get("CJSH_ZSH_REFERENCE"):
+            shells.append((reference, ["-f"]))
+        for binary, flags in shells:
+            with self.subTest(binary=binary), tempfile.TemporaryDirectory() as home:
+                (Path(home) / "input.py").write_text(reader)
+                lines = [f"cd {shlex.quote(home)} || exit 1", "echo outer >file", "exec 3<&0"]
+                for mode in ("set +m", "set -m"):
+                    lines.append(mode)
+                    lines.extend(case[0].replace("@", probe) for case in cases)
+                argv = [binary, *flags, "-i", "-c", "\n".join(lines)]
+                session = IdleHookSession(binary, home, argv=argv)
+                try:
+                    self.assertEqual(self.wait_for_exit(session, 15), 0)
+                    self.assertEqual((Path(home) / "result").read_text().splitlines(), expected)
+                finally:
+                    session.close()
+
     def test_monitored_substitutions_share_the_foreground_terminal(self) -> None:
         # A background reader would stop on SIGTTIN. Report the group before reading.
         reader = """import os

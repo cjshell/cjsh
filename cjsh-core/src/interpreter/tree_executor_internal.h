@@ -348,11 +348,14 @@ size_t zsh_word_count(const ArrayFields& array, const std::vector<std::string>& 
 void set_zsh_array_flags(ArrayFields& array, std::string_view flags, bool associative);
 void apply_zsh_array_flags(const ArrayFields& array, std::vector<std::string>& values, bool quoted);
 
-// The terminator of a list item that runs in the background: &, &^, or &^!.
+// Zsh treats &! and &| as the same background operator.
 inline std::string_view background_terminator(const syntax::ListItem& item,
                                               std::string_view source) {
     if (item.span.end <= item.and_or.span.end) {
         return {};
+    }
+    if (item.disowned) {
+        return "&|";
     }
     std::string_view rest =
         source.substr(item.and_or.span.end, item.span.end - item.and_or.span.end);

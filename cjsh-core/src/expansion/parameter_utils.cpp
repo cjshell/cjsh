@@ -109,7 +109,7 @@ std::string get_last_background_pid_string() {
     if (last_pid > 0) {
         return std::to_string(last_pid);
     }
-    return "";
+    return config::is_zsh_mode() ? "0" : "";
 }
 
 }  // namespace

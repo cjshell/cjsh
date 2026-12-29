@@ -46,6 +46,7 @@
 #include "bbcode.h"
 #include "env.h"
 #include "isocline.h"
+#include "keycodes.h"
 #include "stringbuf.h"
 #include "term.h"
 #include "tty.h"
@@ -171,6 +172,10 @@ static int check_terminal_keys(void) {
         {"[6~", KEY_PAGEDOWN},
         {"[7~", KEY_HOME},
         {"[8~", KEY_END},
+        {"[200~", IC_KEY_PASTE_START},
+        {"[201~", IC_KEY_PASTE_END},
+        {"[0200~", KEY_NONE},
+        {"[201;1~", KEY_NONE},
         {"[11~", KEY_F2},
         {"[16~", KEY_F5},
         {"[17~", KEY_F6},
@@ -244,6 +249,13 @@ static int check_terminal_keys(void) {
         {"[1;9C", KEY_RIGHT | KEY_MOD_ALT},
         {"\x1b[D", KEY_LEFT | KEY_MOD_ALT},
         {"[233u", 233},
+        {"[1;193D", KEY_LEFT},
+        {"[1;9999999999D", KEY_NONE},
+        {"[99999999999999999999;2D", KEY_NONE},
+        {"[<0;4;9999999999M", KEY_NONE},
+        {"[<0;4;7;9M", KEY_NONE},
+        {"[<0;4M", KEY_NONE},
+        {"[55296u", KEY_NONE},
         {"[1114112u", KEY_NONE},
         {"[800~", KEY_NONE},
         {"[<", '[' | KEY_MOD_ALT},

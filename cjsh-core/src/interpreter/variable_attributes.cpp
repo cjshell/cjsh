@@ -274,10 +274,16 @@ std::string VariableManager::transform_assigned_value(const std::string& name, s
         };
         const long long rhs = evaluate(value, literal_base);
         // Arithmetic wraps on overflow, as in $(( )).
-        out = std::to_string(
+        auto result =
             append ? static_cast<long long>(static_cast<unsigned long long>(evaluate(current)) +
                                             static_cast<unsigned long long>(rhs))
-                   : rhs);
+                   : rhs;
+        if (result <= 0 && config::is_zsh_dimension(name) && !(attrs & AttrOrdinary)) {
+            if (int size = shell->zsh.terminal.dimension(name); size > 0) {
+                result = size;
+            }
+        }
+        out = std::to_string(result);
     } else {
         out = append ? (current + value) : value;
     }

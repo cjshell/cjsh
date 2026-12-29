@@ -1326,7 +1326,53 @@ std::string pre_execution_prompt() {
 // probe standard descriptors in order because stdin may be redirected while
 // stdout or stderr still names a terminal. preserve each old dimension when the
 // terminal reports zero rather than replacing useful values with unknown sizes.
+static bool update_zsh_dimensions(std::string_view last_import = {}) {
+    struct winsize ws{};
+    if (!shell ||
+        (ioctl(STDIN_FILENO, TIOCGWINSZ, &ws) != 0 && ioctl(STDOUT_FILENO, TIOCGWINSZ, &ws) != 0 &&
+         (tcgetpgrp(STDERR_FILENO) < 0 || ioctl(STDERR_FILENO, TIOCGWINSZ, &ws) != 0))) {
+        return false;
+    }
+    auto& terminal = shell->zsh.terminal;
+    if (terminal.rows == ws.ws_row && terminal.columns == ws.ws_col) {
+        return true;
+    }
+    const bool startup = terminal.rows < 0;
+    terminal.rows = ws.ws_row;
+    terminal.columns = ws.ws_col;
+    int rows = 0;
+    int columns = 0;
+    if (startup && !last_import.empty()) {
+        (void)numeric_utils::parse_int_strict(get_shell_variable_value("LINES"), rows);
+        (void)numeric_utils::parse_int_strict(get_shell_variable_value("COLUMNS"), columns);
+        if (config::interactive_mode) {
+            if (rows > 0) {
+                terminal.default_rows = rows;
+            }
+            if (columns > 0) {
+                terminal.default_columns = columns;
+            }
+        }
+        // Each import updates one dimension. A complete, changed pair implies a resize.
+        const bool resized = last_import == "LINES"
+                                 ? ws.ws_col && rows > 0 && rows != ws.ws_row
+                                 : ws.ws_row && columns > 0 && columns != ws.ws_col;
+        if (resized) {
+            rows = columns = 0;
+        }
+    }
+    (void)set_shell_variable_value("LINES",
+                                   std::to_string(rows > 0 ? rows : terminal.dimension("LINES")));
+    (void)set_shell_variable_value(
+        "COLUMNS", std::to_string(columns > 0 ? columns : terminal.dimension("COLUMNS")));
+    return true;
+}
+
 bool update_terminal_dimensions() {
+    if (config::is_zsh_mode()) {
+        return update_zsh_dimensions();
+    }
+
     struct winsize ws{};
 
     const int fds[] = {STDIN_FILENO, STDOUT_FILENO, STDERR_FILENO};
@@ -1368,15 +1414,22 @@ void sync_env_vars_from_system(Shell& shell) {
         ++env_count;
     }
     env_map.reserve(env_map.size() + env_count);
+    std::string_view last_dimension;
     for (char** env = env_start; *env != nullptr; ++env) {
         std::string_view env_str(*env);
         size_t eq_pos = env_str.find('=');
         if (eq_pos != std::string::npos) {
-            env_map.insert_or_assign(std::string(env_str.substr(0, eq_pos)),
-                                     std::string(env_str.substr(eq_pos + 1)));
+            const auto name = env_str.substr(0, eq_pos);
+            env_map.insert_or_assign(std::string(name), std::string(env_str.substr(eq_pos + 1)));
+            if (config::is_zsh_dimension(name)) {
+                last_dimension = name;
+            }
         }
     }
     invalidate_special_var_cache();
+    if (config::is_zsh_mode()) {
+        (void)update_zsh_dimensions(last_dimension);
+    }
 }
 
 std::unordered_map<std::string, std::string>& env_vars() {

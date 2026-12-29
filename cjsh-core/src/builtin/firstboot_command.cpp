@@ -35,7 +35,6 @@
 #include <cerrno>
 #include <filesystem>
 #include <string>
-#include <system_error>
 #include <vector>
 
 #include "cjsh_filesystem.h"
@@ -59,17 +58,16 @@ int firstboot_command(const std::vector<std::string>& args) {
         return 1;
     }
     const auto& marker_path = cjsh_filesystem::g_cjsh_first_boot_path();
-    std::error_code directory_error;
-    (void)std::filesystem::create_directories(marker_path.parent_path(), directory_error);
-    if (directory_error) {
-        print_error({ErrorType::RUNTIME_ERROR,
-                     "firstboot",
-                     "failed to prepare first-boot directory: " + directory_error.message(),
-                     {}});
+    const auto directory = cjsh_filesystem::open_storage_directory(
+        marker_path.parent_path(), cjsh_filesystem::DirectoryMode::Create);
+    if (directory.get() < 0) {
+        print_error(
+            {ErrorType::RUNTIME_ERROR, "firstboot", "failed to prepare first-boot directory", {}});
         return 1;
     }
 
-    const int fd = ::open(marker_path.c_str(), O_WRONLY | O_CREAT | O_EXCL, 0600);
+    const int fd = openat(directory.get(), marker_path.filename().c_str(),
+                          O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC | O_NOFOLLOW, 0600);
     if (fd < 0) {
         if (errno == EEXIST) {
             print_error({ErrorType::RUNTIME_ERROR,

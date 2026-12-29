@@ -590,7 +590,7 @@ jobs:
             -e CI=true \
             -e GITHUB_ACTIONS=true \
             -e EXPECTED_MACHINE \
-            -v "$GITHUB_WORKSPACE:/work" \
+            -v "$GITHUB_WORKSPACE:/src:ro" \
             -w /work \
             alpine:3.22 \
             sh -euxc '
@@ -598,7 +598,8 @@ jobs:
               adduser -D -u 1000 cjsh-test
               install -d -o cjsh-test -g cjsh-test /tmp/cjsh-tests
               mknod /dev/cjsh-test-block b 7 0
-              git config --global --add safe.directory /work
+              # The runner and test account can have different UIDs. Keep the fixture ancestors under root ownership.
+              cp -R /src/. /work/
               cmake --preset release-static
               cmake --build --preset release-static --parallel
               # CTest writes logs and test fixtures inside the root-built tree.

@@ -38,6 +38,7 @@
 #include <cerrno>
 #include <cstring>
 #include <limits>
+#include <optional>
 #include <stdexcept>
 #include <string_view>
 #include <vector>
@@ -152,25 +153,26 @@ ZshMultios::~ZshMultios() {
     }
 }
 
-void ZshMultios::add(int fd, bool input) {
+std::optional<int> ZshMultios::add(int fd, bool input) {
     const auto [entry, first] = groups.try_emplace(fd, Group{input, {}});
     if (first) {
-        return;
+        return std::nullopt;
     }
     auto& group = entry->second;
     if (group.input != input) {
-        throw std::runtime_error("cannot mix input and output on one file descriptor");
+        return fd;
     }
     const int copy = cjsh_filesystem::dup_cloexec(fd, first_copy);
     if (copy < 0) {
         throw std::runtime_error(std::strerror(errno));
     }
     group.files.push_back(copy);
+    return std::nullopt;
 }
 
-void ZshMultios::before(const CommandRedirection& redirection) {
+std::optional<int> ZshMultios::before(const CommandRedirection& redirection) {
     if (!first_copy) {
-        return;
+        return std::nullopt;
     }
     using Type = CommandRedirectionType;
     const int fd = redirection.destination_fd();
@@ -182,27 +184,27 @@ void ZshMultios::before(const CommandRedirection& redirection) {
                 }
                 (void)groups.erase(it);
             }
-            return;
+            return std::nullopt;
         case Type::Duplicate:
             // Duplication shares the destinations that exist at this point.
             if (auto it = groups.find(redirection.target_fd); it != groups.end()) {
                 connect(it->first, it->second);
             }
-            add(fd, redirection.input_duplicate);
-            return;
+            return add(fd, redirection.input_duplicate);
         case Type::Input:
         case Type::FdInput:
         case Type::HereDoc:
         case Type::HereString:
-            add(fd, true);
-            return;
+            return add(fd, true);
         case Type::BothOutput:
-            add(STDERR_FILENO, false);
+            if (auto conflict = add(STDERR_FILENO, false)) {
+                return conflict;
+            }
             break;
         default:
             break;
     }
-    add(fd, false);
+    return add(fd, false);
 }
 
 void ZshMultios::connect(int fd, Group& group) {

@@ -73,6 +73,7 @@ GrammarRules grammar_rules(config::ShellDialect dialect, bool extended_glob) {
         return rules;
     }
     rules.reject_in_loop_variable = (dialect == config::ShellDialect::Cjsh);
+    rules.background_separator = dialect == config::ShellDialect::Zsh;
     rules.check_zsh_substitutions = dialect == config::ShellDialect::Zsh;
     rules.short_loops = dialect == config::ShellDialect::Zsh;
     rules.extended_glob = extended_glob;

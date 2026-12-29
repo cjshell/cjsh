@@ -64,6 +64,13 @@ date where available and the tag date otherwise, in the tag's local time zone.
 - Keep an escaped space at the end of a suggested command.
 - `cjshopt agent-mode set` reports an option without a value. It no longer ignores the option.
 
+### Security
+
+- Check terminal input parameters and display Unicode direction controls as text.
+- Validate completion names and quote values as single words.
+- Check storage paths for history, completions, `fc`, and diagnostic logs.
+- Verify the playground packages and compare the runtime files with the tested build before publication.
+
 ## [2.2.1] - 2026-12-28
 
 ### Added

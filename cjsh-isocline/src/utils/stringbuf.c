@@ -116,9 +116,12 @@ ic_private ssize_t str_caret_unit(const char* s, ssize_t* width) {
     } else if (c >= 0xA0) {
         unicode_codepoint_t codepoint = 0;
         ssize_t bytes_read = 0;
-        if (!unicode_decode_utf8((const uint8_t*)s, end - s, &codepoint, &bytes_read)) {
+        if (!unicode_decode_utf8((const uint8_t*)s, end - s, &codepoint, &bytes_read) ||
+            !unicode_is_valid_codepoint(codepoint)) {
             unit = 1;
             glyph = 4;
+        } else if ((glyph = unicode_bidi_glyph(codepoint, NULL)) != 0) {
+            unit = bytes_read;
         }
     }
     if (width != NULL) {
@@ -127,11 +130,17 @@ ic_private ssize_t str_caret_unit(const char* s, ssize_t* width) {
     return unit;
 }
 
-ic_private ssize_t str_caret_glyph(const char* s, char out[5]) {
+ic_private ssize_t str_caret_glyph(const char* s, char out[8]) {
     ssize_t width = 0;
     const ssize_t unit = str_caret_unit(s, &width);
     if (unit == 0) {
         return 0;
+    }
+    if (width == 8) {
+        unicode_codepoint_t codepoint = 0;
+        ssize_t bytes_read = 0;
+        (void)unicode_decode_utf8((const uint8_t*)s, unit, &codepoint, &bytes_read);
+        return unicode_bidi_glyph(codepoint, out);
     }
     if (width == 2) {
         out[0] = '^';

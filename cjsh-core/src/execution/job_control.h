@@ -30,10 +30,12 @@
 #define CJSH_CORE_SRC_EXECUTION_JOB_CONTROL_H
 
 #include <sys/types.h>
+#include <cstdint>
 #include <memory>
 #include <optional>
 #include <string>
 #include <unordered_map>
+#include <unordered_set>
 #include <vector>
 
 #include "error_out.h"
@@ -56,7 +58,7 @@ class JobManager {
     void remove_finished_job(int job_id);
     // The state of a job as `jobs` and the notices show it.
     static std::string job_state_text(const JobControlJob& job);
-    std::string job_line(const JobControlJob& job, bool long_format) const;
+    std::string job_line(const JobControlJob& job, bool long_format, bool group_id = false) const;
 
     std::shared_ptr<JobControlJob> get_job(int job_id);
 
@@ -64,8 +66,10 @@ class JobManager {
 
     std::shared_ptr<JobControlJob> get_job_by_pid_or_pgid(pid_t id);
 
-    std::vector<std::shared_ptr<JobControlJob>> get_all_jobs();
+    std::vector<std::shared_ptr<JobControlJob>> get_all_jobs(bool include_shell = false);
 
+    void disown_processes(const std::vector<pid_t>& pids);
+    bool is_disowned(pid_t pid) const;
     void update_job_statuses();
 
     void set_current_job(int job_id);
@@ -86,17 +90,36 @@ class JobManager {
     void notify_job_finished(const std::shared_ptr<JobControlJob>& job) const;
     void handle_child_status(pid_t pid, int status, Exec* executor = nullptr);
 
+    void notify_zsh_started(const JobControlJob& job) const;
+    void resume_zsh_job(const JobControlJob& job, bool wait = false);
+    void enter_zsh_subshell();
+    void refresh_zsh_jobs();
+    bool confirm_zsh_exit();
+    void hangup_zsh_jobs();
     void discard_wait_statuses();
     void clear_all_jobs();
     std::optional<int> consume_completed_pid_status(pid_t pid);
 
    private:
+    friend class ZshJobScope;
     JobManager() = default;
+    int next_job_id() const;
+    int highest_zsh_job(int except, int resuming = -1) const;
+    enum class ZshNotice : std::uint8_t {
+        List,
+        Foreground,
+        Resume
+    };
+    std::string zsh_job_line(const JobControlJob& job, bool long_format, bool group_id,
+                             ZshNotice notice) const;
+    void notify_zsh_status(const JobControlJob& job) const;
+    void write_zsh_notice(const std::string& text) const;
     std::unordered_map<int, std::shared_ptr<JobControlJob>> jobs;
     int current_job = -1;
     int previous_job = -1;
     pid_t last_background_pid = -1;
     std::unordered_map<pid_t, int> completed_pid_statuses;
+    std::unordered_set<pid_t> disowned_pids;
     Shell* shell = nullptr;
     bool allow_deferred_notifications = false;
 
@@ -111,7 +134,8 @@ struct ResolvedJob {
 };
 
 std::optional<ResolvedJob> resolve_control_job_target(const std::vector<std::string>& args,
-                                                      JobManager& job_manager);
+                                                      JobManager& job_manager,
+                                                      const std::unordered_set<int>& hidden = {});
 
 pid_t wait_for_child_event(pid_t target, int* status, int options);
 

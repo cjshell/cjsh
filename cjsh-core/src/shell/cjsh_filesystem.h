@@ -136,6 +136,57 @@ Result<void> safe_dup2(int oldfd, int newfd);
 // standard stream, keep it open and make it inheritable.
 Result<void> move_fd(int fd, int target);
 void safe_close(int fd);
+
+// own temporary descriptors across early returns. release is reserved for the
+// point where ownership passes to a caller or a redirection's target descriptor.
+class ScopedFd {
+   public:
+    explicit ScopedFd(int fd = -1) : fd_(fd) {
+    }
+
+    ~ScopedFd() {
+        safe_close(fd_);
+    }
+
+    ScopedFd(const ScopedFd&) = delete;
+    ScopedFd& operator=(const ScopedFd&) = delete;
+
+    ScopedFd(ScopedFd&& other) noexcept : fd_(other.release()) {
+    }
+
+    ScopedFd& operator=(ScopedFd&& other) noexcept {
+        if (this != &other) {
+            safe_close(fd_);
+            fd_ = other.release();
+        }
+        return *this;
+    }
+
+    int get() const {
+        return fd_;
+    }
+
+    int release() {
+        int released = fd_;
+        fd_ = -1;
+        return released;
+    }
+
+   private:
+    int fd_;
+};
+
+enum class DirectoryMode : std::uint8_t {
+    Existing,
+    Create,
+    TemporaryRoot
+};
+ScopedFd open_storage_directory(const std::filesystem::path& path,
+                                DirectoryMode mode = DirectoryMode::Existing);
+ScopedFd open_storage_file(int directory, const std::filesystem::path& name, int flags,
+                           bool private_only = false);
+ScopedFd open_storage_path(std::filesystem::path& path, int flags, bool allow_alias);
+
 Result<void> redirect_fd(const std::string& file, int target_fd, int flags,
                          bool force_overwrite = false);
 Result<void> set_close_on_exec(int fd);

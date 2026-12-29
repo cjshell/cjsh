@@ -236,7 +236,7 @@ int ShellScriptInterpreter::run_substitution_body(SubstitutionRead read, const s
         }
     } restore{alias_text_depth_, alias_text_depth_};
     alias_text_depth_ += counted ? 1 : 0;
-    subshell_tail_exec_allowed_ = false;
+    tail_context_ = TailContext::None;
     return execute_source(std::string(text), line, false, true);
 }
 
@@ -276,11 +276,11 @@ bool ShellScriptInterpreter::try_input_redirection_substitution(const syntax::Li
         auto captured = exec_utils::execute_with_stdout_capture(
             [&] {
                 shell->set_shell_option(ShellOption::Verbose, false);
-                subshell_tail_exec_allowed_ = true;
+                tail_context_ = TailContext::Subshell;
                 const int rc = run_substitution_body(*proc_sub->body, source, proc_part.span.begin,
                                                      active_line ? active_line - 1 : 0,
                                                      substitution_text(proc_part, source));
-                subshell_tail_exec_allowed_ = false;
+                tail_context_ = TailContext::None;
                 std::cout.flush();
                 std::cerr.flush();
                 std::clog.flush();

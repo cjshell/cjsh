@@ -127,6 +127,13 @@ If the shell cannot allocate memory for a history update, it retains the previou
 If a saved command contains an invalid escape, cjsh skips that command and reads the next record.
 Set `HISTFILE` to select a file when `CJSH_HISTORY_FILE` is unset.
 
+Use a history directory that meets the [cache requirements](install.md#where-cjsh-reads-configuration).
+If you select a symbolic link, cjsh checks its target and keeps that path for the session.
+If the directory changes ownership, permissions, or identity, cjsh stops saving history there.
+
+`fc` gives your editor a file in a private directory. If the cache is unavailable, `fc` uses temporary storage.
+The editor can replace the file when it saves. The result must be a regular file that you own.
+
 Two variables limit history:
 
 - `HISTSIZE` limits the entries that the editor shows. The editor shows at most 5,000 entries.

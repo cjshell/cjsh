@@ -195,6 +195,21 @@ class HistoryFileSizeTests(unittest.TestCase):
         self.assertEqual(count_records(self.history.read_text()), 1)
         self.end(session)
 
+    def test_history_stops_when_the_directory_changes(self) -> None:
+        directory = self.home / "selected"
+        directory.mkdir()
+        path = directory / "history"
+        session = self.session(HISTFILE=str(path), HISTFILESIZE="-1")
+        session.run_command(b"echo before")
+        self.assertIn("echo before", path.read_text())
+        directory.rename(self.home / "original")
+        directory.mkdir()
+        path.write_text("unchanged\n")
+        session.run_command(b"echo after")
+        self.end(session)
+        self.assertEqual(path.read_text(), "unchanged\n")
+        self.assertFalse((directory / "history.lock").exists())
+
     def test_clear_respects_a_failed_lock(self) -> None:
         lock = self.history.with_name(self.history.name + ".lock")
         lock.mkdir()

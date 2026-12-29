@@ -33,6 +33,7 @@
 #include <termios.h>
 #include <unistd.h>
 #include <atomic>
+#include <cstddef>
 #include <cstdint>
 #include <memory>
 #include <string>
@@ -61,6 +62,9 @@ struct JobControlJob {
     std::unordered_set<pid_t> stopped_pids;
     pid_t last_pid{-1};
     std::string command;
+    std::string directory;
+    std::vector<size_t> stage_offsets;
+    std::vector<int> stage_signals;
     std::string command_name;
     bool auto_background_on_stop{false};
     bool auto_background_on_stop_silent{false};
@@ -76,7 +80,9 @@ struct JobControlJob {
     bool notified{false};
     std::atomic<bool> stop_notified{false};
     std::atomic<bool> background{false};
+    bool shell_slot{false};  // Zsh reserves a job number for the subshell itself.
     bool waitable{true};
+    bool resumed_by_wait{false};
     bool suppress_notifications{false};
     bool process_group{true};
     bool hup_protected{false};

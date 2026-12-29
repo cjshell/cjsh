@@ -92,7 +92,8 @@ class Printer {
             const bool last = i + 1 == commands.items.size();
             const AutoBackground automatic = item.and_or.pipelines.back().auto_background;
             if (item.background || automatic != AutoBackground::None) {
-                out_ += automatic == AutoBackground::Notify   ? " &^"
+                out_ += item.disowned                         ? " &|"
+                        : automatic == AutoBackground::Notify ? " &^"
                         : automatic == AutoBackground::Silent ? " &^!"
                                                               : " &";
                 if (!last) {

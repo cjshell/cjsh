@@ -208,6 +208,11 @@ pid_t fork_command_child(bool background) {
     if (saved_errno == ENOENT) {
         const bool has_explicit_path = command_name.find('/') != std::string::npos;
         if (has_explicit_path) {
+            if (config::is_zsh_mode()) {
+                child_exit_with_error(ErrorType::UNKNOWN_ERROR, "",
+                                      "no such file or directory: " + command_name,
+                                      ShellScriptInterpreter::exit_command_not_found);
+            }
             const char* err_detail = strerror(saved_errno);
             std::string message_detail = err_detail ? err_detail : "no such file or directory";
             print_error({ErrorType::FILE_NOT_FOUND,

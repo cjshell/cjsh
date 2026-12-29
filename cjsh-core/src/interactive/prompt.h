@@ -77,8 +77,8 @@ void set_live_prompt_baseline(const std::string& prompt_text, const std::string&
 // Prompt refresh callback for isocline. See `cjshopt prompt-refresh`.
 void refresh_live_prompt(void* arg);
 
-// Show C0 controls and DEL in caret notation, such as "^[" for ESC, and C1 controls
-// as their hexadecimal code, such as "<9b>", as the command line shows them.
+// Show control characters and invalid bytes as the editor does.
+// Examples include ^[, <9b>, <U+2066>, and \xFF.
 // When keep_line_breaks is true, newline and tab stay unchanged.
 std::string caret_notation(std::string_view text, bool keep_line_breaks);
 

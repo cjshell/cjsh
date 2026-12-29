@@ -110,6 +110,8 @@ struct history_store_s {
 
 struct history_s {
     const char* fname;
+    const char* file_parent;
+    struct stat parent_status;
     bool shared;  // Another program can hold an append descriptor across transactions.
     alloc_t* mem;
     bool allow_duplicates;
@@ -733,7 +735,19 @@ static void history_set_disk_store(history_t* h, history_store_t* store) {
     h->disk_allow_duplicates = h->allow_duplicates;
 }
 
+static bool history_parent_matches(const history_t* h) {
+    struct stat current;
+    const struct stat* saved = &h->parent_status;
+    return h->fname == NULL ||
+           (h->file_parent != NULL && stat(h->file_parent, &current) == 0 &&
+            current.st_dev == saved->st_dev && current.st_ino == saved->st_ino &&
+            current.st_uid == saved->st_uid && current.st_mode == saved->st_mode);
+}
+
 static bool history_refresh_disk_entries(history_t* h) {
+    if (!history_parent_matches(h)) {
+        return false;
+    }
     struct stat current;
     if (h->disk_store != NULL && h->disk_store->has_file_status &&
         h->disk_max_entries == h->max_entries && h->disk_allow_duplicates == h->allow_duplicates &&
@@ -1074,6 +1088,7 @@ ic_private void history_free(history_t* h) {
     history_store_release(h->disk_store);
     h->disk_store = NULL;
     mem_free(h->mem, h->fname);
+    mem_free(h->mem, h->file_parent);
     h->fname = NULL;
     mem_free(h->mem, h);
 }
