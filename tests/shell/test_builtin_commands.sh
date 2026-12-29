@@ -425,6 +425,20 @@ done
 pass_test "help NAME prints usage without running the builtin"
 rm -rf "$HELP_DIR"
 
+for name in mapfile readarray; do
+    if OUT=$("$CJSH_PATH" --no-config -c 'help "$1"' cjsh "$name" 2>&1) &&
+        printf '%s\n' "$OUT" | awk '
+            NR == 1 { usage = index($0, "[-C callback]") && index($0, "[-c count]") }
+            $1 == "-C" && $2 == "CALLBACK" && NF > 2 { callback = 1 }
+            $1 == "-c" && $2 == "COUNT" && /5000/ { interval = 1 }
+            END { exit !(usage && callback && interval) }
+        '; then
+        pass_test "help $name lists callback options"
+    else
+        fail_test "help $name is missing callback options: $OUT"
+    fi
+done
+
 OUT=$("$CJSH_PATH" -c "CMD='echo hello'; eval \$CMD")
 if [ "$OUT" != "hello" ]; then
     fail_test "eval builtin (got '$OUT')"

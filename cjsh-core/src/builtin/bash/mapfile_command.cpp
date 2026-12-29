@@ -56,15 +56,17 @@
 int mapfile_command(const std::vector<std::string>& args, Shell* shell) {
     const std::string command_name = args.empty() ? "mapfile" : args[0];
     if (builtin_handle_help(
-            args,
-            {"Usage: mapfile [-d delim] [-n count] [-O origin] [-s count] [-t] [-u fd] [array]",
-             "Read lines from standard input or a file descriptor into an indexed array.",
-             "  -d DELIM   Terminate records with DELIM (default newline)",
-             "  -n COUNT   Read at most COUNT records (0 means all)",
-             "  -O ORIGIN  Begin assigning at index ORIGIN",
-             "  -s COUNT   Discard the first COUNT records",
-             "  -t         Remove a trailing DELIM from each record",
-             "  -u FD      Read from file descriptor FD instead of stdin"})) {
+            args, {"Usage: mapfile [-d delim] [-n count] [-O origin] [-s count] [-t] [-u fd] "
+                   "[-C callback] [-c count] [array]",
+                   "Read lines from standard input or a file descriptor into an indexed array.",
+                   "  -d DELIM    Terminate records with DELIM (default newline)",
+                   "  -n COUNT    Read at most COUNT records (0 means all)",
+                   "  -O ORIGIN   Begin assigning at index ORIGIN",
+                   "  -s COUNT    Discard the first COUNT records",
+                   "  -t          Remove a trailing DELIM from each record",
+                   "  -u FD       Read from file descriptor FD instead of stdin",
+                   "  -C CALLBACK Run CALLBACK with the index and record before assignment",
+                   "  -c COUNT    Set the interval for -C to COUNT records (default 5000)"})) {
         return 0;
     }
 
