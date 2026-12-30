@@ -373,7 +373,7 @@ class InteractiveTests(unittest.TestCase):
 
         start = len(session.output)
         session.write(b"\x1b[3~")
-        session.wait_for_normalized(b"cjsh> zzmenu\nCompletions", start)
+        session.wait_for_normalized(b"cjsh> zzmenuascii \nCompletions", start)
         start = len(session.output)
         session.write("é".encode())
         session.wait_for_normalized("zzmenuéclair".encode(), start)

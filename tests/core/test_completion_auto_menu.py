@@ -131,7 +131,7 @@ def check_status_below_menu(binary: str, home: Path, commands: Path) -> None:
         fcntl.ioctl(session.fd, termios.TIOCSWINSZ, struct.pack("HHHH", 2, 120, 0, 0))
         os.kill(session.pid, signal.SIGWINCH)
         session.write(b"\x1b[B")
-        input_line = b"cjsh> automenu-"
+        input_line = b"cjsh> automenu-tool2 "
         session.wait_for_normalized(input_line + b"\nMENU_STATUS_FIRST", start)
         output = normalize_terminal_output(bytes(session.output[start:]))
         redraw = output.rsplit(input_line, 1)[1]

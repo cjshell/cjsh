@@ -1195,7 +1195,7 @@ ic_private history_t* history_new(alloc_t* mem) {
     }
     h->mem = mem;
     h->auto_add = true;
-    h->fuzzy_case_sensitive = true;
+    h->fuzzy_case_sensitive = false;
     h->max_entries = IC_DEFAULT_HISTORY;
     h->file_max = IC_HISTORY_FILE_LIMIT_DEFAULT;
     return h;

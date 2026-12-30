@@ -253,7 +253,7 @@ ic_public bool ic_enable_history_duplicates(bool enable) {
 ic_public bool ic_enable_history_fuzzy_case_sensitive(bool enable) {
     ic_env_t* env = ic_get_env();
     if (env == NULL) {
-        return true;
+        return false;
     }
     return history_set_fuzzy_case_sensitive(env->history, enable);
 }
@@ -261,7 +261,7 @@ ic_public bool ic_enable_history_fuzzy_case_sensitive(bool enable) {
 ic_public bool ic_history_fuzzy_search_is_case_sensitive(void) {
     ic_env_t* env = ic_get_env();
     if (env == NULL) {
-        return true;
+        return false;
     }
     return history_is_fuzzy_case_sensitive(env->history);
 }
@@ -269,7 +269,7 @@ ic_public bool ic_history_fuzzy_search_is_case_sensitive(void) {
 ic_public size_t ic_set_history_preview_lines(size_t lines) {
     ic_env_t* env = ic_get_env();
     if (env == NULL) {
-        return 0;
+        return 1;
     }
     const size_t previous = env->history_preview_lines;
     env->history_preview_lines = lines;
@@ -278,7 +278,7 @@ ic_public size_t ic_set_history_preview_lines(size_t lines) {
 
 ic_public size_t ic_get_history_preview_lines(void) {
     const ic_env_t* env = ic_get_env();
-    return (env == NULL ? 0 : env->history_preview_lines);
+    return (env == NULL ? 1 : env->history_preview_lines);
 }
 
 ic_public bool ic_enable_history_preview(bool enable) {
@@ -536,7 +536,7 @@ ic_public bool ic_auto_tab_is_enabled(void) {
 ic_public size_t ic_set_completion_preview_lines(size_t lines) {
     ic_env_t* env = ic_get_env();
     if (env == NULL) {
-        return 0;
+        return 1;
     }
     const size_t previous = env->completion_preview_lines;
     env->completion_preview_lines = lines;
@@ -545,7 +545,7 @@ ic_public size_t ic_set_completion_preview_lines(size_t lines) {
 
 ic_public size_t ic_get_completion_preview_lines(void) {
     const ic_env_t* env = ic_get_env();
-    return (env == NULL ? 0 : env->completion_preview_lines);
+    return (env == NULL ? 1 : env->completion_preview_lines);
 }
 
 ic_public bool ic_enable_completion_preview(bool enable) {
@@ -593,7 +593,7 @@ ic_public bool ic_completion_click_accept_is_enabled(void) {
 ic_public ic_menu_highlight_mode_t ic_set_menu_highlight_mode(ic_menu_highlight_mode_t mode) {
     ic_env_t* env = ic_get_env();
     if (env == NULL) {
-        return IC_MENU_HIGHLIGHT_NONE;
+        return IC_MENU_HIGHLIGHT_SINGLE;
     }
 
     ic_menu_highlight_mode_t prev = env->menu_highlight_mode;
@@ -605,7 +605,7 @@ ic_public ic_menu_highlight_mode_t ic_set_menu_highlight_mode(ic_menu_highlight_
             env->menu_highlight_mode = mode;
             break;
         default:
-            env->menu_highlight_mode = IC_MENU_HIGHLIGHT_NONE;
+            env->menu_highlight_mode = IC_MENU_HIGHLIGHT_SINGLE;
             break;
     }
     return prev;
@@ -614,7 +614,7 @@ ic_public ic_menu_highlight_mode_t ic_set_menu_highlight_mode(ic_menu_highlight_
 ic_public ic_menu_highlight_mode_t ic_get_menu_highlight_mode(void) {
     ic_env_t* env = ic_get_env();
     if (env == NULL) {
-        return IC_MENU_HIGHLIGHT_NONE;
+        return IC_MENU_HIGHLIGHT_SINGLE;
     }
     return env->menu_highlight_mode;
 }
@@ -870,7 +870,7 @@ ic_public bool ic_enable_word_wrap(bool enable) {
 
 ic_public bool ic_word_wrap_is_enabled(void) {
     const ic_env_t* env = ic_get_env_if_initialized();
-    return env != NULL && env->word_wrap;
+    return (env == NULL ? true : env->word_wrap);
 }
 
 ic_public bool ic_set_line_wrap_marker(const char* marker) {

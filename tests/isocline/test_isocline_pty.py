@@ -5003,6 +5003,27 @@ def _part_6(binary: str) -> None:
     expected_tall_replacement = "m02 first line\n" + "\n".join(
         f"preview line {line:02d}" for line in range(2, 21)
     )
+    default_preview_result, default_preview_output = run_case(
+        binary,
+        "completion_many_menu_tall_default",
+        b"m\t" + DOWN + b"\r\r",
+        capture_output=True,
+        initial_rows=24,
+        initial_cols=80,
+    )
+    default_preview_render = normalize_terminal_output(default_preview_output)
+    _, default_ellipsis, after_default_ellipsis = default_preview_render.partition(
+        "pty> m02 first line..."
+    )
+    if (
+        default_preview_result != expected_tall_replacement
+        or not default_ellipsis
+        or not after_default_ellipsis.startswith("\nCompletions")
+    ):
+        raise AssertionError(
+            f"Expected a one-row default completion preview, got {default_preview_render!r}"
+        )
+
     capped_result, capped_output = run_case(
         binary,
         "completion_many_menu_tall_capped",

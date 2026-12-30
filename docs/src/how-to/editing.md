@@ -81,14 +81,14 @@ prompt row instead of above it, which is handy when your prompt renders a banner
 
 ## Whitespace, wrapping, and braces
 
-By default, cjsh wraps input at the last available column. Use `cjshopt word-wrap on` to keep words together as you type or resize the terminal.
+By default, cjsh keeps words together as you type or resize the terminal. Use `cjshopt word-wrap off` to wrap input at the last available column.
 Add that command to `~/.cjshrc` to keep the setting for future sessions.
 If a word is too wide for the next row, cjsh splits it across rows.
 Wrapping changes only the display. Your command keeps its original spaces and newlines.
 
 ```bash
 cjshopt visible-whitespace on|off|status              # show spaces as middle dots (default off)
-cjshopt word-wrap on|off|status                       # keep words together (default off)
+cjshopt word-wrap on|off|status                       # keep words together (default on)
 cjshopt line-wrap-marker '↪'                          # custom wrap glyph
 cjshopt line-wrap-marker ''                           # hide the wrap glyph
 cjshopt style_def ic-whitespace-char "<style>"        # style the whitespace marker
@@ -172,7 +172,7 @@ it, and `Esc` dismisses it until you press `Tab` again.
 ### Completion behaviour
 
 ```bash
-cjshopt completion-preview off|lines|status    # limit preview rows (default off)
+cjshopt completion-preview off|lines|status    # limit preview rows (default 1)
 cjshopt auto-tab on|off|status                  # insert unique matches automatically (default off)
 cjshopt completion-case on|off|status           # case-sensitive matching (default off)
 cjshopt completion-spell on|off|status          # spell correction (default on)

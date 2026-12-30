@@ -930,9 +930,12 @@ static int run_case(const char* scenario) {
          strcmp(scenario, "history_search_long_multiline_viewport") == 0 ||
          strcmp(scenario, "region_marking_multiline") == 0 ||
          strcmp(scenario, "completion_many_menu_multiline_replacement") == 0);
+    const bool default_preview_completion_case =
+        (strcmp(scenario, "completion_many_menu_tall_default") == 0);
     const bool capped_completion_case = (strcmp(scenario, "completion_many_menu_tall_capped") == 0);
     const bool tall_completion_case =
-        (capped_completion_case || strcmp(scenario, "completion_many_menu_tall_replacement") == 0 ||
+        (default_preview_completion_case || capped_completion_case ||
+         strcmp(scenario, "completion_many_menu_tall_replacement") == 0 ||
          strcmp(scenario, "completion_many_menu_tall_flattened") == 0 ||
          strcmp(scenario, "completion_many_menu_tall_wrapped_input") == 0 ||
          strcmp(scenario, "completion_many_menu_tall_marker_off") == 0 ||
@@ -946,7 +949,10 @@ static int run_case(const char* scenario) {
     (void)ic_enable_hint(false);
     (void)ic_enable_menu_controls(strstr(scenario, "completion") != NULL ||
                                   strstr(scenario, "_controls") != NULL);
-    (void)ic_enable_completion_preview(false);
+    if (!default_preview_completion_case &&
+        strcmp(scenario, "completion_many_menu_long_multiline") != 0) {
+        (void)ic_enable_completion_preview(false);
+    }
     (void)ic_enable_auto_tab(false);
     (void)ic_enable_completion_click_accept(true);
     (void)ic_set_mouse_clicking_mode(IC_MOUSE_CLICKING_SIMPLE);
@@ -1426,7 +1432,9 @@ static int run_case(const char* scenario) {
             (void)ic_enable_completion_preview(true);
         } else if (tall_completion_case) {
             g_completion_mode = COMPLETION_MODE_MANY_TALL_REPLACEMENT;
-            (void)ic_set_completion_preview_lines(capped_completion_case ? 2 : SIZE_MAX);
+            if (!default_preview_completion_case) {
+                (void)ic_set_completion_preview_lines(capped_completion_case ? 2 : SIZE_MAX);
+            }
             g_flatten_completion_display =
                 (strcmp(scenario, "completion_many_menu_tall_flattened") == 0);
             g_wrap_completion_input =
@@ -1520,6 +1528,7 @@ static int run_case(const char* scenario) {
         ic_history_add("history");
     } else if (strcmp(scenario, "history_search_wide_tag") == 0) {
         initial_input = "wide";
+        (void)ic_enable_history_preview(false);
         (void)ic_enable_history_tag_expansion(false);
         ic_set_history_search_sort(IC_HISTORY_SEARCH_SORT_METADATA_ASC, "project");
         ic_history_clear();

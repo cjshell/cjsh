@@ -914,19 +914,19 @@ bool ic_enable_history_auto_add(bool enable);
 /// Returns the previous setting.
 bool ic_enable_history_duplicates(bool enable);
 
-/// Configure whether the fuzzy history search menu matches case-sensitively (default: enabled).
+/// Configure whether the fuzzy history search menu matches case-sensitively (default: disabled).
 /// Returns the previous setting.
 bool ic_enable_history_fuzzy_case_sensitive(bool enable);
 
 /// Report whether the fuzzy history search menu currently matches case-sensitively.
 bool ic_history_fuzzy_search_is_case_sensitive(void);
 
-/// Expand the selected history command if it exceeds one row (default: false).
+/// Show the selected history command preview (default: enabled, 1 row).
 /// Return the previous setting.
 bool ic_enable_history_preview(bool enable);
 bool ic_history_preview_is_enabled(void);
 
-/// Set the preview limit in terminal rows. Use 0 to disable the preview.
+/// Set the preview limit in terminal rows (default: 1). Use 0 to disable the preview.
 /// Use SIZE_MAX to let the available terminal space set the limit.
 /// Return the previous limit.
 size_t ic_set_history_preview_lines(size_t lines);
@@ -1018,13 +1018,13 @@ bool ic_enable_auto_tab(bool enable);
 /// Return the current setting without changing it.
 bool ic_auto_tab_is_enabled(void);
 
-/// Show the selected completion in the input buffer when enabled (default: false).
+/// Show the selected completion in the input buffer (default: enabled, 1 row).
 /// Return the previous setting.
 bool ic_enable_completion_preview(bool enable);
 /// Return the current setting without changing it.
 bool ic_completion_preview_is_enabled(void);
 
-/// Set the preview limit in terminal rows. Use 0 to disable the preview.
+/// Set the preview limit in terminal rows (default: 1). Use 0 to disable the preview.
 /// Use SIZE_MAX to let the available terminal space set the limit.
 /// Return the previous limit.
 size_t ic_set_completion_preview_lines(size_t lines);
@@ -1069,8 +1069,8 @@ typedef enum ic_menu_highlight_mode_e {
     IC_MENU_HIGHLIGHT_REVERSE = 3,
 } ic_menu_highlight_mode_t;
 
-/// Configure syntax highlighting for completion and history menu items.
-/// `none` preserves the legacy unhighlighted menu, `single` highlights only
+/// Configure syntax highlighting for completion and history menu items (default: single).
+/// `none` keeps menu items unhighlighted, `single` highlights only
 /// the selected item, `all` highlights every rendered item, and `reverse`
 /// highlights every rendered item except the selected item.
 /// Returns the previous mode.
@@ -1199,7 +1199,7 @@ bool ic_enable_current_line_number_highlight(bool enable);
 /// Returns whether current line number highlighting is enabled.
 bool ic_current_line_number_highlight_is_enabled(void);
 
-/// Keep input words together when they fit on the next row. The default is off.
+/// Keep input words together when they fit on the next row. The default is on.
 /// Return the previous setting.
 bool ic_enable_word_wrap(bool enable);
 /// Return the current word wrap setting.

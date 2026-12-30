@@ -1936,7 +1936,7 @@ static bool test_history_fuzzy_case_toggle_via_api(void) {
     env->history = original;
     history_free(temp_history);
     (void)remove(history_path);
-    (void)ic_enable_history_fuzzy_case_sensitive(true);
+    (void)ic_enable_history_fuzzy_case_sensitive(false);
     return true;
 }
 
@@ -2078,7 +2078,8 @@ static bool test_line_wrapping_calculations(void) {
                 "resize should account for a wide marker that no longer fits its old row");
 
     sbuf_replace(sb, "ab  界界\nnext");
-    EXPECT_FALSE(ic_word_wrap_is_enabled(), "word wrapping should default to off");
+    EXPECT_TRUE(ic_word_wrap_is_enabled(), "word wrapping should default to on");
+    EXPECT_TRUE(ic_enable_word_wrap(false), "the previous setting should be on");
     EXPECT_FALSE(ic_enable_word_wrap(true), "the previous setting should be off");
     (void)sbuf_get_rc_at_pos(sb, 10, 2, 3, 2, 4, &rc);
     EXPECT_TRUE(rc.row == 0 && rc.col == 4, "menu text should keep fixed column boundaries");
@@ -2108,6 +2109,7 @@ static bool test_line_wrapping_calculations(void) {
     (void)sbuf_get_rc_at_pos(sb, 10, 2, 3, 2, 4, &rc);
     EXPECT_TRUE(rc.row == 0 && rc.col == 4,
                 "disabling word wrapping should restore column wrapping");
+    (void)ic_enable_word_wrap(true);
 
     sbuf_free(sb);
     return true;
@@ -3596,18 +3598,27 @@ static bool test_option_toggle_consistency(void) {
     EXPECT_FALSE(ic_enable_auto_tab(true), "auto-tab should report previously disabled state");
     EXPECT_TRUE(env->complete_autotab, "auto-tab flag should become enabled");
 
-    EXPECT_FALSE(ic_completion_preview_is_enabled(), "completion preview defaults to off");
-    EXPECT_FALSE(ic_enable_completion_preview(true),
-                 "completion preview enable should report previously disabled state");
+    EXPECT_TRUE(ic_completion_preview_is_enabled(), "completion preview defaults to on");
+    EXPECT_TRUE(ic_get_completion_preview_lines() == 1, "completion preview defaults to 1 row");
+    EXPECT_TRUE(ic_history_preview_is_enabled(), "history preview defaults to on");
+    EXPECT_TRUE(ic_get_history_preview_lines() == 1, "history preview defaults to 1 row");
+    EXPECT_FALSE(ic_history_fuzzy_search_is_case_sensitive(),
+                 "history fuzzy search defaults to case-insensitive");
+    EXPECT_TRUE(ic_enable_completion_preview(true),
+                "completion preview enable should report previously enabled state");
     EXPECT_TRUE(env->completion_preview_lines == SIZE_MAX,
                 "preview enable should use available rows");
     EXPECT_TRUE(ic_enable_completion_preview(false),
                 "completion preview disable should report previously enabled state");
     EXPECT_TRUE(env->completion_preview_lines == 0, "preview disable should clear the limit");
+    (void)ic_set_completion_preview_lines(1);
 
-    env->menu_highlight_mode = IC_MENU_HIGHLIGHT_NONE;
+    EXPECT_TRUE(ic_get_menu_highlight_mode() == IC_MENU_HIGHLIGHT_SINGLE,
+                "menu highlighting should default to single");
+    EXPECT_TRUE(ic_set_menu_highlight_mode(IC_MENU_HIGHLIGHT_NONE) == IC_MENU_HIGHLIGHT_SINGLE,
+                "menu highlighting setter should report previous single mode");
     EXPECT_TRUE(ic_get_menu_highlight_mode() == IC_MENU_HIGHLIGHT_NONE,
-                "menu highlighting should default to none");
+                "menu highlighting getter should report none mode");
     EXPECT_TRUE(ic_set_menu_highlight_mode(IC_MENU_HIGHLIGHT_SINGLE) == IC_MENU_HIGHLIGHT_NONE,
                 "menu highlighting setter should report previous none mode");
     EXPECT_TRUE(ic_get_menu_highlight_mode() == IC_MENU_HIGHLIGHT_SINGLE,
@@ -3623,8 +3634,8 @@ static bool test_option_toggle_consistency(void) {
     EXPECT_TRUE(
         ic_set_menu_highlight_mode((ic_menu_highlight_mode_t)999) == IC_MENU_HIGHLIGHT_REVERSE,
         "invalid menu highlighting mode should report previous mode");
-    EXPECT_TRUE(ic_get_menu_highlight_mode() == IC_MENU_HIGHLIGHT_NONE,
-                "invalid menu highlighting mode should reset to none");
+    EXPECT_TRUE(ic_get_menu_highlight_mode() == IC_MENU_HIGHLIGHT_SINGLE,
+                "invalid menu highlighting mode should reset to single");
 
     env->no_multiline_indent = false;
     EXPECT_TRUE(ic_enable_multiline_indent(false),

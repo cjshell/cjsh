@@ -142,7 +142,7 @@ class HistoryFileSizeTests(unittest.TestCase):
 
     def test_numeric_values(self) -> None:
         for size, file_size, limit in ((None, "6000", 6000), ("20000", "3000", 3000),
-                                       ("10", " +700 ", 700), (None, None, 1000),
+                                       ("10", " +700 ", 700), (None, None, 5000),
                                        ("2000", None, 2000), ("6000", None, 6000)):
             with self.subTest(HISTSIZE=size, HISTFILESIZE=file_size):
                 self.reset()

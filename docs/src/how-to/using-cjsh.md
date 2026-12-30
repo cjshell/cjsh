@@ -86,13 +86,13 @@ For a file argument such as `cjsh ./tool`, Tab also offers files without execute
 - **Accept:** `Enter` inserts the selection. `Esc` cancels and keeps your input.
 - **Empty prompt:** `Tab` offers unique commands from history, newest first.
 
-Completion menus show a preview of the selected command when previews are enabled, and the
+Completion menus show a one-row preview of the selected command by default, and the
 selected entry can be styled with the same syntax highlighter used for the command line.
 
 Common completion options:
 
 ```bash
-cjshopt completion-preview off|lines|status    # limit preview rows (default off)
+cjshopt completion-preview off|lines|status    # limit preview rows (default 1)
 cjshopt completion-case on|off|status          # case-sensitive matching (default off)
 cjshopt completion-spell on|off|status         # spell correction (default on)
 cjshopt completion-spell-enter on|off|status   # correct a unique misspelling on Enter (default off)
@@ -151,7 +151,7 @@ Two variables limit history:
 
 A `HISTSIZE` value that is negative, empty, or not a number also gives the file no limit when
 `HISTFILESIZE` is unset. If you share one history file with Bash, set both variables to the values
-that you use in Bash. Without these variables, cjsh keeps the newest 1,000 records.
+that you use in Bash. Without these variables, cjsh keeps the newest 5,000 records.
 
 Cjsh applies the file limit when an interactive session starts, when the limit changes, and when the session ends.
 During the session, cjsh appends each new entry. It removes old records when the
@@ -189,7 +189,7 @@ then press `Enter` to run the command or `Tab` to load it for editing. `Ctrl+U` 
 Use `tag::ci` to match entries whose `tag` metadata equals `ci`.
 While you type `tag::`, history search continues to match the other words in your query.
 
-History search truncates commands that exceed one row by default. Run `cjshopt history-preview 3`
+History search limits the selected command preview to one row by default. Run `cjshopt history-preview 3`
 to show up to three terminal rows of the selected command. Use `off` to disable the preview.
 Use `status` to check the current setting.
 
@@ -217,7 +217,7 @@ cjshopt history-search-case on|off|status
 cjshopt set-history-max <number|default|status>
 ```
 
-`set-history-max` accepts 0 to 5000 (default 1000). It limits the entries in the editor. It also
+`set-history-max` accepts 0 to 5000 (default 5000). It limits the entries in the editor. It also
 limits the history file when `HISTFILESIZE` is unset. A value of 0 stops new writes without erasing
 what is already saved.
 
