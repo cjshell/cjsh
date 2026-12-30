@@ -500,7 +500,7 @@ std::optional<std::string> get_next_command() {
         // commands or idle hooks may change bindings, paths, or the working
         // directory. refresh editor-facing state before handing control back.
         refresh_command_palette_entries();
-        cjsh_filesystem::reset_interactive_path_cache();
+        cjsh_filesystem::prepare_prompt_path_cache();
         const auto directory = history_working_directory();
         (void)ic_set_history_directory(directory.c_str());
         if (config::active_profile().history && config::history_enabled) {

@@ -282,6 +282,7 @@ class ScopedInteractivePathLookup {
 };
 
 void reset_interactive_path_cache();
+void prepare_prompt_path_cache();
 // Changes when a PATH lookup or the candidate list can give a different result.
 std::uint64_t path_lookup_generation();
 
