@@ -54,6 +54,7 @@ constexpr DialectProfile cjsh_profile(DialectProfile profile) {
     policy.expansion.preserve_substitution_quotes = true;
     policy.startup.home_from_passwd = true;
     policy.startup.interactive_huponexit = true;
+    policy.variables.export_shadowed_globals = true;
     policy.variables.reports_bad_subscripts = true;
     profile.enable({DialectFeature::ExtensionBuiltins});
     profile.grammar.reject_in_loop_variable = true;

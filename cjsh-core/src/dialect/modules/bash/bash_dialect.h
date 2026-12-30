@@ -95,6 +95,7 @@ constexpr DialectProfile bash_profile(DialectProfile profile) {
     policy.startup.suppress_first_boot = true;
     policy.variables.dynamic_comp_wordbreaks = true;
     policy.variables.dynamic_random = true;
+    policy.variables.export_shadowed_globals = true;
     policy.variables.hash_order = true;
     policy.variables.inherit_local_attributes = true;
     policy.variables.local_nameref = true;

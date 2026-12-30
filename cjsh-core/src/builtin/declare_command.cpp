@@ -877,6 +877,10 @@ void apply_export_attribute(const std::string& name, AttributeAction action, boo
     }
     if (local_scope) {
         interpreter->mark_local_as_exported(name);
+    } else if (config::dialect_policy().variables.export_shadowed_globals &&
+               variables.is_local_variable(name)) {
+        variables.export_shadowed_global(name);
+        return;
     } else {
         cjsh_env::mark_exported(name);
     }

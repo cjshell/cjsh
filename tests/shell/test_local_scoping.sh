@@ -410,6 +410,96 @@ else
     fail_test "unexported local (got '$OUT')"
 fi
 
+check_global_export() {
+    OUT=$("$CJSH_PATH" --no-config --dialect "$1" -c "$3" 2>&1)
+    STATUS=$?
+    if [ "$STATUS" -eq 0 ] && [ "$OUT" = "$4" ]; then
+        pass_test "declare -gx $2 in $1"
+    else
+        fail_test "declare -gx $2 in $1 (status $STATUS, expected '$4', got '$OUT')"
+    fi
+}
+
+for dialect in cjsh bash; do
+    check_global_export "$dialect" "sets or preserves the hidden global" '
+        unset MODE SAVED KEEP
+        MODE=original
+        export SAVED=original
+        KEEP=original
+        child() { printenv MODE; printenv SAVED; printenv KEEP; }
+        configure() {
+            local MODE=temporary SAVED=temporary KEEP=temporary
+            declare -gx MODE=final SAVED=final KEEP || return 1
+            echo "inside=$MODE,$SAVED,$KEEP"
+            child
+        }
+        configure || exit 1
+        echo "outside=$MODE,$SAVED,$KEEP"
+        child
+    ' "$(printf '%s\n' inside=temporary,temporary,temporary final temporary original \
+        outside=final,final,original final final original)"
+
+    check_global_export "$dialect" "exports through bare locals and keeps assigned locals" '
+        export MODE=old EMPTY=old VALUE=old
+        child() { sh -c "echo \${MODE-unset},\${EMPTY-unset},\${VALUE-unset}"; }
+        inner() {
+            local MODE EMPTY= VALUE
+            declare -gx MODE=final EMPTY=final VALUE=final || return 1
+            echo "${MODE-unset},${EMPTY-unset},${VALUE-unset}"
+            child
+        }
+        outer() {
+            local MODE EMPTY VALUE=outer
+            inner || return 1
+            child
+            MODE=later
+            child
+        }
+        outer || exit 1
+        child
+    ' "$(printf '%s\n' unset,,unset final,,outer final,final,outer later,final,outer final,final,final)"
+
+    check_global_export "$dialect" "and declare -g +x leave assigned locals exported" '
+        export MODE=old SAVED=old EMPTY=old VALUE=old
+        child() { sh -c "echo \${MODE-unset},\${SAVED-unset},\${EMPTY-unset},\${VALUE-unset}"; }
+        inner() {
+            local MODE SAVED EMPTY= VALUE
+            declare -gx SAVED=final || return 1
+            declare -g +x MODE=final SAVED EMPTY=final VALUE=final || return 1
+            child
+        }
+        outer() {
+            local MODE SAVED EMPTY VALUE=outer
+            inner || return 1
+            child
+        }
+        outer || exit 1
+        echo "$MODE,$SAVED,$EMPTY,$VALUE"
+        child
+    ' "$(printf '%s\n' unset,unset,,outer unset,unset,unset,outer \
+        final,final,final,final unset,unset,unset,unset)"
+
+    check_global_export "$dialect" "preserves nested exports and an unset global" '
+        unset MODE LATER
+        inner() {
+            local -x MODE=inner LATER=temporary
+            declare -gx MODE+=final LATER || return 1
+            printenv MODE
+        }
+        outer() {
+            local -x MODE=outer
+            inner || return 1
+            printenv MODE
+        }
+        outer || exit 1
+        echo "$MODE,${LATER-unset}"
+        printenv MODE
+        declare -p LATER
+        LATER=assigned
+        printenv LATER
+    ' "$(printf 'inner\nouter\nfinal,unset\nfinal\ndeclare -x LATER\nassigned')"
+done
+
 # As in bash, declare -g +x changes the hidden global, and a reference exports its target name.
 OUT=$("$CJSH_PATH" --dialect=bash --no-config -c 'export P=1 Q=1; child() { sh -c "echo \${P-unset}\${Q-unset}"; }
 a() { local P=2; declare -g +x P; child; }; a; child
