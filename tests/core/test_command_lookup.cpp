@@ -246,9 +246,7 @@ bool test_builtin_resolution(const fs::path& root) {
              ok;
     }
     const auto described = run_builtin(command_without_describer, {"command", "-v", "cjshopt"});
-    ok = expect(described.output == "cjshopt\n",
-                "command -v preserves builtin output") &&
-         ok;
+    ok = expect(described.output == "cjshopt\n", "command -v preserves builtin output") && ok;
     ok = expect(run_builtin(which_command, {"which", "echo"}).output ==
                     "echo is a cjsh builtin (custom implementation)\n",
                 "which preserves custom builtin precedence") &&
