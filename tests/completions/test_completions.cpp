@@ -46,6 +46,9 @@
 #include <limits>
 #include <memory>
 #include <optional>
+#include <regex>
+#include <set>
+#include <sstream>
 #include <string>
 #include <string_view>
 #include <system_error>
@@ -76,6 +79,7 @@
 #include "shell_env.h"
 #include "string_utils.h"
 #include "suggestion_utils.h"
+#include "usage.h"
 extern "C" {
 #include "common.h"
 #include "completions.h"
@@ -4051,6 +4055,11 @@ static bool test_builtin_argument_completions() {
             {"echo ${ZZ_VIS", "ZZ_VISIBLE}"},
             {"echo \"$ZZ_VIS", "ZZ_VISIBLE"},
             {"echo $?", "?"},
+            {"set -e -E", "-E "},
+            {"read -n 1 -N", "-N "},
+            {"complete -P x -A func", "function "},
+            {"complete -A func", "function "},
+            {"compopt -o nosp", "nospace "},
         };
         for (const auto& [input, replacement] : cases) {
             (void)run_completion_generation(input, &cjsh_default_completer, 256);
@@ -4300,6 +4309,10 @@ static bool test_directory_only_completion_entry_types() {
             {"cd ", {"dir-link/", "real-dir/"}},
             {"cd .", {".hidden-dir/"}},
             {"cd d", {"dir-link/"}},
+            {"cd -", {"-L ", "-P ", "-e "}},
+            {"pushd ", {"broken-link ", "dir-link/", "file-link ", "plain-file ", "real-dir/"}},
+            {"source ", {"broken-link ", "dir-link/", "file-link ", "plain-file ", "real-dir/"}},
+            {"source --", {"--dialect "}},
             {"cat ./",
              {".hidden-dir/", "broken-link ", "dir-link/", "file-link ", "plain-file ",
               "real-dir/"}},
@@ -4385,6 +4398,175 @@ static bool test_directory_only_completion_skips_file_stats() {
     config::interactive_mode = previous_interactive;
     std::error_code ec;
     (void)fs::remove_all(root, ec);
+    return ok;
+}
+
+// Read the options that a help text documents. Usage lines use [-abc], [-a value] and [--name].
+// Other lines start with the options that they describe.
+static std::set<std::string> documented_options(const std::string& name, const std::string& help) {
+    static const std::regex usage_option(R"((^|[^\w<+-])(-{1,2})\+?([A-Za-z][\w-]*))");
+    static const std::regex line_option(R"(^\s*(--?[A-Za-z][\w-]*|\+[a-z](?=\s)))");
+    static const std::regex next_option(R"(^(?:, |/)(--?[A-Za-z][\w-]*))");
+    std::set<std::string> options;
+    const auto add = [&](const std::string& option) {
+        const bool stack_index = option == "-N" && help.find("+N") != std::string::npos;
+        const bool signal_name = name == "kill" && option == "-SIGNAL";
+        if (option == "--help" || stack_index || signal_name) {
+            return;
+        }
+        if (option[0] == '-' && option[1] != '-') {
+            for (const char letter : option.substr(1)) {
+                options.insert(std::string("-") + letter);
+            }
+        } else {
+            options.insert(option);
+        }
+    };
+    std::istringstream lines(help);
+    bool usage = false;
+    for (std::string line; std::getline(lines, line);) {
+        if (line.find("unsupported on this platform") != std::string::npos) {
+            continue;
+        }
+        usage = line.rfind("Usage:", 0) == 0 || (usage && line.rfind("       " + name, 0) == 0);
+        if (usage) {
+            for (std::sregex_iterator it(line.begin(), line.end(), usage_option), end; it != end;
+                 ++it) {
+                add((*it)[2].str() + (*it)[3].str());
+            }
+            continue;
+        }
+        std::smatch match;
+        if (std::regex_search(line, match, line_option)) {
+            add(match[1]);
+            for (std::string rest = match.suffix(); std::regex_search(rest, match, next_option);
+                 rest = match.suffix()) {
+                add(match[1]);
+            }
+        }
+    }
+    return options;
+}
+
+static bool test_completions_match_help() {
+    const char* test_name = "completions_match_help";
+    const auto option_kind = builtin_completions::EntryKind::Option;
+    auto previous_shell = std::move(shell);
+    const bool previous_interactive = config::interactive_mode;
+    config::interactive_mode = false;
+    shell = std::make_unique<Shell>();
+    const bool ok = [&] {
+        const auto output_of = [&](const std::string& command) {
+            std::ostringstream output;
+            auto* previous = std::cout.rdbuf(output.rdbuf());
+            const int status = shell->execute(command);
+            std::cout.rdbuf(previous);
+            return status == 0 ? output.str() : std::string{};
+        };
+        const auto offered_options = [](const builtin_completions::CommandDoc& doc) {
+            std::set<std::string> names;
+            for (const auto& entry : doc.entries) {
+                if (entry.kind == builtin_completions::EntryKind::Option) {
+                    for (auto name : completion_specs::entry_names(entry)) {
+                        if (name.size() > 1 && name.back() == '=') {
+                            name.pop_back();
+                        }
+                        names.insert(name);
+                    }
+                }
+            }
+            return names;
+        };
+        bool matches = true;
+        const auto report = [&](const std::string& message) {
+            log_failure(test_name, message.c_str());
+            matches = false;
+        };
+
+        std::set<std::string> overview;
+        std::istringstream overview_lines(output_of("help"));
+        for (std::string line; std::getline(overview_lines, line);) {
+            constexpr size_t kNameColumn = 24;
+            if (line.rfind("  ", 0) == 0 && line.size() > kNameColumn) {
+                std::istringstream names(line.substr(0, kNameColumn));
+                for (std::string name; names >> name;) {
+                    overview.insert(name);
+                }
+            }
+        }
+
+        std::istringstream builtins(output_of("enable -a"));
+        size_t count = 0;
+        for (std::string line; std::getline(builtins, line); ++count) {
+            const std::string name = line.substr(line.rfind(' ') + 1);
+            if (overview.count(name) == 0) {
+                report("the help overview must list " + name);
+            }
+            const auto* doc = builtin_completions::lookup_builtin_command_doc(name);
+            if (doc == nullptr) {
+                report("completions must describe " + name);
+                continue;
+            }
+            const auto label = [&](const std::string& option) {
+                std::string text = name;
+                return text.append(1, ' ').append(option);
+            };
+            const auto documented = documented_options(name, output_of("help -- " + name));
+            const auto offered = offered_options(*doc);
+            for (const auto& option : documented) {
+                if (offered.count(option) == 0) {
+                    report("completions must offer " + label(option));
+                }
+            }
+            for (const auto& option : offered) {
+                // The kill entries also contain signals and process IDs.
+                if (option[0] == '-' && option != "--" && name != "kill" &&
+                    documented.count(option) == 0) {
+                    report("the help text must describe " + label(option));
+                }
+            }
+        }
+        EXPECT_TRUE(count > 60, test_name, "enable must list the native builtins");
+
+        EXPECT_TRUE(output_of("help").find("generated_completions") != std::string::npos, test_name,
+                    "the help overview must name the completion cache");
+        for (const char* preview : {"completion-preview", "history-preview"}) {
+            if (cjshopt_subcommand_usage(preview).find("<on|off|") == std::string::npos) {
+                report(std::string("the usage must list all values of cjshopt ") + preview);
+            }
+        }
+
+        // Tab must not offer an option name that set -o rejects.
+        const auto* set_doc = builtin_completions::lookup_builtin_command_doc("set");
+        for (const auto& entry : set_doc->entries) {
+            if (entry.text[0] != '-' && entry.text[0] != '+' &&
+                shell->execute("(set -o " + entry.text + ") 2>/dev/null") != 0) {
+                report("set -o must accept " + entry.text);
+            }
+        }
+
+        const std::string usage = get_usage();
+        const auto offered =
+            offered_options(*builtin_completions::lookup_builtin_command_doc("cjsh"));
+        for (const auto& descriptor : get_shell_option_descriptors()) {
+            if (descriptor.short_flag == 0 || descriptor.zsh_only) {
+                continue;
+            }
+            const std::string option = std::string("-") + descriptor.short_flag;
+            if (offered.count(option) == 0) {
+                report("completions must offer cjsh " + option);
+            }
+            if (!std::regex_search(usage, std::regex("\\s-[A-Za-z]*" + option.substr(1)))) {
+                report("cjsh --help must list " + option);
+            }
+            if (!has_entry(set_doc, option, option_kind)) {
+                report("completions must offer set " + option);
+            }
+        }
+        return matches;
+    }();
+    shell = std::move(previous_shell);
+    config::interactive_mode = previous_interactive;
     return ok;
 }
 
@@ -4920,6 +5102,7 @@ static const test_case_t kTests[] = {
     {"directory_only_completion_entry_types", test_directory_only_completion_entry_types},
     {"directory_only_completion_skips_file_stats", test_directory_only_completion_skips_file_stats},
     {"builtin_docs", test_builtin_docs},
+    {"completions_match_help", test_completions_match_help},
 };
 
 int main() {

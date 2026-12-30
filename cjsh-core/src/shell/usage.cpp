@@ -55,7 +55,7 @@ std::string get_usage() {
         << "      --dialect NAME        Select cjsh, posix (sh), bash, or zsh\n"
         << "      --posix               Select POSIX.1-2024 mode\n"
         << "      -s stdin, -v verbose, -C noclobber, -m monitor, -h hashall\n"
-        << "      -abBCEefhHmnuvx / +abBCEefhHmnuvx, -o / +o OPTION\n"
+        << "      -abBCEefhHmnPTuvx / +abBCEefhHmnPTuvx, -o / +o OPTION\n"
         << "      -O / +O OPTION        Enable/disable a shopt option\n"
         << "      Short options have the same meanings in every dialect.\n"
         << "\n"

@@ -85,6 +85,7 @@ std::string get_help() {
         {"version", "Show cjsh version and build information"},
         {"exit / quit / bye", "Leave the shell with an optional exit status"},
         {"restart", "Re-exec cjsh in place (use --no-flags for a fresh launch)"},
+        {"logout", "Leave a login shell with an optional exit status"},
 
         // Script execution
         {"eval", "Evaluate a string as shell code"},
@@ -93,6 +94,8 @@ std::string get_help() {
         {"coproc", "Run a command asynchronously with a two-way pipe"},
         {"command", "Execute command bypassing functions and aliases"},
         {"builtin", "Run a builtin directly, bypassing functions and PATH"},
+        {"enable", "Enable, disable, or list builtins"},
+        {"caller", "Show the context of the current subroutine call"},
 
         // Variables and environment
         {"set", "Adjust shell options or positional parameters"},
@@ -103,22 +106,27 @@ std::string get_help() {
         {"local", "Declare local variables inside functions"},
         {"declare / typeset", "Set variable attributes and values"},
         {"readonly", "Mark variables as read-only"},
+        {"let", "Evaluate arithmetic expressions"},
 
         // Input/output
         {"read", "Read user input into variables"},
+        {"mapfile / readarray", "Read lines into an indexed array"},
         {"getopts", "Parse positional parameters as short options"},
 
         // Aliases and abbreviations
         {"alias", "Create or list command aliases"},
         {"unalias", "Remove command aliases"},
-        {"abbr", "Create or list command abbreviations"},
-        {"unabbr", "Remove command abbreviations"},
+        {"abbr / abbreviate", "Create or list command abbreviations"},
+        {"unabbr / unabbreviate", "Remove command abbreviations"},
 
         // Command lookup and caching
         {"type", "Explain how a command name will be resolved"},
         {"which", "Locate commands and executables"},
         {"hash", "Cache command lookups or display the cache"},
         {"generate-completions", "Regenerate cached completion metadata"},
+        {"complete", "Define how to complete the arguments of a command"},
+        {"compgen", "Print completion matches for a word"},
+        {"compopt", "Show or change the completion options of a command"},
 
         // History
         {"history", "Display command history"},
@@ -154,6 +162,7 @@ std::string get_help() {
         // Shell customization
         {"cjshopt", "Generate config files and adjust cjsh options"},
         {"cjsh-widget", "Drive the line editor from shell code"},
+        {"bind", "Show or change Readline key bindings"},
         {"hook", "Manage shell hooks (precmd, preexec, chpwd, idle)"}};
 
     if (cjsh_filesystem::is_first_boot()) {
@@ -196,7 +205,7 @@ std::string get_help() {
         << "  ~/.cjshrc           Interactive configuration (aliases, prompt/editor settings).\n";
     output << "  ~/.cjlogout         Optional logout script sourced on exit.\n";
     output << "  ~/.config/cjsh/     Optional alternate config root for generated files.\n";
-    output << "  ~/.cache/cjsh/      Cache directory (history.txt, exec cache).\n";
+    output << "  ~/.cache/cjsh/      Cache directory (history.txt, generated_completions).\n";
     output << "  ~/.cache/cjsh/.first_boot  Marker used to suppress the first-run banner.\n";
     output << "  approot [target]    Jump directly to cjsh config/cache/history/"
               "firstboot/completion roots or the cjsh executable,\n"

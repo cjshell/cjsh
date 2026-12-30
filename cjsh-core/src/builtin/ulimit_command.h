@@ -32,6 +32,15 @@
 #include <string>
 #include <vector>
 
+struct UlimitSelector {
+    char short_option;
+    const char* long_option;
+    const char* description;
+};
+
+// The resource selectors that this platform supports.
+std::vector<UlimitSelector> ulimit_selectors();
+
 int ulimit_command(const std::vector<std::string>& args);
 
 #endif  // CJSH_CORE_SRC_BUILTIN_ULIMIT_COMMAND_H

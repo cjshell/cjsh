@@ -457,6 +457,16 @@ int handle_unsupported_option(const OptionDescriptor& entry) {
 
 }  // namespace
 
+std::vector<UlimitSelector> ulimit_selectors() {
+    std::vector<UlimitSelector> selectors;
+    for (const auto& entry : kOptionTable) {
+        if (entry.available) {
+            selectors.push_back({entry.short_opt, entry.long_opt, entry.description});
+        }
+    }
+    return selectors;
+}
+
 int ulimit_command(const std::vector<std::string>& args) {
     if (builtin_handle_help(args, ulimit_help_text(), BuiltinHelpScanMode::AnyArgument)) {
         return 0;

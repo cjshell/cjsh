@@ -245,7 +245,7 @@ bool option_is_non_posix(ShellOption option) {
 
 int set_command(const std::vector<std::string>& args, Shell* shell) {
     if (builtin_handle_help(
-            args, {"Usage: set [-+abBCEefhHmnuvx] [-+o [option]] [--|-] [ARG ...]",
+            args, {"Usage: set [-+abBCEefhHmnPTuvx] [-+o [option]] [--|-] [ARG ...]",
                    "Set or unset shell options and positional parameters.",
                    "",
                    "Options:",
@@ -260,6 +260,8 @@ int set_command(const std::vector<std::string>& args, Shell* shell) {
                    "  -H              Enable ! style history expansion (histexpand)",
                    "  -m              Enable job-control monitor mode (monitor)",
                    "  -n              Read commands without executing them (noexec)",
+                   "  -P              Resolve symbolic links in cd and pwd (physical)",
+                   "  -T              Inherit DEBUG and RETURN traps in functions (functrace)",
                    "  -u              Treat unset variables as errors (nounset)",
                    "  -v              Print shell input lines as they are read (verbose)",
                    "  -x              Print commands before execution (xtrace)",

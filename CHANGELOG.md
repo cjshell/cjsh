@@ -39,6 +39,25 @@ date where available and the tag date otherwise, in the tag's local time zone.
 
 ## [Unreleased]
 
+### Added
+
+- Keep a dialect across later definitions with `cjshopt dialect NAME --sticky`. Use `cjshopt dialect NAME { ... }` to change the dialect for one block.
+- Run Zsh line editor widgets in the `zsh` dialect. Use `zle` and `bindkey` to register widgets and manage Emacs and Vi keymaps.
+  Widgets support recursive editing, interrupts, and file descriptor handlers through `zle -F`.
+- Run Zsh completion functions through `compinit`, `compdef`, and `compadd`.
+- Load Zsh functions with `autoload`, and run hook arrays with `add-zsh-hook`.
+- Load built-in Zsh modules with `zmodload`, such as `zsh/datetime`, `zsh/mathfunc`, `zsh/parameter`, and `zsh/zleparameter`.
+- Expand Zsh prompt variables and percent escapes in prompts, `print -P`, and `${(%)name}`.
+- Track Zsh history events with `fc`, `history`, and `print`. Read saved editor lines with `read -z` and `getln`.
+- Support indirect Zsh parameters with `(P)`, nested subscripts, more parameter flags, equals expansion, and numeric sorting of filenames.
+- Support Zsh `MULTIOS` redirections, `NULLCMD`, and `READNULLCMD`.
+- Support the Zsh `-` and `noglob` command prefixes, `ARGV0`, arguments to `source` and `.`, and `PATH_DIRS`.
+- Disown Zsh jobs with `&!` or `&|`. Support `NOTIFY`, `CHECK_JOBS`, `CHECK_RUNNING_JOBS`, `AUTO_CONTINUE`, and `jobs -Z`.
+- Add a 3D playground and a demo for each feature to the documentation site.
+- Offer completions for the options of `bind`, `compgen`, `complete`, `compopt`, `enable`, and `mapfile`.
+  Add the missing options of other builtins, such as `read -a` and `history -d`.
+- Document `CJSH_BROWSER_SEARCH_URL`, which selects the search engine for **Open buffer in browser**.
+
 ### Changed
 
 - Set the default `completion-preview` and `history-preview` limits to 1 row.
@@ -65,6 +84,17 @@ date where available and the tag date otherwise, in the tag's local time zone.
 - Keep empty arguments in the agent executor command and in `BROWSER`.
 - Keep an escaped space at the end of a suggested command.
 - `cjshopt agent-mode set` reports an option without a value. It no longer ignores the option.
+- Count whole characters for `read -n` and `read -N` in native and Bash modes when the locale supports them.
+- Keep the elements of an associative array when `read -a` or `compgen -V` rejects it.
+- Keep the array when `mapfile -u` names a closed descriptor.
+- Enable `dotglob` when `GLOBIGNORE` contains only colons.
+- Match `.` and `..` only in a directory when `globskipdots` is off.
+- Preserve the input of a Zsh pipeline. Check descriptor changes in the order of the redirections.
+- Treat completion options that differ only in case as different options. For example, `set -e` no longer hides `-E`.
+- Stop offering `globstar` and `huponexit` for `set -o`, which rejects them. `ulimit` completions show only the limits that the platform supports.
+- List all builtins in the `help` overview. Show `-P` and `-T` in the help for `cjsh` and `set`, and `on` in the usage of `completion-preview` and `history-preview`.
+- Show the word movement keys that work on macOS in the `F1` help.
+- Describe the `-C` and `-c` options in the help for `mapfile` and `readarray`.
 
 ### Security
 

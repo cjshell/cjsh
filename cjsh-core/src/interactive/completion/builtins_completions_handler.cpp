@@ -40,9 +40,11 @@
 #include "cjsh_filesystem.h"
 #include "cjshopt_registry.h"
 #include "completion_utils.h"
+#include "compspec.h"
 #include "job_control.h"
 #include "shell_dialect.h"
 #include "signal_handler.h"
+#include "ulimit_command.h"
 
 namespace builtin_completions {
 namespace {
@@ -86,6 +88,37 @@ CompletionEntry make_positional(std::string name, std::string description, Value
 
 CompletionEntry make_subcommand(std::string text, std::string description) {
     return CompletionEntry{std::move(text), std::move(description), EntryKind::Subcommand};
+}
+
+// The options that complete and compgen share.
+std::vector<CompletionEntry> make_compspec_options(std::vector<CompletionEntry> entries) {
+    auto add_value = [&](std::string option, std::string description, ValueType type,
+                         std::string value) -> CompletionEntry& {
+        return entries.emplace_back(make_value_option(std::move(option), {}, std::move(description),
+                                                      ValueRequirement::Required, type,
+                                                      std::move(value)));
+    };
+    auto& actions = add_value("-A", "Add matches from an action", ValueType::Enum, "ACTION");
+    for (const auto& action : bash_completion::kActions) {
+        actions.value.choices.emplace_back(action.first);
+    }
+    auto& options = add_value("-o", "Set a completion option", ValueType::Enum, "OPTION");
+    options.value.choices.assign(bash_completion::kCompOptNames.begin(),
+                                 bash_completion::kCompOptNames.end());
+    (void)add_value("-C", "Add the output of a command", ValueType::Text, "COMMAND");
+    (void)add_value("-F", "Call a function to supply matches", ValueType::Text, "FUNCTION");
+    (void)add_value("-G", "Add file names that match a pattern", ValueType::Text, "GLOBPAT");
+    (void)add_value("-P", "Add a prefix to each match", ValueType::Text, "PREFIX");
+    (void)add_value("-S", "Add a suffix to each match", ValueType::Text, "SUFFIX");
+    (void)add_value("-W", "Add words from a list", ValueType::Text, "WORDLIST");
+    (void)add_value("-X", "Remove matches that fit a pattern", ValueType::Text, "FILTERPAT");
+    for (const auto& [name, flag] : bash_completion::kActions) {
+        if (flag != '\0') {
+            entries.push_back(
+                make_option(std::string("-") + flag, "Use the " + std::string(name) + " action"));
+        }
+    }
+    return entries;
 }
 
 constexpr const char kKillSummary[] = "Send signals to processes or jobs";
@@ -313,7 +346,20 @@ const std::unordered_map<std::string, CommandDoc>& builtin_command_docs() {
              make_option("--no-colors", "Disable color output"),
              make_option("-N", "Skip sourcing ~/.cjshrc"),
              make_option("--no-source", "Skip sourcing ~/.cjshrc"),
-             make_option("-O", "Enable a shopt option"),
+             make_option("-a", "Export modified variables automatically"),
+             make_option("-b", "Report background job status immediately"),
+             make_option("-B", "Enable brace expansion"),
+             make_option("-e", "Exit on error"),
+             make_option("-E", "Inherit the ERR trap in functions and subshells"),
+             make_option("-f", "Disable pathname expansion"),
+             make_option("-P", "Resolve symbolic links in cd and pwd"),
+             make_option("-T", "Inherit DEBUG and RETURN traps in functions"),
+             make_option("-u", "Treat unset variables as errors"),
+             make_option("-x", "Print commands before execution"),
+             make_value_option("-o", {}, "Enable a named shell option", ValueRequirement::Required,
+                               ValueType::Text, "OPTION"),
+             make_value_option("-O", {}, "Enable a shopt option", ValueRequirement::Required,
+                               ValueType::Text, "OPTION"),
              make_option("--no-completions", "Disable tab completions"),
              make_option("--no-completion-learning", "Disable on-demand completion learning"),
              make_option("--no-smart-cd", "Disable interactive cd suggestions"),
@@ -345,7 +391,10 @@ const std::unordered_map<std::string, CommandDoc>& builtin_command_docs() {
         add_doc("continue", "Advance to the next loop iteration", {});
         add_doc("return", "Exit the current function with an optional status", {});
 
-        add_doc("cd", "Change the current directory", {});
+        add_doc("cd", "Change the current directory",
+                {make_option("-L", "Keep the logical path (default)"),
+                 make_option("-P", "Resolve symbolic links to the physical path"),
+                 make_option("-e", "With -P, return 1 if the new physical path is unknown")});
         add_doc("approot", "Change directory to cjsh app roots",
                 {make_option("-p", "Print resolved directory without changing to it"),
                  make_option("--print", "Print resolved directory without changing to it"),
@@ -367,9 +416,15 @@ const std::unordered_map<std::string, CommandDoc>& builtin_command_docs() {
                  make_subcommand("cjlogout", "Alias for logout"),
                  make_subcommand("home", "Go to the HOME directory"),
                  make_subcommand("cjsh", "Go to the current cjsh executable directory")});
-        add_doc("pushd", "Push the current directory onto a stack", {});
-        add_doc("popd", "Pop the top directory from the stack", {});
-        add_doc("dirs", "Display the directory stack", {});
+        add_doc("pushd", "Push the current directory onto a stack",
+                {make_option("-n", "Change only the stack")});
+        add_doc("popd", "Pop the top directory from the stack",
+                {make_option("-n", "Change only the stack")});
+        add_doc("dirs", "Display the directory stack",
+                {make_option("-c", "Clear the directory stack"),
+                 make_option("-l", "Show the full HOME path"),
+                 make_option("-p", "Print one entry per line"),
+                 make_option("-v", "Print one numbered entry per line")});
         add_doc("pwd", "Print the current working directory",
                 {make_option("-L", "Use logical path from PWD"),
                  make_option("--logical", "Use logical path from PWD"),
@@ -381,7 +436,9 @@ const std::unordered_map<std::string, CommandDoc>& builtin_command_docs() {
                 {make_option("-n", "Suppress trailing newline"),
                  make_option("-e", "Enable backslash escapes"),
                  make_option("-E", "Disable backslash escapes")});
-        add_doc("printf", "Format and print data", {});
+        add_doc("printf", "Format and print data",
+                {make_value_option("-v", {}, "Store the output in a variable",
+                                   ValueRequirement::Required, ValueType::Text, "VAR")});
 
         add_doc("true", "Exit with a zero status", {});
         add_doc("false", "Exit with a non-zero status", {});
@@ -391,7 +448,12 @@ const std::unordered_map<std::string, CommandDoc>& builtin_command_docs() {
             "local", "Declare variables local to the current function",
             {make_option("-a", "Declare indexed arrays"),
              make_option("-A", "Declare associative arrays"), make_option("-n", "Declare namerefs"),
-             make_option("-r", "Mark names readonly"), make_option("-x", "Mark names exported")});
+             make_option("-r", "Mark names readonly"), make_option("-x", "Mark names exported"),
+             make_option("-i", "Treat values as integers"),
+             make_option("-l", "Convert values to lowercase"),
+             make_option("-u", "Convert values to uppercase"),
+             make_option("-I", "Inherit the value and attributes of the previous scope"),
+             make_option("-p", "Print local variables")});
         add_doc(
             "declare", "Set variable attributes and values",
             {make_option("-a", "Declare indexed arrays"),
@@ -400,15 +462,20 @@ const std::unordered_map<std::string, CommandDoc>& builtin_command_docs() {
              make_option("-F", "List function names"),
              make_option("-g", "Force global scope inside functions"),
              make_option("-p", "Print declarations"), make_option("-r", "Mark names readonly"),
-             make_option("-x", "Mark names exported"),
-             make_option("+x", "Remove export attribute")});
+             make_option("-x", "Mark names exported"), make_option("+x", "Remove export attribute"),
+             make_option("-c", "Capitalize values"), make_option("-i", "Treat values as integers"),
+             make_option("-l", "Convert values to lowercase"),
+             make_option("-u", "Convert values to uppercase"),
+             make_option("-I", "Inherit the value and attributes of the previous scope")});
         add_alias("typeset", "declare");
         add_doc("coproc", "Run a command asynchronously with a two-way pipe", {});
         add_doc("export", "Export environment variables",
-                {make_option("-p", "Print exported variables in reusable form")});
+                {make_option("-p", "Print exported variables in reusable form"),
+                 make_option("-f", "Export functions"),
+                 make_option("-n", "Remove the export attribute")});
         add_doc("unset", "Remove variables from the environment",
                 {make_option("-n", "Unset the nameref attribute"),
-                 make_option("-v", "Select variables")});
+                 make_option("-v", "Select variables"), make_option("-f", "Select functions")});
         add_doc("set", "Configure shell options or positional parameters",
                 {make_option("-e", "Exit immediately on errors"),
                  make_option("+e", "Disable exit-on-error"),
@@ -428,15 +495,33 @@ const std::unordered_map<std::string, CommandDoc>& builtin_command_docs() {
                  make_option("+a", "Stop auto-exporting variables"),
                  make_option("-o", "Set option by name"),
                  make_option("+o", "Unset option by name"),
-                 make_option("globstar", "Enable recursive '**' glob expansion"),
-                 make_option("huponexit", "Send SIGHUP to jobs when the shell exits"),
+                 make_option("-b", "Report background job status immediately"),
+                 make_option("+b", "Stop immediate job status reports"),
+                 make_option("-B", "Enable brace expansion"),
+                 make_option("+B", "Disable brace expansion"),
+                 make_option("-E", "Inherit the ERR trap in functions and subshells"),
+                 make_option("+E", "Stop ERR trap inheritance"),
+                 make_option("-h", "Cache command locations"),
+                 make_option("+h", "Stop caching command locations"),
+                 make_option("-H", "Enable history expansion"),
+                 make_option("+H", "Disable history expansion"),
+                 make_option("-m", "Enable job-control monitor mode"),
+                 make_option("+m", "Disable job-control monitor mode"),
+                 make_option("-P", "Resolve symbolic links in cd and pwd"),
+                 make_option("+P", "Keep logical paths in cd and pwd"),
+                 make_option("-T", "Inherit DEBUG and RETURN traps in functions"),
+                 make_option("+T", "Stop DEBUG and RETURN trap inheritance"),
                  make_option("pipefail", "Return the last non-zero pipeline status"),
                  make_option("--errexit-severity=", "Set errexit sensitivity level"),
                  make_option("--", "Treat remaining arguments as positional parameters")});
 
         add_doc("shift", "Rotate positional parameters", {});
 
-        add_doc("source", "Execute commands from a file in the current shell", {});
+        add_doc("source", "Execute commands from a file in the current shell",
+                {make_value_option("--dialect", {}, "Evaluate the file in a scoped dialect",
+                                   ValueRequirement::Required, ValueType::Text, "NAME"),
+                 make_value_option("-p", {}, "Find the file in the directories of a path",
+                                   ValueRequirement::Required, ValueType::Text, "PATH")});
         add_alias(".", "source");
 
         add_doc("help", "Display the builtin command reference", {});
@@ -453,7 +538,9 @@ const std::unordered_map<std::string, CommandDoc>& builtin_command_docs() {
                  make_option("--build-type", "Print build configuration"),
                  make_option("--arch", "Print target architecture"),
                  make_option("--platform", "Print target platform")});
-        add_doc("eval", "Evaluate arguments as shell code", {});
+        add_doc("eval", "Evaluate arguments as shell code",
+                {make_value_option("--dialect", {}, "Evaluate the string in a scoped dialect",
+                                   ValueRequirement::Required, ValueType::Text, "NAME")});
         add_doc("if", "Evaluate a conditional block", {});
         add_doc("then", "Start the body of an if or elif branch", {});
         add_doc("elif", "Add an additional conditional branch", {});
@@ -469,7 +556,20 @@ const std::unordered_map<std::string, CommandDoc>& builtin_command_docs() {
         add_doc("done", "End the current loop body", {});
         add_doc("function", "Define a named shell function", {});
 
-        add_doc("history", "Show command history", {});
+        add_doc("history", "Show command history",
+                {make_option("-c", "Clear the history list"),
+                 make_value_option("-d", {}, "Delete the entry at an offset",
+                                   ValueRequirement::Required, ValueType::Text, "OFFSET"),
+                 make_value_option("-a", {}, "Append new entries to a file",
+                                   ValueRequirement::Optional, ValueType::File, "FILE"),
+                 make_value_option("-w", {}, "Write the history to a file",
+                                   ValueRequirement::Optional, ValueType::File, "FILE"),
+                 make_value_option("-r", {}, "Read entries from a file", ValueRequirement::Optional,
+                                   ValueType::File, "FILE"),
+                 make_value_option("-n", {}, "Read unread entries from a file",
+                                   ValueRequirement::Optional, ValueType::File, "FILE"),
+                 make_option("-s", "Store the arguments as one entry"),
+                 make_option("-p", "Print the arguments without storing them")});
         add_doc("fc", "Edit or list commands from history",
                 {make_option("-e", "Select editor for editing"),
                  make_option("-l", "List matching commands"),
@@ -479,7 +579,10 @@ const std::unordered_map<std::string, CommandDoc>& builtin_command_docs() {
                  make_option("-c", "Edit the provided string"),
                  make_option("--command", "Edit the provided string")});
 
-        add_doc("exit", "Exit the shell with an optional status", {});
+        add_doc("exit", "Exit the shell with an optional status",
+                {make_option("-f", "Exit without confirmation"),
+                 make_option("--force", "Exit without confirmation")});
+        add_doc("logout", "Exit a login shell", {});
         add_alias("quit", "exit");
         add_alias("bye", "exit");
         add_doc("restart", "Re-exec cjsh in place",
@@ -494,7 +597,11 @@ const std::unordered_map<std::string, CommandDoc>& builtin_command_docs() {
         add_alias("[", "test");
         add_doc("[[", "Evaluate extended conditional expressions", {});
 
-        add_doc("exec", "Replace the shell with another program", {});
+        add_doc("exec", "Replace the shell with another program",
+                {make_value_option("-a", {}, "Set argument zero of the program",
+                                   ValueRequirement::Required, ValueType::Text, "NAME"),
+                 make_option("-c", "Run the program with an empty environment"),
+                 make_option("-l", "Put a dash before argument zero")});
 
         add_doc("command", "Run a command bypassing functions",
                 {make_option("-p", "Use a default PATH"),
@@ -536,36 +643,60 @@ const std::unordered_map<std::string, CommandDoc>& builtin_command_docs() {
 
         add_doc("read", "Read a line from standard input",
                 {make_option("-r", "Disable backslash escapes"),
-                 make_option("-n", "Read a specific number of characters"),
-                 make_option("-u", "Read from a file descriptor"),
-                 make_option("-p", "Display a prompt"), make_option("-d", "Use a custom delimiter"),
-                 make_option("-t", "Set a timeout in seconds")});
+                 make_option("-s", "Hide input from a terminal"),
+                 make_value_option("-a", {}, "Assign fields to an array",
+                                   ValueRequirement::Required, ValueType::Text, "ARRAY"),
+                 make_value_option("-n", {}, "Read up to a number of characters",
+                                   ValueRequirement::Required, ValueType::Text, "NCHARS"),
+                 make_value_option("-N", {}, "Read an exact number of characters",
+                                   ValueRequirement::Required, ValueType::Text, "NCHARS"),
+                 make_value_option("-u", {}, "Read from a file descriptor",
+                                   ValueRequirement::Required, ValueType::Text, "FD"),
+                 make_value_option("-p", {}, "Display a prompt", ValueRequirement::Required,
+                                   ValueType::Text, "PROMPT"),
+                 make_value_option("-d", {}, "Use a custom delimiter", ValueRequirement::Required,
+                                   ValueType::Text, "DELIM"),
+                 make_value_option("-t", {}, "Set a timeout in seconds", ValueRequirement::Required,
+                                   ValueType::Text, "TIMEOUT"),
+                 make_option("-e", "Accept the Bash line editing option"),
+                 make_value_option("-i", {}, "Accept the Bash initial text option",
+                                   ValueRequirement::Required, ValueType::Text, "TEXT"),
+                 make_option("-z", "Read a saved editor line in Zsh mode")});
+        add_doc("mapfile", "Read lines into an indexed array",
+                {make_value_option("-d", {}, "Set the record delimiter", ValueRequirement::Required,
+                                   ValueType::Text, "DELIM"),
+                 make_value_option("-n", {}, "Read at most this number of records",
+                                   ValueRequirement::Required, ValueType::Text, "COUNT"),
+                 make_value_option("-O", {}, "Start at an array index", ValueRequirement::Required,
+                                   ValueType::Text, "ORIGIN"),
+                 make_value_option("-s", {}, "Discard this number of records first",
+                                   ValueRequirement::Required, ValueType::Text, "COUNT"),
+                 make_option("-t", "Remove the trailing delimiter"),
+                 make_value_option("-u", {}, "Read from a file descriptor",
+                                   ValueRequirement::Required, ValueType::Text, "FD"),
+                 make_value_option("-C", {}, "Run a callback before assignments",
+                                   ValueRequirement::Required, ValueType::Text, "CALLBACK"),
+                 make_value_option("-c", {}, "Set the callback interval",
+                                   ValueRequirement::Required, ValueType::Text, "COUNT")});
+        add_alias("readarray", "mapfile");
 
         add_doc("umask", "Set or display the file mode creation mask",
                 {make_option("-p", "Print in reusable format"),
                  make_option("-S", "Display the mask symbolically")});
 
-        add_doc("ulimit", "Display or set resource limits",
-                {make_option("-a", "Show all current limits"),
-                 make_option("-H", "Use hard limits"),
-                 make_option("-S", "Use soft limits"),
-                 make_option("-c", "Limit core file size"),
-                 make_option("-d", "Limit data segment size"),
-                 make_option("-f", "Limit file size"),
-                 make_option("-l", "Limit locked-in-memory size"),
-                 make_option("-m", "Limit resident set size"),
-                 make_option("-n", "Limit open file descriptors"),
-                 make_option("-p", "Limit pipe buffer size"),
-                 make_option("-q", "Limit POSIX message queue bytes"),
-                 make_option("-r", "Limit realtime priority"),
-                 make_option("-s", "Limit stack size"),
-                 make_option("-t", "Limit CPU time"),
-                 make_option("-u", "Limit user processes"),
-                 make_option("-v", "Limit virtual memory"),
-                 make_option("-w", "Limit swap size"),
-                 make_option("--all", "Show all current limits"),
-                 make_option("--hard", "Use hard limits"),
-                 make_option("--soft", "Use soft limits")});
+        std::vector<CompletionEntry> ulimit_entries{make_option("-a", "Show all current limits"),
+                                                    make_option("--all", "Show all current limits"),
+                                                    make_option("-H", "Use hard limits"),
+                                                    make_option("--hard", "Use hard limits"),
+                                                    make_option("-S", "Use soft limits"),
+                                                    make_option("--soft", "Use soft limits")};
+        for (const auto& selector : ulimit_selectors()) {
+            ulimit_entries.push_back(
+                make_option(std::string("-") + selector.short_option, selector.description));
+            ulimit_entries.push_back(
+                make_option(std::string("--") + selector.long_option, selector.description));
+        }
+        add_doc("ulimit", "Display or set resource limits", std::move(ulimit_entries));
 
         add_doc("getopts", "Parse positional parameters as options", {});
         add_doc("times", "Display accumulated process times", {});
@@ -583,7 +714,12 @@ const std::unordered_map<std::string, CommandDoc>& builtin_command_docs() {
                  make_option("--", "Stop processing options")});
 
         add_doc("hash", "Manage the command lookup cache",
-                {make_option("-r", "Reset cached entries")});
+                {make_option("-r", "Reset cached entries"),
+                 make_option("-d", "Forget the location of each name"),
+                 make_option("-l", "Print in reusable format"),
+                 make_value_option("-p", {}, "Set the path for a name", ValueRequirement::Required,
+                                   ValueType::File, "PATHNAME"),
+                 make_option("-t", "Print the location of each name")});
 
         add_doc("generate-completions", "Regenerate cached external completions",
                 {make_option("--quiet", "Suppress per-command output"),
@@ -628,6 +764,57 @@ const std::unordered_map<std::string, CommandDoc>& builtin_command_docs() {
                  make_subcommand("idle", "Run after terminal inactivity")});
 
         add_doc("builtin", "Invoke a builtin bypassing functions", {});
+        add_doc("enable", "Enable, disable, or list builtins",
+                {make_option("-a", "List all builtins"),
+                 make_option("-n", "Disable builtins or list disabled builtins"),
+                 make_option("-p", "Print in reusable format"),
+                 make_option("-s", "Select POSIX special builtins")});
+        add_doc("caller", "Show the context of the current subroutine call", {});
+        add_doc("let", "Evaluate arithmetic expressions", {});
+        add_doc(
+            "bind", "Show or change Readline key bindings",
+            {make_option("-l", "List function names"),
+             make_option("-p", "Print bindings in reusable form"),
+             make_option("-P", "List functions and their keys"),
+             make_option("-s", "Print macros in reusable form"), make_option("-S", "List macros"),
+             make_option("-v", "Print variables in reusable form"),
+             make_option("-V", "List variables"),
+             make_option("-X", "List keys bound to shell commands"),
+             make_value_option("-m", {}, "Select a keymap", ValueRequirement::Required,
+                               ValueType::Text, "KEYMAP"),
+             make_value_option("-f", {}, "Read bindings from a file", ValueRequirement::Required,
+                               ValueType::File, "FILENAME"),
+             make_value_option("-q", {}, "Show the keys for a function", ValueRequirement::Required,
+                               ValueType::Text, "NAME"),
+             make_value_option("-u", {}, "Remove the keys for a function",
+                               ValueRequirement::Required, ValueType::Text, "NAME"),
+             make_value_option("-r", {}, "Remove a key binding", ValueRequirement::Required,
+                               ValueType::Text, "KEYSEQ"),
+             make_value_option("-x", {}, "Bind a key to a shell command",
+                               ValueRequirement::Required, ValueType::Text, "KEYSEQ:COMMAND")});
+        const auto make_target_options = [] {
+            return std::vector<CompletionEntry>{
+                make_option("-D", "Select the default completion"),
+                make_option("-E", "Select empty command line completion"),
+                make_option("-I", "Select initial word completion")};
+        };
+        auto complete_options = make_target_options();
+        complete_options.push_back(make_option("-p", "Print completions in reusable form"));
+        complete_options.push_back(make_option("-r", "Remove completions"));
+        add_doc("complete", "Define how to complete the arguments of a command",
+                make_compspec_options(std::move(complete_options)));
+        add_doc("compgen", "Print completion matches for a word",
+                make_compspec_options(
+                    {make_value_option("-V", {}, "Store matches in an array",
+                                       ValueRequirement::Required, ValueType::Text, "VARNAME")}));
+        auto compopt_options = make_target_options();
+        auto& compopt_option = compopt_options.emplace_back(
+            make_value_option("-o", {}, "Enable a completion option", ValueRequirement::Required,
+                              ValueType::Enum, "OPTION"));
+        compopt_option.value.choices.assign(bash_completion::kCompOptNames.begin(),
+                                            bash_completion::kCompOptNames.end());
+        compopt_options.push_back(make_option("+o", "Disable a completion option"));
+        add_doc("compopt", "Show or change completion options", std::move(compopt_options));
 
         add_doc("cjsh-widget", "Invoke an interactive widget",
                 {make_subcommand("get-buffer", "Print the current input buffer"),

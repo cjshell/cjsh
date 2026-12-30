@@ -74,6 +74,20 @@ class WorkflowTests(unittest.TestCase):
         self.assertIn("source_ref: ${{ needs.prepare.outputs.source_ref }}", release)
         self.assertIn("      - checks", release.split("  assemble:\n")[1].split("    runs-on:")[0])
 
+    def test_isocline_sync(self):
+        workflow = (ROOT / ".github/workflows/request-isocline.yml").read_text()
+        self.assertIn("branches: [master]", workflow)
+        self.assertIn("paths: ['cjsh-isocline/**']", workflow)
+        self.assertIn("environment: isocline-publish", workflow)
+        self.assertIn("github.ref == 'refs/heads/master'", workflow)
+        self.assertIn("if: steps.verify.outputs.tag != ''", workflow)
+        self.assertIn('HEAD:refs/heads/publish/$TAG', workflow)
+        sync = workflow.split("bash tools/prepare-mirror.sh master")[1]
+        self.assertIn("git diff --cached --quiet", sync)
+        self.assertIn("HEAD:refs/heads/sync/cjsh-", sync)
+        self.assertNotIn("refs/heads/main", sync)
+        self.assertNotIn("refs/tags/", sync)
+
     def test_docs_publish_only_static_files(self):
         workflow = (ROOT / ".github/workflows/deploy-docs.yml").read_text()
         build, deploy = workflow.split("\n  deploy:\n")

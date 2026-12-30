@@ -1,14 +1,17 @@
-name: Request Isocline release
+name: Sync and release Isocline
 
 on:
+  push:
+    branches: [master]
+    paths: ['cjsh-isocline/**']
   workflow_run:
     workflows: [Release Binaries]
     types: [completed]
   workflow_dispatch:
     inputs:
       tag:
-        description: Published stable cjsh tag (vX.Y.Z)
-        required: true
+        description: Specify a published stable cjsh tag (vX.Y.Z) or leave this field empty to sync the editor.
+        required: false
         type: string
 
 permissions:
@@ -17,8 +20,8 @@ permissions:
 jobs:
   request:
     if: >-
-      github.repository == 'cjshell/cjsh' &&
-      (github.event_name == 'workflow_dispatch' ||
+      github.repository == 'cjshell/cjsh' && github.ref == 'refs/heads/master' &&
+      (github.event_name == 'push' || github.event_name == 'workflow_dispatch' ||
        (github.event.workflow_run.conclusion == 'success' &&
         github.event.workflow_run.path == '.github/workflows/release.yml' &&
         !endsWith(github.event.workflow_run.display_title, ' (dry run)')))
@@ -27,6 +30,7 @@ jobs:
     environment: isocline-publish
     steps:
       - name: Verify the published cjsh tag
+        if: github.event_name == 'workflow_run' || inputs.tag != ''
         id: verify
         env:
           GH_TOKEN: ${{ github.token }}
@@ -47,6 +51,7 @@ jobs:
           fetch-depth: 0
           ssh-key: ${{ secrets.ISOCLINE_DEPLOY_KEY }}
       - name: Request the standalone release from Isocline main
+        if: steps.verify.outputs.tag != ''
         env:
           TAG: ${{ steps.verify.outputs.tag }}
         run: |
@@ -55,3 +60,16 @@ jobs:
             exit 0
           fi
           git push origin "HEAD:refs/heads/publish/$TAG"
+      - name: Send the current editor to Isocline CI
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          bash tools/prepare-mirror.sh master
+          if git diff --cached --quiet; then
+            echo "Isocline already matches cjsh."
+            exit 0
+          fi
+          git -c user.name=github-actions[bot] -c user.email=41898282+github-actions[bot]@users.noreply.github.com \
+            commit -m "Mirror the cjsh editor at $(cat CJSH_COMMIT)"
+          git push origin "HEAD:refs/heads/sync/cjsh-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"

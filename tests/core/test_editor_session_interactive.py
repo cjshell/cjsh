@@ -29,6 +29,7 @@
 """Commands bound to keys and the palette, history rules, end of input and status messages."""
 import os
 from pathlib import Path
+import re
 import sys
 import tempfile
 import time
@@ -41,6 +42,7 @@ PALETTE = b"\x1bp"
 CTRL_D = b"\x04"
 CTRL_G = b"\x07"
 CTRL_R = b"\x12"
+F1 = b"\x1bOP"
 UP = b"\x1b[A"
 
 
@@ -95,6 +97,22 @@ class EditorSessionTests(unittest.TestCase):
                 session.pump(0.3)
                 self.enter(session, keys + b"\x05 > out")
                 self.assertEqual(self.result().strip(), expected)
+
+    def test_help_overview_shows_working_word_keys(self):
+        session = self.session("--no-history", "--no-completions")
+        start = len(session.output)
+        session.write(F1)
+        session.pump(0.5)
+        overview = bytes(session.output[start:])
+        keys = re.search(rb"(shift|alt|ctrl)-left\W+(shift|alt|ctrl)-right", overview)
+        self.assertIsNotNone(keys, overview)
+        left, right = (b"\x1b[1;" + {b"shift": b"2", b"alt": b"3", b"ctrl": b"5"}[key] + end
+                       for key, end in zip(keys.groups(), (b"D", b"C")))
+        for keys, expected in ((left + b"X", ("oneX two", "one Xtwo")),
+                               (b"\x01" + right + b"X", ("Xone two",))):
+            with self.subTest(keys=keys):
+                self.enter(session, b"echo one two" + keys + b"\x05 > out")
+                self.assertIn(self.result().strip(), expected)
 
     def test_palette_runs_named_and_key_commands(self):
         session = self.session("--no-history", "--no-completions")

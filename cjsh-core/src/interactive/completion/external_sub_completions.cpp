@@ -518,24 +518,35 @@ struct ResolvedCompletionContext {
 
 const CompletionEntry* find_entry(const std::vector<CompletionEntry>& entries, EntryKind kind,
                                   const std::string& token) {
-    auto it = std::find_if(entries.begin(), entries.end(), [&](const CompletionEntry& entry) {
+    const CompletionEntry* match = nullptr;
+    for (const auto& entry : entries) {
         if (entry.kind != kind) {
-            return false;
+            continue;
         }
-        const auto names = completion_specs::entry_names(entry);
-        return std::any_of(names.begin(), names.end(), [&](const auto& name) {
-            return completion_utils::equals_completion_token(name, token);
-        });
-    });
-    return it == entries.end() ? nullptr : &*it;
+        for (const auto& name : completion_specs::entry_names(entry)) {
+            // Options such as -p and -P differ only in case, so an exact name wins.
+            if (name == token) {
+                return &entry;
+            }
+            if (match == nullptr && completion_utils::equals_completion_token(name, token)) {
+                match = &entry;
+            }
+        }
+    }
+    return match;
+}
+
+// -e and -E are different options. Other names match in any case.
+std::string constraint_key(const std::string& name) {
+    return name.size() == 2 && name.front() == '-' ? name : normalize_key(name);
 }
 
 void remember_used_entry(ResolvedCompletionContext& context, const CompletionEntry& entry) {
     for (const auto& name : completion_specs::entry_names(entry)) {
-        context.used_names.insert(normalize_key(name));
+        context.used_names.insert(constraint_key(name));
     }
     for (const auto& conflict : entry.conflicts) {
-        context.used_conflicts.insert(normalize_key(conflict));
+        context.used_conflicts.insert(constraint_key(conflict));
     }
 }
 
@@ -625,7 +636,7 @@ ResolvedCompletionContext resolve_completion_context(const std::vector<std::stri
 
 bool constraint_is_satisfied(const std::unordered_set<std::string>& used_names,
                              const std::string& name) {
-    return used_names.find(normalize_key(name)) != used_names.end();
+    return used_names.find(constraint_key(name)) != used_names.end();
 }
 
 bool entry_is_available(const CompletionEntry& entry, const ResolvedCompletionContext& context) {
@@ -994,8 +1005,14 @@ ArgumentFileCompletion handle_external_sub_completions(
         const CompletionEntry* entry;
     };
     std::vector<Candidate> candidates;
+    // These builtins usually take a path, so offer their options only after a dash.
+    const std::string& command = tokens.front();
+    const bool options_need_dash =
+        current_prefix.empty() &&
+        (command == "cd" || command == "pushd" || command == "source" || command == ".");
     for (const auto& entry : context.entries) {
-        if (entry.kind == EntryKind::Positional || !entry_is_available(entry, context)) {
+        if (entry.kind == EntryKind::Positional || !entry_is_available(entry, context) ||
+            (options_need_dash && entry.kind == EntryKind::Option)) {
             continue;
         }
         if (!context.options_enabled &&

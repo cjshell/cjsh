@@ -174,7 +174,7 @@ Without an argument, print the current
 settings.
 Not available in POSIX mode.
 .TP
-.BR \-abBCEefhHmnuvx ", " +abBCEefhHmnuvx
+.BR \-abBCEefhHmnPTuvx ", " +abBCEefhHmnPTuvx
 Enable or disable standard single-letter shell options such as
 .B \-e
 (errexit),
@@ -393,6 +393,20 @@ Secure mode ignores this variable.
 .B CJSH_MAN_PATH
 Additional manual-page search path for completion learning.
 Ignored in secure mode.
+.TP
+.B BROWSER
+Command that opens the current buffer in a browser.
+The default is
+.B open
+on macOS and
+.B xdg\-open
+on other systems.
+.TP
+.B CJSH_BROWSER_SEARCH_URL
+URL prefix for a web search of the current buffer.
+.B cjsh
+adds the encoded buffer text to the end.
+The default is a Google search.
 .TP
 .B CJSH_VERSION
 Current

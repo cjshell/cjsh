@@ -405,6 +405,14 @@ cjshopt keybind ext set alt+o 'cjsh-widget open-browser'
 
 Set `BROWSER` if you want a specific launcher. If the launcher fails, your buffer is preserved.
 
+cjsh opens a buffer directly if it is one `http://`, `https://`, `file://`, or `www.` address. It
+searches for other text with Google. Set `CJSH_BROWSER_SEARCH_URL` to use a different search
+engine. cjsh adds the encoded text to the end of the URL:
+
+```bash
+CJSH_BROWSER_SEARCH_URL='https://duckduckgo.com/?q='
+```
+
 ## Heredocs
 
 Heredoc input is a normal part of the editor. While you type one you keep syntax highlighting,
