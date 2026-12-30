@@ -188,8 +188,7 @@ std::string_view ShellScriptInterpreter::substitution_text(const syntax::WordPar
 // A second read can change the body if an alias applies or a newline separates commands.
 ShellScriptInterpreter::SubstitutionRead ShellScriptInterpreter::substitution_read(
     const syntax::List& body, std::string_view text) {
-    if (config::shell_dialect() == config::ShellDialect::Cjsh ||
-        !shell->get_shell_option(ShellOption::ExpandAliases)) {
+    if (config::is_native_mode() || !shell->get_shell_option(ShellOption::ExpandAliases)) {
         return SubstitutionRead::Tree;
     }
     if (parser->has_aliases()) {
@@ -751,7 +750,7 @@ bool ShellScriptInterpreter::try_spawn_substitution(const syntax::List& body,
 bool ShellScriptInterpreter::expand_arithmetic_text(const std::vector<syntax::WordPart>& parts,
                                                     std::string_view source, size_t begin,
                                                     size_t end, std::string& out) {
-    const bool native = config::shell_dialect() == config::ShellDialect::Cjsh;
+    const bool native = config::is_native_mode();
     const auto keep_quotes = [&] {
         return !native ||
                std::count(out.begin(), out.end(), '[') > std::count(out.begin(), out.end(), ']');

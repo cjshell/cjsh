@@ -42,15 +42,18 @@ and the [test guide](../tests/README.md) for regression-test placement.
 | Path under `src/` | Responsibility |
 | --- | --- |
 | `cjsh.cpp` | Process entry point, startup orchestration, and invocation dispatch |
-| `shell/` | Shell lifecycle, invocation flags, environment, startup files, hooks, dialect selection, and error reporting |
+| `dialect/` | Dialect profiles, names, selection, and scope restoration |
+| `shell/` | Shell lifecycle, invocation flags, environment, startup files, hooks, and error reporting |
 | `parsing/` | Converts shell source into a syntax tree. Contains the lexer, dialect grammar rules, and helpers for quotes and redirections. |
 | `expansion/` | Prepared commands, alias and word expansion, history expansion, and pattern matching |
 | `interpreter/` | Syntax tree execution, control flow, functions, variable scopes, arithmetic, and substitutions |
 | `execution/` | Process launch, pipelines, redirections, job control, signals, and exit status |
 | `builtin/` | Builtin dispatch, implementations, option parsing, and help |
 | `builtin/cjshopt/` | The `cjshopt` command, its subcommands, and their registry |
+| `bash/bash_dialect.h` | Bash grammar, runtime policy, builtin groups, and option defaults |
 | `bash/builtin/` | Bash builtins, including `bind`, `mapfile`, and `shopt` |
 | `bash/interactive/` | Readline key bindings and programmable completion |
+| `zsh/zsh_dialect.h` | Zsh grammar, runtime policy, builtin groups, and option defaults |
 | `zsh/builtin/` | Zsh options, emulation, key bindings, and module commands |
 | `zsh/execution/` | Job control and multiple redirections |
 | `zsh/interactive/` | Prompts, line editing, widgets, and completion |
@@ -66,7 +69,7 @@ and the [test guide](../tests/README.md) for regression-test placement.
 
 | Responsibility | Files |
 | --- | --- |
-| Dialect defaults and option overrides | [`shell_dialect.h`](src/shell/shell_dialect.h), [`shell_dialect.cpp`](src/shell/shell_dialect.cpp), [`shell.cpp`](src/shell/shell.cpp) |
+| Dialect defaults and option overrides | [`dialect_registry.h`](src/dialect/dialect_registry.h), [`shell_dialect.cpp`](src/dialect/shell_dialect.cpp), [`shell.cpp`](src/shell/shell.cpp) |
 | Tokens and command grammar | [`syntax_lexer.cpp`](src/parsing/syntax_lexer.cpp), [`syntax_parser.cpp`](src/parsing/syntax_parser.cpp) |
 | Command lists, pipelines, and POSIX checks | [`tree_executor.cpp`](src/interpreter/tree_executor.cpp), [`tree_posix_validation.cpp`](src/interpreter/tree_posix_validation.cpp) |
 | Assignments and compound commands | [`tree_assignments.cpp`](src/interpreter/tree_assignments.cpp), [`tree_compound_executor.cpp`](src/interpreter/tree_compound_executor.cpp) |
@@ -78,6 +81,59 @@ and the [test guide](../tests/README.md) for regression-test placement.
 | Array storage, name references, and dynamic variables | [`variable_arrays.cpp`](src/interpreter/variable_arrays.cpp), [`variable_references.cpp`](src/interpreter/variable_references.cpp) |
 | Pipeline execution, redirections, and external commands | [`exec.cpp`](src/execution/exec.cpp), [`exec_redirections.cpp`](src/execution/exec_redirections.cpp), [`exec_spawn.cpp`](src/execution/exec_spawn.cpp) |
 | Shared implementation details | [`syntax_parser_internal.h`](src/parsing/syntax_parser_internal.h), [`tree_executor_internal.h`](src/interpreter/tree_executor_internal.h), [`variable_manager_internal.h`](src/interpreter/variable_manager_internal.h), [`exec_internal.h`](src/execution/exec_internal.h) |
+
+## Adding a dialect
+
+Each [profile](src/dialect/dialect_profile.h) describes one dialect at compile time.
+The [registry](src/dialect/dialect_registry.h) supplies names to startup, `cjshopt`, help, completion, and the generated option reference.
+The shell uses the profile for both syntax checks and execution.
+
+1. Add an ID before `ShellDialect::Count` in [`dialect.h`](src/dialect/dialect.h).
+2. Define a profile function in `src/<name>/<name>_dialect.h` in the `config` namespace.
+3. Include the header in [`dialect_registry.h`](src/dialect/dialect_registry.h).
+4. Add the profile to `dialects` in enum order.
+5. Add each selector and its canonical name to `dialects` in [the dialect tests](../tests/core/test_shell_dialect.py).
+6. Add a command and its expected output to `PROBES` in [the scope tests](../tests/core/test_scoped_dialects.py).
+7. Test the new rules with `-n`, with execution, and inside a nested scope.
+
+For example, this profile inherits Bash behavior, disables here-strings, and enables `autocd` by default.
+
+```cpp
+#include "bash_dialect.h"
+#include "dialect_profile.h"
+#include "shell_option.h"
+
+namespace config {
+
+constexpr DialectProfile example_profile(DialectProfile profile) {
+    profile = bash_profile(profile);
+    profile.grammar.here_string = false;
+    profile.enable({ShellOption::Autocd});
+    return profile;
+}
+
+}  // namespace config
+```
+
+The corresponding registry entry supplies the ID, selector, diagnostic label, and completion description.
+
+```cpp
+example_profile({ShellDialect::Example, "example", "Example", "Use Example semantics"}),
+```
+
+An optional fifth field supplies an alias and selects the executable name.
+For example, both `--dialect posix` and `--dialect sh` select POSIX mode.
+Only the executable name `sh` selects POSIX mode without a flag.
+
+For an independent dialect, configure the supplied profile directly.
+Use `profile.enable_extensions()` for the common grammar and expansion rules.
+Select builtin and option groups with `DialectFeature`.
+Set script defaults with `ShellOption`. Explicit script options take precedence over defaults.
+The session still controls interactive state and job control.
+Keep new syntax or execution code in the relevant subsystem.
+Use a grammar rule or policy field to control that behavior.
+Keep implementations specific to one dialect under `src/<name>/`.
+Use [`ScopedDialect`](src/dialect/shell_dialect.h) when a command must restore the caller's dialect and options.
 
 ## Following a command
 

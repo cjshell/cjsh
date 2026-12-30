@@ -43,9 +43,11 @@
 #include <vector>
 
 #include "arithmetic_evaluator.h"
+#include "builtin.h"
 #include "cjsh_filesystem.h"
 #include "exec.h"
 #include "flags.h"
+#include "grammar_rules.h"
 #include "interpreter.h"
 #include "interpreter_error.h"
 #include "parser.h"
@@ -66,6 +68,40 @@ int main() {
             (void)std::fprintf(stderr, "[FAIL] %s\n", message);
         }
     };
+    for (const auto& profile : config::dialects) {
+        check(config::parse_shell_dialect(profile.name) == profile.id, profile.name);
+        check(config::dialect_for_invocation(profile.invocation()) == profile.id, profile.name);
+        const config::ScopedDialect scope(profile.id);
+        check(std::string_view(config::shell_dialect_name()) == profile.name, profile.name);
+        check(syntax::current_grammar_rules().dialect == profile.id, profile.name);
+    }
+    check(config::parse_shell_dialect("sh") == config::ShellDialect::Posix, "Parse the sh alias");
+    check(config::dialect_for_invocation("posix") == config::ShellDialect::Cjsh,
+          "Only the sh invocation selects POSIX mode");
+    check(!config::parse_shell_dialect(""), "Reject an empty dialect name");
+    {
+        const config::ScopedDialect bash(config::ShellDialect::Bash);
+        check(shell->get_builtins()->has_builtin_entry("shopt") &&
+                  !shell->get_builtins()->has_builtin_entry("setopt") &&
+                  shell->get_shell_option(ShellOption::Progcomp),
+              "Bash provides shopt and enables programmable completion");
+        shell->set_shell_option(ShellOption::Progcomp, false);
+        {
+            const config::ScopedDialect zsh(config::ShellDialect::Zsh);
+            check(!shell->get_builtins()->has_builtin_entry("shopt") &&
+                      shell->get_builtins()->has_builtin_entry("setopt") &&
+                      config::uses_one_based_arrays() &&
+                      syntax::current_grammar_rules().short_loops,
+                  "Zsh provides setopt and uses its own grammar and defaults");
+            shell->set_shell_option(ShellOption::KshArrays, true);
+            shell->set_shell_option(ShellOption::ShortLoops, false);
+            check(!config::uses_one_based_arrays() && !syntax::current_grammar_rules().short_loops,
+                  "Explicit options override Zsh defaults");
+        }
+        check(config::is_bash_mode() && !shell->get_shell_option(ShellOption::Progcomp) &&
+                  !shell->get_shell_option(ShellOption::KshArrays),
+              "A nested dialect preserves its caller's explicit options");
+    }
     {
         constexpr std::array session_options = {ShellOption::Monitor,    ShellOption::Vi,
                                                 ShellOption::Emacs,      ShellOption::History,

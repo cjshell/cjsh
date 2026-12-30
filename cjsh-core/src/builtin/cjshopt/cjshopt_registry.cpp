@@ -28,6 +28,7 @@
 
 #include "cjshopt_registry.h"
 
+#include <initializer_list>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -36,10 +37,33 @@
 #include "agent_mode.h"
 #include "cjsh_completions.h"
 #include "cjshopt_command.h"
+#include "dialect_registry.h"
 #include "isocline/isocline.h"
+#include "shell_dialect.h"
 #include "shell_env.h"
 
+const std::string& dialect_arguments() {
+    static const std::string arguments =
+        "<" + config::dialect_names(config::DialectList::Usage) + "> [--sticky]";
+    return arguments;
+}
+
+static std::vector<CjshoptCompletionValue> dialect_values(
+    std::initializer_list<CjshoptCompletionValue> operations) {
+    std::vector<CjshoptCompletionValue> values;
+    for (const auto& profile : config::dialects) {
+        values.push_back({profile.name, profile.description});
+        if (profile.alias) {
+            values.push_back({profile.alias, profile.description});
+        }
+    }
+    values.insert(values.end(), operations);
+    return values;
+}
+
 const std::vector<CjshoptSubcommandDescriptor>& cjshopt_subcommands() {
+    static const std::string dialect_summary =
+        "Select or scope " + config::dialect_names(config::DialectList::Summary) + " semantics";
     static const std::vector<CjshoptSubcommandDescriptor> commands = {
         {"style_def",
          style_def_command,
@@ -169,7 +193,7 @@ const std::vector<CjshoptSubcommandDescriptor>& cjshopt_subcommands() {
          dialect_command,
          "Shell behavior and agent mode:",
          45,
-         {{"<cjsh|posix|sh|bash|zsh> [--sticky]",
+         {{dialect_arguments().c_str(),
            {"Select the language dialect for subsequent commands.",
             "Use --sticky to keep this dialect for definitions until the next switch.",
             "Configure language options with shopt (for example, shopt -s extglob)."}},
@@ -183,19 +207,14 @@ const std::vector<CjshoptSubcommandDescriptor>& cjshopt_subcommands() {
            {"Source FILE in a scoped dialect with sticky function and callback dialects."}},
           {"run <dialect> [--] COMMAND [ARG ...]", {"Run one command in a scoped dialect."}},
           {"functions", {"List functions that carry a sticky dialect."}}},
-         "Select or scope cjsh, posix (sh), bash, or zsh semantics",
+         dialect_summary.c_str(),
          "Select or scope the shell language dialect",
-         {{"cjsh", "Use native cjsh semantics"},
-          {"posix", "Use strict POSIX semantics"},
-          {"sh", "Use strict POSIX semantics"},
-          {"bash", "Use experimental Bash 5.3 script semantics"},
-          {"zsh", "Use Zsh script semantics"},
-          {"--sticky", "Keep the selected dialect for new definitions", true},
-          {"status", "Print the active dialect"},
-          {"eval", "Evaluate text in a scoped dialect"},
-          {"source", "Source a file in a scoped dialect"},
-          {"run", "Run one command in a scoped dialect"},
-          {"functions", "List functions with sticky dialects"}}},
+         dialect_values({{"--sticky", "Keep the selected dialect for new definitions", true},
+                         {"status", "Print the active dialect"},
+                         {"eval", "Evaluate text in a scoped dialect"},
+                         {"source", "Source a file in a scoped dialect"},
+                         {"run", "Run one command in a scoped dialect"},
+                         {"functions", "List functions with sticky dialects"}})},
         {"line-numbers",
          line_numbers_command,
          "Appearance:",

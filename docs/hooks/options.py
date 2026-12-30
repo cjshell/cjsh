@@ -4,11 +4,12 @@ from pathlib import Path
 import re
 
 REGISTRY = Path("cjsh-core/src/builtin/cjshopt/cjshopt_registry.cpp")
+DIALECTS = Path("cjsh-core/src/dialect/dialect_registry.h")
 
 # These defaults live outside the help strings.
 DEFAULTS = {
     "style_def": "Built-in token styles. Use `preview` to inspect them or `--reset` to restore them.",
-    "dialect": "`cjsh` by default. Use `posix` (alias `sh`) or one of the experimental dialects (`bash` or `zsh`).",
+    "dialect": "`cjsh`. See [language compatibility](language-compatibility.md) for details.",
     "hint-delay": "0 milliseconds. Values above 5000 use 5000.",
     "line-wrap-marker": "`↵`. Use `''` to hide the marker.",
     "status-line-callback": "`off`",
@@ -17,6 +18,17 @@ DEFAULTS = {
     "set-history-max": "5000 entries. Use 0 to 5000. Zero stops new writes. `HISTFILESIZE` sets a separate limit for the file.",
     "set-completion-max": "1000 entries. Use a positive integer.",
 }
+
+
+def dialect_choices(root):
+    source = (root / DIALECTS).read_text()
+    body = source.split("std::array dialects = {", 1)[1].split("};", 1)[0]
+    entries = re.findall(
+        r'\{\s*ShellDialect::\w+,\s*"([^"]+)",\s*"[^"]+",\s*"([^"]+)"(?:,\s*"([^"]+)")?\s*\}', body
+    )
+    if not entries or len(entries) != body.count("ShellDialect::"):
+        raise ValueError("Check the dialect registry format.")
+    return [(key, text) for name, text, alias in entries for key in (name, alias) if key]
 
 
 def render(root):
@@ -35,6 +47,11 @@ def render(root):
         else:
             usage, description = strings[2:4]
             choices = re.findall(r'\{"([-\w]+)",\s*"([^"]+)"', entry)
+            if name == "dialect":
+                selectors = dialect_choices(root)
+                usage = "<" + "|".join(key for key, _ in selectors) + "> [--sticky]"
+                description = strings[2]
+                choices = selectors + choices
         match = re.search(r"\(default:? ([^)]+)\)|The default is ([^.]+)\.", description)
         if match:
             default = f"`{match[1] or match[2]}`"

@@ -635,6 +635,8 @@ When the outer session invokes one later, cjsh enters its sticky dialect and res
 
 - A successful block, scoped `eval`, or scoped `source` saves explicit script options such as `shopt -s extglob` for its functions and callbacks.
   A nonzero status discards those option changes. The caller keeps its own script options in both cases.
+- A fresh Zsh block that switches to Bash uses the Bash default for `extglob`.
+  A sticky Zsh selection keeps the session's Bash `extglob` setting separately from Zsh `extendedglob`.
 - Session interactive options (`vi`, `emacs`, `monitor`, `history`, `hashall`, `noexec`, and `ignoreeof`) stay shared across dialects.
 - Inside a sticky `bash` function called from native `cjsh`, `PIPESTATUS` exposes the last pipeline statuses as an indexed array, and `RANDOM`, `COMP_WORDBREAKS`, and `BASH_VERSINFO` follow Bash rules.
 - After a scope enters or leaves POSIX mode, cjsh restores the caller's `POSIXLY_CORRECT` on return.

@@ -154,15 +154,14 @@ bool is_special_builtin(std::string_view name) {
 }
 
 // The commands whose arguments can assign arrays: declare a=(1 2).
-bool is_declaration_command(const Word& word, std::string_view source,
-                            config::ShellDialect dialect) {
+bool is_declaration_command(const Word& word, std::string_view source, const GrammarRules& rules) {
     if (word.parts.size() != 1 || word.parts.front().kind != WordPartKind::Literal) {
         return false;
     }
     const Span span = word.parts.front().span;
     const std::string_view name = source.substr(span.begin, span.end - span.begin);
 
-    if (dialect == config::ShellDialect::Zsh && (name == "integer" || name == "float")) {
+    if (rules.zsh_assignments && (name == "integer" || name == "float")) {
         return true;
     }
     if (name.size() < 3 || name.size() > 8) {
@@ -216,10 +215,11 @@ void Parser::fail(const std::string& message, size_t offset) const {
 }
 
 void Parser::not_available(const std::string& what, size_t offset) const {
-    if (rules_.dialect == config::ShellDialect::Bash) {
-        fail("Bash mode does not support " + what, offset);
+    const auto& profile = config::dialect_profile(rules_.dialect);
+    if (profile.policy.posix_grammar) {
+        fail(what + " is not available in " + profile.label + " mode", offset);
     }
-    fail(what + " is not available in POSIX mode", offset);
+    fail(std::string(profile.label) + " mode does not support " + what, offset);
 }
 
 Parser::DepthGuard Parser::enter(size_t offset) {
@@ -417,9 +417,8 @@ bool Parser::at_list_end() {
                    (!token.text.empty() && token.text[0] == ';' &&
                     (token.text == ";;" || token.text == ";&" || token.text == ";;&"));
         case TokenKind::Word:
-            return token.literal &&
-                   (!closing_word_opener(token.text).empty() ||
-                    (rules_.dialect == config::ShellDialect::Zsh && token.text == "end"));
+            return token.literal && (!closing_word_opener(token.text).empty() ||
+                                     (rules_.zsh_loops && token.text == "end"));
     }
     return false;
 }
@@ -524,7 +523,7 @@ List Parser::parse_list(bool top_level) {
             const auto terminator = next();
             item.disowned = terminator.text == "&|";
             item.background = item.disowned || terminator.text == "&";
-            if (item.background && rules_.dialect == config::ShellDialect::Zsh && !discard_ast_) {
+            if (item.background && rules_.zsh_background && !discard_ast_) {
                 const auto& commands = item.and_or.pipelines.back().commands;
                 if (!commands.empty() && commands.back().kind == CommandKind::Simple &&
                     commands.back().words.empty()) {
@@ -557,7 +556,7 @@ List Parser::parse_compound_list(std::string_view closer) {
     List list = parse_list(false);
     // Execution accepts an empty then or do body, as the legacy executor did.
     const bool empty_body_allowed =
-        (function_body_group_ || (rules_.dialect == config::ShellDialect::Zsh && closer == "}") ||
+        (function_body_group_ || (rules_.zsh_groups && closer == "}") ||
          (rules_.empty_compound_list && (closer == "fi" || closer == "done"))) &&
         peek_keyword(closer);
     if (list.items.empty() && !empty_body_allowed) {
@@ -701,18 +700,16 @@ Command Parser::parse_command() {
                 }
                 break;
             case 'r':
-                if (word == "repeat" && rules_.dialect == config::ShellDialect::Zsh) {
+                if (word == "repeat" && rules_.zsh_loops) {
                     command = parse_repeat();
                 }
                 break;
             case 'f':
-                if (word == "for" ||
-                    (word == "foreach" && rules_.dialect == config::ShellDialect::Zsh)) {
+                if (word == "for" || (word == "foreach" && rules_.zsh_loops)) {
                     command = parse_for(CommandKind::For);
                 } else if (word == "function" && rules_.function_keyword) {
                     const size_t begin = next().span.begin;
-                    if (rules_.dialect == config::ShellDialect::Zsh &&
-                        (at_zsh_group() || peek_operator("("))) {
+                    if (rules_.zsh_functions && (at_zsh_group() || peek_operator("("))) {
                         return parse_function(begin, nullptr, true);
                     }
                     const auto name = next();
@@ -793,8 +790,7 @@ Command Parser::parse_command() {
                 break;
         }
     } else if (token.kind == TokenKind::Operator && token.text == "(") {
-        if (rules_.dialect == config::ShellDialect::Zsh &&
-            source_.substr(token.span.end, 1) == ")") {
+        if (rules_.zsh_functions && source_.substr(token.span.end, 1) == ")") {
             return parse_function(token.span.begin, nullptr, false);
         }
         if (paren_at(token.span.end) != std::string_view::npos) {
@@ -825,7 +821,7 @@ bool Parser::at_compound_command() {
     const auto word = token.text;
     return word == "{" || word == "if" || word == "for" || word == "while" || word == "until" ||
            word == "select" || word == "case" || word == "[[" || word == "function" ||
-           (rules_.dialect == config::ShellDialect::Zsh && (word == "repeat" || word == "foreach"));
+           (rules_.zsh_loops && (word == "repeat" || word == "foreach"));
 }
 
 Command Parser::parse_coprocess() {
@@ -888,7 +884,7 @@ Command Parser::parse_simple_command(std::optional<Word> first) {
     bool declaration_command =
         !command.words.empty() &&
         is_declaration_command(command.words[command.words.size() > 1 && command_prefix() ? 1 : 0],
-                               source_, rules_.dialect);
+                               source_, rules_);
     // One word can still start a function definition, so it gets no resume point.
     const auto save_command = [&] {
         if (resume_ != nullptr &&
@@ -921,8 +917,7 @@ Command Parser::parse_simple_command(std::optional<Word> first) {
     } subscript_guard{allow_assignment_subscript_spaces_, allow_assignment_subscript_spaces_},
         glob_guard{allow_zsh_glob_word_, allow_zsh_glob_word_};
     for (;;) {
-        allow_zsh_glob_word_ = rules_.dialect == config::ShellDialect::Zsh &&
-                               !command.words.empty() && !declaration_command;
+        allow_zsh_glob_word_ = rules_.zsh_globs && !command.words.empty() && !declaration_command;
         allow_assignment_subscript_spaces_ = command.words.empty() && rules_.array_assignment;
         if (at_redirection()) {
             command.redirections.push_back(parse_redirection());
@@ -949,8 +944,7 @@ Command Parser::parse_simple_command(std::optional<Word> first) {
             }
         }
         const Token& token = peek();
-        if ((compact_function_brace_body_ || rules_.dialect == config::ShellDialect::Zsh) &&
-            peek_keyword("}")) {
+        if ((compact_function_brace_body_ || rules_.zsh_groups) && peek_keyword("}")) {
             break;
         }
         if (token.kind != TokenKind::Word) {
@@ -980,11 +974,11 @@ Command Parser::parse_simple_command(std::optional<Word> first) {
             return parse_dialect_block(command.span.begin, word);
         }
         if (command.words.empty() || (command.words.size() == 1 && command_prefix())) {
-            declaration_command = is_declaration_command(word.word, source_, rules_.dialect);
+            declaration_command = is_declaration_command(word.word, source_, rules_);
         }
-        allow_zsh_glob_word_ = rules_.dialect == config::ShellDialect::Zsh && !declaration_command;
-        if ((command.words.empty() || rules_.dialect == config::ShellDialect::Zsh) &&
-            command.assignments.empty() && command.redirections.empty() && peek_operator("(")) {
+        allow_zsh_glob_word_ = rules_.zsh_globs && !declaration_command;
+        if ((command.words.empty() || rules_.zsh_functions) && command.assignments.empty() &&
+            command.redirections.empty() && peek_operator("(")) {
             const auto begin =
                 command.words.empty() ? word.span.begin : command.words.front().span.begin;
             allow_zsh_glob_word_ = false;
@@ -1034,13 +1028,10 @@ bool Parser::is_assignment(const Word& word) const {
     }
     if (text.find("\\\n") != std::string_view::npos) {
         return assignment_equals(join_word_prefix(word, source_, word.span.end),
-                                 rules_.array_assignment,
-                                 rules_.dialect == config::ShellDialect::Zsh)
+                                 rules_.array_assignment, rules_.zsh_assignments)
             .has_value();
     }
-    return assignment_equals(text, rules_.array_assignment,
-                             rules_.dialect == config::ShellDialect::Zsh)
-        .has_value();
+    return assignment_equals(text, rules_.array_assignment, rules_.zsh_assignments).has_value();
 }
 
 void Parser::parse_trailing_redirections(Command& command) {
@@ -1086,7 +1077,7 @@ Command Parser::parse_function(size_t begin, const Token* name, bool keyword,
     if (name && name->kind != TokenKind::Word) {
         unexpected(*name, "a function name");
     }
-    const bool zsh = rules_.dialect == config::ShellDialect::Zsh;
+    const bool zsh = rules_.zsh_functions;
     Command function;
     function.kind = CommandKind::Function;
     if (zsh && name) {
@@ -1129,9 +1120,8 @@ Command Parser::parse_function(size_t begin, const Token* name, bool keyword,
         function.span = {begin, body.span.begin};
         return function;
     }
-    const bool compact_brace = rules_.dialect == config::ShellDialect::Cjsh &&
-                               body.kind == TokenKind::Word && body.literal &&
-                               body.text.size() > 1 && body.text.front() == '{';
+    const bool compact_brace = rules_.compact_function_body && body.kind == TokenKind::Word &&
+                               body.literal && body.text.size() > 1 && body.text.front() == '{';
     const bool compound = compact_brace || at_zsh_group() ||
                           (body.kind == TokenKind::Operator && body.text == "(") ||
                           (body.kind == TokenKind::Word && body.literal &&
@@ -1139,7 +1129,7 @@ Command Parser::parse_function(size_t begin, const Token* name, bool keyword,
                             (rules_.select_loop && body.text == "select") ||
                             (rules_.double_bracket_test && body.text == "[[")));
 
-    if (!compound && rules_.dialect != config::ShellDialect::Zsh) {
+    if (!compound && !rules_.zsh_functions) {
         unexpected(body, "a compound command for the function body");
     }
     const bool was_compact_brace = compact_function_brace_body_;
@@ -1215,7 +1205,7 @@ Command Parser::parse_subshell() {
 }
 
 bool Parser::at_zsh_group() {
-    return rules_.dialect == config::ShellDialect::Zsh && peek().kind == TokenKind::Word &&
+    return rules_.zsh_groups && peek().kind == TokenKind::Word &&
            source_[peek().span.begin] == '{' && !at_redirection();
 }
 
@@ -1223,7 +1213,7 @@ Command Parser::parse_group(bool allow_always) {
     Command command;
     command.kind = CommandKind::Group;
     command.span.begin = next().span.begin;
-    const bool zsh = rules_.dialect == config::ShellDialect::Zsh;
+    const bool zsh = rules_.zsh_groups;
     const bool previous = compact_function_brace_body_;
     if (zsh) {
         pos_ = command.span.begin + 1;
@@ -1392,7 +1382,7 @@ Command Parser::parse_loop(CommandKind kind) {
 }
 
 Command Parser::parse_for(CommandKind kind) {
-    const bool zsh = rules_.dialect == config::ShellDialect::Zsh;
+    const bool zsh = rules_.zsh_loops;
     const bool foreach = zsh && peek_keyword("foreach");
     const size_t opener_count = opener_offsets_.size();
     Command command = begin_keyword_command(kind);
@@ -1560,7 +1550,7 @@ Command Parser::parse_case() {
             fail("'case' statement missing 'esac'", command.span.begin);
         }
         CaseItem item;
-        const bool zsh = rules_.dialect == config::ShellDialect::Zsh;
+        const bool zsh = rules_.zsh_globs;
         const bool previous_glob = allow_zsh_glob_word_;
         if (zsh) {
             // The first parenthesis can start a group inside a longer pattern.
@@ -1709,7 +1699,7 @@ Parser::Token Parser::parse_condition_term(Command& command) {
         }
         const bool regular_expression = second.text == "=~";
         expect_test_pattern_ = second.text.find('=') != std::string_view::npos &&
-                               (!regular_expression || rules_.dialect != config::ShellDialect::Zsh);
+                               (!regular_expression || !rules_.zsh_regex);
         add_condition_word(command, std::move(second));
         second = regular_expression ? next_regular_expression() : next();
         expect_test_pattern_ = false;
@@ -1725,7 +1715,7 @@ Parser::Token Parser::parse_condition_term(Command& command) {
 // blank or an operator inside the parentheses. The text between its parts is literal.
 Parser::Token Parser::next_regular_expression() {
     Token result = next();
-    const bool zsh_regex = rules_.dialect == config::ShellDialect::Zsh;
+    const bool zsh_regex = rules_.zsh_regex;
     const auto starts_part = [this, zsh_regex](const Token& token) {
         return token.kind == TokenKind::Word ||
                (token.kind == TokenKind::Operator &&

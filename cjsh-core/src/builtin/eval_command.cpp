@@ -77,7 +77,7 @@ int eval_command(const std::vector<std::string>& args, Shell* shell) {
         return 0;
     }
 
-    if (config::shell_dialect() == config::ShellDialect::Cjsh && args.size() > 1) {
+    if (config::dialect_policy().scoped_eval_and_source && args.size() > 1) {
         std::optional<std::string> dialect_arg;
         size_t next_index = 1;
         if (args[1] == "--dialect") {
@@ -98,7 +98,7 @@ int eval_command(const std::vector<std::string>& args, Shell* shell) {
                 print_error({ErrorType::INVALID_ARGUMENT,
                              "eval",
                              "invalid dialect: " + *dialect_arg,
-                             {"Valid dialects: cjsh, posix, sh, bash, zsh"}});
+                             {"Valid dialects: " + config::dialect_names()}});
                 return 2;
             }
             return eval_strings_in_dialect(*parsed, args, next_index, shell);

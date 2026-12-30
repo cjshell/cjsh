@@ -100,7 +100,7 @@ int set_loop_control_level(const std::vector<std::string>& args, const std::stri
             value = static_cast<long>(
                 std::min<long long>(interpreter->evaluate_arithmetic_expression(operand), INT_MAX));
         } else if (!numeric_utils::parse_long_strict(operand, value)) {
-            const bool status_one = config::shell_dialect() == config::ShellDialect::Posix;
+            const bool status_one = config::is_posix_mode();
             return reject(operand + ": numeric argument required", status_one ? 1 : 2);
         }
         if (value < 1) {

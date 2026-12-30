@@ -1538,15 +1538,21 @@ def exercise(binary, home, config, keys_to_send, expected, locale='C', reference
                           controlling_terminal=recursive,
                           prompt_vars=True, reference_args=("-f", "-i") if reference else None)
     log = home / "log"
+
+    def wait_for_editor(marker, start=0, timeout=4):
+        session.wait_for(marker, start=start, timeout=timeout)
+        offset = session.output.index(marker, start)
+        if recursive:
+            session.wait_for(b"\x1b[?2004h", start=offset)
+        elif not reference and config not in (DESCRIPTORS, READY_PAIR, NO_HANDLER):
+            # precmd runs before raw mode. Descriptor callbacks signal within an active edit.
+            session.wait_for(PROMPT_INPUT_START, start=offset)
+
     try:
         session.wait_for(b"INIT> " if reference else PROMPT_INPUT_START, timeout=12)
         session.write(b"source ./config\r")
-        session.wait_for(b"READY-1")
-        if not reference and "PENDING" in config:
-            # Let the editor read the cursor reply before a widget counts pending input.
-            session.wait_for(PROMPT_INPUT_START, start=session.output.index(b"READY-1"))
+        wait_for_editor(b"READY-1")
         if recursive:
-            session.wait_for(b"\x1b[?2004h", start=session.output.index(b"READY-1"))
             modes = termios.tcgetattr(session.master_fd)
         count = 1
         for keys in keys_to_send:
@@ -1561,10 +1567,8 @@ def exercise(binary, home, config, keys_to_send, expected, locale='C', reference
                 session.wait_for(b"map:vicmd:main", start=start, timeout=6)
             else:
                 count += 1
-                marker = f"READY-{count}".encode()
-                session.wait_for(marker, start=start, timeout=8)
+                wait_for_editor(f"READY-{count}".encode(), start=start, timeout=8)
                 if recursive:
-                    session.wait_for(b"\x1b[?2004h", start=session.output.index(marker, start))
                     if modes != termios.tcgetattr(session.master_fd) or modes[3] & (termios.ECHO | termios.ICANON):
                         raise AssertionError("The recursive edit changed the terminal mode.")
         session.write(b"exit 0\r")

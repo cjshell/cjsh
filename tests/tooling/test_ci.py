@@ -195,6 +195,13 @@ class WorkflowTests(unittest.TestCase):
         self.assertIn("--target cjsh cjsh_test_runner", smoke)
         self.assertIn("ctest --preset release-artifact --no-tests=error", smoke)
 
+    def test_readme_badge_tracks_master_head(self):
+        readme = (ROOT / "README.md").read_text(encoding="utf-8")
+        self.assertIn(
+            "[![Tests](https://img.shields.io/github/check-runs/cjshell/cjsh/master?label=tests)]",
+            readme,
+        )
+
     def test_copyright_year_schedule(self):
         workflow = (ROOT / ".github/workflows/copyright-year.yml").read_text(encoding="utf-8")
         self.assertIn("    - cron: '15 0 1 1 *'", workflow)

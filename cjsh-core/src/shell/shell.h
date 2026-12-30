@@ -46,9 +46,11 @@
 #include <termios.h>
 #include <unistd.h>
 
+#include "dialect.h"
 #include "error_out.h"
 #include "parser.h"
 #include "shell_dialect.h"
+#include "shell_option.h"  // IWYU pragma: export
 #include "signal_handler.h"
 #include "zsh_editor.h"
 #include "zsh_history.h"
@@ -62,120 +64,6 @@ class Exec;
 class Built_ins;
 class ShellScriptInterpreter;
 struct Command;
-
-enum class ShellOption : std::uint8_t {
-    Errexit,
-    Noclobber,
-    Nounset,
-    Xtrace,
-    Verbose,
-    Noexec,
-    Noglob,
-    Globstar,
-    Allexport,
-    Huponexit,
-    Pipefail,
-    Monitor,
-    Hashall,
-    Notify,
-    Ignoreeof,
-    Nolog,
-    Vi,
-    Emacs,
-    Extglob,
-    KshGlob,
-    ExpandAliases,
-    BraceExpand,
-    HistExpand,
-    Autocd,
-    Errtrace,
-    Nullglob,
-    Failglob,
-    Dotglob,
-    Nocaseglob,
-    Nocasematch,
-    Globskipdots,
-    InheritErrexit,
-    Promptvars,
-    Checkwinsize,
-    Functrace,
-    Physical,
-    History,
-    PatsubReplacement,
-    Globasciiranges,
-    Lastpipe,
-    Cmdhist,
-    Histappend,
-    InteractiveComments,
-    Sourcepath,
-    Progcomp,
-    AssocExpandOnce,
-    Extdebug,
-    XpgEcho,
-    Execfail,
-    ShiftVerbose,
-    CdableVars,
-    LoginShell,
-    VarredirClose,
-    Hostcomplete,
-    Checkhash,
-    LocalvarInherit,
-    LocalvarUnset,
-    ShortLoops,
-    ShortRepeat,
-    ShWordSplit,
-    GlobSubst,
-    BraceCcl,
-    NumericGlobSort,
-    CaseMatch,
-    Equals,
-    PrintEightBit,
-    RcExpandParam,
-    BadPattern,
-    AppendCreate,
-    AppendHistory,
-    ExtendedHistory,
-    IncAppendHistory,
-    IncAppendHistoryTime,
-    ClobberEmpty,
-    KshArrays,
-    KshZeroSubscript,
-    AliasFuncDef,
-    FunctionArgZero,
-    Rcs,
-    Beep,
-    CheckJobs,
-    CheckRunningJobs,
-    AutoContinue,
-    AutoList,
-    AlwaysToEnd,
-    AutoMenu,
-    CompleteInWord,
-    ListAmbiguous,
-    MenuComplete,
-    BgNice,
-    ListTypes,
-    HashDirs,
-    PathDirs,
-    PushdSilent,
-    Interactive,
-    Zle,
-    LocalOptions,
-    LocalPatterns,
-    LocalTraps,
-    PosixAliases,
-    PosixBuiltins,
-    GlobalExport,
-    ShGlob,
-    PromptSubst,
-    PromptPercent,
-    PromptBang,
-    Multibyte,
-    Multios,
-    ShNullCmd,
-    CshNullCmd,
-    Count
-};
 
 struct ZshEmulation {
     std::string_view name = "zsh";
@@ -296,11 +184,10 @@ struct ShellOptionDescriptor {
     char short_flag;
     const char* name;
     bool shopt = false;
-    bool bash_only = false;
-    bool zsh_only = false;
+    config::DialectFeature feature = config::DialectFeature::Shared;
 
     bool available() const {
-        return (!bash_only || config::is_bash_mode()) && (!zsh_only || config::is_zsh_mode());
+        return config::supports(feature);
     }
 };
 
@@ -403,6 +290,7 @@ class Shell {
         std::array<bool, static_cast<size_t>(ShellOption::Count)> values{};
         std::array<bool, static_cast<size_t>(ShellOption::Count)> explicit_flags{};
         config::ZshOptionState zsh_options;
+        std::optional<bool> extglob_override;
         bool extglob = false;
         bool history_expansion = false;
     };
@@ -411,8 +299,7 @@ class Shell {
     OptionSnapshot capture_option_snapshot() const;
     void apply_scoped_dialect_options(config::ShellDialect target,
                                       const config::StickyDialectPtr& context);
-    std::vector<std::pair<ShellOption, bool>> collect_scoped_option_overrides(
-        config::ShellDialect target) const;
+    void capture_scoped_dialect_options(config::StickyDialectContext& context) const;
     void restore_option_snapshot(const OptionSnapshot& snapshot);
 
     void apply_startup_options(const std::vector<std::pair<std::string, bool>>& options);
@@ -435,6 +322,15 @@ class Shell {
         bool restore;
     };
     void set_globignore_dotglob(bool enabled);
+    bool dialect_option(ShellOption option, config::ShellDialect dialect) const {
+        const auto index = static_cast<size_t>(option);
+        const auto& profile = config::dialect_profile(dialect);
+        if (option == ShellOption::Extglob && profile.policy.extended_glob_option == option) {
+            return extglob_override.value_or(profile.option_default(option));
+        }
+        return explicit_shell_options[index] ? shell_options[index]
+                                             : profile.option_default(option);
+    }
     bool get_shell_option(ShellOption option) const {
         switch (option) {
             case ShellOption::Errexit:
@@ -442,13 +338,14 @@ class Shell {
             case ShellOption::Nounset:
             case ShellOption::Xtrace:
             case ShellOption::Verbose:
-            case ShellOption::Noexec:
             case ShellOption::Noglob:
             case ShellOption::Allexport:
             case ShellOption::Pipefail:
+            case ShellOption::Nolog:
+                return dialect_option(option, config::shell_dialect());
+            case ShellOption::Noexec:
             case ShellOption::Monitor:
             case ShellOption::Ignoreeof:
-            case ShellOption::Nolog:
                 return shell_options[static_cast<size_t>(option)];
             default:
                 return get_dynamic_shell_option(option);
@@ -539,6 +436,8 @@ class Shell {
     std::unordered_map<std::string, std::string> abbreviations;
     std::array<bool, static_cast<size_t>(ShellOption::Count)> shell_options{};
     std::array<bool, static_cast<size_t>(ShellOption::Count)> explicit_shell_options{};
+    // Zsh uses the Extglob slot for extendedglob and KshGlob for the parser.
+    std::optional<bool> extglob_override;
     std::vector<std::string> directory_stack;
     ErrorSeverity errexit_severity_level = ErrorSeverity::ERROR;
     unsigned errexit_suppression_depth = 0;

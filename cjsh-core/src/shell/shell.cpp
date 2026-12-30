@@ -55,6 +55,8 @@
 #include "builtin.h"
 #include "cjsh_filesystem.h"
 #include "command_lookup.h"
+#include "dialect.h"
+#include "dialect_registry.h"
 #include "error_out.h"
 #include "exec.h"
 #include "flags.h"
@@ -98,6 +100,9 @@ void replace_script_options(OptionValues& current, OptionValues next) {
     current = next;
 }
 
+constexpr auto kBashOptions = config::DialectFeature::BashOptions;
+constexpr auto kZshOptions = config::DialectFeature::ZshOptions;
+
 // keep invocation parsing and builtin option listings on the same names. shopt
 // entries use a separate lookup path from the options accepted by set -o.
 constexpr std::array<ShellOptionDescriptor, static_cast<size_t>(ShellOption::Count)>
@@ -121,7 +126,7 @@ constexpr std::array<ShellOptionDescriptor, static_cast<size_t>(ShellOption::Cou
          {ShellOption::Vi, 0, "vi"},
          {ShellOption::Emacs, 0, "emacs"},
          {ShellOption::Extglob, 0, "extglob", true},
-         {ShellOption::KshGlob, 0, "kshglob", true, false, true},
+         {ShellOption::KshGlob, 0, "kshglob", true, kZshOptions},
          {ShellOption::ExpandAliases, 0, "expand_aliases", true},
          {ShellOption::BraceExpand, 'B', "braceexpand"},
          {ShellOption::HistExpand, 'H', "histexpand"},
@@ -133,85 +138,85 @@ constexpr std::array<ShellOptionDescriptor, static_cast<size_t>(ShellOption::Cou
          {ShellOption::Nocaseglob, 0, "nocaseglob", true},
          {ShellOption::Nocasematch, 0, "nocasematch", true},
          {ShellOption::Globskipdots, 0, "globskipdots", true},
-         {ShellOption::InheritErrexit, 0, "inherit_errexit", true, true},
-         {ShellOption::Promptvars, 0, "promptvars", true, true},
-         {ShellOption::Checkwinsize, 0, "checkwinsize", true, true},
+         {ShellOption::InheritErrexit, 0, "inherit_errexit", true, kBashOptions},
+         {ShellOption::Promptvars, 0, "promptvars", true, kBashOptions},
+         {ShellOption::Checkwinsize, 0, "checkwinsize", true, kBashOptions},
          {ShellOption::Functrace, 'T', "functrace"},
          {ShellOption::Physical, 'P', "physical"},
          {ShellOption::History, 0, "history"},
-         {ShellOption::PatsubReplacement, 0, "patsub_replacement", true, true},
-         {ShellOption::Globasciiranges, 0, "globasciiranges", true, true},
-         {ShellOption::Lastpipe, 0, "lastpipe", true, true},
-         {ShellOption::Cmdhist, 0, "cmdhist", true, true},
-         {ShellOption::Histappend, 0, "histappend", true, true},
-         {ShellOption::InteractiveComments, 0, "interactive_comments", true, true},
-         {ShellOption::Sourcepath, 0, "sourcepath", true, true},
-         {ShellOption::Progcomp, 0, "progcomp", true, true},
-         {ShellOption::AssocExpandOnce, 0, "assoc_expand_once", true, true},
+         {ShellOption::PatsubReplacement, 0, "patsub_replacement", true, kBashOptions},
+         {ShellOption::Globasciiranges, 0, "globasciiranges", true, kBashOptions},
+         {ShellOption::Lastpipe, 0, "lastpipe", true, kBashOptions},
+         {ShellOption::Cmdhist, 0, "cmdhist", true, kBashOptions},
+         {ShellOption::Histappend, 0, "histappend", true, kBashOptions},
+         {ShellOption::InteractiveComments, 0, "interactive_comments", true, kBashOptions},
+         {ShellOption::Sourcepath, 0, "sourcepath", true, kBashOptions},
+         {ShellOption::Progcomp, 0, "progcomp", true, kBashOptions},
+         {ShellOption::AssocExpandOnce, 0, "assoc_expand_once", true, kBashOptions},
          {ShellOption::Extdebug, 0, "extdebug", true},
-         {ShellOption::XpgEcho, 0, "xpg_echo", true, true},
-         {ShellOption::Execfail, 0, "execfail", true, true},
-         {ShellOption::ShiftVerbose, 0, "shift_verbose", true, true},
-         {ShellOption::CdableVars, 0, "cdable_vars", true, true},
-         {ShellOption::LoginShell, 0, "login_shell", true, true},
-         {ShellOption::VarredirClose, 0, "varredir_close", true, true},
-         {ShellOption::Hostcomplete, 0, "hostcomplete", true, true},
-         {ShellOption::Checkhash, 0, "checkhash", true, true},
-         {ShellOption::LocalvarInherit, 0, "localvar_inherit", true, true},
-         {ShellOption::LocalvarUnset, 0, "localvar_unset", true, true},
-         {ShellOption::ShortLoops, 0, "shortloops", true, false, true},
-         {ShellOption::ShortRepeat, 0, "shortrepeat", true, false, true},
-         {ShellOption::ShWordSplit, 0, "shwordsplit", true, false, true},
-         {ShellOption::GlobSubst, 0, "globsubst", true, false, true},
-         {ShellOption::BraceCcl, 0, "braceccl", true, false, true},
-         {ShellOption::NumericGlobSort, 0, "numericglobsort", true, false, true},
-         {ShellOption::CaseMatch, 0, "casematch", true, false, true},
-         {ShellOption::Equals, 0, "equals", true, false, true},
-         {ShellOption::PrintEightBit, 0, "printeightbit", true, false, true},
-         {ShellOption::RcExpandParam, 0, "rcexpandparam", true, false, true},
-         {ShellOption::BadPattern, 0, "badpattern", true, false, true},
-         {ShellOption::AppendCreate, 0, "appendcreate", true, false, true},
-         {ShellOption::AppendHistory, 0, "appendhistory", true, false, true},
-         {ShellOption::ExtendedHistory, 0, "extendedhistory", true, false, true},
-         {ShellOption::IncAppendHistory, 0, "incappendhistory", true, false, true},
-         {ShellOption::IncAppendHistoryTime, 0, "incappendhistorytime", true, false, true},
-         {ShellOption::ClobberEmpty, 0, "clobberempty", true, false, true},
-         {ShellOption::KshArrays, 0, "ksharrays", true, false, true},
-         {ShellOption::KshZeroSubscript, 0, "kshzerosubscript", true, false, true},
-         {ShellOption::AliasFuncDef, 0, "aliasfuncdef", true, false, true},
-         {ShellOption::FunctionArgZero, 0, "functionargzero", true, false, true},
-         {ShellOption::Rcs, 0, "rcs", true, false, true},
-         {ShellOption::Beep, 0, "beep", true, false, true},
-         {ShellOption::CheckJobs, 0, "checkjobs", true, false, true},
-         {ShellOption::CheckRunningJobs, 0, "checkrunningjobs", true, false, true},
-         {ShellOption::AutoContinue, 0, "autocontinue", true, false, true},
-         {ShellOption::AutoList, 0, "autolist", true, false, true},
-         {ShellOption::AlwaysToEnd, 0, "alwaystoend", true, false, true},
-         {ShellOption::AutoMenu, 0, "automenu", true, false, true},
-         {ShellOption::CompleteInWord, 0, "completeinword", true, false, true},
-         {ShellOption::ListAmbiguous, 0, "listambiguous", true, false, true},
-         {ShellOption::MenuComplete, 0, "menucomplete", true, false, true},
-         {ShellOption::BgNice, 0, "bgnice", true, false, true},
-         {ShellOption::ListTypes, 0, "listtypes", true, false, true},
-         {ShellOption::HashDirs, 0, "hashdirs", true, false, true},
-         {ShellOption::PathDirs, 0, "pathdirs", true, false, true},
-         {ShellOption::PushdSilent, 0, "pushdsilent", true, false, true},
-         {ShellOption::Interactive, 0, "interactive", true, false, true},
-         {ShellOption::Zle, 0, "zle", true, false, true},
-         {ShellOption::LocalOptions, 0, "localoptions", true, false, true},
-         {ShellOption::LocalPatterns, 0, "localpatterns", true, false, true},
-         {ShellOption::LocalTraps, 0, "localtraps", true, false, true},
-         {ShellOption::PosixAliases, 0, "posixaliases", true, false, true},
-         {ShellOption::PosixBuiltins, 0, "posixbuiltins", true, false, true},
-         {ShellOption::GlobalExport, 0, "globalexport", true, false, true},
-         {ShellOption::ShGlob, 0, "shglob", true, false, true},
-         {ShellOption::PromptSubst, 0, "promptsubst", true, false, true},
-         {ShellOption::PromptPercent, 0, "promptpercent", true, false, true},
-         {ShellOption::PromptBang, 0, "promptbang", true, false, true},
-         {ShellOption::Multibyte, 0, "multibyte", true, false, true},
-         {ShellOption::Multios, 0, "multios", true, false, true},
-         {ShellOption::ShNullCmd, 0, "shnullcmd", true, false, true},
-         {ShellOption::CshNullCmd, 0, "cshnullcmd", true, false, true}}};
+         {ShellOption::XpgEcho, 0, "xpg_echo", true, kBashOptions},
+         {ShellOption::Execfail, 0, "execfail", true, kBashOptions},
+         {ShellOption::ShiftVerbose, 0, "shift_verbose", true, kBashOptions},
+         {ShellOption::CdableVars, 0, "cdable_vars", true, config::DialectFeature::CdableVars},
+         {ShellOption::LoginShell, 0, "login_shell", true, kBashOptions},
+         {ShellOption::VarredirClose, 0, "varredir_close", true, kBashOptions},
+         {ShellOption::Hostcomplete, 0, "hostcomplete", true, kBashOptions},
+         {ShellOption::Checkhash, 0, "checkhash", true, kBashOptions},
+         {ShellOption::LocalvarInherit, 0, "localvar_inherit", true, kBashOptions},
+         {ShellOption::LocalvarUnset, 0, "localvar_unset", true, kBashOptions},
+         {ShellOption::ShortLoops, 0, "shortloops", true, kZshOptions},
+         {ShellOption::ShortRepeat, 0, "shortrepeat", true, kZshOptions},
+         {ShellOption::ShWordSplit, 0, "shwordsplit", true, kZshOptions},
+         {ShellOption::GlobSubst, 0, "globsubst", true, kZshOptions},
+         {ShellOption::BraceCcl, 0, "braceccl", true, kZshOptions},
+         {ShellOption::NumericGlobSort, 0, "numericglobsort", true, kZshOptions},
+         {ShellOption::CaseMatch, 0, "casematch", true, kZshOptions},
+         {ShellOption::Equals, 0, "equals", true, kZshOptions},
+         {ShellOption::PrintEightBit, 0, "printeightbit", true, kZshOptions},
+         {ShellOption::RcExpandParam, 0, "rcexpandparam", true, kZshOptions},
+         {ShellOption::BadPattern, 0, "badpattern", true, kZshOptions},
+         {ShellOption::AppendCreate, 0, "appendcreate", true, kZshOptions},
+         {ShellOption::AppendHistory, 0, "appendhistory", true, kZshOptions},
+         {ShellOption::ExtendedHistory, 0, "extendedhistory", true, kZshOptions},
+         {ShellOption::IncAppendHistory, 0, "incappendhistory", true, kZshOptions},
+         {ShellOption::IncAppendHistoryTime, 0, "incappendhistorytime", true, kZshOptions},
+         {ShellOption::ClobberEmpty, 0, "clobberempty", true, kZshOptions},
+         {ShellOption::KshArrays, 0, "ksharrays", true, kZshOptions},
+         {ShellOption::KshZeroSubscript, 0, "kshzerosubscript", true, kZshOptions},
+         {ShellOption::AliasFuncDef, 0, "aliasfuncdef", true, kZshOptions},
+         {ShellOption::FunctionArgZero, 0, "functionargzero", true, kZshOptions},
+         {ShellOption::Rcs, 0, "rcs", true, kZshOptions},
+         {ShellOption::Beep, 0, "beep", true, kZshOptions},
+         {ShellOption::CheckJobs, 0, "checkjobs", true, kZshOptions},
+         {ShellOption::CheckRunningJobs, 0, "checkrunningjobs", true, kZshOptions},
+         {ShellOption::AutoContinue, 0, "autocontinue", true, kZshOptions},
+         {ShellOption::AutoList, 0, "autolist", true, kZshOptions},
+         {ShellOption::AlwaysToEnd, 0, "alwaystoend", true, kZshOptions},
+         {ShellOption::AutoMenu, 0, "automenu", true, kZshOptions},
+         {ShellOption::CompleteInWord, 0, "completeinword", true, kZshOptions},
+         {ShellOption::ListAmbiguous, 0, "listambiguous", true, kZshOptions},
+         {ShellOption::MenuComplete, 0, "menucomplete", true, kZshOptions},
+         {ShellOption::BgNice, 0, "bgnice", true, kZshOptions},
+         {ShellOption::ListTypes, 0, "listtypes", true, kZshOptions},
+         {ShellOption::HashDirs, 0, "hashdirs", true, kZshOptions},
+         {ShellOption::PathDirs, 0, "pathdirs", true, kZshOptions},
+         {ShellOption::PushdSilent, 0, "pushdsilent", true, kZshOptions},
+         {ShellOption::Interactive, 0, "interactive", true, kZshOptions},
+         {ShellOption::Zle, 0, "zle", true, kZshOptions},
+         {ShellOption::LocalOptions, 0, "localoptions", true, kZshOptions},
+         {ShellOption::LocalPatterns, 0, "localpatterns", true, kZshOptions},
+         {ShellOption::LocalTraps, 0, "localtraps", true, kZshOptions},
+         {ShellOption::PosixAliases, 0, "posixaliases", true, kZshOptions},
+         {ShellOption::PosixBuiltins, 0, "posixbuiltins", true, kZshOptions},
+         {ShellOption::GlobalExport, 0, "globalexport", true, kZshOptions},
+         {ShellOption::ShGlob, 0, "shglob", true, kZshOptions},
+         {ShellOption::PromptSubst, 0, "promptsubst", true, kZshOptions},
+         {ShellOption::PromptPercent, 0, "promptpercent", true, kZshOptions},
+         {ShellOption::PromptBang, 0, "promptbang", true, kZshOptions},
+         {ShellOption::Multibyte, 0, "multibyte", true, kZshOptions},
+         {ShellOption::Multios, 0, "multios", true, kZshOptions},
+         {ShellOption::ShNullCmd, 0, "shnullcmd", true, kZshOptions},
+         {ShellOption::CshNullCmd, 0, "cshnullcmd", true, kZshOptions}}};
 
 struct ErrexitSeverityDescriptor {
     ErrorSeverity severity;
@@ -1269,6 +1274,7 @@ Shell::OptionSnapshot Shell::capture_option_snapshot() const {
     snapshot.values = shell_options;
     snapshot.explicit_flags = explicit_shell_options;
     snapshot.zsh_options = zsh.options;
+    snapshot.extglob_override = extglob_override;
     snapshot.extglob = config::extglob_enabled;
     snapshot.history_expansion = config::history_expansion_enabled;
     return snapshot;
@@ -1279,46 +1285,39 @@ void Shell::apply_scoped_dialect_options(config::ShellDialect target,
     zsh.options = context ? context->zsh_options : config::ZshOptionState{};
     replace_script_options(shell_options, {});
     replace_script_options(explicit_shell_options, {});
-    config::extglob_enabled = false;
-    if (!context) {
-        return;
-    }
-    for (const auto& [option, value] : context->option_overrides) {
-        if (!is_session_interactive_option(option)) {
-            change_shell_option(option, value);
+    if (context) {
+        for (const auto& [option, value] : context->option_overrides) {
+            if (!is_session_interactive_option(option)) {
+                change_shell_option(option, value);
+            }
         }
     }
+    extglob_override = context ? context->extglob_override : std::nullopt;
+    const auto& policy = config::dialect_policy(target);
+    config::extglob_enabled =
+        !policy.posix_grammar && dialect_option(policy.extended_glob_option, target);
 }
 
-std::vector<std::pair<ShellOption, bool>> Shell::collect_scoped_option_overrides(
-    config::ShellDialect target) const {
-    std::vector<std::pair<ShellOption, bool>> overrides;
+void Shell::capture_scoped_dialect_options(config::StickyDialectContext& context) const {
+    context.zsh_options = zsh.options;
+    context.extglob_override = extglob_override;
+    context.option_overrides.clear();
     for (size_t i = 0; i < static_cast<size_t>(ShellOption::Count); ++i) {
         const auto option = static_cast<ShellOption>(i);
         if (!explicit_shell_options[i] || is_session_interactive_option(option)) {
             continue;
         }
-        if (option == ShellOption::Extglob) {
-            const bool current =
-                target == config::ShellDialect::Zsh ? shell_options[i] : config::extglob_enabled;
-            if (current) {
-                overrides.emplace_back(option, current);
-            }
-            continue;
-        }
-        if (option == ShellOption::HistExpand) {
-            overrides.emplace_back(option, config::history_expansion_enabled);
-            continue;
-        }
-        overrides.emplace_back(option, shell_options[i]);
+        const bool value = option == ShellOption::HistExpand ? config::history_expansion_enabled
+                                                             : shell_options[i];
+        context.option_overrides.emplace_back(option, value);
     }
-    return overrides;
 }
 
 void Shell::restore_option_snapshot(const OptionSnapshot& snapshot) {
     replace_script_options(shell_options, snapshot.values);
     replace_script_options(explicit_shell_options, snapshot.explicit_flags);
     zsh.options = snapshot.zsh_options;
+    extglob_override = snapshot.extglob_override;
     config::extglob_enabled = snapshot.extglob;
     config::history_expansion_enabled = snapshot.history_expansion;
 }
@@ -1372,8 +1371,13 @@ void Shell::change_shell_option(ShellOption option, bool value) {
         // An ignored startup -n must not suppress startup files or PATH setup.
         config::no_exec = false;
     }
-    if (option == (config::is_zsh_mode() ? ShellOption::KshGlob : ShellOption::Extglob)) {
-        config::extglob_enabled = value && !config::is_posix_mode();
+    const auto& policy = config::dialect_policy();
+    if (option == policy.extended_glob_option) {
+        // A single Zsh set command can select POSIX before it applies extendedglob.
+        if (option == ShellOption::Extglob && !policy.posix_grammar) {
+            extglob_override = value;
+        }
+        config::extglob_enabled = value && !policy.posix_grammar;
     } else if (option == ShellOption::HistExpand) {
         config::history_expansion_enabled = value;
     } else if (option == ShellOption::Vi) {
@@ -1409,7 +1413,9 @@ bool Shell::get_dynamic_shell_option(ShellOption option) const {
         return interactive_mode;
     }
     if (option == ShellOption::Extglob) {
-        return config::is_zsh_mode() ? shell_options[to_index(option)] : config::extglob_enabled;
+        return config::dialect_policy().extended_glob_option == ShellOption::Extglob
+                   ? config::extglob_enabled
+                   : dialect_option(option, config::shell_dialect());
     }
     if (option == ShellOption::HistExpand) {
         return config::history_expansion_enabled;
@@ -1429,70 +1435,34 @@ bool Shell::get_dynamic_shell_option(ShellOption option) const {
         config::is_posix_mode()) {
         return false;
     }
-    if (!explicit_shell_options[to_index(option)]) {
-        switch (option) {
-            case ShellOption::Dotglob:
-                return config::uses_bash_variables() && shell_options[to_index(option)];
-            case ShellOption::Lastpipe:
-                return config::is_zsh_mode();
-            case ShellOption::Rcs:
-                return config::is_zsh_mode() && !config::no_config;
-            case ShellOption::BadPattern:
-            case ShellOption::ShortLoops:
-            case ShellOption::PromptPercent:
-            case ShellOption::AppendHistory:
-            case ShellOption::Multibyte:
-            case ShellOption::Multios:
-            case ShellOption::FunctionArgZero:
-            case ShellOption::CaseMatch:
-            case ShellOption::Equals:
-            case ShellOption::GlobalExport:
-            case ShellOption::BgNice:
-            case ShellOption::CheckJobs:
-            case ShellOption::CheckRunningJobs:
-            case ShellOption::AutoList:
-            case ShellOption::AutoMenu:
-            case ShellOption::ListAmbiguous:
-            case ShellOption::Beep:
-            case ShellOption::ListTypes:
-            case ShellOption::Notify:
-            case ShellOption::Globstar:
-                return config::is_zsh_mode();
-            case ShellOption::Failglob:
-                return config::dialect_policy().nomatch_errors;
-            case ShellOption::Emacs:
-            case ShellOption::History:
-                return config::interactive_mode;
-            case ShellOption::Zle:
-                return interactive_mode;
-            case ShellOption::InteractiveComments:
-                return !config::is_zsh_mode();
-            case ShellOption::Globskipdots:
-            case ShellOption::Hashall:
-            case ShellOption::Globasciiranges:
-            case ShellOption::Sourcepath:
-                return true;
-            case ShellOption::Promptvars:
-            case ShellOption::Checkwinsize:
-            case ShellOption::PatsubReplacement:
-            case ShellOption::Cmdhist:
-            case ShellOption::Progcomp:
-            case ShellOption::Hostcomplete:
-                return config::is_bash_mode();
-            case ShellOption::Autocd:
-                return config::shell_dialect() == config::ShellDialect::Cjsh;
-            case ShellOption::ExpandAliases:
-                return !config::is_bash_mode() || config::interactive_mode;
-            case ShellOption::Huponexit:
-                return config::is_zsh_mode() ||
-                       (!config::is_bash_mode() && config::interactive_mode);
-            case ShellOption::BraceExpand:
-                return config::dialect_policy().brace_expansion;
-            default:
-                break;
-        }
+    const auto index = to_index(option);
+    if (explicit_shell_options[index]) {
+        return shell_options[index];
     }
-    return shell_options[to_index(option)];
+    const auto& profile = config::dialect_profile(config::shell_dialect());
+    switch (option) {
+        case ShellOption::Dotglob:
+            return profile.option_default(option) ||
+                   (profile.policy.bash_dynamic_vars && shell_options[index]);
+        case ShellOption::Rcs:
+            return profile.option_default(option) && !config::no_config;
+        case ShellOption::Failglob:
+            return profile.policy.nomatch_errors;
+        case ShellOption::Emacs:
+        case ShellOption::History:
+            return config::interactive_mode;
+        case ShellOption::Zle:
+            return interactive_mode;
+        case ShellOption::ExpandAliases:
+            return !profile.policy.interactive_aliases_only || config::interactive_mode;
+        case ShellOption::Huponexit:
+            return profile.option_default(option) ||
+                   (profile.policy.interactive_huponexit && config::interactive_mode);
+        case ShellOption::BraceExpand:
+            return profile.policy.brace_expansion;
+        default:
+            return profile.option_default(option);
+    }
 }
 
 bool Shell::is_errexit_enabled() const {

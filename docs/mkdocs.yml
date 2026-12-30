@@ -34,6 +34,7 @@ site_dir: site
 watch:
   - ../CHANGELOG.md
   - ../cjsh-core/src/builtin
+  - ../cjsh-core/src/dialect
   - ../cjsh-core/src/bash/builtin
   - ../cjsh-core/src/zsh/builtin
   - crt-playground
