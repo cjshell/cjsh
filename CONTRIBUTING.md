@@ -231,7 +231,8 @@ python3 -m pip install -r docs/requirements.txt
 mkdocs serve --config-file docs/mkdocs.yml
 ```
 
-MkDocs reads release headings from `CHANGELOG.md` and command help from `cjsh-core/src/builtin/`.
+MkDocs reads release headings from `CHANGELOG.md`.
+It reads command help from each `builtin/` directory under `cjsh-core/src/`.
 When you add a builtin, add its example and exit status to `docs/hooks/builtin-examples.yml`.
 If a new setting omits its default from the help text, add the default to `docs/hooks/options.py`.
 

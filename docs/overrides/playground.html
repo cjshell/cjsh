@@ -1,0 +1,20 @@
+{% extends "main.html" %}
+{% block extrahead %}
+  {{ super() }}
+  {# Select the view before the browser paints the page. #}
+  <script>
+    // Offer the 3D view only if the browser draws it with a graphics processor and not slowly.
+    {
+      const root = document.documentElement
+      const gl = document.createElement("canvas").getContext("webgl2", { failIfMajorPerformanceCaveat: true })
+      const renderer = gl?.getParameter(gl.getExtension("WEBGL_debug_renderer_info")?.UNMASKED_RENDERER_WEBGL ?? gl.RENDERER)
+      root.toggleAttribute("data-flat-only", !gl || !!__md_get("flat-only", sessionStorage) ||
+        /swiftshader|llvmpipe|softpipe|software|basic render/i.test(renderer))
+      if (location.hash === "#3d" && innerWidth > 820 && !root.hasAttribute("data-flat-only")) root.dataset.view = "3d"
+    }
+  </script>
+{% endblock %}
+{% block scripts %}
+  <div class="crt" id="3d"></div>
+  {{ super() }}
+{% endblock %}

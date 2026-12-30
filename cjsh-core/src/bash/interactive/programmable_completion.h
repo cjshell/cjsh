@@ -1,5 +1,5 @@
 /*
-  bash_commands.h
+  programmable_completion.h
 
   This file is part of cjsh, CJ's Shell
 
@@ -26,23 +26,33 @@
   SOFTWARE.
 */
 
-#ifndef CJSH_CORE_SRC_BUILTIN_BASH_BASH_COMMANDS_H
-#define CJSH_CORE_SRC_BUILTIN_BASH_BASH_COMMANDS_H
+#ifndef CJSH_CORE_SRC_BASH_INTERACTIVE_PROGRAMMABLE_COMPLETION_H
+#define CJSH_CORE_SRC_BASH_INTERACTIVE_PROGRAMMABLE_COMPLETION_H
 
+#include <cstddef>
 #include <string>
 #include <vector>
 
-class Built_ins;
 class Shell;
 
-int bind_command(const std::vector<std::string>& args, Shell* shell);
-int caller_command(const std::vector<std::string>& args, Shell* shell);
-int compgen_command(const std::vector<std::string>& args, Shell* shell);
-int complete_command(const std::vector<std::string>& args, Shell* shell);
-int compopt_command(const std::vector<std::string>& args, Shell* shell);
-int enable_command(const std::vector<std::string>& args, Built_ins* builtins);
-int let_command(const std::vector<std::string>& args, Shell* shell);
-int logout_command(const std::vector<std::string>& args);
-int mapfile_command(const std::vector<std::string>& args, Shell* shell);
+struct ProgrammableCompletionResult {
+    bool handled = false;
+    bool fallback_default = false;
+    bool nospace = false;
+    bool filenames = false;
+    bool noquote = false;
+    bool dirnames = false;
+    bool plusdirs = false;
+    bool nosort = false;
+    size_t replace_len = 0;
+    std::vector<std::string> candidates;
+};
 
-#endif  // CJSH_CORE_SRC_BUILTIN_BASH_BASH_COMMANDS_H
+// The names in the file HOSTFILE, or in /etc/hosts, that start with WORD.
+void collect_host_completions(const std::string& word, std::vector<std::string>& out);
+
+ProgrammableCompletionResult bash_try_programmable_completion(Shell* shell, const std::string& line,
+                                                              size_t cursor_pos, bool is_empty_line,
+                                                              bool is_command_pos);
+
+#endif  // CJSH_CORE_SRC_BASH_INTERACTIVE_PROGRAMMABLE_COMPLETION_H

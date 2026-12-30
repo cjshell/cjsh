@@ -26,8 +26,8 @@
   SOFTWARE.
 */
 
-#ifndef CJSH_CORE_SRC_BUILTIN_BASH_COMPSPEC_H
-#define CJSH_CORE_SRC_BUILTIN_BASH_COMPSPEC_H
+#ifndef CJSH_CORE_SRC_BASH_INTERACTIVE_COMPSPEC_H
+#define CJSH_CORE_SRC_BASH_INTERACTIVE_COMPSPEC_H
 
 #include <array>
 #include <map>
@@ -115,4 +115,4 @@ int generate_completions_from_spec(CompSpec& spec, const std::string& word,
 
 }  // namespace bash_completion
 
-#endif  // CJSH_CORE_SRC_BUILTIN_BASH_COMPSPEC_H
+#endif  // CJSH_CORE_SRC_BASH_INTERACTIVE_COMPSPEC_H

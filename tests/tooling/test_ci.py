@@ -116,7 +116,7 @@ class WorkflowTests(unittest.TestCase):
             root = Path(directory)
             for name in ("busybox-1.38.0.tar.bz2", "busybox-LICENSE", "busybox.config", "bzImage",
                          "initrd.gz", "libv86.mjs", "linux-source.tar.xz", "seabios-1.16.2.tar.gz",
-                         "seabios.bin", "seabios.config", "v86-LICENSE", "v86-MIT",
+                         "seabios.bin", "seabios.config", "state.v86zst", "v86-LICENSE", "v86-MIT",
                          "v86-fallback.wasm", "v86.wasm"):
                 (root / name).write_text(name)
             original = manifest()

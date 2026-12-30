@@ -26,8 +26,8 @@
   SOFTWARE.
 */
 
-#ifndef CJSH_CORE_SRC_INTERACTIVE_ZSH_EDITOR_H
-#define CJSH_CORE_SRC_INTERACTIVE_ZSH_EDITOR_H
+#ifndef CJSH_CORE_SRC_ZSH_INTERACTIVE_ZSH_EDITOR_H
+#define CJSH_CORE_SRC_ZSH_INTERACTIVE_ZSH_EDITOR_H
 
 #include <cstddef>
 #include <cstdint>
@@ -165,4 +165,4 @@ class ZshEditor {
     void set_keymap(const std::string& name, std::shared_ptr<Keymap> map);
 };
 
-#endif  // CJSH_CORE_SRC_INTERACTIVE_ZSH_EDITOR_H
+#endif  // CJSH_CORE_SRC_ZSH_INTERACTIVE_ZSH_EDITOR_H

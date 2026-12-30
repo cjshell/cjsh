@@ -15,3 +15,5 @@ fi
 docker run --rm --network=none --platform linux/386 --user "$(id -u):$(id -g)" \
     -v "$PWD/build/playground-linux:/build" -v "$PWD/$out:/out" \
     "${mounts[@]}" "$(<build/playground-linux/image)" sh /src/.github/scripts/playground/guest.sh
+
+node .github/scripts/playground/build-snapshot.mjs "$out"

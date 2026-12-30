@@ -26,8 +26,8 @@
   SOFTWARE.
 */
 
-#ifndef CJSH_CORE_SRC_BUILTIN_BASH_READLINE_KEYS_H
-#define CJSH_CORE_SRC_BUILTIN_BASH_READLINE_KEYS_H
+#ifndef CJSH_CORE_SRC_BASH_INTERACTIVE_READLINE_KEYS_H
+#define CJSH_CORE_SRC_BASH_INTERACTIVE_READLINE_KEYS_H
 
 #include <array>
 #include <string>
@@ -90,4 +90,4 @@ std::vector<ic_keycode_t> decode_readline_keyseq(std::string_view raw_keyseq);
 
 }  // namespace bash_readline
 
-#endif  // CJSH_CORE_SRC_BUILTIN_BASH_READLINE_KEYS_H
+#endif  // CJSH_CORE_SRC_BASH_INTERACTIVE_READLINE_KEYS_H

@@ -26,8 +26,8 @@
   SOFTWARE.
 */
 
-#ifndef CJSH_CORE_SRC_SHELL_ZSH_MODULES_H
-#define CJSH_CORE_SRC_SHELL_ZSH_MODULES_H
+#ifndef CJSH_CORE_SRC_ZSH_SHELL_ZSH_MODULES_H
+#define CJSH_CORE_SRC_ZSH_SHELL_ZSH_MODULES_H
 
 #include <array>
 #include <cstdint>
@@ -80,4 +80,4 @@ class ZshModules {
 
 int strftime_command(const std::vector<std::string>& args, Shell& owner);
 
-#endif  // CJSH_CORE_SRC_SHELL_ZSH_MODULES_H
+#endif  // CJSH_CORE_SRC_ZSH_SHELL_ZSH_MODULES_H

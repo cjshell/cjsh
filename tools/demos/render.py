@@ -28,15 +28,16 @@
 
 """Render tmux capture-pane -e frames into one looping animated SVG."""
 
+import os
 import re
 import unicodedata
 from xml.sax.saxutils import escape
 
 FONT, CW, LH, BASE = 14, 8.4, 18, 13.5
-PAD, TOP = 16, 40
-BG, FG = "#282c34", "#d7dae0"
-ANSI = ["#3f4451", "#e06c75", "#98c379", "#e5c07b", "#61afef", "#c678dd", "#56b6c2", "#d7dae0",
-        "#5c6370", "#ff7a85", "#b5e890", "#ffd68a", "#79c0ff", "#de8af2", "#6fd6e0", "#ffffff"]
+PAD = 16
+BG, FG = "#151821", "#d9dde8"
+ANSI = ["#3a4052", "#ec8088", "#8ccf9b", "#ebc76a", "#8fa3ee", "#c79bea", "#82cbd2", "#d9dde8",
+        "#7b839a", "#f39ba1", "#a9dfb5", "#f2d891", "#abb9f5", "#d8b6f2", "#a5dfe4", "#ffffff"]
 
 
 def xterm256(n):
@@ -225,14 +226,15 @@ def render(data, out_path):
         keys.append(f"{(f['t'] - shift) / total * 100:.3f}%{{transform:translateY({-i * step}px)}}")
     keys.append(f"100%{{transform:translateY({-(len(frames) - 1) * step}px)}}")
 
-    sw, sh = round(w * CW + 2 * PAD), round(fh + TOP + PAD)
+    sw, sh = round(w * CW + 2 * PAD), round(fh + 2 * PAD)
+    # An embedded object can load the site font. An image uses the fallback fonts.
+    font = os.path.relpath("docs/src/assets/fonts/geist-mono.woff2", os.path.dirname(out_path) or ".")
     css = "".join(f".{n}{{{r}}}" for n, r in classes.values())
-    svg = f"""{header}<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="{sw}" height="{sh}" viewBox="0 0 {sw} {sh}" xml:space="preserve" font-family="'SF Mono',SFMono-Regular,Menlo,Consolas,'DejaVu Sans Mono','Liberation Mono',monospace" font-size="{FONT}">
-<style>@keyframes play{{{"".join(keys)}}}.reel{{animation:play {total:.2f}s steps(1,end) infinite}}text{{white-space:pre}}.cur{{fill:{FG};opacity:.45}}{css}</style>
-<rect width="{sw}" height="{sh}" rx="8" fill="{BG}"/>
-<circle cx="22" cy="20" r="6.5" fill="#ff5f58"/><circle cx="44" cy="20" r="6.5" fill="#ffbd2e"/><circle cx="66" cy="20" r="6.5" fill="#18c132"/>
+    svg = f"""{header}<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="{sw}" height="{sh}" viewBox="0 0 {sw} {sh}" preserveAspectRatio="xMinYMin" xml:space="preserve" font-family="'Geist Mono','SF Mono',SFMono-Regular,Menlo,Consolas,'DejaVu Sans Mono','Liberation Mono',monospace" font-size="{FONT}">
+<style>@font-face{{font-family:"Geist Mono";font-weight:100 900;src:url({font})}}@keyframes play{{{"".join(keys)}}}.reel{{animation:play {total:.2f}s steps(1,end) infinite}}text{{white-space:pre}}.cur{{fill:{FG};opacity:.45}}{css}</style>
+<rect width="{sw}" height="{sh}" fill="{BG}"/>
 <defs>{"".join(defs)}</defs>
-<svg x="{PAD}" y="{TOP}" width="{round(w * CW)}" height="{fh}"><g class="reel">{"".join(film)}</g></svg>
+<svg x="{PAD}" y="{PAD}" width="{round(w * CW)}" height="{fh}"><g class="reel">{"".join(film)}</g></svg>
 </svg>
 """
     with open(out_path, "w", encoding="utf-8") as f:

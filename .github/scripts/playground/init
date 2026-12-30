@@ -8,13 +8,14 @@ mkdir -p /dev/pts
 mount -t devpts devpts /dev/pts
 chmod 1777 /tmp
 chown -R 1000:1000 /home/web_user
+chmod 600 /home/web_user/.cache/cjsh/history.txt
 cd /home/web_user
 export TERM=xterm-256color COLORTERM=truecolor CJSH_SHOW_CREATED=1
 
 # The session leader owns the terminal and stays alive as cjsh's parent.
 setsid sh -c '
     exec </dev/hvc0 >/dev/hvc0 2>&1
-    su web_user
+    HOME=/home/web_user USER=web_user LOGNAME=web_user SHELL=/bin/cjsh setuidgid web_user /bin/cjsh -U
     printf x >/dev/ttyS0
 '
 poweroff -f

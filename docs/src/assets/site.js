@@ -33,8 +33,11 @@ document$.subscribe(() => {
 })
 
 const backToTop = document.querySelector(".back-to-top")
+const footer = document.querySelector(".md-footer")
 function updateBackToTop() {
   backToTop.hidden = window.scrollY < window.innerHeight
+  // The button stops above the footer, so that it does not cover the links there.
+  backToTop.style.translate = `0 ${Math.min(0, footer.getBoundingClientRect().top - window.innerHeight)}px`
 }
 window.addEventListener("scroll", updateBackToTop, { passive: true })
 window.addEventListener("resize", updateBackToTop)
@@ -47,57 +50,64 @@ backToTop.addEventListener("click", () => {
   updateBackToTop()
 })
 
+// The theme colors fade on the body. Other transitions stop during the fade.
+document.querySelector('[data-md-component="palette"]').addEventListener("change", () => {
+  // Material changes this element after the fade starts. Safari then stops the fade. The style sheet sets the color scheme.
+  document.querySelector('meta[name="color-scheme"]')?.remove()
+  document.body.toggleAttribute("data-fading", !reducedMotion.matches)
+}, true)
+document.body.addEventListener("transitionend", ({ target }) => {
+  if (target !== document.body || !target.hasAttribute("data-fading")) return
+  target.removeAttribute("data-fading")
+  // Material reads this color at the start of the fade.
+  document.querySelector('meta[name="theme-color"]').content = getComputedStyle(document.querySelector(".md-header")).backgroundColor
+})
+
 const showcase = document.querySelector(".showcase")
 if (showcase) {
   const terminal = showcase.querySelector(".terminal")
   const playback = showcase.querySelector(".playback")
   const dialog = showcase.querySelector("dialog")
-  const frame = showcase.querySelector(".demo-frame")
-  const actions = showcase.querySelector(".demo-actions")
+  const frame = showcase.querySelector(".demo-screen")
+  const progress = showcase.querySelector(".progress")
+  const hint = showcase.querySelector(".demo-hint")
+  const bar = showcase.querySelector(".demo-bar")
+  const expand = showcase.querySelector(".expand")
   const tabs = showcase.querySelector('[role="radiogroup"]')
-  const earlier = showcase.querySelector(".scroll-left")
-  const more = showcase.querySelector(".scroll-right")
-  const caption = showcase.querySelector(".demo-info p")
-  let selected = showcase.querySelector("input:checked")
+  const caption = showcase.querySelector(".demo-info")
   // Play the recordings in order until the reader selects one. Then repeat that recording.
   let repeat = false
+  let selected = tabs.querySelector("input:checked")
   let paused = reducedMotion.matches
   // Start paused recordings on a frame that shows the command.
   let position = paused ? Number(selected.dataset.poster) : 0
-
-  function updateArrows() {
-    earlier.disabled = tabs.scrollLeft <= 1
-    more.disabled = tabs.scrollLeft + tabs.clientWidth >= tabs.scrollWidth - 1
-  }
-
-  earlier.addEventListener("click", () => tabs.scrollBy(-tabs.clientWidth * .8, 0))
-  more.addEventListener("click", () => tabs.scrollBy(tabs.clientWidth * .8, 0))
-  tabs.addEventListener("scroll", updateArrows)
-  new ResizeObserver(updateArrows).observe(tabs)
-  document.fonts.ready.then(updateArrows)
+  let line
 
   function updatePlayback() {
     playback.children[0].hidden = paused
     playback.children[1].hidden = !paused
-    for (const animation of terminal.contentDocument?.getAnimations() || []) {
+    for (const animation of [...terminal.contentDocument?.getAnimations() || [], ...line ? [line] : []]) {
       if (paused) animation.pause()
       else animation.play()
     }
   }
 
   function prepareRecording() {
+    const recording = terminal.contentDocument.getAnimations()[0]
+    if (!recording) return
     // The animation in each recording never ends. A new iteration means that the recording is complete.
     terminal.contentDocument.onanimationiteration = () => {
       if (repeat) return
       const choices = [...tabs.querySelectorAll("input")]
       select(choices[(choices.indexOf(selected) + 1) % choices.length])
-      // Scroll only the row of choices. The page must not move while someone reads it.
-      tabs.scrollLeft += selected.labels[0].getBoundingClientRect().left - tabs.getBoundingClientRect().left
     }
-    for (const animation of terminal.contentDocument.getAnimations()) {
-      animation.currentTime = position
-    }
+    line?.cancel()
+    line = progress.animate({ transform: ["scaleX(0)", "scaleX(1)"] }, { ...recording.effect.getTiming(), easing: "linear" })
+    // Pause before the seek. Chromium can paint the first frame after a seek in a running animation.
     updatePlayback()
+    recording.currentTime = line.currentTime = position
+    // The page and the recording can start their animations at different times.
+    Promise.all([recording.ready, line.ready]).then(() => { line.currentTime = recording.currentTime }, () => {})
   }
 
   terminal.addEventListener("load", prepareRecording)
@@ -106,6 +116,8 @@ if (showcase) {
   function select(choice) {
     selected = choice
     selected.checked = true
+    line?.cancel()
+    selected.labels[0].append(progress)
     // Announce the caption only when the reader selects a recording.
     caption.ariaLive = repeat ? "polite" : "off"
     dialog.querySelector("#demo-title").textContent = selected.labels[0].textContent.trim()
@@ -120,9 +132,23 @@ if (showcase) {
   tabs.addEventListener("click", event => {
     if (!event.target.matches("input")) return
     repeat = true
-    if (event.target === selected) return
-    select(event.target)
-    selected.labels[0].scrollIntoView({ block: "nearest", inline: "nearest" })
+    hint.hidden = true
+    if (event.target !== selected) select(event.target)
+  })
+
+  let hintTimer
+  function hideHint() {
+    // Keep the link while the reader points at it or has focus on it.
+    if (hint.matches(":hover, :focus-within")) hintTimer = setTimeout(hideHint, 1000)
+    else hint.hidden = true
+  }
+
+  // A recording looks like a terminal, so a click on it can mean that the reader wants to type.
+  showcase.addEventListener("click", event => {
+    if (!event.target.matches(".demo-screen, .full-recording")) return
+    hint.hidden = false
+    clearTimeout(hintTimer)
+    hintTimer = setTimeout(hideHint, 5000)
   })
 
   playback.addEventListener("click", () => {
@@ -130,18 +156,20 @@ if (showcase) {
     updatePlayback()
   })
 
-  function movePlayer(container, controls) {
+  function movePlayer(container) {
     // Moving an embedded SVG reloads its document.
     position = terminal.contentDocument?.getAnimations()[0]?.currentTime ?? position
-    container.append(terminal)
-    controls.prepend(playback)
+    container.append(terminal, hint)
   }
 
-  showcase.querySelector(".expand").addEventListener("click", () => {
-    dialog.querySelector("#demo-title").textContent = selected.labels[0].textContent.trim()
-    movePlayer(dialog.querySelector(".full-recording"), dialog.querySelector("form"))
+  expand.addEventListener("click", () => {
+    movePlayer(dialog.querySelector(".full-recording"))
+    dialog.querySelector("form").prepend(playback)
     dialog.showModal()
   })
 
-  dialog.addEventListener("close", () => movePlayer(frame, actions))
+  dialog.addEventListener("close", () => {
+    movePlayer(frame)
+    bar.insertBefore(playback, expand)
+  })
 }

@@ -63,7 +63,7 @@
 #endif
 
 #include "agent_mode.h"
-#include "bash/readline_keys.h"
+#include "bash/interactive/readline_keys.h"
 #include "browser.h"
 #include "cjsh_completions.h"
 #include "cjsh_filesystem.h"

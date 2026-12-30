@@ -1,5 +1,5 @@
 /*
-  shopt_command.h
+  zsh_multios.h
 
   This file is part of cjsh, CJ's Shell
 
@@ -26,31 +26,48 @@
   SOFTWARE.
 */
 
-#ifndef CJSH_CORE_SRC_BUILTIN_SHOPT_COMMAND_H
-#define CJSH_CORE_SRC_BUILTIN_SHOPT_COMMAND_H
-#include <cstdint>
-#include <optional>
-#include <string>
-#include <string_view>
-#include <vector>
-class Shell;
-enum class ShellOption : std::uint8_t;
+#ifndef CJSH_CORE_SRC_ZSH_EXECUTION_ZSH_MULTIOS_H
+#define CJSH_CORE_SRC_ZSH_EXECUTION_ZSH_MULTIOS_H
 
-struct ZshOption {
-    std::string_view name;
-    ShellOption option;
-    char flag = 0;
-    bool default_on = false;
-    bool inverted = false;
-    bool flag_inverted = false;
+#include <sys/types.h>
+
+#include <map>
+#include <optional>
+#include <vector>
+
+struct Command;
+struct CommandRedirection;
+
+// Preserve the order of files and pipe endpoints for each Zsh descriptor.
+class ZshMultios {
+   public:
+    explicit ZshMultios(const Command& command);
+    ~ZshMultios();
+    ZshMultios(const ZshMultios&) = delete;
+    ZshMultios& operator=(const ZshMultios&) = delete;
+
+    static bool enabled();
+    // Return the descriptor if a redirection mixes input and output.
+    std::optional<int> before(const CommandRedirection& redirection);
+    void connect();
+    void wait(bool cancel = false);
+    void supervise_child();
+
+   private:
+    struct Group {
+        bool input;
+        std::vector<int> files;
+    };
+    struct Relay {
+        pid_t pid;
+        bool input;
+    };
+    std::optional<int> add(int fd, bool input);
+    void connect(int fd, Group& group);
+
+    int first_copy = 0;
+    std::map<int, Group> groups;
+    std::vector<Relay> relays;
 };
-std::optional<ZshOption> zsh_option(const std::string& name);
-std::optional<ZshOption> zsh_option(char flag);
-std::vector<std::string_view> zsh_option_names();
-std::string zsh_option_flags(const Shell& owner);
-void print_zsh_options(const Shell& owner, bool reusable);
-bool zsh_option_enabled(const std::string& name, Shell* shell);
-int setopt_command(const std::vector<std::string>& args, Shell* shell);
-int emulate_command(const std::vector<std::string>& args, Shell* shell);
-int shopt_command(const std::vector<std::string>& args, Shell* shell);
-#endif
+
+#endif  // CJSH_CORE_SRC_ZSH_EXECUTION_ZSH_MULTIOS_H

@@ -9,7 +9,6 @@
       {% for item in group.children %}
         <li>
           <a href="{{ item.url | url }}" {% if item.active %}aria-current="page"{% endif %}>
-            <span aria-hidden="true">[{{ 'x' if item.active else ' ' }}]</span>
             {{ item.title }}
             {% if item.url.startswith('https:') %}
               <span class="md-icon">{% include ".icons/octicons/arrow-up-right-16.svg" %}</span>
@@ -18,11 +17,7 @@
         </li>
       {% endfor %}
       {% if group.title == "Reference" %}
-        <li>
-          <a href="{{ 'how-to/using-cjsh/' | url }}#keyboard-cheat-sheet">
-            <span aria-hidden="true">[ ]</span> Keyboard shortcuts
-          </a>
-        </li>
+        <li><a href="{{ 'how-to/using-cjsh/' | url }}#keyboard-cheat-sheet">Keyboard shortcuts</a></li>
       {% endif %}
     </ul>
   {% endfor %}

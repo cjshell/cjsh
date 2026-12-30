@@ -26,8 +26,8 @@
   SOFTWARE.
 */
 
-#ifndef CJSH_CORE_SRC_SHELL_ZSH_HISTORY_H
-#define CJSH_CORE_SRC_SHELL_ZSH_HISTORY_H
+#ifndef CJSH_CORE_SRC_ZSH_SHELL_ZSH_HISTORY_H
+#define CJSH_CORE_SRC_ZSH_SHELL_ZSH_HISTORY_H
 
 #include <cstddef>
 #include <cstdint>
@@ -100,4 +100,4 @@ class ZshHistory {
     int push(const std::vector<std::string>& args, size_t first, std::optional<size_t> depth);
 };
 
-#endif  // CJSH_CORE_SRC_SHELL_ZSH_HISTORY_H
+#endif  // CJSH_CORE_SRC_ZSH_SHELL_ZSH_HISTORY_H

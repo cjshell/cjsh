@@ -54,7 +54,7 @@
 #include <utility>
 #include <vector>
 
-#include "bash/programmable_completion.h"
+#include "bash/interactive/programmable_completion.h"
 #include "builtin.h"
 #include "builtins_completions_handler.h"
 #include "cjsh_filesystem.h"

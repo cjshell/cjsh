@@ -1,5 +1,5 @@
 /*
-  programmable_completion.h
+  zsh_options.h
 
   This file is part of cjsh, CJ's Shell
 
@@ -26,33 +26,34 @@
   SOFTWARE.
 */
 
-#ifndef CJSH_CORE_SRC_BUILTIN_BASH_PROGRAMMABLE_COMPLETION_H
-#define CJSH_CORE_SRC_BUILTIN_BASH_PROGRAMMABLE_COMPLETION_H
+#ifndef CJSH_CORE_SRC_ZSH_BUILTIN_ZSH_OPTIONS_H
+#define CJSH_CORE_SRC_ZSH_BUILTIN_ZSH_OPTIONS_H
 
-#include <cstddef>
+#include <cstdint>
+#include <optional>
 #include <string>
+#include <string_view>
 #include <vector>
 
 class Shell;
+enum class ShellOption : std::uint8_t;
 
-struct ProgrammableCompletionResult {
-    bool handled = false;
-    bool fallback_default = false;
-    bool nospace = false;
-    bool filenames = false;
-    bool noquote = false;
-    bool dirnames = false;
-    bool plusdirs = false;
-    bool nosort = false;
-    size_t replace_len = 0;
-    std::vector<std::string> candidates;
+struct ZshOption {
+    std::string_view name;
+    ShellOption option;
+    char flag = 0;
+    bool default_on = false;
+    bool inverted = false;
+    bool flag_inverted = false;
 };
 
-// The names in the file HOSTFILE, or in /etc/hosts, that start with WORD.
-void collect_host_completions(const std::string& word, std::vector<std::string>& out);
+std::optional<ZshOption> zsh_option(const std::string& name);
+std::optional<ZshOption> zsh_option(char flag);
+std::vector<std::string_view> zsh_option_names();
+std::string zsh_option_flags(const Shell& owner);
+void print_zsh_options(const Shell& owner, bool reusable);
+bool zsh_option_enabled(const std::string& name, Shell* shell);
+int setopt_command(const std::vector<std::string>& args, Shell* shell);
+int emulate_command(const std::vector<std::string>& args, Shell* shell);
 
-ProgrammableCompletionResult bash_try_programmable_completion(Shell* shell, const std::string& line,
-                                                              size_t cursor_pos, bool is_empty_line,
-                                                              bool is_command_pos);
-
-#endif  // CJSH_CORE_SRC_BUILTIN_BASH_PROGRAMMABLE_COMPLETION_H
+#endif  // CJSH_CORE_SRC_ZSH_BUILTIN_ZSH_OPTIONS_H

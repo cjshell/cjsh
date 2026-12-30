@@ -2,6 +2,7 @@
 template: home.html
 title: Overview
 hide:
+  - navigation
   - toc
 ---
 
@@ -60,14 +61,18 @@ hide:
 
 Run `cjsh` after you install the package. See the [installation guide](how-to/install.md) for prebuilt binaries and build requirements.
 
+<!-- split -->
+
 ## Start here
 
-- [Five-minute quick start](how-to/quick-start.md) — Try a prompt and save your first settings.
-- [Playground](playground.md) — Run cjsh in your browser.
-- [Using cjsh](how-to/using-cjsh.md) — Complete commands, search history, and navigate directories.
-- [Line editing](how-to/editing.md) — Edit multiline commands and assign keys to actions.
-- [Configuration](how-to/configuring.md) — Customize your prompt, colors, and startup files.
-- [Scripting](how-to/scripting.md) — Run scripts and compare native mode with strict POSIX mode.
+- [Playground](playground.md) Run cjsh in your browser.
+- [Five-minute quick start](how-to/quick-start.md) Try a prompt and save your first settings.
+- [Using cjsh](how-to/using-cjsh.md) Complete commands, search history, and navigate directories.
+- [Line editing](how-to/editing.md) Edit multiline commands and assign keys to actions.
+- [Configuration](how-to/configuring.md) Customize your prompt, colors, and startup files.
+- [Scripting](how-to/scripting.md) Run scripts and compare native mode with strict POSIX mode.
+
+<!-- split -->
 
 ## Why use cjsh?
 

@@ -56,7 +56,7 @@
 #include <sys/wait.h>
 #include <unistd.h>
 
-#include "bash/programmable_completion.h"
+#include "bash/interactive/programmable_completion.h"
 #include "builtins_completions_handler.h"
 #include "cjsh_completions.h"
 #include "cjsh_filesystem.h"

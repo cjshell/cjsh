@@ -1,5 +1,5 @@
 /*
-  zsh_multios.h
+  bash_commands.h
 
   This file is part of cjsh, CJ's Shell
 
@@ -26,48 +26,24 @@
   SOFTWARE.
 */
 
-#ifndef CJSH_CORE_SRC_EXECUTION_ZSH_MULTIOS_H
-#define CJSH_CORE_SRC_EXECUTION_ZSH_MULTIOS_H
+#ifndef CJSH_CORE_SRC_BASH_BUILTIN_BASH_COMMANDS_H
+#define CJSH_CORE_SRC_BASH_BUILTIN_BASH_COMMANDS_H
 
-#include <sys/types.h>
-
-#include <map>
-#include <optional>
+#include <string>
 #include <vector>
 
-struct Command;
-struct CommandRedirection;
+class Built_ins;
+class Shell;
 
-// Preserve the order of files and pipe endpoints for each Zsh descriptor.
-class ZshMultios {
-   public:
-    explicit ZshMultios(const Command& command);
-    ~ZshMultios();
-    ZshMultios(const ZshMultios&) = delete;
-    ZshMultios& operator=(const ZshMultios&) = delete;
+int bind_command(const std::vector<std::string>& args, Shell* shell);
+int caller_command(const std::vector<std::string>& args, Shell* shell);
+int compgen_command(const std::vector<std::string>& args, Shell* shell);
+int complete_command(const std::vector<std::string>& args, Shell* shell);
+int compopt_command(const std::vector<std::string>& args, Shell* shell);
+int enable_command(const std::vector<std::string>& args, Built_ins* builtins);
+int let_command(const std::vector<std::string>& args, Shell* shell);
+int logout_command(const std::vector<std::string>& args);
+int mapfile_command(const std::vector<std::string>& args, Shell* shell);
+int shopt_command(const std::vector<std::string>& args, Shell* shell);
 
-    static bool enabled();
-    // Return the descriptor if a redirection mixes input and output.
-    std::optional<int> before(const CommandRedirection& redirection);
-    void connect();
-    void wait(bool cancel = false);
-    void supervise_child();
-
-   private:
-    struct Group {
-        bool input;
-        std::vector<int> files;
-    };
-    struct Relay {
-        pid_t pid;
-        bool input;
-    };
-    std::optional<int> add(int fd, bool input);
-    void connect(int fd, Group& group);
-
-    int first_copy = 0;
-    std::map<int, Group> groups;
-    std::vector<Relay> relays;
-};
-
-#endif  // CJSH_CORE_SRC_EXECUTION_ZSH_MULTIOS_H
+#endif  // CJSH_CORE_SRC_BASH_BUILTIN_BASH_COMMANDS_H

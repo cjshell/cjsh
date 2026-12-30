@@ -45,23 +45,21 @@ fibonacci() {
 }
 fibonacci 12
 
-primes() {
-  local n p
-  local -a found=()
-  [[ $1 =~ ^[1-9][0-9]*$ ]] ||
-    return 1
-  for ((n=2; n<=$1; n++)); do
-    for p in "${found[@]}"; do
-      [ $((p * p)) -gt "$n" ] &&
-        break
-      [ $((n % p)) -eq 0 ] &&
-        continue 2
-    done
-    found+=("$n")
+MAX=1000
+primes=""
+i=2
+while [ $i -le $MAX ]; do
+  is_prime=1
+  for p in $primes; do
+    if [ $((p*p)) -gt $i ]; then break; fi
+    if [ $((i % p)) -eq 0 ]; then is_prime=0; break; fi
   done
-  echo "${found[*]}"
-}
-primes 50
+  if [ $is_prime -eq 1 ]; then
+    echo $i
+    primes="$primes $i"
+  fi
+  i=$((i+1))
+done
 
 grep '^404' logs/requests.log | cut -d' ' -f2 | sort | uniq -c
 

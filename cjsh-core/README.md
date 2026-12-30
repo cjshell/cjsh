@@ -49,6 +49,13 @@ and the [test guide](../tests/README.md) for regression-test placement.
 | `execution/` | Process launch, pipelines, redirections, job control, signals, and exit status |
 | `builtin/` | Builtin dispatch, implementations, option parsing, and help |
 | `builtin/cjshopt/` | The `cjshopt` command, its subcommands, and their registry |
+| `bash/builtin/` | Bash builtins, including `bind`, `mapfile`, and `shopt` |
+| `bash/interactive/` | Readline key bindings and programmable completion |
+| `zsh/builtin/` | Zsh options, emulation, key bindings, and module commands |
+| `zsh/execution/` | Job control and multiple redirections |
+| `zsh/interactive/` | Prompts, line editing, widgets, and completion |
+| `zsh/interpreter/` | Function autoloading, math functions, variables, and parameter expansion |
+| `zsh/shell/` | History, module state, and text utilities |
 | `validation/` | Syntax and semantic diagnostics, including interactive incomplete-input checks |
 | `interactive/` | Input loop, prompt, status line, browser integration, and agent mode |
 | `interactive/completion/` | Completion context, providers, ranking, history, and suggestions |
@@ -64,7 +71,7 @@ and the [test guide](../tests/README.md) for regression-test placement.
 | Command lists, pipelines, and POSIX checks | [`tree_executor.cpp`](src/interpreter/tree_executor.cpp), [`tree_posix_validation.cpp`](src/interpreter/tree_posix_validation.cpp) |
 | Assignments and compound commands | [`tree_assignments.cpp`](src/interpreter/tree_assignments.cpp), [`tree_compound_executor.cpp`](src/interpreter/tree_compound_executor.cpp) |
 | Command, process, and arithmetic substitution | [`tree_substitution.cpp`](src/interpreter/tree_substitution.cpp) |
-| Parameter and array expansion | [`tree_parameter_expansion.cpp`](src/interpreter/tree_parameter_expansion.cpp), [`tree_zsh_expansion.cpp`](src/interpreter/tree_zsh_expansion.cpp) |
+| Parameter and array expansion | [`tree_parameter_expansion.cpp`](src/interpreter/tree_parameter_expansion.cpp), [`tree_zsh_expansion.cpp`](src/zsh/interpreter/tree_zsh_expansion.cpp) |
 | Argument fields, braces, and glob patterns | [`tree_word_expansion.cpp`](src/interpreter/tree_word_expansion.cpp) |
 | Single values, prompts, here-documents, and redirection targets | [`tree_word_values.cpp`](src/interpreter/tree_word_values.cpp) |
 | Scalar storage, scopes, and attributes | [`variable_manager.cpp`](src/interpreter/variable_manager.cpp), [`variable_attributes.cpp`](src/interpreter/variable_attributes.cpp) |

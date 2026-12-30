@@ -8,7 +8,9 @@ import yaml
 from markdown.extensions.toc import slugify
 
 ROOT = Path(__file__).resolve().parents[2]
-BUILTINS = ROOT / "cjsh-core/src/builtin"
+SOURCE = ROOT / "cjsh-core/src"
+BUILTINS = SOURCE / "builtin"
+METRICS = ROOT / "docs/src/metrics/report.txt"
 
 
 def on_config(config):
@@ -19,6 +21,23 @@ def on_config(config):
     version, date = heading.groups()
     config.extra["release"] = version
     config.extra["release_anchor"] = slugify(f"{version} - {date}", "-")
+    # Only the deployment job has the measurements. Other builds omit the home page chart.
+    if METRICS.exists():
+        config.extra["comparison"] = comparison(METRICS.read_text())
+
+
+def comparison(report):
+    """Read the shell names, average ratios, and task count from the timing table."""
+    table = re.search(r"^\| Task \|.*?(?=\n\n|\Z)", report, re.M | re.S)
+    if not table:
+        raise ValueError("Check the timing table in the metrics report.")
+    rows = [[cell.strip(" *") for cell in line.strip("|").split("|")] for line in table[0].splitlines()]
+    if rows[-1][0] != "Speedup":
+        raise ValueError("Check the speedup row in the metrics report.")
+    ratios = [(shell, float(ratio.rstrip("×"))) for shell, ratio in zip(rows[0][1:], rows[-1][1:])]
+    # The table also has a heading, a separator, and the speedup row.
+    return {"tasks": len(rows) - 3, "ratios": sorted(ratios, key=lambda item: item[1]),
+            "slowest": max(ratio for _, ratio in ratios)}
 
 
 def builtin_help(builtins):
@@ -26,9 +45,7 @@ def builtin_help(builtins):
     quoted = r'"(?:[^"\\]|\\.)*"'
     array = re.compile(r'\{\s*("Usage: (?:[^"\\]|\\.)*"(?:[\s,]*' + quoted + r')+,?)\s*\}')
     help_text = {}
-    for path in BUILTINS.rglob("*.cpp"):
-        if path.parent.name == "cjshopt":
-            continue
+    for path in SOURCE.rglob("builtin/*.cpp"):
         source = path.read_text()
         for key, value in re.findall(r'const char\* (k\w+)\s*=\s*((?:"[^"]*"\s*)+);', source):
             source = re.sub(r'\b' + key + r'\b', lambda _: value, source)
@@ -109,9 +126,8 @@ Show how Zsh resolves each name.
 
 def on_page_markdown(markdown, page, **kwargs):
     if page.file.src_uri == "reference/language-compatibility.md":
-        report = ROOT / "docs/src/metrics/report.txt"
-        if report.exists():
-            return markdown.replace("<!-- README measurements -->", report.read_text())
+        if METRICS.exists():
+            return markdown.replace("<!-- README measurements -->", METRICS.read_text())
     if page.file.src_uri != "reference/builtins.md":
         return markdown
     source = (BUILTINS / "builtin.cpp").read_text()

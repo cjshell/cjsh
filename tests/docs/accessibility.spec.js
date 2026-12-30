@@ -12,7 +12,8 @@ async function checkAccessibility(page, state) {
 }
 
 for (const file of readdirSync('../../docs/site', { recursive: true })) {
-  if (!file.endsWith('.html')) continue
+  // The 3D view opens only inside the playground page.
+  if (!file.endsWith('.html') || file.startsWith('playground/3d/')) continue
   test(file + ' passes axe in both themes', async ({ page }) => {
     await page.goto(file)
     await checkAccessibility(page, 'dark')

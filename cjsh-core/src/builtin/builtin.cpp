@@ -41,7 +41,7 @@
 
 #include "alias_abbr_commands.h"
 #include "approot_command.h"
-#include "bash/bash_commands.h"
+#include "bash/builtin/bash_commands.h"
 #include "boolean_commands.h"
 #include "cd_command.h"
 #include "cjsh_filesystem.h"
@@ -79,7 +79,6 @@
 #include "shell.h"
 #include "shell_dialect.h"
 #include "shell_env.h"
-#include "shopt_command.h"
 #include "source_command.h"
 #include "suggestion_utils.h"
 #include "test_command.h"
@@ -91,6 +90,7 @@
 #include "version_command.h"
 #include "widget_command.h"
 #include "zsh_modules.h"
+#include "zsh_options.h"
 
 namespace {
 

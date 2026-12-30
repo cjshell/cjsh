@@ -1,10 +1,22 @@
 {% extends "main.html" %}
 
 {% block content %}
-  <div class="overview">
-    <h1 id="cjs-shell">CJ’s Shell</h1>
-    <p id="introduction" class="intro">A POSIX-first shell with fuzzy completions, syntax highlighting, and multiline editing in a single binary.</p>
+  {% set install, contents, about = page.content.split("<!-- split -->") %}
+  <div class="hero showcase">
+    <div class="hero-text">
+      <h1 id="cjs-shell">CJ’s <span>Shell</span></h1>
+      <p id="introduction" class="intro">A POSIX-first shell with fuzzy completions, syntax highlighting, and multiline editing in a single binary.</p>
+      <div class="install">{{ install }}</div>
+      <p class="actions">
+        <a class="action" href="{{ 'playground/' | url }}#3d">Try it in your browser</a>
+        <a href="{{ 'how-to/quick-start/' | url }}">Read the quick start</a>
+      </p>
+    </div>
     {% include "partials/demo.html" %}
-    {{ page.content }}
   </div>
+  <div class="band contents">{{ contents }}</div>
+  {% if config.extra.comparison %}
+    {% include "partials/comparison.html" %}
+  {% endif %}
+  <div class="band about">{{ about }}</div>
 {% endblock %}

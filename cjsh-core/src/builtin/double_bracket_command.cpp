@@ -33,7 +33,6 @@
 #include "shell.h"
 #include "shell_dialect.h"
 #include "shell_env.h"
-#include "shopt_command.h"
 #include "string_utils.h"
 #include "test_expression_utils.h"
 
@@ -41,6 +40,7 @@
 #include <cstddef>
 #include <string>
 #include <vector>
+#include "zsh_options.h"
 
 bool evaluate_unary_condition(const std::string& op, const std::string& operand) {
     if (op == "-o") {

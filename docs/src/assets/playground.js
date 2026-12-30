@@ -1,10 +1,12 @@
 import { Terminal } from "./playground/xterm.mjs"
 import { FitAddon } from "./playground/addon-fit.mjs"
+import { SerializeAddon } from "./playground/addon-serialize.mjs"
 
 const playground = document.querySelector(".playground")
 const screen = playground.querySelector(".screen")
 const status = playground.querySelector("output")
-const previous = playground.querySelector(".previous")
+const crt = document.querySelector(".crt")
+const root = document.documentElement
 const encoder = new TextEncoder()
 
 // xterm.js measures the font once, so load the font first.
@@ -15,16 +17,55 @@ const terminal = new Terminal({
   cursorBlink: !matchMedia("(prefers-reduced-motion: reduce)").matches,
   minimumContrastRatio: 4.5,
   screenReaderMode: true,
-  theme: { background: "#151517", foreground: "#fafafa", cursor: "#90a5ff" },
 })
+
+// The inputs of the theme switch have the final colors of their theme.
+const palette = document.querySelector('[data-md-component="palette"]')
+function setColors(input) {
+  const style = getComputedStyle(input)
+  const color = name => style.getPropertyValue(name).trim()
+  const code = name => color(`--md-code-hl-${name}-color`)
+  const colors = {
+    black: color("--line"), red: code("special"), green: code("string"), yellow: code("number"),
+    blue: code("keyword"), magenta: color("--violet"), cyan: code("function"), white: color("--ink"),
+  }
+  for (const [name, value] of Object.entries(colors)) colors["bright" + name[0].toUpperCase() + name.slice(1)] = value
+  terminal.options.theme = {
+    ...colors, brightBlack: color("--muted"), background: color("--panel"), foreground: color("--ink"),
+    cursor: color("--gold"), cursorAccent: color("--panel"),
+    selectionBackground: color("--signal"), selectionForeground: color("--on-signal"),
+  }
+}
+setColors(palette.querySelector(`[data-md-color-scheme="${document.body.dataset.mdColorScheme}"]`))
+
+// Change the terminal before the page starts its fade, as a new style sheet stops the fade in Safari. Then fade the text with the page.
+palette.addEventListener("change", ({ target }) => {
+  const spans = () => [...screen.querySelectorAll(".xterm-rows span")]
+  const before = spans().map(span => getComputedStyle(span).color)
+  setColors(target)
+  const rendered = terminal.onRender(() => {
+    rendered.dispose()
+    const [fade] = document.body.getAnimations()
+    if (!fade) return
+    const { duration } = fade.effect.getComputedTiming()
+    spans().forEach((span, index) => { span.animate([{ color: before[index] }, {}], duration).currentTime = fade.currentTime })
+  })
+}, true)
+
 const fit = new FitAddon()
 terminal.loadAddon(fit)
+const contents = new SerializeAddon()
+terminal.loadAddon(contents)
 terminal.open(screen)
 fit.fit()
 
 let worker
 let input = ""
 let frame
+let running
+let stopped
+// The 3D view, while it shows this session.
+let view
 
 // The guest offers 16 input buffers of one page each. Batch fast typing and split long pastes.
 function sendInput() {
@@ -40,44 +81,125 @@ function start() {
   input = ""
   worker?.terminate()
   terminal.reset()
-  previous.disabled = true
+  running = stopped = false
   status.value = "Starting Linux and cjsh…"
   // The worker owns the shell, so a busy loop cannot freeze the page.
-  const url = new URL("./playground/worker.js", import.meta.url)
+  const url = new URL("../playground/3d/worker.js", import.meta.url)
   url.hash = terminal.cols + "x" + terminal.rows
   worker = new Worker(url, { type: "module" })
   worker.onmessage = ({ data }) => {
     if (!data) {
-      previous.disabled = true
+      stopped = true
       status.value = "cjsh stopped. Select Restart to start a new session."
+      view?.onmessage({ data })
       return
     }
-    if (previous.disabled) {
-      previous.disabled = false
+    if (!running) {
+      running = true
       status.value = "cjsh runs in this page."
     }
-    terminal.write(data)
+    // The 3D view starts with a copy of this terminal, so it gets only the output that follows the copy.
+    terminal.write(data, () => view?.onmessage({ data }))
   }
   worker.onerror = event => {
     event.preventDefault()
     worker.terminate()
-    previous.disabled = true
+    stopped = true
     status.value = "The playground stopped with an error. Check your connection and WebAssembly support. Select Restart to try again."
+    view?.onmessage({ data: null })
   }
 }
 
 terminal.onData(text => {
+  // The 3D view answers the queries of the shell.
+  if (view) return
   if (!input) frame = requestAnimationFrame(sendInput)
   input += text
 })
 terminal.onResize(({ rows, cols }) => worker.postMessage({ size: [cols, rows] }))
-new ResizeObserver(() => fit.fit()).observe(screen)
-previous.addEventListener("click", () => {
-  terminal.focus()
-  terminal.input("\x1b[A")
-})
+new ResizeObserver(() => crt.firstChild || fit.fit()).observe(screen)
 playground.querySelector(".restart").addEventListener("click", () => {
   start()
   terminal.focus()
 })
 start()
+
+function showView() {
+  if (location.hash === "#3d" && root.hasAttribute("data-flat-only")) history.replaceState(null, "", location.pathname)
+  const open = location.hash === "#3d" && innerWidth > 820
+  root.dataset.view = open ? "3d" : "flat"
+  for (const part of document.body.children) part.inert = open && part !== crt
+  if (open) {
+    const page = document.createElement("iframe")
+    page.title = "Playground on a 3D monitor"
+    page.src = new URL("../playground/3d/index.html?3d=1", import.meta.url)
+    page.onload = () => checkSpeed(page)
+    crt.replaceChildren(page)
+  } else if (crt.firstChild) {
+    crt.replaceChildren()
+    view = undefined
+    fit.fit()
+    terminal.focus()
+  }
+}
+
+function closeView() {
+  history.pushState(null, "", location.pathname)
+  showView()
+}
+
+// Close the 3D view and do not offer it again in this tab.
+function removeView() {
+  root.toggleAttribute("data-flat-only", true)
+  __md_set("flat-only", true, sessionStorage)
+  closeView()
+}
+
+// The browser must draw at least 25 frames of the 3D view each second.
+function checkSpeed(page) {
+  const times = []
+  let first, last
+  requestAnimationFrame(function sample(now) {
+    if (!page.isConnected) return
+    if (last) times.push(now - last)
+    first ??= now
+    last = now
+    if (times.length < 20 || now - first < 3000) return requestAnimationFrame(sample)
+    // One long pause, such as a hidden tab, does not change the median.
+    if (times.sort((a, b) => a - b)[times.length >> 1] <= 40) return
+    removeView()
+    status.value = "The 3D view is slow in this browser, so this page shows the flat view."
+  })
+}
+
+// playground-3d.js uses these functions.
+window.playground = {
+  // The result has the interface of the worker.
+  connect(...size) {
+    const port = {
+      postMessage(data) {
+        if (data.restart) {
+          start()
+          port.onmessage({ data: { restarted: true } })
+        } else if (data.size) {
+          terminal.resize(...data.size)
+        } else {
+          worker.postMessage(data)
+        }
+      },
+      terminate() {},
+    }
+    terminal.resize(...size)
+    terminal.write("", () => {
+      view = port
+      const data = contents.serialize()
+      if (data) port.onmessage({ data })
+      if (stopped) port.onmessage({ data: null })
+    })
+    return port
+  },
+  close: closeView,
+  remove: removeView,
+}
+addEventListener("hashchange", showView)
+showView()

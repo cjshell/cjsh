@@ -43,8 +43,8 @@
 #include "shell.h"
 #include "shell_dialect.h"
 #include "shell_env.h"
-#include "shopt_command.h"
 #include "string_utils.h"
+#include "zsh_options.h"
 
 namespace parameter_utils {
 

@@ -41,8 +41,8 @@
 #include "job_control.h"
 #include "shell.h"
 #include "shell_dialect.h"
-#include "shopt_command.h"
 #include "zsh_modules.h"
+#include "zsh_options.h"
 
 namespace {
 

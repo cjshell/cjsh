@@ -1,0 +1,135 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#05070f">
+  <title>cjsh Playground — CRT-96</title>
+  <link rel="stylesheet" href="./assets/playground/xterm.css">
+  <link rel="stylesheet" href="./crt.css">
+  <script type="importmap">
+    {
+      "imports": {
+        "three": "./vendor/three/three.module.min.js",
+        "three/addons/": "./vendor/three/addons/"
+      }
+    }
+  </script>
+</head>
+<body>
+  <header class="hud-top" data-open="true" aria-label="Playground view controls">
+    <div class="brand">
+      <svg class="wordmark" viewBox="0 0 77 28" fill="currentColor" aria-hidden="true">
+        <path d="M0 6h15v5H5v6h10v5H0zM23 0h5v4h-5zm-5 6h10v22H16v-5h7V11h-5zM32 6h16v4H37v2h11v10H32v-4h11v-2H32zM52 0h5v6h10v16h-5V11h-5v11h-5z"/>
+        <path fill="var(--signal)" d="M71 6h6v16h-6z"/>
+      </svg>
+      <span class="model-tag">CRT-96</span>
+    </div>
+
+    <nav class="camera-bar" aria-label="Camera views">
+      <button type="button" data-view="screen" aria-pressed="true">Screen</button>
+      <button type="button" data-view="note" aria-pressed="false">Sticky note</button>
+      <button type="button" data-view="rear" aria-pressed="false">Rear specs</button>
+      <button type="button" data-view="orbit" aria-pressed="false">Orbit</button>
+    </nav>
+
+    <div class="top-actions">
+      <button type="button" class="toggle-flat" aria-pressed="false">Flat view</button>
+      <a class="formal-docs" href="./docs/">Formal docs →</a>
+    </div>
+  </header>
+
+  <button type="button" class="edge-cue edge-top" aria-label="Show top view menu">
+    <span class="cue-arrow" aria-hidden="true">▾</span>
+    <span>Views &amp; Docs</span>
+  </button>
+
+  <main class="workspace">
+    <section class="stage" aria-label="3D CRT monitor workspace">
+      <div class="css3d-layer" aria-hidden="false"></div>
+      <div class="webgl-layer" aria-hidden="true"></div>
+    </section>
+
+    <section class="flat-stage" hidden aria-label="Formal playground view">
+      <article class="flat-doc">
+        <h1>Playground</h1>
+        <p class="flat-lead">
+          Try cjsh in a temporary Linux session. Select <strong>↑ Previous</strong> for an example or type your own command in the terminal.
+        </p>
+
+        <div class="playground flat-playground">
+          <div class="flat-host"></div>
+          <div class="flat-session">
+            <div class="flat-status-slot"></div>
+            <button type="button" class="flat-previous" aria-label="Previous command" disabled>↑ Previous</button>
+            <button type="button" class="flat-restart">Restart</button>
+          </div>
+        </div>
+
+        <h2>Try a pipeline</h2>
+        <p>
+          Select <strong>↑ Previous</strong> or press <kbd>↑</kbd> to recall <code>ls | grep '[.]sh$'</code>. Press <kbd>Enter</kbd> to list the shell scripts.
+          Press <kbd>Ctrl</kbd>+<kbd>R</kbd> and type <code>404</code> to search history, then press <kbd>Tab</kbd> to edit or <kbd>Enter</kbd> to run it.
+        </p>
+        <pre><code>grep '^404' logs/requests.log | cut -d' ' -f2 | sort | uniq -c</code></pre>
+
+        <h2>Edit a script in history</h2>
+        <p>
+          Select <strong>↑ Previous</strong> three times in a new session to see the prime sieve benchmark script, or search with <kbd>Ctrl</kbd>+<kbd>R</kbd> and press <kbd>Tab</kbd>.
+        </p>
+        <table class="flat-table">
+          <thead>
+            <tr><th>Search term</th><th>Parameter</th><th>What it does</th></tr>
+          </thead>
+          <tbody>
+            <tr><td><code>primes</code></td><td><code>MAX=1000</code></td><td>Lists the prime numbers through 1000.</td></tr>
+            <tr><td><code>fibonacci</code></td><td><code>fibonacci 12</code></td><td>Prints the first 12 Fibonacci numbers.</td></tr>
+            <tr><td><code>vampire</code></td><td><code>vampire 1260</code></td><td>Finds two factors using the digits of a four-digit number.</td></tr>
+          </tbody>
+        </table>
+
+        <h2>Save the output</h2>
+        <p>
+          Type <code>cat he</code> and press <kbd>Tab</kbd> to complete the filename. Use <code>help</code> to list shell builtins or <code>busybox --list</code> for other utilities.
+        </p>
+        <pre><code>cat hello.sh
+./hello.sh &gt; greetings.txt
+cat greetings.txt</code></pre>
+
+        <h2>How it works</h2>
+        <p>
+          The v86 emulator runs Linux 6.18.71, cjsh, and BusyBox 1.38.0 inside your browser with zero network or host file access.
+          <a class="guide-link" href="./docs/">Read the full playground guide and source licenses →</a>
+        </p>
+      </article>
+    </section>
+
+    <!-- Single live terminal container moved between 3D screen and flat mode without restarting Linux. -->
+    <div class="crt-screen-shell" data-power="on">
+      <div class="screen" aria-label="Interactive cjsh terminal"></div>
+      <div class="crt-glass" aria-hidden="true"></div>
+      <div class="crt-power-veil" aria-hidden="true"></div>
+    </div>
+  </main>
+
+  <button type="button" class="edge-cue edge-bottom" aria-label="Show bottom status bar">
+    <span class="led cue-led" data-state="booting" aria-hidden="true"></span>
+    <span class="cue-arrow" aria-hidden="true">▴</span>
+    <span>Status</span>
+  </button>
+
+  <footer class="hud-bottom" data-open="true" aria-label="Terminal session status">
+    <div class="status-group">
+      <span class="led" data-state="booting" aria-hidden="true"></span>
+      <output class="status">Starting Linux and cjsh…</output>
+    </div>
+    <p class="hud-hint" aria-live="polite">
+      Select screen to type · Drag outside bezel or pick a view to inspect labels
+    </p>
+  </footer>
+
+  <button type="button" class="refocus" hidden>Refocus terminal</button>
+
+  <script type="module" src="./crt.js"></script>
+</body>
+</html>

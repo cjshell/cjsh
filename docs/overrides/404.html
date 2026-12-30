@@ -1,0 +1,11 @@
+{% extends "main.html" %}
+
+{% block content %}
+  <h1>Page not found</h1>
+  <p>This address does not match a page in the cjsh documentation. The page can have a new name, or the link can contain an error.</p>
+  <ul>
+    <li><a href="{{ nav.homepage.url | url }}">Go to the overview</a></li>
+    <li><a href="{{ 'reference/builtins/' | url }}">Look up a builtin</a></li>
+    <li><a href="{{ config.repo_url }}/issues">Report a broken link</a></li>
+  </ul>
+{% endblock %}

@@ -45,8 +45,8 @@
 #include "shell.h"
 #include "shell_dialect.h"
 #include "shell_env.h"
-#include "shopt_command.h"
 #include "usage.h"
+#include "zsh_options.h"
 
 // translate the invocation into startup configuration before a Shell exists.
 // return deferred shell options, display requests, and script arguments to cjsh.cpp;

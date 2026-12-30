@@ -1,0 +1,18 @@
+<section class="band comparison" aria-labelledby="comparison">
+  <div>
+    <h2 id="comparison">Measured speed</h2>
+    <p>Geometric mean time for {{ config.extra.comparison.tasks }} shell tasks, relative to cjsh. A shorter bar is faster.</p>
+    <p><a href="{{ 'reference/language-compatibility/#measured-results' | url }}">See every task and how the test runs</a></p>
+  </div>
+  <table class="bars">
+    <thead><tr><th scope="col">Shell</th><th scope="col">Relative time</th></tr></thead>
+    <tbody>
+      {% for shell, ratio in config.extra.comparison.ratios %}
+        <tr>
+          <th scope="row">{{ shell }}</th>
+          <td><span class="bar" style="--ratio: {{ ratio / config.extra.comparison.slowest }}"></span>{{ "%.2f" | format(ratio) }}×</td>
+        </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+</section>
