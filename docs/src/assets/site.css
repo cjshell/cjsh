@@ -455,6 +455,14 @@ button, label { -webkit-user-select: none; user-select: none; }
 .crt iframe { display: block; width: 100%; height: 100%; border: 0; }
 [data-view="3d"] { overflow: hidden; }
 [data-view="3d"] .crt { display: block; position: fixed; inset: 0; z-index: 100; background: #04050b; }
+/* The loading screen has the colors of the 3D view, which has only a dark theme. */
+.loading { position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 1.1rem; background: #04050b; color: #98a2cf; font: 500 .75rem/1.6 var(--mono); }
+.loading p { margin: 0; color: #8ce8ea; font: 1.6rem/1 var(--pixel); }
+.loading a { color: #eef1ff; text-decoration: underline; text-underline-offset: .2em; }
+.loading a:hover { color: #ffd84d; }
+.loading-bar { width: 12rem; height: .3rem; overflow: hidden; background: #232a4f; }
+.loading-bar::before { content: ""; display: block; width: 30%; height: 100%; background: #ffd84d; }
+.crt[data-ready] .loading { visibility: hidden; opacity: 0; }
 
 /* Changelog */
 
@@ -518,6 +526,11 @@ button, label { -webkit-user-select: none; user-select: none; }
   /* A second transition on an element would only follow the first one with a delay. */
   body[data-fading] :is(*, ::before, ::after) { transition: none !important; }
   .hero h1 span::after { animation: blink 1.1s steps(1, end) 4; }
+  .loading-bar::before { animation: loading 1.1s ease-in-out infinite alternate; }
+  .crt[data-ready] .loading { transition: opacity .3s, visibility .3s; }
+}
+@keyframes loading {
+  to { transform: translateX(233%); }
 }
 @keyframes blink {
   50% { opacity: 0; }

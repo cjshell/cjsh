@@ -282,7 +282,11 @@ test('a change between the 3D and the flat playground keeps the session', async 
   await expect(page).toHaveURL(/playground\/#3d$/)
   const monitor = page.frameLocator('.crt iframe')
   const flat = page.locator('.playground .xterm-rows')
+  const loading = page.locator('.loading')
+  await expect(loading).toBeVisible()
   await expect(monitor.locator('.xterm-rows')).toContainText('help: f1', { timeout: 60_000 })
+  await expect(loading).toBeHidden({ timeout: 60_000 })
+  await expect(monitor.locator('.webgl-layer canvas')).toBeVisible()
   await monitor.locator('.screen textarea').focus()
   await page.keyboard.type('name=carried; echo "3d-$((40 + 2))"')
   await page.keyboard.press('Enter')
@@ -304,6 +308,41 @@ test('a change between the 3D and the flat playground keeps the session', async 
   await expect(monitor.locator('.xterm-rows')).toContainText('flat-carried-2')
   await page.goBack()
   await expect(flat).toContainText('flat-carried-2')
+})
+
+test('the loading screen of the 3D view stays until the shell starts and links to the flat view', async ({ browserName, page }) => {
+  test.skip(browserName === 'firefox', 'Firefox has no WebGL in the test image.')
+  test.slow()
+  await setGraphics(page, 'Test GPU', 16)
+  let start
+  const held = new Promise(resolve => { start = resolve })
+  await page.route('**/v86.wasm', async route => {
+    await held
+    await route.continue()
+  })
+  await page.goto('playground/#3d')
+  const loading = page.locator('.loading')
+  await expect(page.frameLocator('.crt iframe').locator('.webgl-layer canvas')).toBeAttached({ timeout: 60_000 })
+  await expect(loading).toBeVisible()
+  await expect(loading.locator('output')).toHaveText('Starting Linux and cjsh…')
+  await loading.getByRole('link', { name: 'Flat view' }).click()
+  await expect(page).toHaveURL(/playground\/$/)
+  await expect(loading).toBeHidden()
+  await page.getByRole('link', { name: '3D view' }).click()
+  await expect(loading).toBeVisible()
+  start()
+  await expect(loading).toBeHidden({ timeout: 60_000 })
+  await expect(page).toHaveURL(/playground\/#3d$/)
+})
+
+test('a 3D view that does not load shows the flat playground', async ({ browserName, page }) => {
+  test.skip(browserName === 'firefox', 'Firefox has no WebGL in the test image.')
+  await setGraphics(page, 'Test GPU', 16)
+  await page.route('**/three.core.min.js', route => route.abort())
+  await page.goto('playground/#3d')
+  await expect(page).toHaveURL(/playground\/$/)
+  await expect(page.locator('.loading')).toBeHidden()
+  await expect(page.locator('.playground .xterm-rows')).toContainText('help: f1', { timeout: 60_000 })
 })
 
 test('a browser that draws the 3D view slowly shows the flat playground', async ({ browserName, page }) => {
@@ -387,6 +426,15 @@ test('all ten recordings load and update their captions and guide links', async 
     await expect(page.locator('.demo-info span')).toHaveText(description)
     await expect(page.locator('.demo-info a')).toHaveAttribute('href', guide)
   }
+})
+
+test('the page loads the other recordings before the reader selects one', async ({ page }) => {
+  const loaded = new Set()
+  page.on('requestfinished', request => loaded.add(request.url().split('/').pop()))
+  await page.goto('./')
+  const names = await page.locator('.demo-controls input').evaluateAll(inputs => inputs.map(el => el.dataset.recording.split('/').pop()))
+  expect(names).toHaveLength(10)
+  await expect.poll(() => names.filter(name => !loaded.has(name))).toEqual([])
 })
 
 test('keyboard selection and playback survive the enlarged view', async ({ page }) => {

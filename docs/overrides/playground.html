@@ -15,6 +15,13 @@
   </script>
 {% endblock %}
 {% block scripts %}
-  <div class="crt" id="3d"></div>
+  <div class="crt" id="3d">
+    <div class="loading">
+      <p>CRT-96</p>
+      <span class="loading-bar"></span>
+      <output>Starting Linux and cjsh…</output>
+      <a href="./">Flat view</a>
+    </div>
+  </div>
   {{ super() }}
 {% endblock %}
