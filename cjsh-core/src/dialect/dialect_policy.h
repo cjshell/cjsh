@@ -90,6 +90,7 @@ struct DialectPolicy {
         bool dense_arrays = false;
         bool dynamic_comp_wordbreaks = false;
         bool dynamic_random = false;
+        bool export_shadowed_globals = false;
         bool extended_assignments = false;
         bool extended_dynamic_vars = false;
         bool group_parameters = false;

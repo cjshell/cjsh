@@ -989,6 +989,31 @@ bool test_process_environment_names() {
                 "preserve a live process variable across repeated removals") &&
          ok;
     cjsh_env::mirror_unset_from_process_env(saved);
+
+    // A process entry added after startup has no copy in the global scalar table.
+    const std::string name = "__process_only_export";
+    for (bool assigned : {false, true}) {
+        const std::string original = assigned ? "" : "old";
+        ok = expect(cjsh_env::set_process_env(name.c_str(), original.c_str(), 1) == 0,
+                    "set a process-only global") &&
+             ok;
+        variables.push_scope();
+        variables.declare_local_unset(name);
+        if (assigned) {
+            variables.set_local_variable(name, "local");
+        }
+        ok = expect(variables.has_global_value(name) &&
+                        variables.assign_global_variable(name, "end", true),
+                    "append to a shadowed process-only global") &&
+             ok;
+        variables.pop_scope();
+        const auto expected = original + "end";
+        const char* value = getenv(name.c_str());
+        ok = expect(value && value == expected && variables.get_variable_value(name) == expected,
+                    "restore the appended global after a bare or assigned local") &&
+             ok;
+        (void)variables.unset_variable(name);
+    }
     return ok;
 }
 

@@ -1199,6 +1199,14 @@ In the native dialect, `local` uses dynamic scope, as in Bash. A function can re
 and change a caller's local variables. A new local declaration hides a variable of
 the same name until the declaring function returns.
 
+In the native and Bash dialects, `declare -gx NAME=value` sets and exports a global
+scalar. Use `declare -gx NAME` to export the global without changing its value or
+`declare -g +x NAME` to remove its export. Both leave local variables unchanged.
+A bare `local NAME` hides the global from the function, but child processes still
+see the nearest exported value. An exported local with an assigned value, even
+an empty string, takes precedence over the global in child processes. When the
+last local scope ends, the shell sees the updated global.
+
 POSIX does not define `local`, but `bash --posix` and many `sh` scripts use it.
 In POSIX mode, `local NAME` and `local NAME=VALUE` work in a function as in the native dialect:
 

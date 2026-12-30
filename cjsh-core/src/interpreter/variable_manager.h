@@ -312,6 +312,7 @@ class VariableManager {
     bool unset_variable(const std::string& target, bool* invalid_subscript = nullptr,
                         bool expand_subscript = true);
     void mark_local_as_exported(const std::string& name);
+    void export_shadowed_global(const std::string& name);
     // The number of environment values that the current function scope restores at its end.
     size_t saved_export_count() const;
     // A local that an exporting builtin made from its own prefix saved the prefix value.
@@ -404,6 +405,7 @@ class VariableManager {
                                    bool format = true) const;
     static std::string apply_case(std::string text, std::uint16_t attrs);
     void export_local_value(const std::string& name, size_t frame, const std::string& value) const;
+    void update_global_export(const std::string& name, const std::string* value);
     VariableLookup lookup_global_scalar(const std::string& name, bool include_value) const;
     ArrayLookup lookup_array_join(const std::string& reference) const;
 

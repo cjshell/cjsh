@@ -65,6 +65,13 @@ using namespace cjsh::variable_detail;
 
 namespace {
 
+template <typename Frame>
+auto saved_export(Frame& frame, const std::string& name) {
+    const auto it = std::find_if(frame.begin(), frame.end(),
+                                 [&](const auto& entry) { return entry.first == name; });
+    return it == frame.end() ? nullptr : &it->second;
+}
+
 bool is_try_flag(std::string_view name) {
     return (name == "TRY_BLOCK_ERROR" || name == "TRY_BLOCK_INTERRUPT") &&
            config::dialect_policy().execution.try_blocks;
@@ -588,10 +595,8 @@ void VariableManager::set_environment_variable(const std::string& name, const st
 std::optional<std::string>* VariableManager::hidden_export(const std::string& name, size_t frame) {
     const auto depth = saved_env_stack.size();
     for (size_t i = frame < depth ? frame + 1 : 0; i < depth; ++i) {
-        for (auto& [key, value] : saved_env_stack[i]) {
-            if (key == name) {
-                return &value;
-            }
+        if (auto* saved = saved_export(saved_env_stack[i], name)) {
+            return saved;
         }
     }
     return nullptr;
@@ -614,7 +619,10 @@ void VariableManager::store_global_scalar(const std::string& name, const std::st
                                ? attributes_for_frame(name, local_variable_stack.size())
                                : AttrNone;
         if (auto* hidden = hidden_export(name, local_variable_stack.size())) {
-            if (*hidden || cjsh_env::is_marked_exported(name)) {
+            const bool exported = *hidden || cjsh_env::is_marked_exported(name);
+            if (exported && config::dialect_policy().variables.export_shadowed_globals) {
+                update_global_export(name, &stored);
+            } else if (exported) {
                 *hidden =
                     config::dialect_policy().variables.typeset_attributes
                         ? format_display_value(name, local_variable_stack.size(), stored, false)
@@ -1123,6 +1131,38 @@ bool VariableManager::unset_global_binding(const std::string& name) {
     return removed;
 }
 
+void VariableManager::export_shadowed_global(const std::string& name) {
+    cjsh_env::mark_exported(name);
+    // Only scalars and the names held by references go into the environment.
+    const bool reference = global_nameref_variables.count(name) != 0;
+    const auto& globals = reference ? global_nameref_variables : cjsh_env::env_vars();
+    if (const auto it = globals.find(name); it != globals.end()) {
+        update_global_export(name, &it->second);
+    }
+}
+
+void VariableManager::update_global_export(const std::string& name, const std::string* value) {
+    for (size_t frame = 0; frame < saved_env_stack.size(); ++frame) {
+        auto* saved = saved_export(saved_env_stack[frame], name);
+        if (!saved) {
+            continue;
+        }
+        *saved = value ? std::optional{*value} : std::nullopt;
+        // A bare local inherits export but leaves the outer process value visible.
+        // An assigned local, even an empty string, supplies its own process value.
+        const auto& locals = local_variable_stack[frame];
+        const auto scalar = locals.find(name);
+        if (scalar == locals.end() || scalar->second) {
+            return;
+        }
+    }
+    if (value) {
+        (void)cjsh_env::set_process_env(name.c_str(), value->c_str(), 1);
+    } else {
+        (void)cjsh_env::unset_process_env(name);
+    }
+}
+
 void VariableManager::mark_local_as_exported(const std::string& name) {
     const size_t frame = find_local_frame(name);
     if (frame < local_variable_stack.size()) {
@@ -1136,9 +1176,7 @@ void VariableManager::mark_local_as_exported(const std::string& name, size_t fra
     }
     // Raw getenv here: variable manager mirrors process env.
     auto& saved = saved_env_stack[frame];
-    if (!config::dialect_policy().variables.typeset_attributes ||
-        std::none_of(saved.begin(), saved.end(),
-                     [&](const auto& entry) { return entry.first == name; })) {
+    if (!config::dialect_policy().variables.typeset_attributes || !saved_export(saved, name)) {
         const char* old_value = getenv(name.c_str());
         saved.emplace_back(
             name, old_value == nullptr ? std::nullopt : std::optional<std::string>{old_value});
@@ -1180,7 +1218,11 @@ void VariableManager::clear_export(const std::string& name, bool force_global) {
         return;
     }
     if (auto* hidden = hidden_export(name, frame)) {
-        hidden->reset();
+        if (config::dialect_policy().variables.export_shadowed_globals) {
+            update_global_export(name, nullptr);
+        } else {
+            hidden->reset();
+        }
         cjsh_env::forget_exported(name);
         return;
     }
@@ -1900,6 +1942,14 @@ VariableManager::VariableLookup VariableManager::lookup_global_scalar(const std:
         const auto it = variables.find(name);
         if (it != variables.end()) {
             return {include_value ? it->second : std::string{}, true};
+        }
+    }
+    // The first exported local saved the global process value, including its absence.
+    if (!saved_env_stack.empty() && config::dialect_policy().variables.export_shadowed_globals) {
+        for (const auto& frame : saved_env_stack) {
+            if (const auto* saved = saved_export(frame, name)) {
+                return {include_value && *saved ? **saved : std::string{}, saved->has_value()};
+            }
         }
     }
     // Raw getenv here: variable manager mirrors process env.
