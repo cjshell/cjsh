@@ -45,7 +45,6 @@
 #include "arithmetic_evaluator.h"
 #include "error_out.h"
 #include "expansion_engine.h"
-#include "history_command.h"
 #include "interpreter.h"
 #include "interpreter_error.h"
 #include "numeric_utils.h"
@@ -504,11 +503,14 @@ std::vector<std::pair<std::string, std::string>> VariableManager::get_array_entr
     const std::string& array_name = resolved.empty() ? name : resolved;
 
     if (array_name == "history" && zsh_association(array_name)) {
-        auto history = history_command_get_entries();
+        const auto& history = shell->zsh.history;
         std::vector<std::pair<std::string, std::string>> entries;
-        entries.reserve(history.size());
-        for (size_t i = history.size(); i > 0; --i) {
-            entries.emplace_back(std::to_string(i), std::move(history[i - 1]));
+        const auto& list = history.events();
+        entries.reserve(list.size());
+        for (auto event = list.rbegin(); event != list.rend(); ++event) {
+            if (event->number != history.current_number()) {
+                entries.emplace_back(std::to_string(event->number), event->text);
+            }
         }
         return entries;
     }

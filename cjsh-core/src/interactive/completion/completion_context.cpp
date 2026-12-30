@@ -38,6 +38,7 @@
 #include <vector>
 
 #include "parser_utils.h"
+#include "syntax_tree.h"
 #include "word_scanner.h"
 
 namespace completion_context {
@@ -362,6 +363,51 @@ CommandLineContext parse(const std::string& input, std::size_t cursor) {
         std::isspace(static_cast<unsigned char>(input[context.cursor])) == 0;
     resolve_effective_command(context);
     return context;
+}
+
+// Return the bounds of the innermost command substitution. Exclude arithmetic expressions.
+std::pair<size_t, size_t> substitution_at_cursor(std::string_view input, size_t cursor) {
+    const syntax::QuoteMap quotes(input);
+    const auto& regions = quotes.scan().regions;
+    for (auto region = regions.rbegin(); region != regions.rend(); ++region) {
+        if (region->kind != syntax::RegionKind::CommandSubstitution) {
+            continue;
+        }
+        const size_t body = region->span.begin + 2;
+        const size_t end = region->span.end - (region->closed ? 1 : 0);
+        if (body <= cursor && cursor <= end && input.substr(region->span.begin, 2) == "$(" &&
+            (body == input.size() || input[body] != '(')) {
+            return {body, end - body};
+        }
+    }
+    return {0, input.size()};
+}
+
+// The simple command at the cursor, from its first word after the assignments to its end. As in
+// Bash, a completion function sees only this part of the line.
+std::pair<std::string, size_t> command_at_cursor(const std::string& line, size_t cursor) {
+    const auto context = completion_context::parse(line, cursor);
+    cursor = context.cursor;
+    size_t start = context.segment_start;
+    const auto skip_spaces = [&] {
+        while (start < cursor && std::isspace(static_cast<unsigned char>(line[start])) != 0) {
+            ++start;
+        }
+    };
+    skip_spaces();
+    for (size_t i = 0; i < context.words.size() && context.words[i].assignment; ++i) {
+        if (i + 1 == context.words.size() && !context.at_word_boundary) {
+            break;
+        }
+        start += context.words[i].raw.size();
+        skip_spaces();
+    }
+    size_t end = line.find_first_of(";|&\r\n", cursor);
+    while (end != std::string::npos &&
+           completion_context::parse(line, end + 1).segment_start <= cursor) {
+        end = line.find_first_of(";|&\r\n", end + 1);
+    }
+    return {line.substr(start, end == std::string::npos ? end : end - start), cursor - start};
 }
 
 }  // namespace completion_context

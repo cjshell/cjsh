@@ -173,10 +173,6 @@ int action(const std::string& name) {
         {"clear-screen", IC_KEY_ACTION_CLEAR_SCREEN},
         {"undo", IC_KEY_ACTION_UNDO},
         {"redo", IC_KEY_ACTION_REDO},
-        {"expand-or-complete", IC_KEY_ACTION_COMPLETE},
-        {"complete-word", IC_KEY_ACTION_COMPLETE},
-        {"menu-complete", IC_KEY_ACTION_COMPLETE},
-        {"list-choices", IC_KEY_ACTION_COMPLETE},
     };
     const auto it = actions.find(name);
     return it != actions.end() && ic_execute_key_action(it->second) ? 0 : 1;
@@ -285,6 +281,9 @@ std::optional<std::string> ZshEditor::value(std::string_view name) const {
     if (name == "KEYMAP") {
         return keymap;
     }
+    if (name == "ZLE_RECURSIVE") {
+        return std::to_string(recursive_depth);
+    }
     if (name == "CONTEXT") {
         return "start";
     }
@@ -347,6 +346,22 @@ void ZshEditor::push(std::string line, size_t cursor) {
     lines.push_back({std::move(line), cursor});
 }
 
+std::optional<ZshEditor::SavedLine> ZshEditor::take_line() {
+    if (lines.empty()) {
+        return std::nullopt;
+    }
+    auto saved = std::move(lines.back());
+    lines.pop_back();
+    return saved;
+}
+
+std::optional<std::string> ZshEditor::pop_line() {
+    if (auto saved = take_line()) {
+        return std::move(saved->text);
+    }
+    return std::nullopt;
+}
+
 void ZshEditor::begin(Shell& owner) {
     if (editing) {
         return;
@@ -357,6 +372,7 @@ void ZshEditor::begin(Shell& owner) {
     }
     (void)widgets();
     editing = true;
+    menu = {};
     keymap = "main";
     mark = 0;
     if (vi_recording) {
@@ -370,10 +386,8 @@ void ZshEditor::begin(Shell& owner) {
     last_kill = false;
     column.reset();
     argument.reset();
-    if (!lines.empty()) {
-        auto saved = std::move(lines.back());
-        lines.pop_back();
-        replace(saved.text, saved.cursor);
+    if (auto saved = take_line()) {
+        replace(saved->text, saved->cursor);
     }
     if (functions.count("zle-line-init")) {
         (void)invoke("zle-line-init", owner);
@@ -410,6 +424,10 @@ void ZshEditor::mode_changed(Shell& owner) {
 bool ZshEditor::handle_key(std::uint32_t key, Shell& owner) {
     if (!pending_widget.empty()) {
         last_widget = std::exchange(pending_widget, {});
+    }
+    if (key == IC_KEY_EVENT_INTERRUPT) {
+        last_keys.clear();
+        return ic_request_interrupt();
     }
     if (key == IC_KEY_PASTE_END) {
         last_widget = "bracketed-paste";
@@ -480,6 +498,11 @@ bool ZshEditor::handle_key(std::uint32_t key, Shell& owner) {
     }
     if (matched == bindings.end()) {
         macro_depth = 0;
+        if (key == IC_KEY_CTRL_C) {
+            last_keys = sequence.substr(0, consumed);
+            (void)invoke("undefined-key", owner);
+            return true;
+        }
         if (key >= 32 && key <= IC_KEY_UNICODE_MAX) {
             const auto byte = bindings.find(sequence.substr(0, 1));
             if (byte == bindings.end() || byte->second.target == "undefined-key") {
@@ -521,13 +544,13 @@ bool ZshEditor::handle_key(std::uint32_t key, Shell& owner) {
         return true;
     }
     auto numeric = std::exchange(argument, {});
-    const bool edit = target == "vi-repeat-change" || target == "forward-char" ||
-                      target == "backward-char" || target == "forward-word" ||
-                      target == "backward-word" || target == "kill-word" ||
-                      target == "backward-kill-word" || target == "set-mark-command" ||
-                      target == "exchange-point-and-mark" || target == "kill-line" ||
-                      target == "backward-kill-line" || target == "kill-whole-line" ||
-                      target == "kill-buffer" || target == "yank";
+    const bool edit =
+        (target == "accept-line" && key == IC_KEY_LINEFEED) || target == "vi-repeat-change" ||
+        target == "forward-char" || target == "backward-char" || target == "forward-word" ||
+        target == "backward-word" || target == "kill-word" || target == "backward-kill-word" ||
+        target == "set-mark-command" || target == "exchange-point-and-mark" ||
+        target == "kill-line" || target == "backward-kill-line" || target == "kill-whole-line" ||
+        target == "kill-buffer" || target == "yank";
     if (!binding.custom &&
         (widget == functions.end() ||
          (widget->second.builtin && widget->second.function == target && !numeric && !edit))) {
@@ -564,6 +587,8 @@ int ZshEditor::invoke(const std::string& name, Shell& owner,
     try {
         if (widget.builtin) {
             result = run_builtin(widget.function, owner);
+        } else if (!widget.completion.empty()) {
+            result = complete(widget, owner);
         } else if (owner.get_interpreter()->has_function(widget.function)) {
             std::vector<std::string> args{widget.function};
             args.insert(args.end(), arguments.begin(), arguments.end());
@@ -583,6 +608,9 @@ int ZshEditor::invoke(const std::string& name, Shell& owner,
         if (frame.vi_change) {
             vi_recording = keymap != "vicmd";
         }
+    }
+    if (widget.builtin && widget.function == "recursive-edit" && previous) {
+        previous->keys = last_keys;
     }
     if (!no_last && widget.function != "reset-prompt") {
         last_widget = name;
@@ -671,6 +699,31 @@ int ZshEditor::run_builtin(const std::string& name, Shell& owner) {
         return move_line(count, name == "up-line", column);
     }
     column.reset();
+    if (name == "expand-or-complete" || name == "complete-word" || name == "menu-complete" ||
+        name == "list-choices" || name == "expand-or-complete-prefix" ||
+        name == "menu-expand-or-complete" || name == "reverse-menu-complete") {
+        return native_completion();
+    }
+    if (name == "recursive-edit") {
+        // A key in the inner editor starts its own widget invocation.
+        auto* outer = std::exchange(active, nullptr);
+        ++recursive_depth;
+        const auto result = ic_recursive_edit();
+        --recursive_depth;
+        active = outer;
+        pending_widget.clear();
+        if (result == IC_READLINE_DISPOSITION_EOF) {
+            last_keys = "\x04";
+            return 0;
+        }
+        return result == IC_READLINE_DISPOSITION_SUBMIT ? 0 : 1;
+    }
+    if (name == "send-break") {
+        if (ic_request_interrupt()) {
+            owner.get_interpreter()->control_flow_state().request_return(1);
+        }
+        return 1;
+    }
     if (name == "accept-line") {
         return ic_request_submit() ? 0 : 1;
     }
@@ -803,15 +856,14 @@ int ZshEditor::run_builtin(const std::string& name, Shell& owner) {
         return 0;
     }
     if (name == "get-line") {
-        if (lines.empty()) {
+        auto saved = pop_line();
+        if (!saved) {
             return 1;
         }
-        auto saved = std::move(lines.back());
-        lines.pop_back();
         std::string text(buffer());
         const auto pos = point();
-        text.insert(pos, saved.text);
-        replace(text, pos + saved.text.size());
+        text.insert(pos, *saved);
+        replace(text, pos + saved->size());
         return 0;
     }
     if (name == "vi-fetch-history") {

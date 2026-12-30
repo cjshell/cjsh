@@ -105,6 +105,9 @@ void cleanup_resources() {
                                                : numeric_utils::parse_exit_status_or(
                                                      cjsh_env::get_shell_variable_value("?"), 0);
 
+    if (config::is_zsh_mode() && !SignalHandler::is_forked_child()) {
+        shell->zsh.history.save_at_exit();
+    }
     shell->run_exit_handlers(status);
     cleanup_exit_status = read_exit_code_or(status);
 

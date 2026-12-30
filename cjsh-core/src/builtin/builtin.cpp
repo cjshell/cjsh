@@ -134,8 +134,12 @@ constexpr unsigned kFlagPosixCustomReject = 1U << 5U;
 constexpr unsigned kFlagZsh = 1U << 6U;
 constexpr unsigned kFlagNoZsh = 1U << 7U;
 constexpr unsigned kFlagDatetime = 1U << 8U;
+constexpr unsigned kFlagCompadd = 1U << 9U;
 
 bool available_in_dialect(unsigned flags) {
+    if ((flags & kFlagCompadd) != 0) {
+        return config::is_zsh_mode() && shell && shell->zsh.modules.has_compadd();
+    }
     if ((flags & kFlagDatetime) != 0) {
         return config::is_zsh_mode() && shell &&
                shell->zsh.modules.enabled("zsh/datetime", "b:strftime");
@@ -279,7 +283,7 @@ int zsh_functions(Built_ins& state, const std::vector<std::string>& args) {
 }
 
 // Sorted lexicographically by name so all entries sharing a first byte are contiguous.
-constexpr std::array<BuiltinEntry, 92> kBuiltins = {{
+constexpr std::array<BuiltinEntry, 94> kBuiltins = {{
     {".", [](Built_ins&, const std::vector<std::string>& a) { return ::source_command(a); },
      kFlagPosixSpecial | kFlagNoSpecialAbort},
     {":", &invoke_colon_builtin, kFlagPosixSpecial},
@@ -339,6 +343,18 @@ constexpr std::array<BuiltinEntry, 92> kBuiltins = {{
          return ::command_command(a, BuiltinDispatch::owner_shell(s));
      },
      kFlagNone},
+    {"compadd", [](Built_ins& s, const std::vector<std::string>& a) {
+        auto& owner = *BuiltinDispatch::owner_shell(s);
+        if (builtin_handle_help(a, {"Usage: compadd [-QfUak] [-P PREFIX] [-S SUFFIX] -- WORD ...",
+                                    "Add matches to the current Zsh completion.",
+                                    "Use -a for array values. Use -k for array keys.",
+                                    "Use -F ARRAY to exclude matches. Use -d ARRAY for labels.",
+                                    "Use -O ARRAY to collect words or -A ARRAY to collect quoted matches.",
+                                    "Use -D ARRAY to keep entries for matching words."})) {
+            return 0;
+        }
+        return owner.zsh.editor.compadd(a, owner);
+    }, kFlagCompadd},
     {"compgen",
      [](Built_ins& s, const std::vector<std::string>& a) {
          return ::compgen_command(a, BuiltinDispatch::owner_shell(s));
@@ -407,6 +423,10 @@ constexpr std::array<BuiltinEntry, 92> kBuiltins = {{
         const std::vector<std::string>&
             a) { return ::generate_completions_command(a, BuiltinDispatch::owner_shell(s)); },
      kFlagPosixRestricted},
+    {"getln",
+     [](Built_ins& s, const std::vector<std::string>&
+                          a) { return ::read_command(a, BuiltinDispatch::owner_shell(s)); },
+     kFlagZsh},
     {"getopts",
      [](Built_ins& s, const std::vector<std::string>&
                           a) { return ::getopts_command(a, BuiltinDispatch::owner_shell(s)); },

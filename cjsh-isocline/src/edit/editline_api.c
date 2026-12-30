@@ -279,6 +279,54 @@ ic_public bool ic_request_submit(void) {
     return true;
 }
 
+ic_public bool ic_request_interrupt(void) {
+    ic_env_t* env = ic_get_env();
+    if (env == NULL || env->current_editor == NULL) {
+        return false;
+    }
+    editor_t* eb = env->current_editor;
+    eb->request_interrupt = true;
+    return true;
+}
+
+ic_public ic_readline_disposition_t ic_recursive_edit(void) {
+    ic_env_t* env = ic_get_env();
+    if (env == NULL || env->current_editor == NULL || env->tty == NULL || env->term == NULL) {
+        return IC_READLINE_DISPOSITION_ERROR;
+    }
+    const bool suspended = env->readline_terminal_suspended;
+    if (suspended && !ic_resume_readline_terminal()) {
+        return IC_READLINE_DISPOSITION_ERROR;
+    }
+    editor_t* eb = env->current_editor;
+    const bool submit = eb->request_submit;
+    const bool interrupt = eb->request_interrupt;
+    const bool dispatch = eb->main_key_dispatch;
+    eb->request_submit = false;
+    eb->request_interrupt = false;
+    const code_t key = edit_read_keys(env, eb, false, true);
+    eb->main_key_dispatch = dispatch;
+    eb->request_submit = submit;
+    eb->request_interrupt = interrupt;
+    if (suspended) {
+        (void)ic_suspend_readline_terminal();
+    }
+    switch (key) {
+        case KEY_NONE:
+            return IC_READLINE_DISPOSITION_IDLE;
+        case KEY_CTRL_D:
+            return IC_READLINE_DISPOSITION_EOF;
+        case KEY_EVENT_STOP:
+            return IC_READLINE_DISPOSITION_STOP;
+        case KEY_CTRL_C:
+        case KEY_EVENT_INTERRUPT:
+        case KEY_BELL:
+            return IC_READLINE_DISPOSITION_INTERRUPT;
+        default:
+            return IC_READLINE_DISPOSITION_SUBMIT;
+    }
+}
+
 ic_public bool ic_current_loop_advance_with_prompt(const char* new_buffer,
                                                    const char* preserved_prompt,
                                                    const char* preserved_inline_right) {

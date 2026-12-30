@@ -482,6 +482,11 @@ ic_public bool ic_history_add_session(const char* entry, const char* cwd) {
     return env != NULL && history_push_session(env->history, entry, cwd);
 }
 
+ic_public bool ic_history_set_view(const char* const* entries, const char* cwd) {
+    ic_env_t* env = ic_get_env();
+    return env != NULL && history_set_view(env->history, entries, cwd);
+}
+
 ic_public void ic_history_add(const char* entry) {
     ic_history_add_with_metadata(entry, NULL, 0);
 }

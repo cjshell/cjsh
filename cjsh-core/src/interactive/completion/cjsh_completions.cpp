@@ -75,7 +75,6 @@
 #include "shell_dialect.h"
 #include "shell_env.h"
 #include "string_utils.h"
-#include "syntax_tree.h"
 #include "token_constants.h"
 #include "word_scanner.h"
 
@@ -109,34 +108,10 @@ const char* extract_current_line_prefix(const char* prefix) {
     return prefix;
 }
 
-// The start of the body of the innermost command substitution that is open at the
-// end of prefix, or npos. An open $(( is not a command substitution.
-size_t find_innermost_unclosed_command_substitution_start(const std::string& prefix) {
-    const syntax::QuoteMap quotes(prefix);
-    const auto& regions = quotes.scan().regions;
-    for (auto region = regions.rbegin(); region != regions.rend(); ++region) {
-        const size_t body = region->span.begin + 2;
-        if (region->kind == syntax::RegionKind::CommandSubstitution && !region->closed &&
-            prefix.compare(region->span.begin, 2, "$(") == 0 &&
-            (body >= prefix.size() || prefix[body] != '(')) {
-            return body;
-        }
-    }
-    return std::string::npos;
-}
-
 std::string extract_completion_scope_prefix(const char* prefix) {
-    const char* current_line_prefix = extract_current_line_prefix(prefix);
-    std::string scoped_prefix = current_line_prefix;
-
-    size_t command_substitution_start =
-        find_innermost_unclosed_command_substitution_start(scoped_prefix);
-    if (command_substitution_start != std::string::npos &&
-        command_substitution_start <= scoped_prefix.size()) {
-        return scoped_prefix.substr(command_substitution_start);
-    }
-
-    return scoped_prefix;
+    const std::string line = extract_current_line_prefix(prefix);
+    const auto [start, length] = completion_context::substitution_at_cursor(line, line.size());
+    return line.substr(start, length);
 }
 
 bool prepare_prefix_state(ic_completion_env_t* cenv, const char* prefix, std::string& prefix_str,
@@ -2169,33 +2144,6 @@ class TabDocumentationBudget {
     ScopedDocumentationFetchBudget scope_;
 };
 
-// The simple command at the cursor, from its first word after the assignments to its end. As in
-// Bash, a completion function sees only this part of the line.
-std::pair<std::string, size_t> command_at_cursor(const std::string& line, size_t cursor) {
-    const auto context = completion_context::parse(line, cursor);
-    cursor = context.cursor;
-    size_t start = context.segment_start;
-    const auto skip_spaces = [&] {
-        while (start < cursor && std::isspace(static_cast<unsigned char>(line[start])) != 0) {
-            ++start;
-        }
-    };
-    skip_spaces();
-    for (size_t i = 0; i < context.words.size() && context.words[i].assignment; ++i) {
-        if (i + 1 == context.words.size() && !context.at_word_boundary) {
-            break;
-        }
-        start += context.words[i].raw.size();
-        skip_spaces();
-    }
-    size_t end = line.find_first_of(";|&\r\n", cursor);
-    while (end != std::string::npos &&
-           completion_context::parse(line, end + 1).segment_start <= cursor) {
-        end = line.find_first_of(";|&\r\n", end + 1);
-    }
-    return {line.substr(start, end == std::string::npos ? end : end - start), cursor - start};
-}
-
 bool apply_programmable_completions(ic_completion_env_t* cenv,
                                     const ProgrammableCompletionResult& prog,
                                     const char* filename_prefix) {
@@ -2254,6 +2202,10 @@ void cjsh_default_completer(ic_completion_env_t* cenv, const char* prefix) {
     const cjsh_filesystem::ScopedInteractivePathLookup path_lookup;
     const ScopedCompletionDocumentationLookup documentation_lookup;
     const TabDocumentationBudget documentation_fetches(ic_completion_is_hint(cenv));
+    if (config::is_zsh_mode() && shell && !ic_completion_is_hint(cenv) &&
+        shell->zsh.editor.publish_completions(cenv)) {
+        return;
+    }
 
     const char* effective_prefix = (prefix != nullptr) ? prefix : "";
     std::string completion_scope_prefix = extract_completion_scope_prefix(effective_prefix);
@@ -2306,8 +2258,9 @@ void cjsh_default_completer(ic_completion_env_t* cenv, const char* prefix) {
 
     CompletionContext context = detect_completion_context(command_context);
     const auto [command_line, command_cursor] =
-        context_reusable ? command_at_cursor(raw_input, command_context.cursor)
-                         : command_at_cursor(completion_scope_prefix, std::string::npos);
+        context_reusable
+            ? completion_context::command_at_cursor(raw_input, command_context.cursor)
+            : completion_context::command_at_cursor(completion_scope_prefix, std::string::npos);
 
     switch (context) {
         case CONTEXT_COMMAND: {

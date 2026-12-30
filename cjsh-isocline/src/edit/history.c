@@ -134,6 +134,7 @@ struct history_s {
     bool file_changed;  // Another program changed the file during a transaction.
     char* pending;      // This session's unfinished readline entry. Never persisted.
     session_line_t* session_lines;
+    history_store_t* temporary_view;
     bool persistence_failed;
     history_store_t* disk_store;
     ssize_t disk_max_entries;
@@ -897,8 +898,43 @@ ic_private bool history_push_session(history_t* h, const char* entry, const char
     return true;
 }
 
+ic_private bool history_set_view(history_t* h, const char* const* entries, const char* cwd) {
+    if (h == NULL) {
+        return false;
+    }
+    history_store_t* view = NULL;
+    if (entries != NULL) {
+        view = history_store_new(h->mem);
+        if (view == NULL) {
+            return false;
+        }
+        for (; *entries != NULL; ++entries) {
+            history_entry_t entry = {0};
+            entry.command = history_arena_strdup(h->mem, &view->arena, *entries);
+            if (entry.command == NULL ||
+                !history_entry_set_metadata(h->mem, &view->arena, &entry, k_history_cwd_key,
+                                            cwd == NULL ? "" : cwd)) {
+                history_store_release(view);
+                return false;
+            }
+            history_entry_refresh_identity_hash(&entry);
+            if (!history_store_append(view, entry)) {
+                history_store_release(view);
+                return false;
+            }
+        }
+    }
+    history_store_release(h->temporary_view);
+    h->temporary_view = view;
+    h->view_revision++;
+    return true;
+}
+
 // Keep session lines out of the disk store even when the file needs a rewrite.
 static history_store_t* history_editor_store(history_t* h) {
+    if (h->temporary_view != NULL) {
+        return history_store_retain(h->temporary_view);
+    }
     if (h->session_lines == NULL) {
         return history_store_retain(h->disk_store);
     }
@@ -1172,6 +1208,7 @@ ic_private void history_free(history_t* h) {
     mem_free(h->mem, h->pending);
     session_lines_free(h, h->session_lines);
     mem_free(h->mem, h->directory);
+    history_store_release(h->temporary_view);
     history_store_release(h->disk_store);
     h->disk_store = NULL;
     mem_free(h->mem, h->fname);

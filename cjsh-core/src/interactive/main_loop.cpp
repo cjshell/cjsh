@@ -323,6 +323,11 @@ CommandProcessResult process_command_line(const std::string& command) {
         shell->execute_hooks(HookType::Preexec, {expanded_command});
     }
 
+    const bool temporary_history = zsh && shell->zsh.history.temporary();
+    if (zsh && !expanded_command.empty() && (history_status == 0 || history_status == 2)) {
+        shell->zsh.history.start_command(expanded_command, history_status == 2);
+    }
+
     // time the command after preexec and DEBUG handling, before terminal recovery.
     // capture the starting directory because the command itself may change it.
     const std::string command_directory = history_working_directory();
@@ -343,10 +348,11 @@ CommandProcessResult process_command_line(const std::string& command) {
 
     // history is added explicitly after execution so its metadata includes status,
     // elapsed time, and the directory from which this command was invoked.
-    if (config::history_enabled) {
+    if (config::history_enabled && !temporary_history && !(zsh && shell->zsh.history.temporary())) {
         completion_history::apply_environment_history_limits();
     }
-    if (config::history_enabled && (history_status == 0 || history_status == 2) &&
+    if (config::history_enabled && !temporary_history &&
+        (history_status == 0 || history_status == 2) &&
         !ignore_history_command(command, expanded_command)) {
         const std::string exit_code_str = std::to_string(exit_code);
         const std::string elapsed_ms_str = std::to_string(static_cast<long long>(elapsed_ms));
@@ -358,7 +364,7 @@ CommandProcessResult process_command_line(const std::string& command) {
             {"cwd", command_directory.c_str()},
         };
         history_command_record_entry(expanded_command);
-        if (history_status == 2) {
+        if (history_status == 2 || (zsh && shell->zsh.history.writes_editor_file())) {
             (void)ic_history_add_session(expanded_command.c_str(), command_directory.c_str());
         } else {
             ic_history_add_with_metadata(expanded_command.c_str(), metadata,
@@ -455,6 +461,9 @@ std::optional<std::string> get_next_command() {
 
     // precmd runs once per new prompt, not each time an idle callback resumes
     // the same buffer. hooks can run external commands and disturb terminal state.
+    if (config::is_zsh_mode()) {
+        shell->zsh.history.finish_command();
+    }
     if (!config::is_posix_mode()) {
         shell->execute_hooks(HookType::Precmd);
         recover_prompt_terminal();
@@ -489,7 +498,11 @@ std::optional<std::string> get_next_command() {
         // directory. refresh editor-facing state before handing control back.
         refresh_command_palette_entries();
         cjsh_filesystem::reset_interactive_path_cache();
-        (void)ic_set_history_directory(history_working_directory().c_str());
+        const auto directory = history_working_directory();
+        (void)ic_set_history_directory(directory.c_str());
+        if (config::is_zsh_mode() && config::history_enabled) {
+            shell->zsh.history.update_editor(directory);
+        }
         prompt::set_prompt_refresh_allowed(true);
         ic_readline_result_t readline_result =
             resuming_after_idle ? ic_readline_with_status_at_cursor(

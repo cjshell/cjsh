@@ -31,6 +31,8 @@
 
 #include <cstddef>
 #include <string>
+#include <string_view>
+#include <utility>
 #include <vector>
 
 namespace completion_context {
@@ -61,6 +63,8 @@ struct CommandLineContext {
     bool cursor_before_existing_word{false};
 };
 
+std::pair<size_t, size_t> substitution_at_cursor(std::string_view input, size_t cursor);
+std::pair<std::string, size_t> command_at_cursor(const std::string& line, size_t cursor);
 CommandLineContext parse(const std::string& input, std::size_t cursor = std::string::npos);
 
 }  // namespace completion_context

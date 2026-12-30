@@ -113,9 +113,172 @@ else
 fi
 )ZSH";
 
+constexpr std::string_view compinit = R"ZSH(
+emulate -L zsh
+typeset -gAH _comps _services _patcomps _postpatcomps
+
+compdef() {
+    emulate -L zsh
+    local option mode=command remove=0 keep=0 load=0 fn item name svc widget builtin key rc=0
+    while getopts 'andpPNkK' option; do
+        case $option in
+            a) load=1 ;;
+            n) keep=1 ;;
+            d) remove=1 ;;
+            N) ;;
+            p|P|k|K)
+                [[ $mode == command ]] || return 1
+                mode=$option ;;
+            *) return 1 ;;
+        esac
+    done
+    shift $((OPTIND - 1))
+    (( $# )) || return 1
+    if (( ! remove )) && [[ $1 != *=* ]]; then
+        fn=$1
+        shift
+        if (( load )) && (( ! ${+functions[$fn]} )); then
+            autoload -Uz "$fn" || return 1
+        fi
+    fi
+    if [[ $mode == k || $mode == K ]]; then
+        if (( remove )); then
+            [[ $mode == K ]]
+            return $?
+        fi
+        (( $# >= 2 )) || return 1
+        while (( $# )); do
+            if [[ $mode == K ]]; then
+                (( $# >= 3 )) || return 1
+                widget=_${1#_}
+                builtin=.${2#.}
+                shift 2
+            else
+                widget=$fn
+                builtin=.${1#.}
+                shift
+            fi
+            zle -C "$widget" "$builtin" "$fn"
+            for key in "$@"; do
+                if (( ! keep )) || [[ $(bindkey -- "$key") == *" undefined-key" ]]; then
+                    bindkey -- "$key" "$widget"
+                fi
+                shift
+                [[ $mode == K ]] && break
+            done
+        done
+        return 0
+    fi
+    for item in "$@"; do
+        case $item in
+            -p|-P) mode=${item#-}; continue ;;
+            -N) mode=command; continue ;;
+        esac
+        if (( remove )); then
+            case $mode in
+                p) unset "_patcomps[$item]" ;;
+                P) unset "_postpatcomps[$item]" ;;
+                command) unset "_comps[$item]" ;;
+            esac
+            continue
+        fi
+        name=${item%%=*}
+        svc=${item#*=}
+        if [[ $mode == p || $mode == P ]]; then
+            local value=$fn
+            [[ $item == *=* ]] && value="=$svc=$fn"
+            if [[ $mode == p ]]; then
+                _patcomps[$name]=$value
+            else
+                _postpatcomps[$name]=$value
+            fi
+        elif (( ! keep || ! ${+_comps[$item]} )); then
+            if [[ $item == *=* ]]; then
+                if [[ -z $fn ]]; then
+                    if (( ! ${+_comps[$svc]} )); then
+                        print -u2 -r -- "compdef: unknown command or service: $svc"
+                        rc=1
+                        continue
+                    fi
+                    _comps[$name]=${_comps[$svc]}
+                    _services[$name]=${_services[$svc]:-$svc}
+                    continue
+                fi
+                _services[$name]=$svc
+            fi
+            _comps[$name]=$fn
+        fi
+    done
+    return $rc
+}
+
+_files() {
+    local dir=''
+    [[ $PREFIX == */* ]] && dir=${${(Q)PREFIX}%/*}/
+    [[ ${PREFIX##*/} == .* ]] && setopt LOCAL_OPTIONS GLOB_DOTS
+    if [[ $1 == -/ ]]; then
+        compadd -f -- "$dir"*(/N)
+    else
+        compadd -f -- "$dir"*(N)
+    fi
+}
+_directories() { _files -/ }
+_cd() { _directories }
+_ls() { _files }
+_pattern_complete() {
+    local fn=$1 service=$service
+    if [[ $fn == \=*=* ]]; then
+        fn=${fn#=}
+        service=${fn%%=*}
+        fn=${fn#*=}
+    fi
+    "$fn"
+}
+_complete() {
+    local cmd=${(Q)words[1]} pat _compskip='' rc=1
+    local service=${_services[$cmd]:-$cmd}
+    if (( CURRENT > 1 )); then
+        for pat in "${(@k)_patcomps}"; do
+            if [[ $cmd == ${~pat} ]]; then
+                _pattern_complete "${_patcomps[$pat]}" && rc=0
+                [[ $_compskip == all ]] && return $rc
+                [[ $_compskip == *patterns* ]] && break
+            fi
+        done
+        if (( ${+_comps[$cmd]} )); then
+            _compskip=patterns
+            "${_comps[$cmd]}" && rc=0
+        fi
+        [[ $_compskip == all || $_compskip == *patterns* ]] && return $rc
+        for pat in "${(@k)_postpatcomps}"; do
+            if [[ $cmd == ${~pat} ]]; then
+                _compskip=default
+                "${_postpatcomps[$pat]}" && rc=0
+                [[ $_compskip == all || $_compskip == *patterns* ]] && break
+            fi
+        done
+        [[ $_compskip == *default* || $_compskip == all ]] && return $rc
+    fi
+    (( compstate[nmatches] )) && return 0
+    zle .complete-word
+}
+_main_complete() { _complete }
+compdef _cd cd chdir pushd
+compdef _ls ls
+local widget
+for widget in complete-word expand-or-complete expand-or-complete-prefix list-choices menu-complete menu-expand-or-complete reverse-menu-complete; do
+    zle -C "$widget" ".$widget" _main_complete || return 1
+done
+)ZSH";
+
 std::optional<std::string_view> bundled_function(const std::filesystem::path& file) {
-    if (file.parent_path() == ZshModules::function_directory && file.filename() == "add-zsh-hook") {
-        return add_hook;
+    if (file.parent_path() == ZshModules::function_directory) {
+        if (file.filename() == "add-zsh-hook") {
+            return add_hook;
+        }
+        if (file.filename() == "compinit") {
+            return compinit;
+        }
     }
     return std::nullopt;
 }

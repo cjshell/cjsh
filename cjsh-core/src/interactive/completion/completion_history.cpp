@@ -36,6 +36,8 @@
 #include "cjsh_filesystem.h"
 #include "isocline.h"
 #include "numeric_utils.h"
+#include "shell.h"
+#include "shell_dialect.h"
 #include "shell_env.h"
 #include "signal_handler.h"
 
@@ -141,7 +143,10 @@ void apply_environment_history_limits() {
         (environment_limit_active || g_history_max_entries_value == kHistoryDefaultEntries)) {
         // The editor has its own maximum, but the file keeps the full number of entries.
         const long limit = parse_history_limit(cjsh_env::get_shell_variable_value("HISTSIZE"));
-        g_default_file_limit = limit;
+        // Zsh uses HISTSIZE for session events. It must not truncate the shared history file.
+        if (!config::is_zsh_mode()) {
+            g_default_file_limit = limit;
+        }
         environment_limit_active = true;
         const long entries = std::min(limit, static_cast<long>(IC_HISTORY_MAX_ENTRIES));
         if (limit >= 0 && entries != g_history_max_entries_value) {
@@ -159,7 +164,8 @@ void apply_environment_history_limits() {
 }
 
 void apply_file_limit_at_exit() {
-    if (!g_loaded_editor_history_path.empty() && !SignalHandler::is_forked_child()) {
+    if (!g_loaded_editor_history_path.empty() && !SignalHandler::is_forked_child() &&
+        !(config::is_zsh_mode() && shell && shell->zsh.history.writes_editor_file())) {
         ic_history_apply_file_limit();
     }
 }

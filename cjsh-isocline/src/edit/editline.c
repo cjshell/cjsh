@@ -167,6 +167,7 @@ typedef struct editor_s {
     bool clear_to_end_on_refresh;
     bool history_prefix_active;      // whether prefix-prioritized history is active
     bool request_submit;             // request submission of current line
+    bool request_interrupt;          // cancel the innermost edit
     bool force_linear_line_numbers;  // final render should drop relative numbering styling
     bool status_message_refresh_pending;
     int64_t last_activity_ms;            // last non-resize input, including input handled by menus

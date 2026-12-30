@@ -72,6 +72,7 @@ ic_private bool tty_start_raw(tty_t* tty);
 ic_private void tty_end_raw(tty_t* tty);
 ic_private code_t tty_read(tty_t* tty);
 ic_private bool tty_read_timeout(tty_t* tty, long timeout_ms, code_t* c);
+ic_private code_t tty_editor_key(const tty_t* tty, code_t key);
 ic_private unsigned long tty_key_serial(const tty_t* tty);
 ic_private void tty_capture_keys(tty_t* tty, bool enable);
 ic_private const char* tty_key_bytes(const tty_t* tty, size_t* length);

@@ -95,6 +95,13 @@ const std::vector<std::string>& fc_help_lines() {
 }
 
 std::vector<std::string> read_history_entries() {
+    if (config::is_zsh_mode() && shell) {
+        std::vector<std::string> entries;
+        for (const auto& event : shell->zsh.history.events()) {
+            entries.push_back(event.text);
+        }
+        return entries;
+    }
     if (config::is_bash_mode()) {
         auto session_entries = history_command_get_entries();
         if (!session_entries.empty()) {
@@ -414,6 +421,11 @@ int fc_command(const std::vector<std::string>& args, Shell* shell) {
         return 0;
     }
 
+    if (config::is_zsh_mode() && shell) {
+        if (auto result = shell->zsh.history.command(args, *shell)) {
+            return *result;
+        }
+    }
     bool list_mode = false;
     bool substitute_mode = false;
     bool command_mode = false;

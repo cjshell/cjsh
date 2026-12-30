@@ -28,7 +28,6 @@
 
 #include "variable_manager.h"
 
-#include <cstddef>
 #include <optional>
 #include <string>
 #include <utility>
@@ -38,7 +37,6 @@
 #include "builtin.h"
 #include "cjsh_filesystem.h"
 #include "error_out.h"
-#include "history_command.h"
 #include "interpreter.h"
 #include "job_control.h"
 #include "shell.h"
@@ -111,6 +109,9 @@ std::optional<std::string> VariableManager::zsh_table_value(const std::string& n
             return shell->get_shell_option(option->option) != option->inverted ? "on" : "off";
         }
         return std::nullopt;
+    }
+    if (name == "history") {
+        return shell->zsh.history.find(key);
     }
     if (name == "functions") {
         return shell->get_interpreter()->zsh_function_body(key);
@@ -185,9 +186,11 @@ const AssociativeArray* VariableManager::zsh_table(const std::string& name) cons
             add(std::string(key));
         }
     } else if (name == "history") {
-        size_t index = 0;
-        for (const auto& entry : history_command_get_entries()) {
-            table[std::to_string(++index)] = entry;
+        const auto& history = shell->zsh.history;
+        for (const auto& event : history.events()) {
+            if (event.number != history.current_number()) {
+                table[std::to_string(event.number)] = event.text;
+            }
         }
     } else if (name == "widgets") {
         for (const auto& [key, widget] : shell->zsh.editor.widgets()) {

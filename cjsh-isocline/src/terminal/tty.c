@@ -93,6 +93,7 @@ struct tty_s {
     long esc_timeout;
     stringbuf_t* key_bytes;
     bool reading_key;
+    bool key_from_queue;
     struct termios orig_ios;
     struct termios raw_ios;
     struct termios typeahead_ios;
@@ -279,6 +280,7 @@ ic_private const char* tty_key_bytes(const tty_t* tty, size_t* length) {
 
 ic_private bool tty_read_timeout(tty_t* tty, long timeout_ms, code_t* code) {
     tty->reading_key = tty->key_bytes != NULL;
+    tty->key_from_queue = false;
     const bool read = tty_read_timeout_code(tty, timeout_ms, code);
     tty->reading_key = false;
     if (read) {
@@ -299,6 +301,19 @@ ic_private bool tty_take_redraw_request(tty_t* tty) {
         return true;
     }
     return false;
+}
+
+ic_private code_t tty_editor_key(const tty_t* tty, code_t key) {
+    if (tty == NULL || tty->key_from_queue || tty->paste_mode) {
+        return key;
+    }
+    // Raw mode disables ISIG. Preserve the terminal interrupt binding for editor callbacks.
+    const cc_t intr = tty->orig_ios.c_cc[VINTR];
+    // glibc defines _POSIX_VDISABLE in a private header that <unistd.h> includes.
+    // NOLINTNEXTLINE(misc-include-cleaner)
+    return (tty->orig_ios.c_lflag & ISIG) != 0 && intr != _POSIX_VDISABLE && key == intr
+               ? KEY_EVENT_INTERRUPT
+               : key;
 }
 
 ic_private unsigned long tty_key_serial(const tty_t* tty) {
@@ -602,6 +617,7 @@ static bool tty_typeahead_replay_pop(tty_t* tty, uint8_t* c) {
     *c = (uint8_t)sbuf_char_at(tty->typeahead_replay, tty->typeahead_replay_pos);
     tty->typeahead_replay_pos++;
     if (tty->prepended_count > 0) {
+        tty->key_from_queue = true;
         tty->prepended_count--;
     }
     if (tty->typeahead_replay_pos >= len) {

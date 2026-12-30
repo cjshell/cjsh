@@ -109,6 +109,9 @@ void VariableManager::save_local_options() {
 }
 
 void VariableManager::pop_scope() {
+    if (config::is_zsh_mode() && shell) {
+        shell->zsh.history.restore_scope(function_scope_depth());
+    }
     if (!zsh_ties_.empty()) {
         const size_t depth = local_variable_stack.size();
         zsh_ties_.erase(std::remove_if(zsh_ties_.begin(), zsh_ties_.end(),

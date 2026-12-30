@@ -349,4 +349,7 @@ cjsh --dialect zsh -c 'a=(one two); print -r -- "$a[1]"'
 
 The script modes use the cjsh parser and executor. They do not require the other shells.
 Check the [language compatibility inventory](../reference/language-compatibility.md) before you move a script.
-The experimental modes cover selected language features. Zsh modules and the Zsh completion system remain outside their scope.
+The experimental modes cover selected language features.
+Zsh mode includes built-in modules and programmable completion.
+Use `autoload -Uz compinit` and `compinit -D` to initialize completion.
+See the [language compatibility reference](../reference/language-compatibility.md) for the supported modules and commands.

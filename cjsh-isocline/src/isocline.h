@@ -489,6 +489,13 @@ bool ic_set_cursor_pos(size_t pos);
 
 bool ic_request_submit(void);
 
+/// Interrupt the current edit after the callback returns.
+bool ic_request_interrupt(void);
+
+/// Read keys into the active buffer until the user submits or cancels the edit.
+/// This call preserves the outer editor and its history entry.
+ic_readline_disposition_t ic_recursive_edit(void);
+
 /// Preserve the current prompt and input as terminal output, then continue the
 /// active readline operation on a fresh copy of the same prompt.
 /// @param new_buffer Buffer for the fresh prompt. Pass NULL for an empty buffer.
@@ -632,6 +639,10 @@ void ic_history_add_with_metadata(const char* entry, const ic_history_metadata_t
 
 /// Keep the command in this editor session without writing it to the history file.
 bool ic_history_add_session(const char* entry, const char* cwd);
+
+/// Show a temporary list of commands from oldest to newest. End the list with NULL.
+/// Pass NULL for entries to restore the editor history. This function leaves the file unchanged.
+bool ic_history_set_view(const char* const* entries, const char* cwd);
 
 /// Add an entry to the history
 void ic_history_add(const char* entry);

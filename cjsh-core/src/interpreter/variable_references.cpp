@@ -48,7 +48,6 @@
 #include "error_out.h"
 #include "exec.h"
 #include "flags.h"
-#include "history_command.h"
 #include "interpreter.h"
 #include "parameter_utils.h"
 #include "parser_utils.h"
@@ -236,6 +235,9 @@ std::optional<std::string> VariableManager::read_dynamic_bash_scalar(std::string
         return std::string(buf);
     }
     if (name == "HISTCMD") {
+        if (config::is_zsh_mode() && shell) {
+            return std::to_string(shell->zsh.history.current_number());
+        }
         return std::to_string(cjsh_env::command_sequence() + 1);
     }
     if (name == "SHELLOPTS" || name == "BASHOPTS") {
@@ -301,7 +303,7 @@ std::vector<std::string> VariableManager::read_dynamic_array(std::string_view na
         return {stack.rbegin(), stack.rend()};
     }
     if (name == "historywords") {
-        return zsh_history_words(history_command_get_entries());
+        return shell->zsh.history.words();
     }
     if (config::is_zsh_trace_array(name)) {
         std::vector<std::string> result;

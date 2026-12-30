@@ -171,6 +171,10 @@ constexpr std::array<ShellOptionDescriptor, static_cast<size_t>(ShellOption::Cou
          {ShellOption::RcExpandParam, 0, "rcexpandparam", true, false, true},
          {ShellOption::BadPattern, 0, "badpattern", true, false, true},
          {ShellOption::AppendCreate, 0, "appendcreate", true, false, true},
+         {ShellOption::AppendHistory, 0, "appendhistory", true, false, true},
+         {ShellOption::ExtendedHistory, 0, "extendedhistory", true, false, true},
+         {ShellOption::IncAppendHistory, 0, "incappendhistory", true, false, true},
+         {ShellOption::IncAppendHistoryTime, 0, "incappendhistorytime", true, false, true},
          {ShellOption::ClobberEmpty, 0, "clobberempty", true, false, true},
          {ShellOption::KshArrays, 0, "ksharrays", true, false, true},
          {ShellOption::KshZeroSubscript, 0, "kshzerosubscript", true, false, true},
@@ -182,6 +186,11 @@ constexpr std::array<ShellOptionDescriptor, static_cast<size_t>(ShellOption::Cou
          {ShellOption::CheckRunningJobs, 0, "checkrunningjobs", true, false, true},
          {ShellOption::AutoContinue, 0, "autocontinue", true, false, true},
          {ShellOption::AutoList, 0, "autolist", true, false, true},
+         {ShellOption::AlwaysToEnd, 0, "alwaystoend", true, false, true},
+         {ShellOption::AutoMenu, 0, "automenu", true, false, true},
+         {ShellOption::CompleteInWord, 0, "completeinword", true, false, true},
+         {ShellOption::ListAmbiguous, 0, "listambiguous", true, false, true},
+         {ShellOption::MenuComplete, 0, "menucomplete", true, false, true},
          {ShellOption::BgNice, 0, "bgnice", true, false, true},
          {ShellOption::ListTypes, 0, "listtypes", true, false, true},
          {ShellOption::HashDirs, 0, "hashdirs", true, false, true},
@@ -1431,6 +1440,7 @@ bool Shell::get_dynamic_shell_option(ShellOption option) const {
             case ShellOption::BadPattern:
             case ShellOption::ShortLoops:
             case ShellOption::PromptPercent:
+            case ShellOption::AppendHistory:
             case ShellOption::Multibyte:
             case ShellOption::Multios:
             case ShellOption::FunctionArgZero:
@@ -1441,6 +1451,8 @@ bool Shell::get_dynamic_shell_option(ShellOption option) const {
             case ShellOption::CheckJobs:
             case ShellOption::CheckRunningJobs:
             case ShellOption::AutoList:
+            case ShellOption::AutoMenu:
+            case ShellOption::ListAmbiguous:
             case ShellOption::Beep:
             case ShellOption::ListTypes:
             case ShellOption::Notify:

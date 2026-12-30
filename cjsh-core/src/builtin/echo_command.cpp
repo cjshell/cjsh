@@ -37,6 +37,7 @@
 #include <cstdio>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 #include "builtin_help.h"
@@ -329,14 +330,19 @@ int echo_command(const std::vector<std::string>& args) {
 }
 
 int print_command(const std::vector<std::string>& args) {
-    if (builtin_handle_help(args, {"Usage: print [-lnPr] [-u FD] [--] [STRING ...]",
+    if (builtin_handle_help(args, {"Usage: print [-lnNPr] [-u FD] [-s|-S|-z] [--] [STRING ...]",
                                    "Write the strings with spaces between them.",
                                    "Use -r for literal text. Use -n to omit the final newline.",
                                    "Use -l to separate strings with newlines.",
-                                   "Use -P to expand Zsh prompt escapes."})) {
+                                   "Use -P to expand Zsh prompt escapes.",
+                                   "Use -N to separate and terminate records with a null byte.",
+                                   "Use -s to add a history event. Use -S to split its words.",
+                                   "Use -z to put the text in the Zsh editor."})) {
         return 0;
     }
     bool expand_prompt = false;
+    char destination = 0;
+    bool null_terminated = false;
     bool raw = false;
     bool newline = true;
     char separator = ' ';
@@ -346,27 +352,62 @@ int print_command(const std::vector<std::string>& args) {
     if (!builtin_parse_short_options_ex(
             args, first, "print",
             [](char flag) {
-                return flag == 'n' || flag == 'r' || flag == 'l' || flag == 'u' || flag == 'P';
+                return std::string_view("lnNPruSsz").find(flag) != std::string_view::npos;
             },
             [](char flag) { return flag == 'u'; }, options, true, false, {},
             BuiltinOptionEnd::DashOrNumber)) {
-        return config::is_zsh_mode() ? 1 : 2;
+        return 1;
     }
     for (const auto& option : options) {
         if (option.option == 'n') {
             newline = false;
         } else if (option.option == 'r') {
             raw = true;
+        } else if (option.option == 'N') {
+            null_terminated = true;
+        } else if (option.option == 's' || option.option == 'S' || option.option == 'z' ||
+                   option.option == 'u') {
+            if (destination != 0 && destination != option.option) {
+                print_error(
+                    {ErrorType::INVALID_ARGUMENT, "print", "select one output destination", {}});
+                return 1;
+            }
+            destination = option.option;
+            if (destination == 'u' &&
+                (!option.value || !numeric_utils::parse_int_strict(*option.value, fd) || fd < 0)) {
+                print_error({ErrorType::INVALID_ARGUMENT, "print", "invalid file descriptor", {}});
+                return 1;
+            }
         } else if (option.option == 'P') {
             expand_prompt = true;
         } else if (option.option == 'l') {
             separator = '\n';
-        } else if (!option.value || !numeric_utils::parse_int_strict(*option.value, fd) || fd < 0) {
-            print_error({ErrorType::INVALID_ARGUMENT, "print", "invalid file descriptor", {}});
-            return 1;
         }
     }
-    const auto output = [fd](const std::string& text) {
+    if (destination == 'S' && args.size() - first > 1) {
+        print_error({ErrorType::INVALID_ARGUMENT, "print", "-S takes one argument", {}});
+        return 1;
+    }
+    std::vector<std::string> words;
+    if (destination != 0 && destination != 'u') {
+        newline = false;
+        separator = ' ';
+    } else if (null_terminated && separator == ' ') {
+        separator = '\0';
+    }
+    const auto output = [&](const std::string& text) {
+        if (destination == 'z') {
+            shell->zsh.editor.push(text, text.size());
+            return 0;
+        }
+        if (destination == 's') {
+            shell->zsh.history.add(text, std::move(words));
+            return 0;
+        }
+        if (destination == 'S') {
+            shell->zsh.history.add(text);
+            return 0;
+        }
         if (fd == STDOUT_FILENO) {
             return write_output(text);
         }
@@ -391,9 +432,12 @@ int print_command(const std::vector<std::string>& args) {
         if (expand_prompt) {
             out.replace(begin, std::string::npos, prompt::decode_zsh_prompt(out.substr(begin)));
         }
+        if (destination == 's') {
+            words.push_back(out.substr(begin));
+        }
     }
     if (newline) {
-        out += '\n';
+        out += null_terminated ? '\0' : '\n';
     }
     return output(out);
 }

@@ -716,6 +716,20 @@ void VariableManager::sync_zsh_prompt(const std::string& name, const std::string
 }
 
 std::string VariableManager::zsh_parameter_type(const std::string& name) const {
+    if (shell && shell->zsh.editor.completing()) {
+        if (name == "words") {
+            return "array-local-special";
+        }
+        if (name == "CURRENT") {
+            return "integer-local-special";
+        }
+        if (name == "compstate") {
+            return "association-local-special";
+        }
+        if (name == "PREFIX" || name == "SUFFIX" || name == "IPREFIX" || name == "ISUFFIX") {
+            return "scalar-local-special";
+        }
+    }
     if (shell && !is_local_variable(name)) {
         if (shell->zsh.editor.has_parameter(name)) {
             return std::string(shell->zsh.editor.parameter_type(name));
@@ -820,7 +834,7 @@ std::string VariableManager::zsh_parameter_type(const std::string& name) const {
         ((tie && tie->special) || is_dynamic_array(name) || is_dynamic_bash_scalar(name) ||
          is_line_number(name) || config::is_zsh_dimension(name) || config::is_zsh_id(name) ||
          !zsh_prompt_peer(name).empty() || name == "SPROMPT" || name == "USERNAME" ||
-         name == "IFS")) {
+         name == "IFS" || name == "HISTSIZE" || name == "SAVEHIST")) {
         type += "-special";
     }
     return type;

@@ -53,6 +53,7 @@
 #include "tree_executor_internal.h"
 #include "variable_manager.h"
 #include "word_scanner.h"
+#include "zsh_history.h"
 #include "zsh_text.h"
 
 namespace cjsh::tree_detail {
@@ -516,11 +517,17 @@ bool is_zsh_modifier(std::string_view operation) {
 
 }  // namespace cjsh::tree_detail
 
-std::vector<std::string> VariableManager::zsh_history_words(
-    const std::vector<std::string>& entries) {
+std::vector<std::string> ZshHistory::words() const {
     std::vector<std::string> words;
-    for (const auto& entry : entries) {
-        cjsh::tree_detail::lex_zsh_parameter(entry, "n", words);
+    for (const auto& event : events()) {
+        if (event.number == current_number()) {
+            continue;
+        }
+        if (event.words) {
+            words.insert(words.end(), event.words->begin(), event.words->end());
+        } else {
+            cjsh::tree_detail::lex_zsh_parameter(event.text, "n", words);
+        }
     }
     std::reverse(words.begin(), words.end());
     return words;

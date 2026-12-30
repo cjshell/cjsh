@@ -361,7 +361,6 @@ class VariableManager {
     bool write_zsh_table(const std::string& name, const std::string& key,
                          const std::optional<std::string>& value, bool append = false);
     mutable AssociativeArrayMap zsh_tables_;
-    static std::vector<std::string> zsh_history_words(const std::vector<std::string>& entries);
     std::vector<ZshTie> zsh_ties_;
     struct ZshSpecialArray {
         IndexedArray values;

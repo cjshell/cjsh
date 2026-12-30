@@ -113,6 +113,7 @@ class Session:
         colorterm: str | None = "truecolor",
         shell_args: tuple[str, ...] = (),
         reference_args: tuple[str, ...] | None = None,
+        controlling_terminal: bool = False,
     ) -> None:
         self.master_fd, slave_fd = os.openpty()
         # The default width keeps long executor paths on one row for style checks.
@@ -146,6 +147,8 @@ class Session:
             close_fds=True,
             # A slave PTY alone does not detach the caller's controlling terminal.
             start_new_session=True,
+            # Some widgets open /dev/tty for a picker while they redirect the other streams.
+            preexec_fn=(lambda: fcntl.ioctl(0, termios.TIOCSCTTY, 0)) if controlling_terminal else None,
         )
         os.close(slave_fd)
         self.output = bytearray()

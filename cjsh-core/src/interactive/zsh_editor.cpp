@@ -238,6 +238,7 @@ int ZshEditor::zle(const std::vector<std::string>& args, Shell& owner) {
         if (!completion_widget(args[first + 1])) {
             return zle_error(args[first + 1] + ": not a completion widget");
         }
+        owner.zsh.modules.load_completion();
         functions[name] = Widget{args.back(), args[first + 1], false};
     } else {
         functions[name] = Widget{args.back(), {}, false};

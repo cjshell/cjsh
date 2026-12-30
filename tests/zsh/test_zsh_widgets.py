@@ -36,6 +36,7 @@ from pathlib import Path
 import subprocess
 import sys
 import tempfile
+import termios
 import time
 from unittest.mock import patch
 
@@ -210,8 +211,116 @@ bindkey '^R' probe
 """
 
 
+RECURSIVE = r"""bindkey -e
+PS1='CHECK> '
+typeset -gi step=0
+precmd() {
+ (( ++step ))
+ print -r -- "READY-$step"
+}
+before() {
+ (( step <= 4 )) || return
+ print -r -- "begin:$step:$WIDGET:$ZLE_RECURSIVE" >>log
+ zle .recursive-edit
+ local val=$?
+ print -r -- "done:$step:$val:$WIDGET:$ZLE_RECURSIVE:$LASTWIDGET:$BUFFER" >>log
+ if (( step == 1 )); then
+    BUFFER="print -r -- first-$BUFFER >>log"
+ elif (( step == 2 )); then
+    BUFFER="print -r -- second-$BUFFER >>log"
+ elif (( step == 3 )); then
+    BUFFER='print cancelled >>log'
+ else
+    BUFFER="print -r -- fourth-$BUFFER >>log"
+ fi
+ zle .accept-line
+}
+inner() {
+ print -r -- "inner:$WIDGET:$ZLE_RECURSIVE:$BUFFER" >>log
+ zle .recursive-edit
+ print -r -- "returned:$?:$WIDGET:$ZLE_RECURSIVE:$BUFFER" >>log
+ zle .accept-line
+}
+accept() {
+ print -r -- "accept:$WIDGET:$ZLE_RECURSIVE:$BUFFER" >>log
+ zle .accept-line
+}
+stop() {
+ print -r -- "stop:$WIDGET:$ZLE_RECURSIVE:$BUFFER" >>log
+ zle .send-break
+ print unexpected >>log
+}
+zle -N zle-line-init before
+zle -N deeper inner
+zle -N end-it accept
+zle -N cancel-it stop
+bindkey '^T' deeper '^R' end-it '^B' cancel-it
+"""
+RECURSIVE_KEYS = (b"abc\r", b"de\x14fg\x12", b"hi\x02", b"j\x12")
+RECURSIVE_TRACE = """begin:1:zle-line-init:0
+done:1:0:zle-line-init:0:.recursive-edit:abc
+first-abc
+begin:2:zle-line-init:0
+inner:deeper:1:de
+accept:end-it:2:defg
+returned:0:deeper:1:defg
+done:2:0:zle-line-init:0:.recursive-edit:defg
+second-defg
+begin:3:zle-line-init:0
+stop:cancel-it:1:hi
+done:3:1:zle-line-init:0:.recursive-edit:hi
+cancelled
+begin:4:zle-line-init:0
+accept:end-it:1:j
+done:4:0:zle-line-init:0:.recursive-edit:j
+fourth-j
+"""
+
+
+RECURSIVE_INPUT = r"""bindkey -e
+integer step=0
+precmd() { (( ++step )); print -r -- "READY-$step."; }
+inspect() {
+  print -r -- "back:$ZLE_RECURSIVE:$BUFFER:$CURSOR" >>log
+  BUFFER=:
+  zle .accept-line
+}
+nested() {
+  zle .recursive-edit
+  print -r -- "return:$?:$ZLE_RECURSIVE:$BUFFER:$CURSOR:$#KEYS:$KEYS" >>log
+  BUFFER=:
+  zle .accept-line
+}
+ready() { print -r -- "RECEIVED-$ZLE_RECURSIVE."; }
+zle -N inspect
+zle -N nested
+zle -N ready
+bindkey '^R' nested '^T' inspect '^Y' ready
+"""
+BOUND_INPUT = RECURSIVE_INPUT + "bindkey '^C' inspect\nbindkey -s '^F' '^C'\n"
+REMAPPED_INPUT = BOUND_INPUT + "stty intr '^X'\n"
+UNBOUND_INPUT = RECURSIVE_INPUT + "stty intr '^X'\n"
+
+INTERRUPT_CASES = (
+    ((b"abc\x12de\n",), "return:0:0:abcde:5:1:\n\n"),
+    ((b"abc\x12de\x07",), "return:1:0:abcde:5:1:\x07\n"),
+    (((b"abc\x12de\x19", b"RECEIVED-1."), b"\x03"), "return:1:0:abcde:5:0:\n"),
+    (((b"abc\x19", b"RECEIVED-0."), b"\x03"), ""),
+    ((b"print ready\n",), ""),
+    ((b"abc\x06",), "back:0:abc:3\n"),
+)
+
+
 WIDGET_CASES = (
+    *((BOUND_INPUT, (*keys, b"back\x14"), expected + "back:0:back:4\n")
+      for keys, expected in INTERRUPT_CASES),
+    (REMAPPED_INPUT, ((b"abc\x12de\x19", b"RECEIVED-1."), b"\x18", b"back\x14"),
+     "return:1:0:abcde:5:0:\nback:0:back:4\n"),
+    (REMAPPED_INPUT, ((b"abc\x19", b"RECEIVED-0."), b"\x03", b"back\x14"),
+     "back:0:abc:3\nback:0:back:4\n"),
+    (UNBOUND_INPUT, ((b"abc\x19", b"RECEIVED-0."), b"\x03z\x14"), "back:0:abcz:4\n"),
     (CONFIG, KEYS, EXPECTED),
+    (RECURSIVE, RECURSIVE_KEYS, RECURSIVE_TRACE),
     (widget(r"""for v in BUFFER CURSOR MARK RBUFFER LBUFFER KEYMAP WIDGET WIDGETFUNC KEYS LASTWIDGET \
          NUMERIC PENDING KEYS_QUEUED_COUNT CONTEXT PREBUFFER ZLE_STATE REGION_ACTIVE CUTBUFFER; do
  print -r -- "$v:${(tP)v}:${(P)v}" >>log
@@ -1021,16 +1130,24 @@ show:abcX:4:replay:main
 
 
 def exercise(binary, home, config, keys_to_send, expected, locale='C', reference=False):
+    recursive = config.startswith(RECURSIVE_INPUT)
     (home / "config").write_text(config)
     env = {"PATH": "/usr/bin:/bin", "HOME": str(home), "LC_ALL": locale, "PS1": "INIT> "}
     with patch.dict(os.environ, env, clear=True):
         session = Session(binary, str(home), cwd=str(home), shell_args=("--dialect=zsh",),
+                          controlling_terminal=recursive,
                           prompt_vars=True, reference_args=("-f", "-i") if reference else None)
     log = home / "log"
     try:
         session.wait_for(b"INIT> " if reference else PROMPT_INPUT_START, timeout=12)
         session.write(b"source ./config\r")
         session.wait_for(b"READY-1")
+        if not reference and "PENDING" in config:
+            # Let the editor read the cursor reply before a widget counts pending input.
+            session.wait_for(PROMPT_INPUT_START, start=session.output.index(b"READY-1"))
+        if recursive:
+            session.wait_for(b"\x1b[?2004h", start=session.output.index(b"READY-1"))
+            modes = termios.tcgetattr(session.master_fd)
         count = 1
         for keys in keys_to_send:
             start = len(session.output)
@@ -1044,7 +1161,12 @@ def exercise(binary, home, config, keys_to_send, expected, locale='C', reference
                 session.wait_for(b"map:vicmd:main", start=start, timeout=6)
             else:
                 count += 1
-                session.wait_for(f"READY-{count}".encode(), start=start, timeout=8)
+                marker = f"READY-{count}".encode()
+                session.wait_for(marker, start=start, timeout=8)
+                if recursive:
+                    session.wait_for(b"\x1b[?2004h", start=session.output.index(marker, start))
+                    if modes != termios.tcgetattr(session.master_fd) or modes[3] & (termios.ECHO | termios.ICANON):
+                        raise AssertionError("The recursive edit changed the terminal mode.")
         session.write(b"exit 0\r")
         deadline = time.monotonic() + 8
         while session.process.poll() is None and time.monotonic() < deadline:

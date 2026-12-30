@@ -225,8 +225,8 @@ inline bool is_readonly_dialect_variable(std::string_view name) {
     return ((name == "UID" || name == "EUID") && policy.extended_dynamic_vars) ||
            (policy.zsh_dynamic_vars &&
             (name == "GID" || name == "EGID" || name == "ZSH_SUBSHELL" || name == "status" ||
-             name == "ARGC" || name == "zsh_eval_context" || name == "ZSH_EVAL_CONTEXT" ||
-             is_readonly_zsh_module_parameter(name))) ||
+             name == "ARGC" || name == "HISTCMD" || name == "zsh_eval_context" ||
+             name == "ZSH_EVAL_CONTEXT" || is_readonly_zsh_module_parameter(name))) ||
            ((name == "SHELLOPTS" || name == "BASHOPTS" || name == "BASH_VERSINFO") &&
             policy.bash_dynamic_vars) ||
            (name == "PPID" && is_bash_mode());

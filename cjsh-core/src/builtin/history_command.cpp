@@ -51,6 +51,7 @@
 #include "history_file_utils.h"
 #include "isocline.h"
 #include "numeric_utils.h"
+#include "shell.h"
 #include "shell_dialect.h"
 #include "shell_env.h"
 
@@ -221,15 +222,19 @@ std::optional<std::pair<size_t, size_t>> parse_delete_range(const std::string& t
 }  // namespace
 
 void history_command_record_entry(const std::string& entry) {
-    session_history().native_added.push_back(entry);
+    if (!config::is_zsh_mode()) {
+        session_history().native_added.push_back(entry);
+    }
 }
 
 std::vector<std::string> history_command_get_entries() {
-    const auto& state = session_history();
-    return config::is_zsh_mode() ? state.native_added : state.entries;
+    return session_history().entries;
 }
 
 int history_command(const std::vector<std::string>& args) {
+    if (config::is_zsh_mode() && shell) {
+        return shell->zsh.history.command(args, *shell).value_or(1);
+    }
     auto run = [&]() -> int {
         if (builtin_handle_help(
                 args,
