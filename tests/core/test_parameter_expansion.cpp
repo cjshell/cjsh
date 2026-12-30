@@ -167,6 +167,16 @@ void test_default_workload(test_support::Counts& counts) {
                                       "substring extraction operator"));
     counts.check(test_support::expect(pattern_eval.expand("#v") == "26", "length operator"));
 
+    value = "abcDef";
+    counts.check(test_support::expect(
+        pattern_eval.expand("v^") == "AbcDef" && pattern_eval.expand("v^^[ac]") == "AbCDef" &&
+            pattern_eval.expand("v,,") == "abcdef" && pattern_eval.expand("v~~") == "ABCdEF",
+        "case conversion respects the pattern and the first character"));
+    counts.check(test_support::expect(
+        pattern_eval.expand("v: -3") == "Def" && pattern_eval.expand("v:1:-2") == "bcD" &&
+            pattern_eval.expand("v#?") == "bcDef" && pattern_eval.expand("v%?") == "abcDe",
+        "substring and pattern removal use character boundaries"));
+    value = "/usr/local/alpha/share/doc";
     const std::string double_star_expr = "v##*local*share/";
     test_support::report_function_time(
         "ParameterExpansionEvaluator::expand", "double_star_prefix_strip",

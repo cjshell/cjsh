@@ -49,7 +49,9 @@
 #include "builtin.h"
 #include "cjsh_filesystem.h"
 #include "control_flow.h"
+#include "dialect_builtins.h"
 #include "dialect_syntax.h"
+#include "echo_command.h"
 #include "error_out.h"
 #include "exec.h"
 #include "function_ref.h"
@@ -58,6 +60,7 @@
 #include "numeric_utils.h"
 #include "parser.h"
 #include "parser_utils.h"
+#include "printf_command.h"
 #include "shell.h"
 #include "shell_dialect.h"
 #include "shell_env.h"
@@ -70,36 +73,6 @@
 using namespace cjsh::tree_detail;
 
 namespace {
-
-bool is_valid_echo_flag(std::string_view arg) {
-    if (arg.size() < 2 || arg[0] != '-') {
-        return false;
-    }
-    for (size_t i = 1; i < arg.size(); ++i) {
-        if (arg[i] != 'n' && arg[i] != 'e' && arg[i] != 'E') {
-            return false;
-        }
-    }
-    return true;
-}
-
-bool printf_format_width_bounded(std::string_view format) {
-    if (format.find('*') != std::string_view::npos) {
-        return false;
-    }
-    size_t current = 0;
-    for (const char ch : format) {
-        if (ch >= '0' && ch <= '9') {
-            current = current * 10 + static_cast<size_t>(ch - '0');
-            if (current > 64) {
-                return false;
-            }
-        } else {
-            current = 0;
-        }
-    }
-    return true;
-}
 
 const syntax::Pipeline* single_command_pipeline(const syntax::List& body) {
     if (body.items.size() != 1) {
@@ -338,7 +311,8 @@ bool ShellScriptInterpreter::try_inline_substitution(const syntax::List& body,
     }
     const auto& command = pipeline->commands.front();
     if (command.kind != syntax::CommandKind::Simple || !command.assignments.empty() ||
-        !command.redirections.empty() || command.words.empty() || command.words.size() > 8) {
+        !command.redirections.empty() || command.words.empty() || command.words.size() > 8 ||
+        variable_manager.has_any_nameref()) {
         return false;
     }
 
@@ -449,62 +423,16 @@ bool ShellScriptInterpreter::try_inline_substitution(const syntax::List& body,
         (shell->get_builtins() != nullptr && shell->get_builtins()->is_builtin_disabled(name))) {
         return false;
     }
-    if (name == "echo") {
-        static const std::string kPosixlyCorrect = "POSIXLY_CORRECT";
-        if (!config::dialect_policy().builtin.echo_escapes &&
-            !cjsh_env::shell_variable_is_set(kPosixlyCorrect) &&
-            (args.size() != 2 || (args[1] != "--help" && args[1] != "-h"))) {
-            bool append_newline = true;
-            bool interpret_escapes = false;
-            size_t arg_idx = 1;
-            while (arg_idx < args.size() && is_valid_echo_flag(args[arg_idx])) {
-                for (size_t i = 1; i < args[arg_idx].size(); ++i) {
-                    const char flag = args[arg_idx][i];
-                    if (flag == 'n') {
-                        append_newline = false;
-                    } else if (flag == 'e') {
-                        interpret_escapes = true;
-                    } else if (flag == 'E') {
-                        interpret_escapes = false;
-                    }
-                }
-                ++arg_idx;
-            }
-            if (!interpret_escapes) {
-                output.clear();
-                output.reserve(total + args.size() + 1);
-                for (size_t i = arg_idx; i < args.size(); ++i) {
-                    if (i > arg_idx) {
-                        output.push_back(' ');
-                    }
-                    output += args[i];
-                }
-                if (append_newline) {
-                    output.push_back('\n');
-                }
-                status = 0;
-                return true;
-            }
-        }
-    }
-    if (name == "printf") {
-        // -v assigns a variable, and an unbounded width in the format can grow the output.
-        for (size_t i = 1; i < args.size(); ++i) {
-            if (args[i] == "-v") {
-                return false;
-            }
-        }
-        if (args.size() > 1 && !printf_format_width_bounded(args[1])) {
-            return false;
-        }
-    }
-    auto captured = exec_utils::run_builtin_with_stdout_capture(args);
-    if (!captured) {
+    if (!builtin_has_flag(name, kFlagFastStandalone)) {
         return false;
     }
-    output = std::move(captured->output);
-    status = captured->exit_code;
-    return true;
+    if (name == "echo") {
+        output = format_echo(args);
+        status = 0;
+        return true;
+    }
+
+    return try_capture_printf(args, output, status);
 }
 
 bool ShellScriptInterpreter::try_spawn_substitution(const syntax::List& body,

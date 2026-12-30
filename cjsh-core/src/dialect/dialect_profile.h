@@ -103,6 +103,7 @@ struct DialectParameters {
     const char* writable_subshell = nullptr;
     std::initializer_list<const char*> listed;
     const DialectArrayWriter* (*array_writer)(std::string_view) = nullptr;
+    bool uppercase_only = false;
 };
 
 extern const DialectParameters shell_parameters;
@@ -171,6 +172,12 @@ struct DialectProfile {
 
     constexpr const char* invocation() const {
         return alias ? alias : name;
+    }
+
+    // Shared dynamic names start with an uppercase letter. Modules can add other names.
+    constexpr bool may_be_dynamic(std::string_view name) const {
+        return (parameters && !parameters->uppercase_only) ||
+               (!name.empty() && name.front() >= 'A' && name.front() <= 'Z');
     }
 
     constexpr bool option_default(ShellOption option) const {
