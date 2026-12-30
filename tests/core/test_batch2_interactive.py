@@ -373,7 +373,7 @@ class InteractiveTests(unittest.TestCase):
 
         start = len(session.output)
         session.write(b"\x1b[3~")
-        session.wait_for_normalized(b"cjsh> zzmenu\nCompletions", start)
+        session.wait_for_normalized(b"cjsh> zzmenuascii \nCompletions", start)
         start = len(session.output)
         session.write("é".encode())
         session.wait_for_normalized("zzmenuéclair".encode(), start)
@@ -394,7 +394,7 @@ class InteractiveTests(unittest.TestCase):
         session.run_command(b"cjshopt status-line off")
         start = len(session.output)
         session.write(b"for i in {1..100}; do\r")
-        session.wait_for_normalized(b"\n    >", start)
+        session.wait_for_normalized(b"\n   2|", start)
         self.assertNotIn(b"\x1b]133;C", session.output[start:])
 
         start = len(session.output)
@@ -428,7 +428,7 @@ class InteractiveTests(unittest.TestCase):
                 start = len(session.output)
                 # Delete removes the ) that the editor inserts after "(".
                 session.write(b"x=$(\x1b[3~\r")
-                session.wait_for_normalized(b"\n    >", start)
+                session.wait_for_normalized(b"\n   2|", start)
                 self.assertNotIn(b"\x1b]133;C", session.output[start:])
                 for line in (b"echo a", b"echo b", b")"):
                     session.write(line + b"\r")
@@ -452,7 +452,7 @@ class InteractiveTests(unittest.TestCase):
         session = self.session()
         start = len(session.output)
         session.write(b"printf '%s\\n' one |\r")
-        session.wait_for_normalized(b"\n    >", start)
+        session.wait_for_normalized(b"\n   2|", start)
         self.assertNotIn(b"\x1b]133;C", session.output[start:])
         session.write(b"cat\r")
         output_start = session.wait_for(b"\x1b]133;C", start)
@@ -461,7 +461,7 @@ class InteractiveTests(unittest.TestCase):
 
         start = len(session.output)
         session.write(b"cat <<EOF\r")
-        session.wait_for_normalized(b"\n    >", start)
+        session.wait_for_normalized(b"\n   2|", start)
         session.write(b"body\rEOF\r")
         output_start = session.wait_for(b"\x1b]133;C", start)
         session.wait_for_prompt(output_start, command_completed=True)

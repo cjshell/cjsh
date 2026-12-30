@@ -532,6 +532,7 @@ static code_t edit_read_keys(ic_env_t* env, editor_t* eb, bool initial_requests_
                              bool recursive) {
     code_t c = KEY_NONE;  // current key code
     bool has_pending_key = false;
+    bool submit_after_key = false;
     code_t pending_key = KEY_NONE;
     bool idle_timeout_received = false;
     bool hint_delay_satisfied = false;
@@ -543,7 +544,11 @@ edit_loop_entry:
     if (!initial_requests_submit) {
         while (true) {
             eb->main_key_dispatch = false;
-            edit_process_readline_event(env);
+            // A descriptor handler can accept the line during a pending key read.
+            if (edit_process_readline_event(env) && eb->request_submit) {
+                eb->request_submit = false;
+                submit_after_key = true;
+            }
             if (eb->refresh_deferred && !eb->refresh_suppressed &&
                 (eb->request_submit || !tty_input_pending(env->tty))) {
                 edit_flush_deferred_refresh(env, eb);
@@ -824,6 +829,10 @@ edit_loop_entry:
                 }
             }
 
+            if (submit_after_key) {
+                eb->request_submit = true;
+                submit_after_key = false;
+            }
             if (env->editor_callback != NULL &&
                 env->editor_callback(IC_EDITOR_KEY, tty_editor_key(env->tty, c), env->editor_arg)) {
                 mem_free(eb->mem, pending_hint);

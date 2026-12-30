@@ -40,6 +40,7 @@
 #include "keycodes.h"
 
 #include <errno.h>
+#include <poll.h>
 #include <pthread.h>
 #include <sys/select.h>  // IWYU pragma: keep
 #include <sys/time.h>    // IWYU pragma: keep
@@ -713,6 +714,34 @@ static int run_history_probe_case(const char* scenario) {
     return 0;
 }
 
+static int run_descriptor_wakeup_case(void) {
+    ic_env_t* env = ic_get_env();
+    int channel[2];
+    if (env == NULL || env->tty == NULL || !tty_start_raw(env->tty) || pipe(channel) < 0) {
+        return 9;
+    }
+    const uint8_t start[] = "\x1b[200~";
+    const uint8_t end[] = "\x1b[201~";
+    code_t key;
+    short events = 0;
+    (void)tty_replay_typeahead(env->tty, start, sizeof(start) - 1);
+    const bool deferred = tty_read_timeout(env->tty, -1, &key) && key == IC_KEY_PASTE_START &&
+                          ic_monitor_fd(channel[0], true) && ic_monitor_fd(channel[0], true) &&
+                          write(channel[1], "x", 1) == 1 && !tty_read_timeout(env->tty, 10, &key) &&
+                          ic_take_ready_fd(NULL) == -1;
+    (void)tty_replay_typeahead(env->tty, end, sizeof(end) - 1);
+    const bool ready = tty_read_timeout(env->tty, -1, &key) && key == IC_KEY_PASTE_END &&
+                       tty_read_timeout(env->tty, 1000, &key) && key == IC_KEY_EVENT_READLINE &&
+                       ic_take_ready_fd(&events) == channel[0] && (events & POLLIN) &&
+                       ic_take_ready_fd(NULL) == -1;
+    const bool removed = ic_monitor_fd(channel[0], false) && !tty_read_timeout(env->tty, 10, &key);
+    close(channel[0]);
+    close(channel[1]);
+    tty_end_raw(env->tty);
+    emit_result(deferred && ready && removed ? "descriptor-ready" : "descriptor-error");
+    return 0;
+}
+
 static int run_paste_wakeup_case(void) {
     ic_env_t* env = ic_get_env();
     if (env == NULL || env->tty == NULL || !tty_start_raw(env->tty)) {
@@ -883,6 +912,9 @@ static int run_case(const char* scenario) {
                                                               : "terminal-lost");
         return 0;
     }
+    if (strcmp(scenario, "typeahead_descriptor_wakeup") == 0) {
+        return run_descriptor_wakeup_case();
+    }
     if (strcmp(scenario, "typeahead_capture_paste_wakeup") == 0) {
         return run_paste_wakeup_case();
     }
@@ -930,9 +962,12 @@ static int run_case(const char* scenario) {
          strcmp(scenario, "history_search_long_multiline_viewport") == 0 ||
          strcmp(scenario, "region_marking_multiline") == 0 ||
          strcmp(scenario, "completion_many_menu_multiline_replacement") == 0);
+    const bool default_preview_completion_case =
+        (strcmp(scenario, "completion_many_menu_tall_default") == 0);
     const bool capped_completion_case = (strcmp(scenario, "completion_many_menu_tall_capped") == 0);
     const bool tall_completion_case =
-        (capped_completion_case || strcmp(scenario, "completion_many_menu_tall_replacement") == 0 ||
+        (default_preview_completion_case || capped_completion_case ||
+         strcmp(scenario, "completion_many_menu_tall_replacement") == 0 ||
          strcmp(scenario, "completion_many_menu_tall_flattened") == 0 ||
          strcmp(scenario, "completion_many_menu_tall_wrapped_input") == 0 ||
          strcmp(scenario, "completion_many_menu_tall_marker_off") == 0 ||
@@ -946,7 +981,10 @@ static int run_case(const char* scenario) {
     (void)ic_enable_hint(false);
     (void)ic_enable_menu_controls(strstr(scenario, "completion") != NULL ||
                                   strstr(scenario, "_controls") != NULL);
-    (void)ic_enable_completion_preview(false);
+    if (!default_preview_completion_case &&
+        strcmp(scenario, "completion_many_menu_long_multiline") != 0) {
+        (void)ic_enable_completion_preview(false);
+    }
     (void)ic_enable_auto_tab(false);
     (void)ic_enable_completion_click_accept(true);
     (void)ic_set_mouse_clicking_mode(IC_MOUSE_CLICKING_SIMPLE);
@@ -1426,7 +1464,9 @@ static int run_case(const char* scenario) {
             (void)ic_enable_completion_preview(true);
         } else if (tall_completion_case) {
             g_completion_mode = COMPLETION_MODE_MANY_TALL_REPLACEMENT;
-            (void)ic_set_completion_preview_lines(capped_completion_case ? 2 : SIZE_MAX);
+            if (!default_preview_completion_case) {
+                (void)ic_set_completion_preview_lines(capped_completion_case ? 2 : SIZE_MAX);
+            }
             g_flatten_completion_display =
                 (strcmp(scenario, "completion_many_menu_tall_flattened") == 0);
             g_wrap_completion_input =
@@ -1520,6 +1560,7 @@ static int run_case(const char* scenario) {
         ic_history_add("history");
     } else if (strcmp(scenario, "history_search_wide_tag") == 0) {
         initial_input = "wide";
+        (void)ic_enable_history_preview(false);
         (void)ic_enable_history_tag_expansion(false);
         ic_set_history_search_sort(IC_HISTORY_SEARCH_SORT_METADATA_ASC, "project");
         ic_history_clear();

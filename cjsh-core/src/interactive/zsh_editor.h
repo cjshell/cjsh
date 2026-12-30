@@ -64,6 +64,7 @@ class ZshEditor {
     void begin(Shell& owner);
     bool handle_key(std::uint32_t key, Shell& owner);
     void mode_changed(Shell& owner);
+    bool handle_descriptor(Shell& owner);
     void finish(Shell& owner);
     std::string_view parameter_type(std::string_view name) const;
     bool has_parameter(std::string_view name) const;
@@ -76,6 +77,14 @@ class ZshEditor {
    private:
     std::map<std::string, Widget> functions;
     int list_widgets(const std::vector<std::string>& args, size_t first, bool all, bool commands);
+    struct Handler {
+        int fd;
+        std::string name;
+        bool widget;
+    };
+    std::vector<Handler> handlers;
+    std::string key_prefix;
+    int watch_descriptor(const std::vector<std::string>& args);
     struct Binding {
         std::string target;
         bool macro = false;
@@ -118,6 +127,7 @@ class ZshEditor {
     std::string last_widget;
     std::string pending_widget;
     std::string last_keys;
+    std::string typed_character;
     std::string left_prompt;
     std::string right_prompt;
     std::string cut_buffer;
@@ -146,6 +156,7 @@ class ZshEditor {
     int insert(const std::string& text, long long count);
     int run_builtin(const std::string& name, Shell& owner);
     int dispatch(const std::vector<std::string>& args, Shell& owner);
+    void refresh();
     void select_keymap(std::string name, Shell& owner);
     void reset_maps();
     int list_maps(const std::vector<std::string>& args, size_t first, bool commands) const;

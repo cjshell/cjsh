@@ -11,11 +11,10 @@ DEFAULTS = {
     "dialect": "`cjsh` by default. Use `posix` (alias `sh`) or one of the experimental dialects (`bash` or `zsh`).",
     "hint-delay": "0 milliseconds. Values above 5000 use 5000.",
     "line-wrap-marker": "`↵`. Use `''` to hide the marker.",
-    "line-numbers-continuation": "`off`",
     "status-line-callback": "`off`",
     "agent-mode": "Enabled with Alt+A and no executor. See [agent setup](../how-to/editing.md#agent-assisted-command-writing).",
     "keybind": "`emacs`. See [key bindings](../how-to/editing.md#key-bindings) for profiles and actions.",
-    "set-history-max": "1000 entries. Use 0 to 5000. Zero stops new writes. `HISTFILESIZE` sets a separate limit for the file.",
+    "set-history-max": "5000 entries. Use 0 to 5000. Zero stops new writes. `HISTFILESIZE` sets a separate limit for the file.",
     "set-completion-max": "1000 entries. Use a positive integer.",
 }
 

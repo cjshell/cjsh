@@ -183,6 +183,13 @@ typedef void(ic_readline_event_fun_t)(void* arg);
 /// not write directly to the terminal or recursively call readline.
 void ic_set_readline_event_callback(ic_readline_event_fun_t* callback, void* arg);
 
+/// Enable or disable input notifications between keys. The caller retains ownership of the
+/// descriptor.
+bool ic_monitor_fd(int fd, bool enabled);
+/// Consume a descriptor notification in the readline event callback. Return -1 if none is pending.
+/// If events is non-null, store the poll flags there.
+int ic_take_ready_fd(short* events);
+
 /// Copy text for display above the active prompt at the next safe editing boundary.
 /// Call only on the readline thread, including from completion/render callbacks.
 /// Text is not interpreted as BBCode; a trailing newline is added if needed.
@@ -210,12 +217,14 @@ void ic_set_unhandled_key_handler(ic_unhandled_key_fun_t* callback, void* arg);
 /// Observe the editor lifecycle and handle keys before the default bindings.
 /// Return true for IC_EDITOR_KEY to consume the key.
 /// Return true for IC_EDITOR_PASTE_CONTROL to insert the control byte as text.
+/// Return true for IC_EDITOR_WAKE to read one terminal byte before any queued input.
 typedef enum ic_editor_event_e {
     IC_EDITOR_BEGIN,
     IC_EDITOR_KEY,
     IC_EDITOR_KEYMAP,
     IC_EDITOR_END,
-    IC_EDITOR_PASTE_CONTROL
+    IC_EDITOR_PASTE_CONTROL,
+    IC_EDITOR_WAKE
 } ic_editor_event_t;
 typedef bool(ic_editor_fun_t)(ic_editor_event_t event, ic_keycode_t key, void* arg);
 void ic_set_editor_callback(ic_editor_fun_t* callback, void* arg);
@@ -396,6 +405,9 @@ size_t ic_prepended_input_count(void);
 /// Read the next decoded key event from the terminal within `timeout_ms` milliseconds.
 /// Return `true` and store the key in `out_key` when a key arrives before timeout.
 bool ic_read_next_key_timeout(long timeout_ms, ic_keycode_t* out_key);
+
+/// Read one byte of an incomplete key. Leave editor notifications pending.
+bool ic_read_continuation_byte(long timeout_ms, uint8_t* out_byte);
 
 /// Callback that decides if isocline may opportunistically capture currently
 /// queued terminal input for typeahead.
@@ -914,19 +926,19 @@ bool ic_enable_history_auto_add(bool enable);
 /// Returns the previous setting.
 bool ic_enable_history_duplicates(bool enable);
 
-/// Configure whether the fuzzy history search menu matches case-sensitively (default: enabled).
+/// Configure whether the fuzzy history search menu matches case-sensitively (default: disabled).
 /// Returns the previous setting.
 bool ic_enable_history_fuzzy_case_sensitive(bool enable);
 
 /// Report whether the fuzzy history search menu currently matches case-sensitively.
 bool ic_history_fuzzy_search_is_case_sensitive(void);
 
-/// Expand the selected history command if it exceeds one row (default: false).
+/// Show the selected history command preview (default: enabled, 1 row).
 /// Return the previous setting.
 bool ic_enable_history_preview(bool enable);
 bool ic_history_preview_is_enabled(void);
 
-/// Set the preview limit in terminal rows. Use 0 to disable the preview.
+/// Set the preview limit in terminal rows (default: 1). Use 0 to disable the preview.
 /// Use SIZE_MAX to let the available terminal space set the limit.
 /// Return the previous limit.
 size_t ic_set_history_preview_lines(size_t lines);
@@ -1018,13 +1030,13 @@ bool ic_enable_auto_tab(bool enable);
 /// Return the current setting without changing it.
 bool ic_auto_tab_is_enabled(void);
 
-/// Show the selected completion in the input buffer when enabled (default: false).
+/// Show the selected completion in the input buffer (default: enabled, 1 row).
 /// Return the previous setting.
 bool ic_enable_completion_preview(bool enable);
 /// Return the current setting without changing it.
 bool ic_completion_preview_is_enabled(void);
 
-/// Set the preview limit in terminal rows. Use 0 to disable the preview.
+/// Set the preview limit in terminal rows (default: 1). Use 0 to disable the preview.
 /// Use SIZE_MAX to let the available terminal space set the limit.
 /// Return the previous limit.
 size_t ic_set_completion_preview_lines(size_t lines);
@@ -1069,8 +1081,8 @@ typedef enum ic_menu_highlight_mode_e {
     IC_MENU_HIGHLIGHT_REVERSE = 3,
 } ic_menu_highlight_mode_t;
 
-/// Configure syntax highlighting for completion and history menu items.
-/// `none` preserves the legacy unhighlighted menu, `single` highlights only
+/// Configure syntax highlighting for completion and history menu items (default: single).
+/// `none` keeps menu items unhighlighted, `single` highlights only
 /// the selected item, `all` highlights every rendered item, and `reverse`
 /// highlights every rendered item except the selected item.
 /// Returns the previous mode.
@@ -1170,8 +1182,8 @@ bool ic_line_numbers_are_enabled(void);
 bool ic_line_numbers_are_relative(void);
 
 /// Allow line numbers to remain visible even when a continuation prompt marker is configured.
-/// When disabled (default), setting a continuation prompt hides multiline line numbers.
-/// Returns the previous state.
+/// When enabled (default), multiline line numbers stay visible even when a continuation prompt
+/// is set. Returns the previous state.
 bool ic_enable_line_numbers_with_continuation_prompt(bool enable);
 
 /// Returns whether line numbers stay visible when a continuation prompt is set.
@@ -1199,7 +1211,7 @@ bool ic_enable_current_line_number_highlight(bool enable);
 /// Returns whether current line number highlighting is enabled.
 bool ic_current_line_number_highlight_is_enabled(void);
 
-/// Keep input words together when they fit on the next row. The default is off.
+/// Keep input words together when they fit on the next row. The default is on.
 /// Return the previous setting.
 bool ic_enable_word_wrap(bool enable);
 /// Return the current word wrap setting.

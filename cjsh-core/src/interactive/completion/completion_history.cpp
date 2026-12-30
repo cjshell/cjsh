@@ -45,7 +45,7 @@ namespace completion_history {
 
 namespace {
 constexpr long kHistoryMinEntries = 0;
-constexpr long kHistoryDefaultEntries = 1000;
+constexpr long kHistoryDefaultEntries = 5000;
 
 long g_history_max_entries_value = kHistoryDefaultEntries;
 // The limit of the history file while HISTFILESIZE is unset.

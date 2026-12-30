@@ -3134,6 +3134,7 @@ def _part_3(binary: str) -> None:
     )
     typeahead_cases = [
         ("typeahead_capture_empty", b"", "terminal-active"),
+        ("typeahead_descriptor_wakeup", b"", "descriptor-ready"),
         ("typeahead_capture_paste_wakeup", b"[201~", "paste-ended"),
         ("typeahead_capture_return", b"captured return\r", "captured return"),
         (
@@ -4954,7 +4955,7 @@ def _part_6(binary: str) -> None:
             "expanded completion menu should keep its footer inside a short viewport, got "
             f"normalized_output={normalized_comp_multiline_replacement_output!r}"
         )
-    preview_menu_prefix = "pty> m02 first line\n   > m02 second line\nCompletions"
+    preview_menu_prefix = "pty> m02 first line\n  2| m02 second line\nCompletions"
     preview_menu = normalized_comp_multiline_replacement_output.rsplit(preview_menu_prefix, 1)[-1]
     entries = re.findall(r"^[ →>]+m\d{2}\b", preview_menu.split("esc:cancel)", 1)[0], re.M)
     if len(entries) != 2:
@@ -5003,6 +5004,27 @@ def _part_6(binary: str) -> None:
     expected_tall_replacement = "m02 first line\n" + "\n".join(
         f"preview line {line:02d}" for line in range(2, 21)
     )
+    default_preview_result, default_preview_output = run_case(
+        binary,
+        "completion_many_menu_tall_default",
+        b"m\t" + DOWN + b"\r\r",
+        capture_output=True,
+        initial_rows=24,
+        initial_cols=80,
+    )
+    default_preview_render = normalize_terminal_output(default_preview_output)
+    _, default_ellipsis, after_default_ellipsis = default_preview_render.partition(
+        "pty> m02 first line..."
+    )
+    if (
+        default_preview_result != expected_tall_replacement
+        or not default_ellipsis
+        or not after_default_ellipsis.startswith("\nCompletions")
+    ):
+        raise AssertionError(
+            f"Expected a one-row default completion preview, got {default_preview_render!r}"
+        )
+
     capped_result, capped_output = run_case(
         binary,
         "completion_many_menu_tall_capped",

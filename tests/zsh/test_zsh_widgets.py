@@ -311,7 +311,407 @@ INTERRUPT_CASES = (
 )
 
 
+DESCRIPTORS = r"""bindkey -e
+PS1='WATCH> '
+receive() {
+  local record
+  IFS= read -r -u "$1" -d $'\0' record
+  print -r -- "receive:$?:$#:$(( $1 == channel )):$WIDGET:$BUFFER:$record" >>log
+  zle -F "$1"
+  eval 'exec {channel}<&-'
+  zle -R
+  print -r -- "refresh:$?" >>log
+  print READY-1
+}
+watch() {
+  print -r -- "watch:$WIDGET:$BUFFER" >>log
+  exec {channel}<<<'incoming'
+  zle -Fw "$channel" update
+}
+change() {
+  local record
+  IFS= read -r -u "$1" record
+  print -r -- "change:$?:$#:$WIDGET:$BUFFER:$CURSOR:$record" >>log
+  zle -F "$1"
+  exec {channel}<&-
+  LBUFFER+='-new'
+  zle -R
+  print READY-2
+}
+show() {
+  print -r -- "show:$WIDGET:$LASTWIDGET:$BUFFER:$CURSOR" >>log
+  BUFFER=''
+  zle .accept-line
+  print READY-3
+}
+zle -N prepare watch
+zle -N update change
+zle -N inspect show
+bindkey '^T' prepare '^R' inspect
+exec {channel}< <(printf 'pipe\0')
+zle -F "$channel" receive
+"""
+DESCRIPTOR_KEYS = (b"abc\x14", b"\x12")
+DESCRIPTOR_TRACE = """receive:0:1:1:::pipe
+refresh:0
+watch:prepare:abc
+change:0:1:update:abc:3:incoming
+show:inspect:update:abc-new:7
+"""
+
+
+READY_PAIR = r"""bindkey -e
+PS1='WATCH> '
+finish() {
+  local record
+  IFS= read -r -u "$1" record
+  print -r -- "finish:$#:$1:$record" >>log
+  zle -F "$1"
+  exec 7<&-
+  zle -R
+  print READY-1
+}
+receive() {
+  local record
+  IFS= read -r -u "$1" record
+  print -r -- "first:$#:$1:$record" >>log
+  zle -F "$1"
+  exec 8<&-
+  zle -F 7 finish
+}
+typeset -gi count=0
+busy() {
+  (( ++count ))
+  print -r -- "attempt:$count" >>log
+  if (( count >= 2 )); then zle -F 7; fi
+}
+exec 7<<<'second'
+exec 8<<<'first'
+zle -F 7 busy
+zle -F 8 receive
+inspect() {
+  zle -FL >>log
+  print -r -- "inspect:$WIDGET:$BUFFER" >>log
+  BUFFER=''
+  zle .accept-line
+  print READY-2
+}
+zle -N inspect
+bindkey '^T' inspect
+"""
+PAIR_TRACE = """attempt:1
+first:1:8:first
+finish:1:7:second
+inspect:inspect:ok
+"""
+NO_HANDLER = READY_PAIR.replace("zle -F 7 busy", "zle -F 7 undefined_handler")
+CLOSED = r"""PS1='WATCH> '
+integer count=0
+invalid() {
+  (( ++count ))
+  zle -F "$1"
+}
+check() {
+  zle -FL >>log
+  print -r -- "attempts:$count" >>log
+  zle -F 73 2>/dev/null
+  BUFFER=''
+  zle .accept-line
+  print READY-2
+}
+zle -N inspect check
+bindkey '^T' inspect
+zle -F 73 invalid
+print READY-1
+"""
+CLOSED_TRACE = """zle -F 73 invalid
+attempts:0
+"""
+
+
+def watch_input(body, widget=False):
+    config = START + SHOW + r"""arm() {
+ print -r -- "arm:$WIDGET:$BUFFER:$CURSOR" >>log
+ exec 7<<<$'one\ntwo'
+ zle -F 7 first
+}
+zle -N arm
+bindkey '^B' arm
+""" + body
+    if widget:
+        config = config.replace("zle -F 7 first", "zle -Fw 7 first") + "zle -N first\n"
+    return config
+
+
 WIDGET_CASES = (
+    (watch_input(r"""first() {
+ zle -F "$1"
+ exec 7<&-
+ print -r -- "start:$WIDGET:$LASTWIDGET:$BUFFER:$#KEYS" >>log
+ BUFFER=': '
+ :
+ zle .accept-line
+ print -r -- "accept:$?:$BUFFER:$KEYS_QUEUED_COUNT:$#KEYS" >>log
+ print -r -- INPUT-READY
+}
+""", widget=True),
+     ((b"ab\x02", b"INPUT-READY"), b'\x14', b'z\x14'),
+     """arm:arm:ab:2
+start:first:arm:ab:0
+accept:0:: :0:0
+show:: :2:first:main
+show:z:1:self-insert:main
+"""),
+    (watch_input(r"""first() {
+ zle -F "$1"
+ exec 7<&-
+ print -r -- "start:$WIDGET:$LASTWIDGET:$BUFFER:$#KEYS" >>log
+ BUFFER=': '
+ print -z 'saved'; zle -U 'body'
+ zle .accept-line
+ print -r -- "accept:$?:$BUFFER:$KEYS_QUEUED_COUNT:$#KEYS" >>log
+ print -r -- INPUT-READY
+}
+""", widget=True),
+     ((b"ab\x02", b"INPUT-READY"), b'y', b'z\x14'),
+     """arm:arm:ab:2
+start:first:arm:ab:0
+accept:0:: :4:0
+show:savedbodyz:10:self-insert:main
+"""),
+    (watch_input(r"""first() {
+ zle -F "$1"
+ exec 7<&-
+ zle -U 'body'
+ print -r -- "pushed:$?:$KEYS_QUEUED_COUNT" >>log
+ print -r -- INPUT-READY
+}
+""", widget=True),
+     ((b"ab\x02", b"INPUT-READY"), b'\xc3\xa9\x14'),
+     """arm:arm:ab:2
+pushed:0:4
+show:ab?ody?:7:self-insert:main
+""", "en_US.UTF-8"),
+    (watch_input(r"""first() {
+ zle -F "$1"
+ exec 7<&-
+ print -r -- "start:$WIDGET:$BUFFER:$ZLE_RECURSIVE" >>log
+ print -r -- INPUT-READY
+ zle .recursive-edit
+ print -r -- "done:$?:$BUFFER:$ZLE_RECURSIVE" >>log
+}
+""", widget=True),
+     ((b"ab\x02", b"INPUT-READY"), b'x\r\xe8\xb1\xa1\x14'),
+     """arm:arm:ab:2
+start:first:ab:0
+done:0:abx:0
+show:abx??:5:self-insert:main
+""", "en_US.UTF-8"),
+    (START + SHOW + r"""observe_byte() {
+ print -nr -- "$KEYS" | od -An -tx1 | tr -d '[:space:]' >>log
+ zle .self-insert
+ print -r -- ":$?:$CURSOR" >>log
+}
+zle -N observe_byte
+bindkey '\xC3' observe_byte
+bindkey 'xy' observe_byte
+""", (b"\xc3\xa9xy\xc3bZ\x14",), """c3:0:1
+7879:0:2
+c3:1:2
+show:éyZ:3:self-insert:main
+""", "en_US.UTF-8"),
+    (START + SHOW + r"""observe_byte() {
+ print -nr -- "$KEYS" | od -An -tx1 | tr -d '[:space:]' >>log
+ zle .self-insert
+ print -r -- ":$?:$CURSOR" >>log
+}
+zle -N self-insert observe_byte
+precmd() {
+ (( ++step ))
+ if (( step > 1 )); then zle -A .self-insert self-insert; fi
+ print -r -- "READY-$step."
+}
+""", (b"\xc3\xa9\xe8\xb1X\xa9\x14",), """c3a9:0:1
+e8b158:0:2
+a9:0:3
+show:é??:3:self-insert:main
+""", "en_US.UTF-8"),
+    (START + SHOW + r"""observe_byte() {
+ print -r -- "null:$CURSOR" >>log
+}
+zle -N observe_byte
+bindkey '^@' observe_byte
+""", (b"\xc3\0Z\xa9\0\x14",), """null:3
+show:?Z?:3:observe_byte:main
+""", "en_US.UTF-8"),
+    (watch_input(r"""first() {
+ local line
+ IFS= read -r -u $1 line
+ print -r -- "first:$?:$#:$1:$line:$WIDGET:$WIDGETFUNC:$BUFFER:$CURSOR:$LASTWIDGET:$KEYMAP:$KEYS" >>log
+ zle -F "$1"
+ exec 7<&-
+ zle .backward-char
+ LBUFFER+='-'
+ zle -R
+ print -r -- FD-READY
+ return 7
+}
+
+""", widget=True),
+     ((b"ab\x02", b"FD-READY"), b'\x14'),
+     """arm:arm:ab:2
+first:0:1:7:one:first:first:ab:2:arm:main:
+show:a-b:2:first:main
+"""),
+    (watch_input(r"""first() {
+ local line
+ IFS= read -r -u $1 line
+ print -r -- "first:$?:$#:$1:$line:$WIDGET:$BUFFER" >>log
+ zle -Fw $1 second
+ zle -FL >>log
+}
+second() {
+ local line
+ IFS= read -r -u $1 line
+ print -r -- "second:$?:$#:$1:$line:$WIDGET:$BUFFER:$LASTWIDGET" >>log
+ zle -F $1
+ exec 7<&-
+ LBUFFER+=done
+ zle -R
+ print -r -- FD-READY
+}
+zle -N second
+"""),
+     ((b"ab\x02", b"FD-READY"), b'\x14'),
+     """arm:arm:ab:2
+first:0:1:7:one::
+zle -F -w 7 second
+second:0:1:7:two:second:ab:arm
+show:abdone:6:second:main
+"""),
+    (watch_input(r"""first() {
+ local line
+ IFS= read -r -u $1 line
+ print -r -- "first:$?:$#:$1:$line:$WIDGET:$BUFFER" >>log
+ zle -F "$1"
+ exec 7<&-
+ exec 7<<<'new'
+ zle -F 7 second
+}
+second() {
+ local line
+ IFS= read -r -u $1 line
+ print -r -- "second:$?:$#:$1:$line:$WIDGET:$BUFFER" >>log
+ zle -F "$1"
+ exec 7<&-
+ print -r -- FD-READY
+}
+
+""", widget=True),
+     ((b"ab\x02", b"FD-READY"), b'\x14'),
+     """arm:arm:ab:2
+first:0:1:7:one:first:ab
+second:0:1:7:new::
+show:ab:2:first:main
+"""),
+    (watch_input(r"""first() {
+ zle -F "$1"
+ exec 7<&-
+ zle -D first
+ print -r -- "removed:$?:$WIDGET:$BUFFER" >>log
+ RBUFFER='rest'
+ print -r -- FD-READY
+}
+
+""", widget=True),
+     ((b"ab\x02", b"FD-READY"), b'\x14'),
+     """arm:arm:ab:2
+removed:0:first:ab
+show:abrest:2:first:main
+"""),
+    (watch_input(r"""integer calls=0
+first() {
+ (( ++calls ))
+ local line
+ IFS= read -r -u $1 line
+ print -r -- "first:$?:$calls:$#:$1:$line:$WIDGET:$BUFFER" >>log
+ if (( calls == 1 )); then
+   LBUFFER+=a
+ else
+   zle -F "$1"
+   exec 7<&-
+   LBUFFER+=b
+   print -r -- FD-READY
+ fi
+}
+
+""", widget=True),
+     ((b"ab\x02", b"FD-READY"), b'\x14'),
+     """arm:arm:ab:2
+first:0:1:1:7:one:first:ab
+first:0:2:1:7:two:first:aba
+show:abab:4:first:main
+"""),
+    (watch_input(r"""first() {
+ zle -F "$1"
+ exec 7<&-
+ zle -U 'body'
+ print -r -- "pushed:$?:$KEYS_QUEUED_COUNT" >>log
+ print -r -- FD-READY
+}
+
+""", widget=True),
+     ((b"ab\x02", b"FD-READY"), b'\x14', b'\x14'),
+     """arm:arm:ab:2
+pushed:0:4
+show:ab:2:first:main
+show:body:4:self-insert:main
+"""),
+    (watch_input(r"""first() {
+ zle -F "$1"
+ exec 7<&-
+ print -r -- "start:$WIDGET:$BUFFER:$ZLE_RECURSIVE" >>log
+ print -r -- FD-READY
+ zle .recursive-edit
+ print -r -- "done:$?:$BUFFER:$ZLE_RECURSIVE" >>log
+}
+
+""", widget=True),
+     ((b"ab\x02", b"FD-READY"), b'x\ry\x14'),
+     """arm:arm:ab:2
+start:first:ab:0
+done:0:abx:0
+show:abx:3:undefined-key:main
+"""),
+    (watch_input(r"""first() {
+ zle -F "$1"
+ exec 7<&-
+ print -r -- "start:$WIDGET:$BUFFER:$ZLE_RECURSIVE" >>log
+ print -r -- FD-READY
+ zle .recursive-edit
+ bindkey '^My' inspect_key
+ print -r -- "done:$?:$BUFFER:$ZLE_RECURSIVE" >>log
+}
+
+
+inspect_key(){
+  print -r -- "inspect:$WIDGET:$KEYS:$#KEYS:$BUFFER:$LASTWIDGET" >>log
+}
+zle -N inspect_key
+zle -N undefined-key inspect_key
+""", widget=True),
+     ((b"ab\x02", b"FD-READY"), b'x\ry\x14'),
+     """arm:arm:ab:2
+start:first:ab:0
+done:0:abx:0
+inspect:inspect_key:
+y:2:abx:first
+show:abx:3:inspect_key:main
+"""),
+    (DESCRIPTORS, DESCRIPTOR_KEYS, DESCRIPTOR_TRACE),
+    (READY_PAIR, (b"ok\x14",), PAIR_TRACE),
+    (NO_HANDLER, (b"ok\x14",), PAIR_TRACE.removeprefix("attempt:1\n")),
+    (CLOSED, (b"ok\x14",), CLOSED_TRACE),
     *((BOUND_INPUT, (*keys, b"back\x14"), expected + "back:0:back:4\n")
       for keys, expected in INTERRUPT_CASES),
     (REMAPPED_INPUT, ((b"abc\x12de\x19", b"RECEIVED-1."), b"\x18", b"back\x14"),

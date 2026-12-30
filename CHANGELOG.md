@@ -41,6 +41,8 @@ date where available and the tag date otherwise, in the tag's local time zone.
 
 ### Changed
 
+- Set the default `completion-preview` and `history-preview` limits to 1 row.
+- Set `history-search-case` to `off`, `set-history-max` to `5000`, `menu-highlighting` to `single`, `word-wrap` to `on`, and `line-numbers-continuation` to `on` by default.
 - Tab completion now checks execute permission for `./` commands. It labels runnable files `executable` without reading their contents.
 - cjsh preserves an inherited `PS1` even when it matches the old default. Unset `PS1` to use the current default.
 

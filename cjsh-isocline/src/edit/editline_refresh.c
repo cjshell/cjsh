@@ -654,13 +654,19 @@ static void edit_flush_notifications(ic_env_t* env, editor_t* eb) {
     }
 }
 
-static void edit_process_readline_event(ic_env_t* env) {
+static bool edit_process_readline_event(ic_env_t* env) {
     if (env->readline_event_pending) {
         env->readline_event_pending = false;
         if (env->readline_event_callback != NULL) {
             env->readline_event_callback(env->readline_event_arg);
         }
+        if (env->editor_callback != NULL &&
+            env->editor_callback(IC_EDITOR_WAKE, KEY_NONE, env->editor_arg)) {
+            tty_defer_prepended_input(env->tty);
+            return true;
+        }
     }
+    return false;
 }
 
 static void edit_clear_screen(ic_env_t* env, editor_t* eb) {

@@ -901,6 +901,23 @@ action cursor-left|no active readline session
 accept|no active readline session
 EOF
 
+while IFS='|' read -r setting expected; do
+    if OUT=$("$CJSH_PATH" --no-config -c "cjshopt $setting status" 2>&1) &&
+        printf '%s\n' "$OUT" | grep -Fq -- "$expected"; then
+        pass_test "cjshopt $setting defaults to expected setting"
+    else
+        fail_test "cjshopt $setting default status reported '$OUT'"
+    fi
+done <<'EOF'
+completion-preview|completion-preview is set to 1.
+history-preview|history-preview is set to 1.
+history-search-case|History search case sensitivity is currently disabled.
+set-history-max|History file retains up to 5000 entries.
+menu-highlighting|Menu highlighting mode is currently single (default: highlight only the selected item).
+word-wrap|Word wrapping is currently enabled.
+line-numbers-continuation|Line numbers with continuation prompts is currently enabled.
+EOF
+
 while IFS='|' read -r setting value expected warning; do
     if OUT=$("$CJSH_PATH" --no-config -c "
         cjshopt $setting $value >/dev/null && cjshopt $setting status

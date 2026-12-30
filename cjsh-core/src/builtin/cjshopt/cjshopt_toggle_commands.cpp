@@ -232,9 +232,9 @@ const char* canonical_status_hint_token(ic_status_hint_mode_t mode) {
 std::string describe_menu_highlight_mode(ic_menu_highlight_mode_t mode) {
     switch (mode) {
         case IC_MENU_HIGHLIGHT_NONE:
-            return "none (default: menu items are not syntax-highlighted)";
+            return "none (menu items are not syntax-highlighted)";
         case IC_MENU_HIGHLIGHT_SINGLE:
-            return "single (highlight only the selected item)";
+            return "single (default: highlight only the selected item)";
         case IC_MENU_HIGHLIGHT_ALL:
             return "all (highlight every rendered item)";
         case IC_MENU_HIGHLIGHT_REVERSE:
@@ -255,7 +255,7 @@ const char* canonical_menu_highlight_token(ic_menu_highlight_mode_t mode) {
         case IC_MENU_HIGHLIGHT_REVERSE:
             return "reverse";
         default:
-            return "none";
+            return "single";
     }
 }
 

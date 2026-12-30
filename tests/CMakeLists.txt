@@ -360,6 +360,14 @@ if(Python3_Interpreter_FOUND)
         set_tests_properties(bash.${plugin} PROPERTIES SKIP_RETURN_CODE 77 LABELS "bash")
     endforeach()
     if(UNIX)
+        foreach(plugin atuin starship zoxide fzf oh-my-posh direnv
+                       atuin.picker fzf.picker zoxide.picker)
+            cjsh_add_test(NAME zsh.${plugin}
+                COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/zsh/test_zsh_plugins.py"
+                        $<TARGET_FILE:cjsh> "${plugin}")
+            set_tests_properties(zsh.${plugin} PROPERTIES SKIP_RETURN_CODE 77 LABELS "zsh"
+                ENVIRONMENT "TERM=xterm-256color")
+        endforeach()
         cjsh_add_test(NAME zsh.completion
             COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/zsh/test_zsh_completion.py"
                     $<TARGET_FILE:cjsh>)
