@@ -87,6 +87,10 @@ BuiltinResult run_builtin(int (*command)(const std::vector<std::string>&, Shell*
     return {status, output.str()};
 }
 
+int command_without_describer(const std::vector<std::string>& args, Shell* current_shell) {
+    return command_command(args, current_shell);
+}
+
 bool suggests(const std::string& query, const std::string& command) {
     const auto suggestions = suggestion_utils::generate_command_suggestions(query);
     return std::find(suggestions.begin(), suggestions.end(), "Did you mean '" + command + "'?") !=
@@ -241,7 +245,8 @@ bool test_builtin_resolution(const fs::path& root) {
                     "type resolves shell commands before searching PATH") &&
              ok;
     }
-    ok = expect(run_builtin(command_command, {"command", "-v", "cjshopt"}).output == "cjshopt\n",
+    const auto described = run_builtin(command_without_describer, {"command", "-v", "cjshopt"});
+    ok = expect(described.output == "cjshopt\n",
                 "command -v preserves builtin output") &&
          ok;
     ok = expect(run_builtin(which_command, {"which", "echo"}).output ==
@@ -326,7 +331,7 @@ bool test_default_path_queries(const fs::path& root) {
         } else {
             (void)cjsh_env::unset_shell_variable_value("PATH");
         }
-        const auto result = run_builtin(command_command, {"command", "-pv", "sh"});
+        const auto result = run_builtin(command_without_describer, {"command", "-pv", "sh"});
         ok = expect(result.status == 0 &&
                         (result.output == "/usr/bin/sh\n" || result.output == "/bin/sh\n"),
                     "command -pv searches the default PATH") &&
@@ -335,7 +340,7 @@ bool test_default_path_queries(const fs::path& root) {
                         (!original || cjsh_env::get_shell_variable_value("PATH") == *original),
                     "command -pv restores PATH, including empty and unset values") &&
              ok;
-        const auto executed = run_builtin(command_command, {"command", "-p", ":"});
+        const auto executed = run_builtin(command_without_describer, {"command", "-p", ":"});
         ok = expect(executed.status == 0 &&
                         cjsh_env::shell_variable_is_set("PATH") == original.has_value() &&
                         (!original || cjsh_env::get_shell_variable_value("PATH") == *original),
@@ -358,7 +363,7 @@ bool test_status_lookup_scope(const fs::path& root) {
     bool ok = expect(
         message && std::string(message).find("Unknown command: lookupnew") != std::string::npos,
         "status analysis shares the current prompt's PATH snapshot");
-    const auto fresh = run_builtin(command_command, {"command", "-v", "lookupnew"});
+    const auto fresh = run_builtin(command_without_describer, {"command", "-v", "lookupnew"});
     ok = expect(fresh.status == 0 && fresh.output == (root / "lookupnew").string() + "\n",
                 "explicit queries see commands installed after the prompt snapshot") &&
          ok;
