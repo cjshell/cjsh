@@ -256,6 +256,7 @@ Verify that the two executable paths refer to different files. A symbolic link c
 Give each interactive case a fresh controlling terminal. A previous test can change its foreground process group.
 
 Test at least one build with this module alone. Then remove it from a disposable source copy and rebuild with `CJSH_DIALECTS=all`.
+A module test that switches dialects must select a compiled target from `cjshopt dialect --list`.
 Check the compile commands, help, selectors, completions, and `ctest -N`. Restore the directory and repeat those checks.
 A module must work without headers, source files, or tests from any other module.
 
