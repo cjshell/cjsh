@@ -229,6 +229,10 @@ The [recorded cases](cases.txt) form a subset of the live comparisons.
 The isolation tests exercise cjsh extensions for dialect selection and sticky definitions.
 Those tests measure restoration within cjsh and do not contribute to the Dash compatibility percentage.
 
+An unsynchronized `%func` pipeline produced three output sequences and two pipeline statuses in 1,000 reference runs.
+The [path cases](builtin/path_markers.py) use a file handshake to check function loading after both stages complete.
+The compatibility rate does not measure that scheduling race.
+
 The reference version and host determine the available signals, resource limits, utility paths, and terminal behavior.
 The checks do not establish compatibility with other Dash releases, every terminal editor, every locale, or privileged startup.
 The cjsh host retains its dialect selectors and the `cjshopt` command.
