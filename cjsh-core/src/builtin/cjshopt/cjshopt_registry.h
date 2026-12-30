@@ -89,5 +89,6 @@ CjshoptSubcommandDescriptor cjshopt_toggle(
 const std::vector<CjshoptSubcommandDescriptor>& cjshopt_subcommands();
 const CjshoptSubcommandDescriptor* find_cjshopt_subcommand(std::string_view name);
 std::string cjshopt_subcommand_usage(std::string_view name);
+const std::string& dialect_arguments();
 
 #endif  // CJSH_CORE_SRC_BUILTIN_CJSHOPT_CJSHOPT_REGISTRY_H

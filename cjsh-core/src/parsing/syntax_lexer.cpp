@@ -216,7 +216,7 @@ std::string_view Parser::match_operator(size_t& end) {
     // Normalize the Zsh append and clobber operators before parsing their targets.
     const auto output_operator = [&](std::string_view op, size_t after) -> std::string_view {
         end = after;
-        if (rules_.dialect != config::ShellDialect::Zsh) {
+        if (!rules_.zsh_redirections) {
             return op;
         }
         size_t next = next_pos(end);
@@ -340,8 +340,7 @@ std::string_view Parser::match_operator(size_t& end) {
                     if (accept_gated("&>", rules_.redirect_output_and_error, p1 + 1)) {
                         return output_operator("&>", p1 + 1);
                     }
-                } else if (rules_.dialect == config::ShellDialect::Zsh &&
-                           (data[p1] == '!' || data[p1] == '|')) {
+                } else if (rules_.zsh_background && (data[p1] == '!' || data[p1] == '|')) {
                     end = p1 + 1;
                     return "&|";
                 } else if (data[p1] == '^') {
@@ -419,8 +418,8 @@ Parser::Token Parser::lex() {
     }
     // A tolerant POSIX scan reads <( as two operators, as the POSIX grammar does.
     const bool zsh_glob_group = ch == '(' && at_zsh_glob_group();
-    const bool zsh_number = ch == '<' && rules_.dialect == config::ShellDialect::Zsh &&
-                            zsh_number_pattern_size(source_.substr(pos_)) != 0;
+    const bool zsh_number =
+        ch == '<' && rules_.zsh_globs && zsh_number_pattern_size(source_.substr(pos_)) != 0;
     if (is_metachar(ch) && !zsh_number &&
         ((!process_substitution || !rules_.process_substitution) && !zsh_glob_group)) {
         size_t end = 0;
@@ -629,8 +628,8 @@ std::optional<size_t> Parser::find_subscript_close(size_t open_bracket, bool arr
             ++i;
             continue;
         }
-        if (!array_element && (ch == '\n' || (rules_.dialect == config::ShellDialect::Zsh &&
-                                              (ch == ' ' || ch == '\t')))) {
+        if (!array_element &&
+            (ch == '\n' || (rules_.zsh_assignments && (ch == ' ' || ch == '\t')))) {
             return std::nullopt;
         }
         if (ch == '[') {
@@ -663,7 +662,7 @@ size_t Parser::compact_literal_end(size_t begin, size_t& braces) const {
                 break;
             }
             --braces;
-        } else if (source_[pos] == '{' && rules_.dialect == config::ShellDialect::Zsh) {
+        } else if (source_[pos] == '{' && rules_.zsh_groups) {
             ++braces;
         }
         ++pos;
@@ -689,7 +688,7 @@ Word Parser::scan_word() {
             break;
         }
         if (subscript_close == std::string_view::npos && is_metachar(ch)) {
-            if (ch == '<' && rules_.dialect == config::ShellDialect::Zsh) {
+            if (ch == '<' && rules_.zsh_globs) {
                 if (const auto size = zsh_number_pattern_size(source_.substr(pos_))) {
                     append_literal(word, pos_, pos_ + size);
                     pos_ += size;
@@ -722,11 +721,10 @@ Word Parser::scan_word() {
                 continue;
             }
             if (!in_double_bracket_ && after_literal &&
-                (word.parts.size() == 1 || rules_.dialect == config::ShellDialect::Zsh)) {
+                (word.parts.size() == 1 || rules_.zsh_assignments)) {
                 const std::string_view text =
                     source_.substr(word.span.begin, pos_ - word.span.begin);
-                const auto equals =
-                    assignment_equals(text, true, rules_.dialect == config::ShellDialect::Zsh);
+                const auto equals = assignment_equals(text, true, rules_.zsh_assignments);
                 if (equals && *equals + 1 == text.size()) {
                     if (!rules_.array_assignment) {
                         if (scan_ != nullptr) {
@@ -822,7 +820,7 @@ Word Parser::scan_word() {
 }
 
 bool Parser::at_zsh_glob_group() const {
-    if (rules_.dialect != config::ShellDialect::Zsh) {
+    if (!rules_.zsh_globs) {
         return false;
     }
     if (in_double_bracket_ && expect_test_pattern_) {
@@ -837,7 +835,7 @@ bool Parser::at_zsh_glob_group() const {
 }
 
 bool Parser::at_zsh_qualifier(size_t begin) const {
-    if (rules_.dialect != config::ShellDialect::Zsh || in_double_bracket_ || begin == pos_) {
+    if (!rules_.zsh_globs || in_double_bracket_ || begin == pos_) {
         return false;
     }
     const auto prefix = source_.substr(begin, pos_ - begin);
@@ -888,7 +886,7 @@ void Parser::scan_word_discard_ast(Token& token) {
             break;
         }
         if (is_metachar(ch)) {
-            if (ch == '<' && rules_.dialect == config::ShellDialect::Zsh) {
+            if (ch == '<' && rules_.zsh_globs) {
                 if (const auto length = zsh_number_pattern_size(source_.substr(pos_))) {
                     note_literal(pos_, pos_ + length);
                     pos_ += length;
@@ -920,11 +918,9 @@ void Parser::scan_word_discard_ast(Token& token) {
                 continue;
             }
             if (!in_double_bracket_ && after_literal &&
-                ((all_literal && literal_count == 1) ||
-                 rules_.dialect == config::ShellDialect::Zsh)) {
+                ((all_literal && literal_count == 1) || rules_.zsh_assignments)) {
                 const std::string_view text = source_.substr(word_begin, pos_ - word_begin);
-                const auto equals =
-                    assignment_equals(text, true, rules_.dialect == config::ShellDialect::Zsh);
+                const auto equals = assignment_equals(text, true, rules_.zsh_assignments);
                 if (equals && *equals + 1 == text.size()) {
                     if (!rules_.array_assignment) {
                         break;  // A tolerant POSIX scan ends the word before (.
@@ -1165,7 +1161,7 @@ std::optional<WordPart> Parser::scan_dollar(bool in_double_quotes) {
         return scan_single_quoted(begin, WordPartKind::DollarSingleQuoted);
     }
     size_t name = after;
-    if (rules_.dialect == config::ShellDialect::Zsh) {
+    if (rules_.zsh_parameters) {
         name += zsh_parameter_prefix(source_.substr(after)).size;
         if (name + 1 < source_.size() && (source_[name] == '#' || source_[name] == '+') &&
             (is_valid_identifier_char(source_[name + 1]) ||
@@ -1189,7 +1185,7 @@ std::optional<WordPart> Parser::scan_dollar(bool in_double_quotes) {
             ++pos_;
         }
     }
-    if (rules_.dialect == config::ShellDialect::Zsh) {
+    if (rules_.zsh_parameters) {
         // A bare positional number includes every digit. Its subscript needs braces.
         if (digit) {
             while (pos_ < source_.size() && is_digit(source_[pos_])) {
@@ -1276,7 +1272,7 @@ WordPart Parser::scan_braced_parameter(size_t begin, size_t body, bool in_double
     part.kind = WordPartKind::Parameter;
     pos_ = body;
     size_t op = skip_continuations(body);
-    if (rules_.dialect == config::ShellDialect::Zsh) {
+    if (rules_.zsh_parameters) {
         auto rest = source_.substr(op);
         if (!zsh_parameter_flags(rest).empty()) {
             pos_ = op = source_.size() - rest.size();

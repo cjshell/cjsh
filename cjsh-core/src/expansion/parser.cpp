@@ -953,8 +953,7 @@ std::string Parser::expand_aliases(const std::string& source, bool require_optio
     }
     // The compatibility dialects read aliases in substitutions when the body runs.
     return AliasExpander(
-               aliases, syntax::current_grammar_rules(),
-               config::shell_dialect() == config::ShellDialect::Cjsh,
+               aliases, syntax::current_grammar_rules(), config::is_native_mode(),
                shell && config::is_zsh_mode() ? &shell->zsh : nullptr,
                shell && config::is_zsh_mode() && shell->get_shell_option(ShellOption::PosixAliases))
         .run(source,

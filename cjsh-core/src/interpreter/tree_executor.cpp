@@ -853,9 +853,8 @@ std::optional<int> ShellScriptInterpreter::try_alias_pipeline(const syntax::Pipe
                                                               std::string_view terminator,
                                                               size_t line) {
     // Only the native dialect expands aliases when each pipeline runs.
-    if (config::shell_dialect() != config::ShellDialect::Cjsh ||
-        source.data() == expanded_alias_source || shell->get_aliases().empty() ||
-        !shell->get_shell_option(ShellOption::ExpandAliases)) {
+    if (!config::is_native_mode() || source.data() == expanded_alias_source ||
+        shell->get_aliases().empty() || !shell->get_shell_option(ShellOption::ExpandAliases)) {
         return std::nullopt;
     }
     // A compound body expands its aliases when its own commands run.
@@ -1811,8 +1810,8 @@ int ShellScriptInterpreter::execute_source(const std::string& source, size_t fir
         // An alias that a command defines first applies to the next complete command.
         std::string expanded;
         const bool preexpand_aliases =
-            config::is_posix_mode() || (config::shell_dialect() != config::ShellDialect::Cjsh &&
-                                        shell->get_shell_option(ShellOption::ExpandAliases));
+            config::is_posix_mode() ||
+            (!config::is_native_mode() && shell->get_shell_option(ShellOption::ExpandAliases));
         if (!aliases_expanded && preexpand_aliases && parser->has_aliases()) {
             if (!expand_aliases(std::string(text), expanded)) {
                 return 1;

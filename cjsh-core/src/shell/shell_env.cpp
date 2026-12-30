@@ -114,7 +114,7 @@ bool completions_enabled = true;
 bool completion_learning_enabled = true;
 std::optional<bool> smart_cd_override;
 bool smart_cd_enabled() {
-    return !is_posix_mode() && smart_cd_override.value_or(shell_dialect() == ShellDialect::Cjsh);
+    return !is_posix_mode() && smart_cd_override.value_or(is_native_mode());
 }
 bool extglob_enabled = false;
 bool syntax_highlighting_enabled = true;
@@ -1172,7 +1172,7 @@ std::vector<std::pair<std::string, std::string>> setup_user_system_vars(
         cjsh_env::env_vars().insert_or_assign("CJSH_VERSION", version_str);
     }
 
-    if (config::shell_dialect() == config::ShellDialect::Posix) {
+    if (config::is_posix_mode()) {
         if (getenv("POSIXLY_CORRECT") != nullptr) {
             (void)env_vars.emplace_back("POSIXLY_CORRECT", "1");
         } else {
@@ -1706,7 +1706,7 @@ int errexit_exit(int status) {
     if (status != 0 && (config::is_posix_mode() || config::is_bash_mode())) {
         if (config::interactive_mode && !SignalHandler::is_forked_child() &&
             config::in_scoped_dialect() && !config::uses_posix_grammar(config::session_dialect()) &&
-            config::session_dialect() != config::ShellDialect::Bash) {
+            !config::is_bash_mode(config::session_dialect())) {
             return status;
         }
         set_exit_code(status);

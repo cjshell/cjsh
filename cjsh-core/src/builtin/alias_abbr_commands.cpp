@@ -368,7 +368,7 @@ int unalias_command(const std::vector<std::string>& args, Shell* shell) {
     }
 
     if (remove_all) {
-        if (start_index < args.size() && config::shell_dialect() == config::ShellDialect::Cjsh) {
+        if (start_index < args.size() && config::is_native_mode()) {
             print_error({ErrorType::INVALID_ARGUMENT,
                          "unalias",
                          "unalias -a does not accept additional operands",

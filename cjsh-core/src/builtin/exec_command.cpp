@@ -156,7 +156,7 @@ int exec_replacing_shell(const std::vector<std::string>& launch_args, const Exec
             0;
     const int status = bad_interpreter ? 126 : exec_utils::exec_failure_exit_code(saved_errno);
     print_exec_runtime_error(launch_args[0] + ": " + std::strerror(saved_errno));
-    if (!config::interactive_mode && config::shell_dialect() != config::ShellDialect::Cjsh &&
+    if (!config::interactive_mode && !config::is_native_mode() &&
         !shell->get_shell_option(ShellOption::Execfail)) {
         cjsh_env::request_exit();
         cjsh_env::set_exit_code(status);

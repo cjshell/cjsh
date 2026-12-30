@@ -71,6 +71,7 @@
 #include "completion_spell.h"
 #include "completion_tracker.h"
 #include "completion_utils.h"
+#include "dialect_registry.h"
 #include "external_sub_completions.h"
 #include "isocline/isocline.h"
 #include "job_control.h"
@@ -4549,7 +4550,7 @@ static bool test_completions_match_help() {
         const auto offered =
             offered_options(*builtin_completions::lookup_builtin_command_doc("cjsh"));
         for (const auto& descriptor : get_shell_option_descriptors()) {
-            if (descriptor.short_flag == 0 || descriptor.zsh_only) {
+            if (descriptor.short_flag == 0 || !descriptor.available()) {
                 continue;
             }
             const std::string option = std::string("-") + descriptor.short_flag;
@@ -4701,14 +4702,23 @@ static bool test_builtin_docs() {
     EXPECT_TRUE(has_entry(cjshopt_doc, "dialect", builtin_completions::EntryKind::Subcommand),
                 test_name, "cjshopt should include dialect subcommand");
     const auto* dialect_doc = builtin_completions::lookup_builtin_command_doc("cjshopt-dialect");
-    EXPECT_TRUE(dialect_doc != nullptr && dialect_doc->entries.size() == 11, test_name,
-                "Expected four dialects, the sh alias, five operations and one option");
+    EXPECT_TRUE(dialect_doc != nullptr, test_name, "Expected dialect completions");
+    const auto subcommand = builtin_completions::EntryKind::Subcommand;
+    size_t selectors = 0;
+    for (const auto& profile : config::dialects) {
+        for (const auto* name : {profile.name, profile.alias}) {
+            if (name) {
+                ++selectors;
+                EXPECT_TRUE(has_entry(dialect_doc, name, subcommand), test_name, name);
+            }
+        }
+    }
+    EXPECT_TRUE(dialect_doc->entries.size() == selectors + 6, test_name,
+                "Expected each selector, five operations and one option");
     EXPECT_TRUE(has_entry(dialect_doc, "--sticky", builtin_completions::EntryKind::Option),
                 test_name, "cjshopt dialect should offer --sticky");
-    for (const char* name :
-         {"cjsh", "posix", "sh", "bash", "zsh", "status", "eval", "source", "run", "functions"}) {
-        EXPECT_TRUE(has_entry(dialect_doc, name, builtin_completions::EntryKind::Subcommand),
-                    test_name, name);
+    for (const char* name : {"status", "eval", "source", "run", "functions"}) {
+        EXPECT_TRUE(has_entry(dialect_doc, name, subcommand), test_name, name);
     }
     EXPECT_TRUE(!has_entry(cjshopt_doc, "extglob", builtin_completions::EntryKind::Subcommand),
                 test_name, "extglob should be configured through shopt");

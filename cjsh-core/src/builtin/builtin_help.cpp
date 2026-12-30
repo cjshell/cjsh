@@ -74,8 +74,7 @@ void print_help_lines(const Lines& help_lines) {
 template <typename Lines>
 bool handle_help(const std::vector<std::string>& args, const Lines& help_lines,
                  BuiltinHelpScanMode scan_mode, bool startup_guard) {
-    if (!startup_guard && !help_builtin_request_active &&
-        config::shell_dialect() != config::ShellDialect::Cjsh) {
+    if (!startup_guard && !help_builtin_request_active && !config::is_native_mode()) {
         return false;
     }
     if (!is_help_requested(args, scan_mode)) {

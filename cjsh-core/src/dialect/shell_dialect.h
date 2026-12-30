@@ -26,28 +26,27 @@
   SOFTWARE.
 */
 
-#ifndef CJSH_CORE_SRC_SHELL_SHELL_DIALECT_H
-#define CJSH_CORE_SRC_SHELL_SHELL_DIALECT_H
+#ifndef CJSH_CORE_SRC_DIALECT_SHELL_DIALECT_H
+#define CJSH_CORE_SRC_DIALECT_SHELL_DIALECT_H
 
 #include <atomic>
+#include <cstddef>
 #include <cstdint>
 #include <memory>
 #include <optional>
+#include <string>
 #include <string_view>
 #include <utility>
 #include <vector>
 
-enum class ShellOption : std::uint8_t;
+#include "dialect.h"           // IWYU pragma: export
+#include "dialect_profile.h"   // IWYU pragma: export
+#include "dialect_registry.h"  // IWYU pragma: export
+#include "shell_option.h"      // IWYU pragma: export
+
 struct ZshEmulation;
 
 namespace config {
-
-enum class ShellDialect : std::uint8_t {
-    Cjsh,
-    Posix,
-    Bash,
-    Zsh
-};
 
 struct ZshOptionState {
     std::string_view emulation = "zsh";
@@ -58,6 +57,7 @@ struct ZshOptionState {
 struct StickyDialectContext {
     ShellDialect dialect = ShellDialect::Cjsh;
     std::vector<std::pair<::ShellOption, bool>> option_overrides;
+    std::optional<bool> extglob_override;
     ZshOptionState zsh_options;
 };
 
@@ -79,6 +79,14 @@ inline ShellDialect session_dialect() {
 void set_shell_dialect(ShellDialect dialect, bool sticky = false);
 void set_posix_mode(bool enabled);
 std::optional<ShellDialect> parse_shell_dialect(std::string_view name);
+ShellDialect dialect_for_invocation(std::string_view name);
+enum class DialectList : std::uint8_t {
+    Names,
+    Usage,
+    Suggestion,
+    Summary
+};
+std::string dialect_names(DialectList format = DialectList::Names);
 const char* shell_dialect_name(ShellDialect dialect);
 const char* shell_dialect_name();
 int syntax_error_status(bool sourced_file = false);
@@ -119,54 +127,13 @@ class ScopedDialect {
     StickyDialectPtr context_;
 };
 
-// Options can override dialect defaults inside a scoped evaluation.
-struct DialectPolicy {
-    bool posix_grammar;
-    bool extended_assignments;
-    bool assignment_failure_aborts_list;
-    bool brace_expansion;
-    bool one_based_arrays;
-    bool default_word_split;
-    bool nomatch_errors;
-    bool zsh_globbing;
-    bool supplies_pipestatus;
-    bool pipestatus_array;
-    bool extended_dynamic_vars;
-    bool bash_dynamic_vars;
-    bool zsh_dynamic_vars;
-    bool dynamic_random;
-    bool dynamic_comp_wordbreaks;
-    bool namerefs;
-    bool reports_bad_subscripts;
-    bool posix_job_notices;
-    bool home_from_passwd;
-};
+constexpr const DialectPolicy& dialect_policy(ShellDialect dialect = shell_dialect()) {
+    return dialect_profile(dialect).policy;
+}
 
-constexpr DialectPolicy dialect_policy(ShellDialect dialect = shell_dialect()) {
-    const bool posix = dialect == ShellDialect::Posix;
-    const bool bash = dialect == ShellDialect::Bash;
-    const bool zsh = dialect == ShellDialect::Zsh;
-    DialectPolicy policy{};
-    policy.posix_grammar = posix;
-    policy.extended_assignments = !posix;
-    policy.assignment_failure_aborts_list = bash;
-    policy.brace_expansion = !posix;
-    policy.one_based_arrays = zsh;
-    policy.default_word_split = !zsh;
-    policy.nomatch_errors = zsh;
-    policy.zsh_globbing = zsh;
-    policy.supplies_pipestatus = !zsh;
-    policy.pipestatus_array = bash;
-    policy.extended_dynamic_vars = !posix;
-    policy.bash_dynamic_vars = dialect == ShellDialect::Cjsh || bash;
-    policy.zsh_dynamic_vars = zsh;
-    policy.dynamic_random = bash || zsh;
-    policy.dynamic_comp_wordbreaks = bash;
-    policy.namerefs = !posix;
-    policy.reports_bad_subscripts = dialect == ShellDialect::Cjsh || bash;
-    policy.posix_job_notices = posix || bash;
-    policy.home_from_passwd = dialect == ShellDialect::Cjsh || zsh;
-    return policy;
+inline bool supports(DialectFeature feature) {
+    return feature == DialectFeature::Shared ||
+           dialect_profile(shell_dialect()).features[static_cast<size_t>(feature)];
 }
 
 bool uses_one_based_arrays();
@@ -188,12 +155,16 @@ inline bool is_posix_mode() {
     return uses_posix_grammar(shell_dialect());
 }
 
-inline bool is_zsh_mode() {
-    return shell_dialect() == ShellDialect::Zsh;
+constexpr bool is_native_mode(ShellDialect dialect = shell_dialect()) {
+    return dialect_policy(dialect).runtime == DialectRuntime::Native;
 }
 
-inline bool is_bash_mode() {
-    return shell_dialect() == ShellDialect::Bash;
+constexpr bool is_zsh_mode(ShellDialect dialect = shell_dialect()) {
+    return dialect_policy(dialect).runtime == DialectRuntime::Zsh;
+}
+
+constexpr bool is_bash_mode(ShellDialect dialect = shell_dialect()) {
+    return dialect_policy(dialect).runtime == DialectRuntime::Bash;
 }
 
 inline bool uses_bash_variables() {
@@ -221,7 +192,7 @@ inline bool is_zsh_id(std::string_view name) {
 bool is_readonly_zsh_module_parameter(std::string_view name);
 
 inline bool is_readonly_dialect_variable(std::string_view name) {
-    const auto policy = dialect_policy();
+    const auto& policy = dialect_policy();
     return ((name == "UID" || name == "EUID") && policy.extended_dynamic_vars) ||
            (policy.zsh_dynamic_vars &&
             (name == "GID" || name == "EGID" || name == "ZSH_SUBSHELL" || name == "status" ||

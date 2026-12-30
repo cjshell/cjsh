@@ -38,6 +38,7 @@
 #include <utility>
 #include <vector>
 
+#include "dialect_registry.h"
 #include "interpreter.h"
 #include "pipeline_status_utils.h"
 #include "shell.h"
@@ -55,7 +56,6 @@ std::atomic<ShellDialect> session_dialect{ShellDialect::Cjsh};
 namespace {
 std::atomic<ShellDialect> pre_posix_dialect{ShellDialect::Cjsh};
 std::array<bool, 5> saved_native_settings{};
-bool saved_extglob = false;
 
 using SavedBinding = std::shared_ptr<VariableManager::DialectBinding>;
 SavedBinding saved_posixly_correct;
@@ -67,9 +67,7 @@ struct DialectSelection {
 
     void capture_options() const {
         if (pending_options && shell) {
-            pending_options->zsh_options = shell->zsh.options;
-            pending_options->option_overrides =
-                shell->collect_scoped_option_overrides(pending_options->dialect);
+            shell->capture_scoped_dialect_options(*pending_options);
         }
     }
 };
@@ -85,7 +83,6 @@ struct DialectFrame {
     ShellDialect previous_pre_posix = ShellDialect::Cjsh;
     std::array<bool, 5> previous_posix_settings{};
     std::array<bool, 5> previous_saved_native_settings{};
-    bool previous_saved_extglob = false;
     SavedBinding previous_saved_posixly_correct;
     std::optional<Shell::OptionSnapshot> previous_options;
     SavedBinding previous_posixly_correct;
@@ -126,11 +123,11 @@ void transition_variables(ShellDialect previous, ShellDialect target, DialectFra
         !frame->saved_pipestatus) {
         VariableManager::swap_dialect_binding("PIPESTATUS", frame->saved_pipestatus.emplace());
     }
-    if ((previous == ShellDialect::Posix) == (target == ShellDialect::Posix)) {
+    if (uses_posix_grammar(previous) == uses_posix_grammar(target)) {
         return;
     }
     auto state = std::make_shared<VariableManager::DialectBinding>();
-    if (target == ShellDialect::Posix) {
+    if (uses_posix_grammar(target)) {
         state->scalar = "1";
         if (std::getenv("POSIXLY_CORRECT") || cjsh_env::is_marked_exported("POSIXLY_CORRECT") ||
             (shell && shell->get_shell_option(ShellOption::Allexport))) {
@@ -146,7 +143,7 @@ void transition_variables(ShellDialect previous, ShellDialect target, DialectFra
         frame->previous_posixly_correct = state;
         frame->previous_saved_posixly_correct = saved_posixly_correct;
     }
-    saved_posixly_correct = target == ShellDialect::Posix ? std::move(state) : nullptr;
+    saved_posixly_correct = uses_posix_grammar(target) ? std::move(state) : nullptr;
 }
 
 void sync_pipestatus_for_transition(ShellDialect previous, ShellDialect next) {
@@ -154,8 +151,8 @@ void sync_pipestatus_for_transition(ShellDialect previous, ShellDialect next) {
         return;
     }
     auto& vm = shell->get_interpreter()->get_variable_manager();
-    const auto from = dialect_policy(previous);
-    const auto to = dialect_policy(next);
+    const auto& from = dialect_policy(previous);
+    const auto& to = dialect_policy(next);
     if (from.supplies_pipestatus && !to.supplies_pipestatus && vm.pipestatus_from_executor()) {
         vm.set_pipeline_status_array({});
     }
@@ -180,49 +177,68 @@ bool uses_one_based_arrays() {
 }
 
 int syntax_error_status(bool sourced_file) {
-    if (is_zsh_mode()) {
-        return sourced_file ? 126 : 1;
-    }
-    return 2;
+    const auto& policy = dialect_policy();
+    return sourced_file ? policy.sourced_syntax_error_status : policy.syntax_error_status;
 }
 
 void set_posix_mode(bool enabled) {
     if (enabled) {
         set_shell_dialect(ShellDialect::Posix);
-    } else if (shell_dialect() == ShellDialect::Posix) {
+    } else if (is_posix_mode()) {
         const ShellDialect target = pre_posix_dialect.load(std::memory_order_relaxed);
-        set_shell_dialect(target == ShellDialect::Posix ? ShellDialect::Cjsh : target);
+        set_shell_dialect(uses_posix_grammar(target) ? ShellDialect::Cjsh : target);
     }
 }
 
 std::optional<ShellDialect> parse_shell_dialect(std::string_view name) {
-    if (name == "cjsh") {
-        return ShellDialect::Cjsh;
-    }
-    if (name == "posix" || name == "sh") {
-        return ShellDialect::Posix;
-    }
-    if (name == "bash") {
-        return ShellDialect::Bash;
-    }
-    if (name == "zsh") {
-        return ShellDialect::Zsh;
+    for (const auto& profile : dialects) {
+        if (name == profile.name || (profile.alias && name == profile.alias)) {
+            return profile.id;
+        }
     }
     return std::nullopt;
 }
 
-const char* shell_dialect_name(ShellDialect dialect) {
-    switch (dialect) {
-        case ShellDialect::Cjsh:
-            return "cjsh";
-        case ShellDialect::Posix:
-            return "posix";
-        case ShellDialect::Bash:
-            return "bash";
-        case ShellDialect::Zsh:
-            return "zsh";
+ShellDialect dialect_for_invocation(std::string_view name) {
+    for (const auto& profile : dialects) {
+        if (name == profile.invocation()) {
+            return profile.id;
+        }
     }
-    return "cjsh";
+    return ShellDialect::Cjsh;
+}
+
+std::string dialect_names(DialectList format) {
+    std::string result;
+    const bool alternatives = format == DialectList::Suggestion || format == DialectList::Summary;
+    const auto append = [&](const char* name, bool last) {
+        if (!result.empty()) {
+            result += format == DialectList::Usage ? "|" : ", ";
+            if (last && alternatives) {
+                result += "or ";
+            }
+        }
+        result += name;
+    };
+    for (const auto& profile : dialects) {
+        const bool last = profile.id == dialects.back().id;
+        const bool group = format == DialectList::Summary;
+        append(profile.name, last && (!profile.alias || group));
+        if (profile.alias) {
+            if (group) {
+                result += " (";
+                result += profile.alias;
+                result += ')';
+            } else {
+                append(profile.alias, last);
+            }
+        }
+    }
+    return result;
+}
+
+const char* shell_dialect_name(ShellDialect dialect) {
+    return dialect_profile(dialect).name;
 }
 
 const char* shell_dialect_name() {
@@ -256,13 +272,10 @@ void set_shell_dialect(ShellDialect dialect, bool sticky) {
         }
         return;
     }
-    if (dialect == ShellDialect::Posix) {
+    if (uses_posix_grammar(dialect) && !uses_posix_grammar(previous)) {
         pre_posix_dialect.store(previous, std::memory_order_relaxed);
     }
     const auto settings = posix_settings();
-    if (is_zsh_mode()) {
-        extglob_enabled = saved_extglob;
-    }
     if (is_posix_mode()) {
         for (size_t i = 0; i < settings.size(); ++i) {
             *settings[i] = saved_native_settings[i];
@@ -270,14 +283,16 @@ void set_shell_dialect(ShellDialect dialect, bool sticky) {
         // Keep security, minimal-mode, and non-interactive invariants intact after leaving POSIX.
         enforce_mode_invariants();
     }
-    if (dialect == ShellDialect::Zsh) {
-        saved_extglob = extglob_enabled;
-        extglob_enabled = shell && shell->get_shell_option(ShellOption::KshGlob);
-    } else if (uses_posix_grammar(dialect)) {
+    if (uses_posix_grammar(dialect)) {
         for (size_t i = 0; i < settings.size(); ++i) {
             saved_native_settings[i] = *settings[i];
             *settings[i] = false;
         }
+    } else {
+        const auto& target = dialect_profile(dialect);
+        const auto glob_option = target.policy.extended_glob_option;
+        extglob_enabled = shell ? shell->dialect_option(glob_option, dialect)
+                                : target.option_default(glob_option);
     }
     transition_variables(previous, dialect, scoped ? &dialect_stack().back() : nullptr);
     detail::current_dialect.store(dialect, std::memory_order_relaxed);
@@ -300,7 +315,6 @@ void push_scoped_frame(ShellDialect target, DialectSelection selection, bool res
         frame.previous_posix_settings[i] = *settings[i];
     }
     frame.previous_saved_native_settings = saved_native_settings;
-    frame.previous_saved_extglob = saved_extglob;
     if (shell != nullptr) {
         frame.previous_options = shell->capture_option_snapshot();
     }
@@ -414,7 +428,6 @@ ScopedDialect::~ScopedDialect() {
     }
     pre_posix_dialect.store(frame.previous_pre_posix, std::memory_order_relaxed);
     saved_native_settings = frame.previous_saved_native_settings;
-    saved_extglob = frame.previous_saved_extglob;
     detail::current_dialect.store(frame.previous_dialect, std::memory_order_relaxed);
     if (frame.saved_pipestatus) {
         VariableManager::swap_dialect_binding("PIPESTATUS", *frame.saved_pipestatus, true);

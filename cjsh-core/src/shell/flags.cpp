@@ -172,10 +172,7 @@ ParseResult parse_arguments(int argc, char* argv[]) {
 
     const auto invocation = invocation_name(argc > 0 ? argv[0] : nullptr);
     sh_invocation = invocation == "sh";
-    auto selected_dialect =
-        invocation == "posix"
-            ? config::ShellDialect::Cjsh
-            : config::parse_shell_dialect(invocation).value_or(config::ShellDialect::Cjsh);
+    auto selected_dialect = config::dialect_for_invocation(invocation);
 
     // Early diagnostics use the last selector. Successful startup collects all flags first.
     const auto parse_error = [&selected_dialect](const ErrorInfo& error) {
@@ -247,7 +244,7 @@ ParseResult parse_arguments(int argc, char* argv[]) {
                 const bool enable = arg[0] == '-';
                 for (std::size_t j = 1; j < arg.size(); ++j) {
                     const char flag = arg[j];
-                    const bool zsh = selected_dialect == config::ShellDialect::Zsh;
+                    const bool zsh = config::is_zsh_mode(selected_dialect);
 
                     const auto mapped = zsh ? zsh_option(flag) : std::nullopt;
                     if (mapped) {
@@ -260,7 +257,7 @@ ParseResult parse_arguments(int argc, char* argv[]) {
                                          {get_usage()}});
                             result.should_exit = true;
                             result.exit_code =
-                                selected_dialect == config::ShellDialect::Cjsh ? 1 : 2;
+                                config::dialect_policy(selected_dialect).invocation_error_status;
                             return result;
                         }
                         // POSIX sh: -c is a boolean option; its command string is the
@@ -322,7 +319,7 @@ ParseResult parse_arguments(int argc, char* argv[]) {
                                          {get_usage()}});
                             result.should_exit = true;
                             result.exit_code =
-                                selected_dialect == config::ShellDialect::Cjsh ? 1 : 2;
+                                config::dialect_policy(selected_dialect).invocation_error_status;
                             return result;
                         }
                         if (flag == 's') {
@@ -348,7 +345,8 @@ ParseResult parse_arguments(int argc, char* argv[]) {
                                      "invalid option: -" + std::string(1, flag),
                                      {get_usage()}});
                         result.should_exit = true;
-                        result.exit_code = selected_dialect == config::ShellDialect::Cjsh ? 1 : 2;
+                        result.exit_code =
+                            config::dialect_policy(selected_dialect).invocation_error_status;
                         return result;
                     }
                 }
@@ -404,10 +402,11 @@ ParseResult parse_arguments(int argc, char* argv[]) {
             case kOptDialect: {
                 auto dialect = config::parse_shell_dialect(optarg);
                 if (!dialect) {
-                    parse_error({ErrorType::INVALID_ARGUMENT,
-                                 "startup",
-                                 "invalid dialect: " + std::string(optarg),
-                                 {"Use cjsh, posix, sh, bash, or zsh"}});
+                    parse_error(
+                        {ErrorType::INVALID_ARGUMENT,
+                         "startup",
+                         "invalid dialect: " + std::string(optarg),
+                         {"Use " + config::dialect_names(config::DialectList::Suggestion)}});
                     result.should_exit = true;
                     result.exit_code = 2;
                     return result;
@@ -483,7 +482,7 @@ ParseResult parse_arguments(int argc, char* argv[]) {
                 const std::string message = c == ':' ? "option requires an argument: " + option
                                                      : "invalid option: " + option;
                 parse_error({ErrorType::INVALID_ARGUMENT, "startup", message, {get_usage()}});
-                result.exit_code = selected_dialect == config::ShellDialect::Cjsh ? 1 : 2;
+                result.exit_code = config::dialect_policy(selected_dialect).invocation_error_status;
                 result.should_exit = true;
                 return result;
             }
@@ -492,7 +491,7 @@ ParseResult parse_arguments(int argc, char* argv[]) {
                              std::string(1, static_cast<char>(c)),
                              "Unrecognized option",
                              {"Check command line arguments"}});
-                result.exit_code = selected_dialect == config::ShellDialect::Cjsh ? 1 : 2;
+                result.exit_code = config::dialect_policy(selected_dialect).invocation_error_status;
                 result.should_exit = true;
                 return result;
         }
@@ -508,7 +507,7 @@ ParseResult parse_arguments(int argc, char* argv[]) {
                          "option requires an argument: -c",
                          {get_usage()}});
             result.should_exit = true;
-            result.exit_code = selected_dialect == config::ShellDialect::Cjsh ? 1 : 2;
+            result.exit_code = config::dialect_policy(selected_dialect).invocation_error_status;
             return result;
         }
         config::execute_command = true;
@@ -592,11 +591,7 @@ ParseResult parse_arguments(int argc, char* argv[]) {
         const auto option = parse_shopt_option(name);
         if ((config::is_posix_mode() &&
              (option || name == "braceexpand" || name == "histexpand" || name == "errtrace")) ||
-            (!config::is_bash_mode() && option &&
-             (!config::is_zsh_mode() || *option != ShellOption::CdableVars) &&
-             get_shell_option_descriptors()[static_cast<size_t>(*option)].bash_only) ||
-            (!config::is_zsh_mode() && option &&
-             get_shell_option_descriptors()[static_cast<size_t>(*option)].zsh_only)) {
+            (option && !get_shell_option_descriptors()[static_cast<size_t>(*option)].available())) {
             print_error({ErrorType::INVALID_ARGUMENT,
                          "startup",
                          config::is_posix_mode()

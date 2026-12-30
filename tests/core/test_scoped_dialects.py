@@ -626,6 +626,18 @@ def check_sticky_switch(check):
           "cjshopt dialect bash --sticky; probe() { echo nes*; }; "
           "set -f; probe; cjshopt dialect cjsh; set +f; probe; echo nes*",
           "nes*\nnes*\nnested\n")
+    check("a fresh Zsh block uses the Bash default when it switches to Bash",
+          "shopt -s extglob; cjshopt dialect zsh; "
+          "cjshopt dialect zsh { cjshopt dialect bash; shopt -q extglob; echo inner=$?; }; "
+          "cjshopt dialect bash; shopt -q extglob; echo outer=$?",
+          "inner=1\nouter=0\n", "bash")
+    check("a sticky switch captures Bash extglob separately from Zsh extendedglob",
+          "shopt -s extglob; cjshopt dialect zsh --sticky; unsetopt extendedglob; "
+          "kept() { [[ -o extendedglob ]]; echo zsh=$?; cjshopt dialect bash; "
+          "shopt -q extglob; echo bash=$?; }; "
+          "cjshopt dialect bash; shopt -u extglob; cjshopt dialect zsh; "
+          "cjshopt dialect bash; kept; shopt -q extglob; echo outer=$?",
+          "zsh=1\nbash=0\nouter=1\n", "bash")
     for args in ("unknown --sticky", "bash --bad", "bash --sticky extra", "status --sticky"):
         check(f"reject {args} without changing the sticky selection",
               f"cjshopt dialect zsh --sticky; cjshopt dialect {args}; {RESULT}; "
@@ -715,7 +727,7 @@ def check_definitions(check):
         definitions.append(f"cjshopt dialect eval {mode} {quote(body)}")
     trace = "".join(frame(mode) for mode in modes + modes[::-1])
     for session in PROBES:
-        check("unwind 24 nested sticky calls twice",
+        check(f"unwind {len(modes)} nested sticky calls twice",
               "; ".join(definitions) + f"; level_0; {FRAME}; level_0; {FRAME}",
               (trace + frame(session)) * 2, session)
 

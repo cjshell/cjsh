@@ -32,6 +32,7 @@
 #include <sstream>
 #include <string>
 
+#include "shell_dialect.h"
 #include "version_command.h"
 
 std::string get_usage() {
@@ -52,7 +53,8 @@ std::string get_usage() {
         << "      --no-config           Skip all automatic startup/logout files\n"
         << "      --config-dir DIR      Native config root (overrides CJSH_CONFIG_HOME)\n"
         << "      --no-system-paths     Skip PATH setup from /etc/paths and /etc/paths.d\n"
-        << "      --dialect NAME        Select cjsh, posix (sh), bash, or zsh\n"
+        << "      --dialect NAME        Select "
+        << config::dialect_names(config::DialectList::Summary) << '\n'
         << "      --posix               Select POSIX.1-2024 mode\n"
         << "      -s stdin, -v verbose, -C noclobber, -m monitor, -h hashall\n"
         << "      -abBCEefhHmnPTuvx / +abBCEefhHmnPTuvx, -o / +o OPTION\n"

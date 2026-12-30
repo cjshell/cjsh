@@ -77,8 +77,7 @@ void print_option_status(Shell* shell, bool reusable = false) {
         print_zsh_options(*shell, reusable);
         return;
     }
-    std::map<std::string_view, bool> options{
-        {"posix", config::shell_dialect() == config::ShellDialect::Posix}};
+    std::map<std::string_view, bool> options{{"posix", config::is_posix_mode()}};
     for (const auto& opt : get_shell_option_descriptors()) {
         if (opt.shopt || (config::is_posix_mode() && (opt.option == ShellOption::BraceExpand ||
                                                       opt.option == ShellOption::HistExpand ||
@@ -96,7 +95,7 @@ void print_option_status(Shell* shell, bool reusable = false) {
                       << '\n';
         }
     }
-    if (config::shell_dialect() == config::ShellDialect::Cjsh) {
+    if (config::is_native_mode()) {
         if (reusable) {
             std::cout << "set -o errexit_severity=" << shell->get_errexit_severity() << '\n';
         } else {

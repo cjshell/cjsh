@@ -108,8 +108,7 @@ namespace {
 volatile sig_atomic_t substitution_owner = 0;
 
 bool uses_posix_signal_defaults() {
-    const auto mode = config::session_dialect();
-    return mode != config::ShellDialect::Cjsh && mode != config::ShellDialect::Bash;
+    return config::dialect_policy(config::session_dialect()).posix_signal_defaults;
 }
 }  // namespace
 

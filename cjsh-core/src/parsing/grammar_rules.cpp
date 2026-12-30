@@ -42,48 +42,12 @@
 
 namespace syntax {
 
-static GrammarRules enable_native_extensions(GrammarRules rules) {
-    rules.double_bracket_test = true;
-    rules.function_keyword = true;
-    rules.arithmetic_command = true;
-    rules.brace_loop_body = true;
-    rules.select_loop = true;
-    rules.coprocess = true;
-    rules.array_assignment = true;
-    rules.here_string = true;
-    rules.pipe_stderr = true;
-    rules.redirect_output_and_error = true;
-    rules.process_substitution = true;
-    rules.case_continue_matching = true;
-    rules.repeated_bang = true;
-    rules.any_function_name = true;
-    // The POSIX runtime validator needs the operator to report POSIX012.
-    rules.auto_background =
-        rules.dialect == config::ShellDialect::Cjsh || config::uses_posix_grammar(rules.dialect);
-    rules.bash_parameter_operators = true;
-    rules.reject_special_builtin_function = false;
-    rules.reject_local_options = false;
-    return rules;
-}
-
 GrammarRules grammar_rules(config::ShellDialect dialect, bool extended_glob) {
-    GrammarRules rules{dialect};
+    auto rules = config::dialect_profile(dialect).grammar;
     rules.arithmetic_subshell_with_separator = true;
-    if (config::uses_posix_grammar(dialect)) {
-        return rules;
-    }
-    rules.reject_in_loop_variable = (dialect == config::ShellDialect::Cjsh);
-    rules.background_separator = dialect == config::ShellDialect::Zsh;
-    rules.check_zsh_substitutions = dialect == config::ShellDialect::Zsh;
-    rules.short_loops = dialect == config::ShellDialect::Zsh;
-    rules.extended_glob = extended_glob;
-    rules.condition_extended_glob = extended_glob && dialect == config::ShellDialect::Bash;
-    rules.time_keyword = true;
-    rules.named_descriptor = true;
-    rules.quotes_in_double_quoted_parameter = true;
-    rules.bracket_arithmetic = true;
-    rules.control_escape_takes_quote = false;
-    return enable_native_extensions(rules);
+    rules.extended_glob = rules.extended_glob && extended_glob;
+    rules.condition_extended_glob = rules.condition_extended_glob && extended_glob;
+    return rules;
 }
 
 GrammarRules with_runtime_extensions(GrammarRules rules) {
@@ -91,15 +55,16 @@ GrammarRules with_runtime_extensions(GrammarRules rules) {
     // Zsh defers bad substitutions until the command actually expands the word.
     rules.check_zsh_substitutions = false;
     rules.arithmetic_subshell_with_separator = true;
-    if (rules.dialect == config::ShellDialect::Cjsh) {
+    if (rules.relaxed_compound_lists) {
         rules.background_separator = true;
         rules.empty_compound_list = true;
     }
-    rules.time_keyword = !config::uses_posix_grammar(rules.dialect);
     // Execution reads extglob groups in both dialects. Expansion checks the option.
     rules.extended_glob = true;
-    rules = enable_native_extensions(rules);
     if (config::uses_posix_grammar(rules.dialect)) {
+        // The POSIX validator needs to recognize extensions before it can report them.
+        rules.enable_extensions();
+        rules.auto_background = true;
         rules.redirect_output_and_error = false;
         rules.ampersand_ends_command = true;
         rules.repeated_bang = false;
@@ -107,8 +72,7 @@ GrammarRules with_runtime_extensions(GrammarRules rules) {
         rules.coprocess = false;
     }
     // Bash requires an assignment builtin before an array operand.
-    rules.array_literal_operand =
-        rules.array_assignment && rules.dialect != config::ShellDialect::Bash;
+    rules.array_literal_operand = rules.array_assignment && !rules.require_assignment_builtin;
     return rules;
 }
 
@@ -278,6 +242,11 @@ std::optional<ZshGlobQualifiers> zsh_glob_qualifiers(std::string_view suffix) {
     return result;
 }
 
+bool may_have_zsh_pattern(std::string_view text) {
+    return config::dialect_policy().zsh_globbing &&
+           text.find_first_of("<#^~") != std::string_view::npos;
+}
+
 bool has_zsh_ksh_glob_operator(std::string_view text) {
     bool escaped = false;
     for (size_t i = 0; i < text.size(); ++i) {
@@ -325,7 +294,7 @@ bool has_zsh_unclosed_glob_bracket(std::string_view text) {
 
 GrammarRules current_grammar_rules() {
     auto rules = grammar_rules(config::shell_dialect(), config::extglob_enabled);
-    if (rules.dialect == config::ShellDialect::Zsh && shell) {
+    if (rules.zsh_loops && shell) {
         rules.short_loops = shell->get_shell_option(ShellOption::ShortLoops);
         rules.short_repeat = shell->get_shell_option(ShellOption::ShortRepeat);
     }
@@ -353,8 +322,7 @@ bool is_reserved_word(std::string_view word, const GrammarRules& rules) {
             return true;
         }
     }
-    return (rules.dialect == config::ShellDialect::Zsh &&
-            (word == "repeat" || word == "foreach" || word == "end")) ||
+    return (rules.zsh_loops && (word == "repeat" || word == "foreach" || word == "end")) ||
            (rules.double_bracket_test && (word == "[[" || word == "]]")) ||
            (rules.function_keyword && word == "function") ||
            (rules.select_loop && !config::uses_posix_grammar(rules.dialect) && word == "select");

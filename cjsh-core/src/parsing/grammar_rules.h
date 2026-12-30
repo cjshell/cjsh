@@ -34,7 +34,7 @@
 #include <string_view>
 #include <vector>
 
-#include "shell_dialect.h"
+#include "dialect.h"
 
 namespace syntax {
 
@@ -87,6 +87,38 @@ struct GrammarRules {
     bool reject_local_options = true;
     // In $'...', \c takes the next character, even a quote: $'\c'' is one string.
     bool control_escape_takes_quote = true;
+    bool require_assignment_builtin = false;
+    bool compact_function_body = false;
+    bool relaxed_compound_lists = false;
+    bool zsh_assignments = false;
+    bool zsh_background = false;
+    bool zsh_functions = false;
+    bool zsh_globs = false;
+    bool zsh_groups = false;
+    bool zsh_loops = false;
+    bool zsh_parameters = false;
+    bool zsh_redirections = false;
+    bool zsh_regex = false;
+
+    constexpr void enable_extensions() {
+        double_bracket_test = true;
+        function_keyword = true;
+        arithmetic_command = true;
+        brace_loop_body = true;
+        select_loop = true;
+        coprocess = true;
+        array_assignment = true;
+        here_string = true;
+        pipe_stderr = true;
+        redirect_output_and_error = true;
+        process_substitution = true;
+        case_continue_matching = true;
+        repeated_bang = true;
+        any_function_name = true;
+        bash_parameter_operators = true;
+        reject_special_builtin_function = false;
+        reject_local_options = false;
+    }
 };
 
 GrammarRules grammar_rules(config::ShellDialect dialect, bool extended_glob);
@@ -152,10 +184,7 @@ inline bool is_zsh_glob_qualifier(std::string_view suffix) {
     return zsh_glob_qualifiers(suffix).has_value();
 }
 size_t zsh_number_pattern_size(std::string_view text);
-inline bool may_have_zsh_pattern(std::string_view text) {
-    return config::dialect_policy().zsh_globbing &&
-           text.find_first_of("<#^~") != std::string_view::npos;
-}
+bool may_have_zsh_pattern(std::string_view text);
 bool has_zsh_ksh_glob_operator(std::string_view text);
 bool has_zsh_unclosed_glob_bracket(std::string_view text);
 

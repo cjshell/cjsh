@@ -290,8 +290,8 @@ CommandProcessResult process_command_line(const std::string& command) {
         (shell != nullptr && shell->get_interpreter() != nullptr)
             ? shell->get_interpreter()->get_variable_manager().get_prompt_variable_dialect("PS0")
             : nullptr;
-    if ((config::is_bash_mode() || (!config::is_posix_mode() && ps0_dialect &&
-                                    ps0_dialect->dialect == config::ShellDialect::Bash)) &&
+    if ((config::is_bash_mode() ||
+         (!config::is_posix_mode() && ps0_dialect && config::is_bash_mode(ps0_dialect->dialect))) &&
         config::prompt_vars_enabled && !config::secure_mode) {
         const auto ps0 = cjsh_env::pre_execution_prompt();
         if (!ps0.empty()) {

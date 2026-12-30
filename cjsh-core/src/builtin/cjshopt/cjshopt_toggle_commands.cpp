@@ -475,7 +475,7 @@ int exit_confirmation_command(const std::vector<std::string>& args) {
 
 int dialect_command(const std::vector<std::string>& args) {
     static const std::vector<std::string> usage_lines = {
-        "Usage: cjshopt dialect <cjsh|posix|sh|bash|zsh> [--sticky]",
+        "Usage: cjshopt dialect " + dialect_arguments(),
         "       cjshopt dialect <dialect> { COMMANDS; }",
         "       cjshopt dialect status",
         "       cjshopt dialect eval <dialect> [--] STRING [STRING ...]",
