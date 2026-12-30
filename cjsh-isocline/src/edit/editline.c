@@ -593,7 +593,7 @@ static bool edit_run_prompt_refresh(ic_env_t* env, editor_t* eb) {
 // Menus run nested input loops, so they must share the editor's idle deadline instead of
 // blocking indefinitely. A false return tells the menu to cancel and return to the main loop,
 // which then completes the readline with an idle disposition.
-static void edit_process_readline_event(ic_env_t* env);
+static bool edit_process_readline_event(ic_env_t* env);
 
 static bool edit_menu_read_key(ic_env_t* env, editor_t* eb, code_t* code) {
     // A nested menu owns its redraws. The main loop rules for deferral and status stop here.

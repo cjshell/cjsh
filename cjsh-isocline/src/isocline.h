@@ -183,6 +183,13 @@ typedef void(ic_readline_event_fun_t)(void* arg);
 /// not write directly to the terminal or recursively call readline.
 void ic_set_readline_event_callback(ic_readline_event_fun_t* callback, void* arg);
 
+/// Enable or disable input notifications between keys. The caller retains ownership of the
+/// descriptor.
+bool ic_monitor_fd(int fd, bool enabled);
+/// Consume a descriptor notification in the readline event callback. Return -1 if none is pending.
+/// If events is non-null, store the poll flags there.
+int ic_take_ready_fd(short* events);
+
 /// Copy text for display above the active prompt at the next safe editing boundary.
 /// Call only on the readline thread, including from completion/render callbacks.
 /// Text is not interpreted as BBCode; a trailing newline is added if needed.
@@ -210,12 +217,14 @@ void ic_set_unhandled_key_handler(ic_unhandled_key_fun_t* callback, void* arg);
 /// Observe the editor lifecycle and handle keys before the default bindings.
 /// Return true for IC_EDITOR_KEY to consume the key.
 /// Return true for IC_EDITOR_PASTE_CONTROL to insert the control byte as text.
+/// Return true for IC_EDITOR_WAKE to read one terminal byte before any queued input.
 typedef enum ic_editor_event_e {
     IC_EDITOR_BEGIN,
     IC_EDITOR_KEY,
     IC_EDITOR_KEYMAP,
     IC_EDITOR_END,
-    IC_EDITOR_PASTE_CONTROL
+    IC_EDITOR_PASTE_CONTROL,
+    IC_EDITOR_WAKE
 } ic_editor_event_t;
 typedef bool(ic_editor_fun_t)(ic_editor_event_t event, ic_keycode_t key, void* arg);
 void ic_set_editor_callback(ic_editor_fun_t* callback, void* arg);
@@ -396,6 +405,9 @@ size_t ic_prepended_input_count(void);
 /// Read the next decoded key event from the terminal within `timeout_ms` milliseconds.
 /// Return `true` and store the key in `out_key` when a key arrives before timeout.
 bool ic_read_next_key_timeout(long timeout_ms, ic_keycode_t* out_key);
+
+/// Read one byte of an incomplete key. Leave editor notifications pending.
+bool ic_read_continuation_byte(long timeout_ms, uint8_t* out_byte);
 
 /// Callback that decides if isocline may opportunistically capture currently
 /// queued terminal input for typeahead.

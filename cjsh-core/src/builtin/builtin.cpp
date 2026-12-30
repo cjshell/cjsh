@@ -566,7 +566,10 @@ constexpr std::array<BuiltinEntry, 94> kBuiltins = {{
         auto& owner = *BuiltinDispatch::owner_shell(s);
         if (builtin_handle_help(a, {"Usage: zle [-lL] | -N WIDGET [FUNCTION] | WIDGET [ARGUMENT ...]",
                                     "Register, list or run Zsh line editor widgets.",
-                                    "Use -D to remove a widget. Use -A to copy a widget."})) {
+                                    "Use -D to remove a widget. Use -A to copy a widget.",
+                                    "Use -F FD HANDLER to monitor a file descriptor.",
+                                    "Add -w for a widget. Use -FL to list handlers.",
+                                    "Use -F FD to remove the handler."})) {
             return 0;
         }
         return owner.zsh.editor.zle(a, owner);

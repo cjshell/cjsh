@@ -646,7 +646,36 @@ When the outer session invokes one later, cjsh enters its sticky dialect and res
 
 ### Zsh
 
-Zsh mode uses the cjsh interpreter. You need Zsh only for live comparisons.
+Use `cjsh --dialect zsh` for the subset of Zsh 5.9 that this reference describes.
+cjsh runs scripts and interactive commands with its own interpreter.
+It uses its own startup files and does not read `.zshrc` automatically.
+Only live comparisons require a separate Zsh installation.
+
+By default, `ZSH_VERSION` reports `5.9` for compatibility.
+That value does not guarantee support for every Zsh option, module, or plugin.
+`zmodload` selects features that cjsh implements internally. It cannot load external module libraries.
+
+The [plugin tests](https://github.com/cjshell/cjsh/blob/master/tests/zsh/test_zsh_plugins.py) run the Zsh initialization script from each installed tool.
+
+| Tool | Tested behavior |
+| --- | --- |
+| Atuin | Record commands and search history with Ctrl+R or the Up key. |
+| Starship | Render a prompt and preserve the previous command's exit status. |
+| zoxide | Change directories with `zi` and complete directory names with `z`. |
+| fzf | Select files, search history, and change directories with editor widgets. |
+| Oh My Posh | Render a prompt and preserve the previous command's exit status. |
+| direnv | Restore environment variables before a prompt and after a directory change. |
+
+Plugins share prompt variables and key bindings.
+For example, load fzf before Atuin to use Ctrl+R for Atuin and Ctrl+T for fzf.
+Starship enables `PROMPT_SUBST`. Oh My Posh disables it.
+To use both, save the Starship prompt before you initialize Oh My Posh.
+Let Oh My Posh set `PROMPT`.
+In a `precmd` hook, expand the saved prompt in a subshell with `PROMPT_SUBST` enabled.
+Assign the result to `RPROMPT`.
+
+#### Scripts and interactive commands
+
 A script can assign to `PIPESTATUS`. Use `pipestatus` to read pipeline results.
 
 - In a noninteractive shell, `set -u` ends the script with status 1 when a variable expansion needs an unset value.
@@ -672,9 +701,6 @@ A script can assign to `PIPESTATUS`. Use `pipestatus` to read pipeline results.
 - With job control off, a background job keeps file or pipe input.
   Zsh replaces terminal input with `/dev/null` before it applies redirections.
   In a background list with `&&` or `||`, this rule applies to the final pipeline.
-
-Zsh mode sets `ZSH_VERSION` to `5.9` at startup.
-
 - Use `zmodload zsh/parameter` to inspect shell state.
   Reading a special parameter also loads that feature.
   For example, `${+functions[compdef]}` tests whether the function exists.
@@ -770,6 +796,9 @@ Zsh mode sets `ZSH_VERSION` to `5.9` at startup.
 - Use `zle accept-line` to submit the line after the widget returns.
   Use `zle push-line` to save the current line for the next prompt or `zle get-line` to retrieve it now.
   Use `zle up-line` to move the cursor to the previous row.
+- Use `zle -F fd handler` to call a function when a file descriptor has input.
+  Add `-w` to call a widget that can edit the line.
+  Use `zle -FL` to list handlers or `zle -F fd` to remove a handler.
 - Use `zle recursive-edit` to read more input in the same buffer.
   `ZLE_RECURSIVE` gives the number of nested edits.
   Use `zle accept-line` to return to the calling widget.

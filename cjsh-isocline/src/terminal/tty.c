@@ -94,6 +94,7 @@ struct tty_s {
     stringbuf_t* key_bytes;
     bool reading_key;
     bool key_from_queue;
+    bool defer_prepend;
     struct termios orig_ios;
     struct termios raw_ios;
     struct termios typeahead_ios;
@@ -106,6 +107,9 @@ struct tty_s {
     volatile sig_atomic_t redraw_request;
     bool paste_cr_pending;
     bool focus_lost;  // the last focus report was focus-out
+    struct pollfd* watch;
+    nfds_t watch_count;
+    struct pollfd ready;
 };
 
 static bool tty_setup_wakeup_channel(tty_t* tty) {
@@ -604,7 +608,7 @@ ic_private bool tty_cpop(tty_t* tty, uint8_t* c) {
 }
 
 static bool tty_typeahead_replay_pop(tty_t* tty, uint8_t* c) {
-    if (tty == NULL || c == NULL || tty->typeahead_replay == NULL) {
+    if (tty == NULL || c == NULL || tty->typeahead_replay == NULL || tty->defer_prepend) {
         return false;
     }
 
@@ -656,6 +660,12 @@ ic_private bool tty_prepend_input(tty_t* tty, const uint8_t* data, size_t length
     return tty_queue_input(tty, data, length, true);
 }
 
+ic_private void tty_defer_prepended_input(tty_t* tty) {
+    if (tty != NULL && tty->prepended_count > 0) {
+        tty->defer_prepend = true;
+    }
+}
+
 ic_private size_t tty_prepended_count(const tty_t* tty) {
     return tty == NULL ? 0 : tty->prepended_count;
 }
@@ -679,6 +689,7 @@ ic_private void tty_clear_typeahead_replay(tty_t* tty) {
     sbuf_clear(tty->typeahead_replay);
     tty->typeahead_replay_pos = 0;
     tty->prepended_count = 0;
+    tty->defer_prepend = false;
 }
 
 ic_private ssize_t tty_typeahead_replay_count(const tty_t* tty) {
@@ -689,27 +700,16 @@ ic_private ssize_t tty_typeahead_replay_count(const tty_t* tty) {
     return (remaining > 0 ? remaining : 0);
 }
 
-static void tty_cpush(tty_t* tty, const char* s) {
-    ssize_t len = ic_strlen(s);
-    if (tty->cpush_count + len > TTY_CPUSH_MAX) {
-        debug_msg("tty: cpush buffer full! (pushing %s)\n", s);
+ic_private void tty_cpush_char(tty_t* tty, uint8_t c) {
+    if (tty->cpush_count >= TTY_CPUSH_MAX) {
+        debug_msg("tty: cpush buffer full!\n");
         return;
     }
-    for (ssize_t i = 0; i < len; i++) {
-        tty->cpushbuf[tty->cpush_count + i] = (uint8_t)s[len - i - 1];
-    }
-    tty->cpush_count += len;
-}
-
-ic_private void tty_cpush_char(tty_t* tty, uint8_t c) {
     if (tty->reading_key && sbuf_len(tty->key_bytes) > 0) {
         const ssize_t n = sbuf_len(tty->key_bytes);
         sbuf_delete_from_to(tty->key_bytes, n - 1, n);
     }
-    uint8_t buf[2];
-    buf[0] = c;
-    buf[1] = 0;
-    tty_cpush(tty, (const char*)buf);
+    tty->cpushbuf[tty->cpush_count++] = c;
 }
 
 static bool tty_init_raw(tty_t* tty);
@@ -759,6 +759,7 @@ ic_private void tty_free(tty_t* tty) {
     tty_end_raw(tty);
     tty_done_raw(tty);
     tty_close_wakeup_channel(tty);
+    mem_free(tty->mem, tty->watch);
     if (tty->key_bytes != NULL) {
         sbuf_free(tty->key_bytes);
     }
@@ -784,7 +785,8 @@ ic_private bool tty_input_pending(const tty_t* tty) {
     if (tty == NULL) {
         return false;
     }
-    if (tty_code_pending(tty) || tty->cpush_count > 0 || tty_typeahead_replay_count(tty) > 0) {
+    if (tty_code_pending(tty) || tty->cpush_count > 0 ||
+        (!tty->defer_prepend && tty_typeahead_replay_count(tty) > 0)) {
         return true;
     }
     return tty_pending_bytes(tty) > 0;
@@ -929,6 +931,7 @@ static bool tty_read_from_fd(tty_t* tty, uint8_t* c) {
         *c = 0;
         ssize_t nread = read(tty->fd_in, (char*)c, 1);
         if (nread == 1) {
+            tty->defer_prepend = false;
             tty->lost_terminal = false;
             return true;
         }
@@ -958,36 +961,98 @@ static bool tty_read_from_fd(tty_t* tty, uint8_t* c) {
     }
 }
 
+ic_private bool tty_monitor_fd(tty_t* tty, int fd, bool enabled) {
+    if (tty == NULL || fd < 0) {
+        return false;
+    }
+    for (nfds_t i = 0; i < tty->watch_count; ++i) {
+        if (tty->watch[i + 2].fd != fd) {
+            continue;
+        }
+        if (!enabled) {
+            if (tty->ready.fd == fd) {
+                tty->ready.revents = 0;
+            }
+            --tty->watch_count;
+            memmove(&tty->watch[i + 2], &tty->watch[i + 3],
+                    sizeof(struct pollfd) * (tty->watch_count - i));
+        }
+        return true;
+    }
+    if (!enabled) {
+        return true;
+    }
+    // Reserve the first two entries for the terminal and its wake pipe.
+    const ssize_t count = (ssize_t)tty->watch_count + 3;
+    if (count <= 0 || count > SSIZE_MAX / ssizeof(struct pollfd)) {
+        return false;
+    }
+    struct pollfd* next = mem_realloc_tp(tty->mem, struct pollfd, tty->watch, count);
+    if (next == NULL) {
+        return false;
+    }
+    tty->watch = next;
+    tty->watch[tty->watch_count++ + 2] = (struct pollfd){fd, POLLIN, 0};
+    return true;
+}
+
+ic_private int tty_take_ready_fd(tty_t* tty, short* events) {
+    if (tty == NULL || tty->ready.revents == 0) {
+        return -1;
+    }
+    if (events != NULL) {
+        *events = tty->ready.revents;
+    }
+    tty->ready.revents = 0;
+    return tty->ready.fd;
+}
+
 typedef enum {
     TTY_EVENT_ERROR = -1,
     TTY_EVENT_INPUT = 1,
     TTY_EVENT_WAKE = 2,
 } tty_event_t;
 
-static tty_event_t tty_wait_for_tty_event(tty_t* tty) {
+static tty_event_t tty_wait_for_tty_event(tty_t* tty, int timeout_ms) {
     while (true) {
-        // poll, unlike select, has no FD_SETSIZE limit on descriptor numbers.
-        // A queued wakeup must not split escape sequences or terminal replies.
-        // Their timed reads also reach this blocking path when input is ready.
-        const bool have_wakeup = tty->wake_pipe_initialized && tty->readline_wakeup_enabled != 0;
-        struct pollfd fds[2] = {{tty->fd_in, POLLIN, 0},
-                                {have_wakeup ? tty->wake_pipe[0] : -1, POLLIN, 0}};
+        // The editor can run handlers between keys, never inside a multi-byte key or a paste.
+        const bool waking = tty->readline_wakeup_enabled != 0;
+        const bool have_wakeup = tty->wake_pipe_initialized && waking;
+        const nfds_t count =
+            waking && !tty->paste_mode && tty->ready.revents == 0 ? tty->watch_count : 0;
+        struct pollfd local[2];
+        struct pollfd* fds = count == 0 ? local : tty->watch;
+        fds[0] = (struct pollfd){tty->fd_in, POLLIN, 0};
+        fds[1] = (struct pollfd){have_wakeup ? tty->wake_pipe[0] : -1, POLLIN, 0};
 
-        int ready = poll(fds, 2, -1);
-        if (ready < 0) {
-            if (errno == EINTR) {
-                continue;
-            }
-            return TTY_EVENT_ERROR;
+        const int ready = poll(fds, count + 2, timeout_ms);
+        if (ready < 0 && errno == EINTR && timeout_ms < 0) {
+            continue;
         }
-
+        if (ready <= 0) {
+            return ready < 0 ? TTY_EVENT_ERROR : TTY_EVENT_WAKE;
+        }
         if (have_wakeup && (fds[1].revents & (POLLIN | POLLHUP)) != 0) {
             tty_drain_wakeup_pipe(tty);
             return TTY_EVENT_WAKE;
         }
-
         if ((fds[0].revents & (POLLIN | POLLHUP | POLLERR)) != 0) {
             return TTY_EVENT_INPUT;
+        }
+        for (nfds_t i = 2; i < count + 2; ++i) {
+            if (fds[i].revents != 0) {
+                // Let other ready handlers run even if this one leaves its input unread.
+                tty->ready = fds[i];
+                if (i < count + 1) {
+                    memmove(&fds[i], &fds[i + 1], sizeof(*fds) * (count + 1 - i));
+                    fds[count + 1] = tty->ready;
+                }
+                tty->readline_event = 1;
+                return TTY_EVENT_WAKE;
+            }
+        }
+        if ((fds[0].revents & POLLNVAL) != 0) {
+            return TTY_EVENT_ERROR;
         }
     }
 }
@@ -1001,7 +1066,7 @@ static bool tty_readc_blocking(tty_t* tty, uint8_t* c) {
     }
 
     while (true) {
-        tty_event_t event = tty_wait_for_tty_event(tty);
+        tty_event_t event = tty_wait_for_tty_event(tty, -1);
         if (event == TTY_EVENT_ERROR) {
             tty->lost_terminal = true;
             return false;
@@ -1051,19 +1116,9 @@ static bool tty_read_byte(tty_t* tty, uint8_t* c, long timeout_ms) {
         }
     }
 
-    const bool allow_wakeup = (tty->wake_pipe_initialized && tty->readline_wakeup_enabled != 0);
-    struct pollfd fds[2] = {{tty->fd_in, POLLIN, 0},
-                            {allow_wakeup ? tty->wake_pipe[0] : -1, POLLIN, 0}};
     const int poll_timeout =
         (timeout_ms > 0 ? (int)(timeout_ms > INT_MAX ? INT_MAX : timeout_ms) : 0);
-    if (poll(fds, 2, poll_timeout) > 0) {
-        if (allow_wakeup && (fds[1].revents & (POLLIN | POLLHUP)) != 0) {
-            tty_drain_wakeup_pipe(tty);
-            return false;
-        }
-        return tty_readc_blocking(tty, c);
-    }
-    return false;
+    return tty_wait_for_tty_event(tty, poll_timeout) == TTY_EVENT_INPUT && tty_read_from_fd(tty, c);
 }
 
 static tty_t* volatile sig_tty;  // read by signal handlers

@@ -969,6 +969,8 @@ void initialize_isocline() {
                     case IC_EDITOR_KEYMAP:
                         editor.mode_changed(*shell);
                         break;
+                    case IC_EDITOR_WAKE:
+                        return editor.handle_descriptor(*shell);
                     case IC_EDITOR_END:
                         editor.finish(*shell);
                         break;

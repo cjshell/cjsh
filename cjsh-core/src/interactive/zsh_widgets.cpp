@@ -28,6 +28,7 @@
 
 #include "zsh_editor.h"
 
+#include <poll.h>
 #include <algorithm>
 #include <cstddef>
 #include <cstdint>
@@ -85,6 +86,38 @@ void replace(const std::string& text, size_t pos) {
 
 bool queue_keys(std::string_view bytes) {
     return ic_prepend_raw_input(reinterpret_cast<const uint8_t*>(bytes.data()), bytes.size());
+}
+
+long key_timeout(Shell& owner) {
+    long timeout = 40;
+    const auto& variables = owner.get_interpreter()->get_variable_manager();
+    (void)numeric_utils::parse_long_strict(variables.get_variable_value("KEYTIMEOUT"), timeout);
+    return std::clamp(timeout, 0L, std::numeric_limits<long>::max() / 10) * 10;
+}
+
+// ZLE exposes every byte in KEYS, including the byte that ended an invalid character.
+size_t read_character(std::string& sequence, std::string& character, Shell& owner) {
+    std::mbstate_t state{};
+    size_t count = 0;
+    for (;;) {
+        if (count == sequence.size()) {
+            uint8_t byte = 0;
+            if (!ic_read_continuation_byte(key_timeout(owner), &byte)) {
+                break;
+            }
+            sequence += static_cast<char>(byte);
+        }
+        const auto length = std::mbrlen(sequence.data() + count, 1, &state);
+        ++count;
+        if (length == static_cast<size_t>(-1)) {
+            break;
+        }
+        if (length != static_cast<size_t>(-2)) {
+            character = sequence.substr(0, count);
+            break;
+        }
+    }
+    return count;
 }
 
 int move_line(long long count, bool up, std::optional<size_t>& column) {
@@ -372,7 +405,16 @@ void ZshEditor::begin(Shell& owner) {
     }
     (void)widgets();
     editing = true;
+    typed_character.clear();
     menu = {};
+    for (const auto& handler : handlers) {
+        if (!ic_monitor_fd(handler.fd, true)) {
+            print_error({ErrorType::INVALID_ARGUMENT,
+                         "zle",
+                         "cannot monitor file descriptor " + std::to_string(handler.fd),
+                         {}});
+        }
+    }
     keymap = "main";
     mark = 0;
     if (vi_recording) {
@@ -401,7 +443,75 @@ void ZshEditor::finish(Shell& owner) {
     if (functions.count("zle-line-finish")) {
         (void)invoke("zle-line-finish", owner);
     }
+    for (const auto& handler : handlers) {
+        (void)ic_monitor_fd(handler.fd, false);
+    }
     editing = false;
+}
+
+bool ZshEditor::handle_descriptor(Shell& owner) {
+    if (!editing || handlers.empty()) {
+        return false;
+    }
+    short events = 0;
+    const int fd = ic_take_ready_fd(&events);
+    if (fd < 0) {
+        return false;
+    }
+    const auto it = std::find_if(handlers.begin(), handlers.end(),
+                                 [fd](const auto& item) { return item.fd == fd; });
+    if (it == handlers.end() || (events & POLLNVAL)) {
+        (void)ic_monitor_fd(fd, false);
+        return false;
+    }
+
+    // Keep the registration for -FL. Wait for a replacement or the next edit
+    // before polling a descriptor that has no callable handler.
+    const auto widget = functions.find(it->name);
+    if (it->widget && widget == functions.end()) {
+        (void)ic_monitor_fd(fd, false);
+        return false;
+    }
+    if ((!it->widget || (!widget->second.builtin && widget->second.completion.empty())) &&
+        !owner.get_interpreter()->has_function(it->widget ? widget->second.function : it->name)) {
+        (void)ic_monitor_fd(fd, false);
+        return false;
+    }
+
+    std::vector<std::string> arguments{std::to_string(fd)};
+    if (!(events & POLLIN)) {
+        arguments.emplace_back(events & POLLHUP ? "hup" : "err");
+    }
+    if (it->widget) {
+        if (!pending_widget.empty()) {
+            last_widget = std::exchange(pending_widget, {});
+        }
+        last_keys.clear();
+        typed_character.clear();
+        // Copy the name because the widget can remove its own descriptor.
+        (void)invoke(std::string(it->name), owner, arguments);
+        // A nested edit leaves its final key in the interrupted key sequence.
+        if (!last_keys.empty()) {
+            key_prefix = std::exchange(last_keys, {});
+        }
+        return true;
+    }
+
+    const pipeline_status_utils::ScopedStatus saved_status;
+    arguments.insert(arguments.begin(), it->name);
+    const bool suspend = ic_suspend_readline_terminal();
+    try {
+        (void)owner.get_interpreter()->invoke_function(arguments);
+        std::cout.flush();
+        std::cerr.flush();
+    } catch (const std::exception& error) {
+        print_error({ErrorType::INVALID_ARGUMENT, "zle", error.what(), {}});
+    }
+    if (suspend) {
+        (void)ic_resume_readline_terminal();
+    }
+    refresh();
+    return true;
 }
 
 void ZshEditor::select_keymap(std::string name, Shell& owner) {
@@ -422,10 +532,12 @@ void ZshEditor::mode_changed(Shell& owner) {
 }
 
 bool ZshEditor::handle_key(std::uint32_t key, Shell& owner) {
+    typed_character.clear();
     if (!pending_widget.empty()) {
         last_widget = std::exchange(pending_widget, {});
     }
     if (key == IC_KEY_EVENT_INTERRUPT) {
+        key_prefix.clear();
         last_keys.clear();
         return ic_request_interrupt();
     }
@@ -452,9 +564,13 @@ bool ZshEditor::handle_key(std::uint32_t key, Shell& owner) {
         (IC_KEY_NO_MODS(key) >= IC_KEY_EVENT_BASE && key != IC_KEY_EVENT_DEVICE_STATUS)) {
         return false;
     }
-    std::string sequence(bytes, size);
-    const auto initial = sequence.size();
-    auto matched = bindings.end();
+    auto sequence = std::exchange(key_prefix, {});
+    const bool prefixed = !sequence.empty();
+    const size_t initial = prefixed ? sequence.size() + 1 : size;
+    sequence.append(bytes, size);
+    const bool multibyte =
+        !prefixed && static_cast<unsigned char>(sequence.front()) >= 0x80 && MB_CUR_MAX > 1;
+    auto matched = multibyte ? bindings.find(sequence.substr(0, 1)) : bindings.end();
     for (;;) {
         bool more = false;
         for (auto it = bindings.lower_bound(sequence); it != bindings.end(); ++it) {
@@ -477,12 +593,8 @@ bool ZshEditor::handle_key(std::uint32_t key, Shell& owner) {
         if (!more) {
             break;
         }
-        long timeout = 40;
-        const auto& variables = owner.get_interpreter()->get_variable_manager();
-        (void)numeric_utils::parse_long_strict(variables.get_variable_value("KEYTIMEOUT"), timeout);
-        timeout = std::clamp(timeout, 0L, std::numeric_limits<long>::max() / 10);
         ic_keycode_t next = IC_KEY_NONE;
-        if (!ic_read_next_key_timeout(timeout * 10, &next) || next == IC_KEY_NONE) {
+        if (!ic_read_next_key_timeout(key_timeout(owner), &next) || next == IC_KEY_NONE) {
             break;
         }
         bytes = ic_key_bytes(&size);
@@ -492,13 +604,21 @@ bool ZshEditor::handle_key(std::uint32_t key, Shell& owner) {
         }
         sequence.append(bytes, size);
     }
-    const size_t consumed = matched == bindings.end() ? initial : matched->first.size();
+    size_t consumed = matched == bindings.end() ? initial : matched->first.size();
+    const bool insert_byte = multibyte && matched != bindings.end() && !matched->second.macro &&
+                             matched->second.target == "self-insert";
+    if (insert_byte && sequence.size() == initial) {
+        consumed = read_character(sequence, typed_character, owner);
+        if (typed_character.empty()) {
+            typed_character = "?";
+        }
+    }
     if (sequence.size() > consumed) {
         (void)queue_keys(std::string_view(sequence).substr(consumed));
     }
     if (matched == bindings.end()) {
         macro_depth = 0;
-        if (key == IC_KEY_CTRL_C) {
+        if (prefixed || key == IC_KEY_CTRL_C) {
             last_keys = sequence.substr(0, consumed);
             (void)invoke("undefined-key", owner);
             return true;
@@ -515,7 +635,10 @@ bool ZshEditor::handle_key(std::uint32_t key, Shell& owner) {
     }
     // A widget can change its own binding or replace the active keymap.
     const auto binding = matched->second;
-    last_keys = matched->first;
+    last_keys = sequence.substr(0, consumed);
+    if (!binding.macro && binding.target == "self-insert" && !multibyte) {
+        typed_character = last_keys.front();
+    }
     if (binding.macro && binding.custom) {
         if (++macro_depth <= 20 && !binding.target.empty()) {
             (void)queue_keys(binding.target);
@@ -545,6 +668,7 @@ bool ZshEditor::handle_key(std::uint32_t key, Shell& owner) {
     }
     auto numeric = std::exchange(argument, {});
     const bool edit =
+        (insert_byte && (initial == 1 || typed_character != last_keys)) ||
         (target == "accept-line" && key == IC_KEY_LINEFEED) || target == "vi-repeat-change" ||
         target == "forward-char" || target == "backward-char" || target == "forward-word" ||
         target == "backward-word" || target == "kill-word" || target == "backward-kill-word" ||
@@ -619,12 +743,19 @@ int ZshEditor::invoke(const std::string& name, Shell& owner,
         (void)ic_resume_readline_terminal();
     }
     if (!previous) {
-        for (const auto& message : messages) {
-            (void)ic_queue_notification(message.c_str());
-        }
-        messages.clear();
+        refresh();
     }
-    if (!previous && (refresh_prompt || refresh_line)) {
+    --depth;
+    active = previous;
+    return result;
+}
+
+void ZshEditor::refresh() {
+    for (const auto& message : messages) {
+        (void)ic_queue_notification(message.c_str());
+    }
+    messages.clear();
+    if (refresh_prompt || refresh_line) {
         const bool reset = std::exchange(refresh_prompt, false);
         refresh_line = false;
         if (reset) {
@@ -635,9 +766,6 @@ int ZshEditor::invoke(const std::string& name, Shell& owner,
         (void)ic_current_loop_reset(nullptr, reset ? left_prompt.c_str() : nullptr,
                                     reset ? right_prompt.c_str() : nullptr);
     }
-    --depth;
-    active = previous;
-    return result;
 }
 
 void ZshEditor::erase(size_t first, size_t end, bool kill, bool backward) {
@@ -876,8 +1004,22 @@ int ZshEditor::run_builtin(const std::string& name, Shell& owner) {
         replace(line, line.size());
         return 0;
     }
-    if (name == "self-insert" || name == "magic-space") {
-        return insert(name == "magic-space" ? " " : active->keys, count);
+    if (name == "magic-space") {
+        return insert(" ", count);
+    }
+    if (name == "self-insert") {
+        if (typed_character.empty() && !active->keys.empty()) {
+            std::string sequence(1, active->keys.back());
+            if (MB_CUR_MAX == 1 || static_cast<unsigned char>(sequence.front()) < 0x80) {
+                typed_character = sequence;
+            } else {
+                (void)read_character(sequence, typed_character, owner);
+                if (typed_character.empty()) {
+                    return 1;
+                }
+            }
+        }
+        return insert(typed_character, count);
     }
     if (name == "kill-buffer") {
         erase(0, buffer().size(), true, false);

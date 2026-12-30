@@ -3134,6 +3134,7 @@ def _part_3(binary: str) -> None:
     )
     typeahead_cases = [
         ("typeahead_capture_empty", b"", "terminal-active"),
+        ("typeahead_descriptor_wakeup", b"", "descriptor-ready"),
         ("typeahead_capture_paste_wakeup", b"[201~", "paste-ended"),
         ("typeahead_capture_return", b"captured return\r", "captured return"),
         (

@@ -40,6 +40,7 @@
 #include "keycodes.h"
 
 #include <errno.h>
+#include <poll.h>
 #include <pthread.h>
 #include <sys/select.h>  // IWYU pragma: keep
 #include <sys/time.h>    // IWYU pragma: keep
@@ -713,6 +714,34 @@ static int run_history_probe_case(const char* scenario) {
     return 0;
 }
 
+static int run_descriptor_wakeup_case(void) {
+    ic_env_t* env = ic_get_env();
+    int channel[2];
+    if (env == NULL || env->tty == NULL || !tty_start_raw(env->tty) || pipe(channel) < 0) {
+        return 9;
+    }
+    const uint8_t start[] = "\x1b[200~";
+    const uint8_t end[] = "\x1b[201~";
+    code_t key;
+    short events = 0;
+    (void)tty_replay_typeahead(env->tty, start, sizeof(start) - 1);
+    const bool deferred = tty_read_timeout(env->tty, -1, &key) && key == IC_KEY_PASTE_START &&
+                          ic_monitor_fd(channel[0], true) && ic_monitor_fd(channel[0], true) &&
+                          write(channel[1], "x", 1) == 1 && !tty_read_timeout(env->tty, 10, &key) &&
+                          ic_take_ready_fd(NULL) == -1;
+    (void)tty_replay_typeahead(env->tty, end, sizeof(end) - 1);
+    const bool ready = tty_read_timeout(env->tty, -1, &key) && key == IC_KEY_PASTE_END &&
+                       tty_read_timeout(env->tty, 1000, &key) && key == IC_KEY_EVENT_READLINE &&
+                       ic_take_ready_fd(&events) == channel[0] && (events & POLLIN) &&
+                       ic_take_ready_fd(NULL) == -1;
+    const bool removed = ic_monitor_fd(channel[0], false) && !tty_read_timeout(env->tty, 10, &key);
+    close(channel[0]);
+    close(channel[1]);
+    tty_end_raw(env->tty);
+    emit_result(deferred && ready && removed ? "descriptor-ready" : "descriptor-error");
+    return 0;
+}
+
 static int run_paste_wakeup_case(void) {
     ic_env_t* env = ic_get_env();
     if (env == NULL || env->tty == NULL || !tty_start_raw(env->tty)) {
@@ -882,6 +911,9 @@ static int run_case(const char* scenario) {
         emit_result(!captured && !tty_lost_terminal(env->tty) ? "terminal-active"
                                                               : "terminal-lost");
         return 0;
+    }
+    if (strcmp(scenario, "typeahead_descriptor_wakeup") == 0) {
+        return run_descriptor_wakeup_case();
     }
     if (strcmp(scenario, "typeahead_capture_paste_wakeup") == 0) {
         return run_paste_wakeup_case();

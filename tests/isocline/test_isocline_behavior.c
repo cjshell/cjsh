@@ -2482,6 +2482,7 @@ struct tty_s {
     stringbuf_t* key_bytes;
     bool reading_key;
     bool key_from_queue;
+    bool defer_prepend;
 };
 
 static bool test_tty_escape_delay_setting(void) {
@@ -2549,6 +2550,48 @@ static bool test_tty_replay_keeps_zero_bytes(void) {
     EXPECT_TRUE(tty_readc_noblock(&tty_probe, &next, 0) && next == 'b', "preserve the last byte");
     EXPECT_TRUE(tty_typeahead_replay_count(&tty_probe) == 0, "empty the queue after the last byte");
     sbuf_free(tty_probe.typeahead_replay);
+    return true;
+}
+
+static bool test_tty_continuation_wakeup(void) {
+    ic_env_t* env = ensure_env();
+    EXPECT_TRUE(env != NULL, "initialize the editor");
+    struct tty_s tty = {0};
+    tty.fd_in = -1;
+    tty.readline_event = 1;
+    tty_cpush_char(&tty, 0);
+    tty_t* saved = env->tty;
+    env->tty = &tty;
+    uint8_t byte = 1;
+    const bool read = !ic_read_continuation_byte(0, NULL) && ic_read_continuation_byte(0, &byte);
+    env->tty = saved;
+    EXPECT_TRUE(read && byte == 0 && tty.readline_event == 1,
+                "read a NUL byte before the pending editor notification");
+    return true;
+}
+
+static bool test_tty_deferred_callback_input(void) {
+    struct tty_s tty = {0};
+    int channel[2];
+    EXPECT_TRUE(pipe(channel) == 0, "open an input pipe");
+    tty.fd_in = channel[0];
+    tty.typeahead_replay = new_stringbuf();
+    const uint8_t bytes[] = {'a', 0, 'b'};
+    uint8_t next = 0;
+    bool ordered = tty_prepend_input(&tty, bytes, sizeof(bytes));
+    tty_defer_prepended_input(&tty);
+    ordered = ordered && !tty_input_pending(&tty) && !tty_readc_noblock(&tty, &next, 0) &&
+              tty_prepended_count(&tty) == sizeof(bytes) && write(channel[1], "xy", 2) == 2 &&
+              tty_readc_noblock(&tty, &next, 0) && next == 'x';
+    for (size_t i = 0; i < sizeof(bytes); ++i) {
+        ordered = ordered && tty_readc_noblock(&tty, &next, 0) && next == bytes[i];
+    }
+    ordered = ordered && tty_prepended_count(&tty) == 0 && tty_readc_noblock(&tty, &next, 0) &&
+              next == 'y' && !tty_input_pending(&tty);
+    close(channel[0]);
+    close(channel[1]);
+    sbuf_free(tty.typeahead_replay);
+    EXPECT_TRUE(ordered, "read one terminal byte before the input from a descriptor callback");
     return true;
 }
 
@@ -6930,6 +6973,8 @@ static const test_case_t kTests[] = {
     {"push_raw_input_preconditions", test_push_raw_input_preconditions},
     {"tty_character_pushback_capacity_guard", test_tty_character_pushback_capacity_guard},
     {"tty_replay_keeps_zero_bytes", test_tty_replay_keeps_zero_bytes},
+    {"tty_continuation_wakeup", test_tty_continuation_wakeup},
+    {"tty_deferred_callback_input", test_tty_deferred_callback_input},
     {"tty_discards_both_pushback_queues", test_tty_discards_both_pushback_queues},
     {"push_raw_input_null_pointer_rejected", test_push_raw_input_null_pointer_rejected},
     {"tty_capture_pending_raw_preconditions", test_tty_capture_pending_raw_preconditions},

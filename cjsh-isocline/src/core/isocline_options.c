@@ -1411,6 +1411,16 @@ ic_public void ic_set_default_highlighter(ic_highlight_fun_t* highlighter, void*
     env->highlighter_arg = arg;
 }
 
+ic_public bool ic_monitor_fd(int fd, bool enabled) {
+    ic_env_t* env = ic_get_env();
+    return env != NULL && tty_monitor_fd(env->tty, fd, enabled);
+}
+
+ic_public int ic_take_ready_fd(short* events) {
+    ic_env_t* env = ic_get_env();
+    return env == NULL ? -1 : tty_take_ready_fd(env->tty, events);
+}
+
 ic_public void ic_set_editor_callback(ic_editor_fun_t* callback, void* arg) {
     ic_env_t* env = ic_get_env();
     if (env != NULL) {
