@@ -109,7 +109,7 @@ def run(binary: str) -> None:
             assert records(history)[-1][1]["cwd"] == str(parent.resolve())
 
             start = len(session.output)
-            session.write(b"\x12DH_")
+            session.write(b"\x12echo DH_")
             session.wait_for_normalized(b"2 matches found", start)
             session.wait_for_normalized(b"scope directory - nested off", start)
             start = len(session.output)
@@ -139,7 +139,7 @@ def run(binary: str) -> None:
             session.wait_for_normalized(b"cjsh>", start)
             command("cd " + shlex.quote(str(empty)))
             start = len(session.output)
-            session.write(b"\x12DH_")
+            session.write(b"\x12echo DH_")
             session.wait_for_normalized(b"No matches found", start)
             start = len(session.output)
             session.write(b"\x1bd")
@@ -154,7 +154,7 @@ def run(binary: str) -> None:
             # Parent scope includes ancestors and remains temporary on cancel and acceptance.
             command("cd " + shlex.quote(str(child)))
             start = len(session.output)
-            session.write(b"\x12DH_")
+            session.write(b"\x12echo DH_")
             session.wait_for_normalized(b"2 matches found", start)
             session.wait_for_normalized(b"nested off - parents off", start)
             start = len(session.output)
@@ -168,7 +168,7 @@ def run(binary: str) -> None:
             session.wait_for_normalized(b"History parent directories is currently disabled.", start)
 
             start = len(session.output)
-            session.write(b"\x12DH_")
+            session.write(b"\x12echo DH_")
             session.wait_for_normalized(b"2 matches found", start)
             start = len(session.output)
             session.write(b"\x1bP")
@@ -182,7 +182,7 @@ def run(binary: str) -> None:
 
             command("cjshopt history-directory-parents enable")
             start = len(session.output)
-            session.write(b"\x12DH_")
+            session.write(b"\x12echo DH_")
             session.wait_for_normalized(b"4 matches found", start)
             start = len(session.output)
             session.write(b"\x1bp")
@@ -222,7 +222,7 @@ def run(binary: str) -> None:
             session.run_command(("source " + shlex.quote(str(rc))).encode())
             session.run_command(("cd " + shlex.quote(str(child))).encode())
             start = len(session.output)
-            session.write(b"\x12DH_")
+            session.write(b"\x12echo DH_")
             session.wait_for_normalized(b"4 matches found", start)
             session.wait_for_normalized(b"scope directory - nested on - parents on", start)
             start = len(session.output)

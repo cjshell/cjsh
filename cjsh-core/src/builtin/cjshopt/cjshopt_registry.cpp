@@ -216,7 +216,7 @@ const std::vector<CjshoptSubcommandDescriptor>& cjshopt_subcommands() {
                        {ic_scrollbars_are_enabled, ic_enable_scrollbars, "Scrollbars", true}),
         cjshopt_toggle(
             "line-numbers-continuation", "Appearance:", 29,
-            {"Keep line numbers when a continuation prompt is active.",
+            {"Keep line numbers when a continuation prompt is active (default: on).",
              "Control line numbers during continuation prompts",
              "Show line numbers with continuation prompts",
              "Hide line numbers when a continuation prompt is active"},

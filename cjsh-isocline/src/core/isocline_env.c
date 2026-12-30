@@ -182,7 +182,7 @@ static ic_env_t* ic_env_create(void) {
     env->show_scrollbars = true;                // input and menu scrollbars
     env->relative_line_numbers = false;         // absolute numbering by default
     env->highlight_current_line_number = true;  // highlight current line number by default
-    env->allow_line_numbers_with_continuation_prompt = false;  // keep legacy suppression by default
+    env->allow_line_numbers_with_continuation_prompt = true;  // keep line numbers with PS2
     env->replace_prompt_line_with_line_number = false;  // keep final prompt line visible by default
     (void)ic_env_apply_line_wrap_marker(env, NULL);     // default soft-wrap indicator
     env->word_wrap = true;

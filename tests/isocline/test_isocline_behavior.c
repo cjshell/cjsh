@@ -415,16 +415,8 @@ static bool test_line_number_continuation_prompt_toggle(void) {
         return false;
     }
 
-    env->allow_line_numbers_with_continuation_prompt = false;
-    bool prev = ic_enable_line_numbers_with_continuation_prompt(true);
-    EXPECT_FALSE(
-        prev,
-        "enabling line numbers with continuation prompts should report previously disabled state");
-    EXPECT_TRUE(env->allow_line_numbers_with_continuation_prompt,
-                "environment flag should mirror requested enablement");
     EXPECT_TRUE(ic_line_numbers_with_continuation_prompt_are_enabled(),
-                "getter should report enabled state");
-
+                "line numbers with continuation prompts should default to on");
     bool prev_disable = ic_enable_line_numbers_with_continuation_prompt(false);
     EXPECT_TRUE(
         prev_disable,
@@ -433,6 +425,15 @@ static bool test_line_number_continuation_prompt_toggle(void) {
                  "environment flag should be cleared after disabling");
     EXPECT_FALSE(ic_line_numbers_with_continuation_prompt_are_enabled(),
                  "getter should report disabled state");
+
+    bool prev = ic_enable_line_numbers_with_continuation_prompt(true);
+    EXPECT_FALSE(
+        prev,
+        "enabling line numbers with continuation prompts should report previously disabled state");
+    EXPECT_TRUE(env->allow_line_numbers_with_continuation_prompt,
+                "environment flag should mirror requested enablement");
+    EXPECT_TRUE(ic_line_numbers_with_continuation_prompt_are_enabled(),
+                "getter should report enabled state");
 
     return true;
 }

@@ -4954,7 +4954,7 @@ def _part_6(binary: str) -> None:
             "expanded completion menu should keep its footer inside a short viewport, got "
             f"normalized_output={normalized_comp_multiline_replacement_output!r}"
         )
-    preview_menu_prefix = "pty> m02 first line\n   > m02 second line\nCompletions"
+    preview_menu_prefix = "pty> m02 first line\n  2| m02 second line\nCompletions"
     preview_menu = normalized_comp_multiline_replacement_output.rsplit(preview_menu_prefix, 1)[-1]
     entries = re.findall(r"^[ →>]+m\d{2}\b", preview_menu.split("esc:cancel)", 1)[0], re.M)
     if len(entries) != 2:

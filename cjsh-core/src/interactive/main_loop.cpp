@@ -950,6 +950,7 @@ void initialize_isocline() {
     ic_set_unhandled_key_handler(handle_runoff_bind, nullptr);
     if (config::is_zsh_mode()) {
         (void)ic_enable_brace_insertion(false);
+        (void)ic_enable_line_numbers_with_continuation_prompt(false);
         ic_set_editor_callback(
             [](ic_editor_event_t event, ic_keycode_t key, void*) {
                 if (!shell || !config::is_zsh_mode() ||

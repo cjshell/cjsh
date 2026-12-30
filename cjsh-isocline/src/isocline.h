@@ -1170,8 +1170,8 @@ bool ic_line_numbers_are_enabled(void);
 bool ic_line_numbers_are_relative(void);
 
 /// Allow line numbers to remain visible even when a continuation prompt marker is configured.
-/// When disabled (default), setting a continuation prompt hides multiline line numbers.
-/// Returns the previous state.
+/// When enabled (default), multiline line numbers stay visible even when a continuation prompt
+/// is set. Returns the previous state.
 bool ic_enable_line_numbers_with_continuation_prompt(bool enable);
 
 /// Returns whether line numbers stay visible when a continuation prompt is set.

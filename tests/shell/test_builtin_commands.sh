@@ -915,6 +915,7 @@ history-search-case|History search case sensitivity is currently disabled.
 set-history-max|History file retains up to 5000 entries.
 menu-highlighting|Menu highlighting mode is currently single (default: highlight only the selected item).
 word-wrap|Word wrapping is currently enabled.
+line-numbers-continuation|Line numbers with continuation prompts is currently enabled.
 EOF
 
 while IFS='|' read -r setting value expected warning; do

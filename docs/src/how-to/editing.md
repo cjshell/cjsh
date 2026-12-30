@@ -71,13 +71,14 @@ Line numbers appear in multiline input and can be absolute or relative:
 ```bash
 cjshopt line-numbers absolute|relative|off|status   # default absolute
 cjshopt current-line-number-highlight on|off|status
-cjshopt line-numbers-continuation on|off|status
+cjshopt line-numbers-continuation on|off|status     # default on
 cjshopt line-numbers-replace-prompt on|off|status
 ```
 
-A custom continuation prompt normally suppresses line numbers. Turn them back on with
-`line-numbers-continuation on`. `line-numbers-replace-prompt on` puts the number gutter on the final
-prompt row instead of above it, which is handy when your prompt renders a banner.
+Line numbers stay visible when a continuation prompt is active by default. Disable them for
+continuation prompts with `line-numbers-continuation off`. `line-numbers-replace-prompt on` puts
+the number gutter on the final prompt row instead of above it, which is handy when your prompt
+renders a banner.
 
 ## Whitespace, wrapping, and braces
 
