@@ -49,6 +49,7 @@
 #include "builtin.h"
 #include "cjsh_filesystem.h"
 #include "control_flow.h"
+#include "dialect_builtins.h"
 #include "dialect_syntax.h"
 #include "error_out.h"
 #include "exec.h"
@@ -143,7 +144,10 @@ std::string arithmetic_text(std::string_view source, size_t begin, size_t end) {
     std::string result;
     for (size_t i = begin; i < end; ++i) {
         if (source[i] == '\\' && i + 1 < end) {
-            if (source[i + 1] != '\n') {
+            if (config::active_profile().grammar.literal_arithmetic_quotes &&
+                std::string_view("$`\"\\").find(source[i + 1]) != std::string_view::npos) {
+                result += source[i + 1];
+            } else if (source[i + 1] != '\n') {
                 result.append(source.substr(i, 2));
             }
             ++i;
@@ -155,15 +159,18 @@ std::string arithmetic_text(std::string_view source, size_t begin, size_t end) {
 }
 
 std::string substitution_output(std::string value) {
-    if (!config::dialect_policy().expansion.retain_nul) {
+    const auto policy = config::dialect_policy().expansion.substitution_nul;
+    if (policy != config::SubstitutionNul::Retain) {
         const auto nul = std::remove(value.begin(), value.end(), '\0');
         if (nul != value.end()) {
             value.erase(nul, value.end());
-            print_error({ErrorType::UNKNOWN_ERROR,
-                         ErrorSeverity::WARNING,
-                         "warning",
-                         "command substitution: ignored null byte in input",
-                         {}});
+            if (policy == config::SubstitutionNul::Warn) {
+                print_error({ErrorType::UNKNOWN_ERROR,
+                             ErrorSeverity::WARNING,
+                             "warning",
+                             "command substitution: ignored null byte in input",
+                             {}});
+            }
         }
     }
     return string_utils::trim_trailing_newlines_copy(std::move(value));
@@ -184,11 +191,11 @@ std::string_view ShellScriptInterpreter::substitution_text(const syntax::WordPar
                                      : std::string_view();
 }
 
-// The compatibility dialects apply current aliases when a substitution runs.
 // A second read can change the body if an alias applies or a newline separates commands.
 ShellScriptInterpreter::SubstitutionRead ShellScriptInterpreter::substitution_read(
     const syntax::List& body, std::string_view text) {
-    if (config::dialect_policy().expansion.expand_command_aliases ||
+    if (config::dialect_policy().expansion.aliases !=
+            config::AliasExpansion::SeparateSubstitutions ||
         !shell->get_shell_option(ShellOption::ExpandAliases)) {
         return SubstitutionRead::Tree;
     }
@@ -444,8 +451,8 @@ bool ShellScriptInterpreter::try_inline_substitution(const syntax::List& body,
         return false;
     }
     const std::string& name = args.front();
-    if ((name != "echo" && name != "printf") || has_function(name) ||
-        shell->get_aliases().count(name) != 0 ||
+    if ((name != "echo" && name != "printf") || !builtin_has_flag(name, kFlagFastStandalone) ||
+        has_function(name) || shell->get_aliases().count(name) != 0 ||
         (shell->get_builtins() != nullptr && shell->get_builtins()->is_builtin_disabled(name))) {
         return false;
     }
@@ -512,6 +519,11 @@ bool ShellScriptInterpreter::try_spawn_substitution(const syntax::List& body,
                                                     int& status) {
     if (shell->get_shell_option(ShellOption::Xtrace) ||
         shell->get_shell_option(ShellOption::Noexec)) {
+        return false;
+    }
+    // Command preparation can load a function in the child. Spawning an executable
+    // directly would bypass that step or apply its effects to the parent.
+    if (const auto* search = config::active_profile().search; search && search->prepare_command) {
         return false;
     }
     const auto* pipeline = single_command_pipeline(body);
@@ -698,6 +710,9 @@ bool ShellScriptInterpreter::try_spawn_substitution(const syntax::List& body,
         int fd = redirect.fd;
         int target = -1;
         if (type == CommandRedirectionType::Duplicate) {
+            if (config::active_profile().grammar.single_digit_descriptors && value.size() != 1) {
+                return false;
+            }
             if (fd < 0) {
                 fd = redirect.op == ">&" ? STDOUT_FILENO : STDIN_FILENO;
             }
@@ -736,6 +751,10 @@ bool ShellScriptInterpreter::try_spawn_substitution(const syntax::List& body,
         return false;
     }
 
+    if (!prepared_redirs.redirection_order.empty() &&
+        !cjsh_filesystem::PrivateFd::preserve(prepared_redirs)) {
+        return false;
+    }
     auto captured = exec_utils::spawn_external_with_stdout_capture(
         args, exec_path, prepared_redirs.redirection_order);
     if (!captured) {
@@ -827,6 +846,9 @@ bool ShellScriptInterpreter::evaluate_arithmetic_part(const syntax::WordPart& pa
         trace_arithmetic_command(expression);
     }
     const auto describe = [&](const std::runtime_error& error) {
+        if (const auto format = config::active_profile().diagnostics.arithmetic) {
+            return format(error.what(), expression);
+        }
         return std::string(error.what()) + " while evaluating $((" +
                arithmetic_text(source, begin, end) + "))";
     };
@@ -867,7 +889,8 @@ int ShellScriptInterpreter::execute_nofork_substitution(
                 shell->set_shell_option(ShellOption::Errexit, errexit);
             }
         } scope{*this, shell->get_shell_option(ShellOption::Errexit)};
-        if (config::dialect_policy().execution.clear_substitution_errexit &&
+        if (config::dialect_policy().execution.substitution_errexit ==
+                config::SubstitutionErrexit::ClearUnlessRequested &&
             !shell->get_shell_option(ShellOption::InheritErrexit)) {
             shell->set_shell_option(ShellOption::Errexit, false);
         }

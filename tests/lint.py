@@ -52,7 +52,6 @@ CORE_LINE_LIMIT = 2000
 # Lower each cap as the file shrinks. Remove the entry when the file meets the limit.
 CORE_LINE_EXCEPTIONS = {
     "cjsh-core/src/interactive/completion/cjsh_completions.cpp": 2476,
-    "cjsh-core/src/shell/cjsh_filesystem.cpp": 2181,
 }
 # These implementation fragments require their owner's private types and macros.
 # Analyze them through that translation unit, not as independent C programs.

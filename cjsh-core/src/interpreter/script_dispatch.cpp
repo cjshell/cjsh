@@ -135,8 +135,10 @@ void exec_command_file(const std::vector<std::string>& args, const char* cached_
         c_args.front() = name_buffer.data();
     }
     auto script_path = resolve_script_path(args.front(), cached_path);
+    const bool own_interpreter = config::dialect_policy().execution.interpret_executable_text;
     if (script_path.empty()) {
-        if (path_has_no_entry_for(args.front())) {
+        // execvp can invoke the system shell even when the profile selects this interpreter.
+        if (own_interpreter || path_has_no_entry_for(args.front())) {
             errno = ENOENT;
         } else {
             (void)execvp(args.front().c_str(), c_args.data());
@@ -151,6 +153,24 @@ void exec_command_file(const std::vector<std::string>& args, const char* cached_
     }
     if (file_is_binary(script_path)) {
         errno = ENOEXEC;
+        return;
+    }
+    if (own_interpreter) {
+        const auto executable = cjsh_filesystem::running_executable_path();
+        if (executable.empty()) {
+            errno = ENOEXEC;
+            return;
+        }
+        const char* path = std::getenv("PATH");
+        if (path && !*path && args.front().find('/') == std::string::npos) {
+            script_path = args.front();
+        }
+        std::vector<std::string> shell_args{executable, "--dialect", config::shell_dialect_name(),
+                                            "--", std::move(script_path)};
+        shell_args.insert(shell_args.end(), args.begin() + 1, args.end());
+        auto argv = cjsh_env::build_exec_argv(shell_args);
+        (void)execve(executable.c_str(), argv.data(),
+                     environment.empty() ? environ : environment.data());
         return;
     }
     // sh, bash, and zsh read a leading '-' or '+' as an option.

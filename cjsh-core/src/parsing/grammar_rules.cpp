@@ -48,6 +48,7 @@ bool same_grammar(const GrammarRules& left, const GrammarRules& right) {
     const GrammarFlags& a = left;
     const GrammarFlags& b = right;
     return left.dialect == right.dialect && left.parameter_syntax == right.parameter_syntax &&
+           left.word_ending_operator == right.word_ending_operator &&
            left.pattern_syntax == right.pattern_syntax && left.validation == right.validation &&
            std::memcmp(&a, &b, sizeof(GrammarFlags)) == 0;
 }
@@ -70,7 +71,7 @@ GrammarRules with_runtime_extensions(GrammarRules rules) {
         rules.empty_compound_list = true;
     }
     // Execution reads extglob groups in both dialects. Expansion checks the option.
-    rules.extended_glob = true;
+    rules.extended_glob = rules.extended_glob || rules.diagnose_extensions;
     if (rules.validation) {
         rules.validation->prepare_execution(rules);
     }

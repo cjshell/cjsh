@@ -801,10 +801,25 @@ def check_registry(binary, enabled, check):
     if rc or errors:
         raise AssertionError(f"cannot read dialect help: {errors!r}")
     selectors = help_text.split("<", 1)[1].split(">", 1)[0].split("|")
+    rc, output, errors = run(binary, [*flags, "--dialect", "missing-dialect"], "echo unexpected")
+    suggestions = [line[4:] for line in errors.splitlines() if line.startswith("Use ")]
+    if rc != 2 or output or "invalid dialect: missing-dialect" not in errors:
+        raise AssertionError(f"Expected a list of valid selectors. Got {(rc, output, errors)!r}")
+    expected = " or ".join(selectors)
+    if len(selectors) > 2:
+        expected = ", ".join([*selectors[:-1], "or " + selectors[-1]])
+    # The POSIX invocation suppresses diagnostic suggestions.
+    expected_list = [] if default == "posix" else [expected]
+    if suggestions != expected_list:
+        raise AssertionError(f"Expected {expected_list!r} in the error. Got {suggestions!r}")
     for name in enabled:
         if name not in selectors:
             raise AssertionError(f"missing selector {name} in {selectors!r}")
         check("select a configured dialect", STATUS, name + "\n", name)
+        check("list compiled dialects and preserve the active dialect",
+              "cjshopt dialect --list; " + STATUS, "\n".join([*enabled, name, ""]), name)
+        check("reject extra list arguments", "cjshopt dialect --list bad", "", name,
+              status=2, error="--list does not accept additional arguments")
         cases = MODULES / name / "cases.txt"
         if cases.is_file():
             for label, script, status, output in read_cases(cases):
@@ -856,7 +871,11 @@ def main(binary, enabled):
             print(f"FAIL {session} {name}\n  expected {brief.repr((status, stdout, error))}"
                   f"\n  got {brief.repr(actual)}")
 
-    enabled = enabled or list(PROBES)
+    if not enabled:
+        rc, output, errors = run(binary, ["--no-config", "--no-sh-warning"], "cjshopt dialect --list")
+        if rc or errors or not output:
+            raise AssertionError(f"Cannot list compiled dialects. {errors!r}")
+        enabled = output.splitlines()
     check_registry(binary, enabled, check)
     check_builtin_overrides(check, enabled)
     check_array_writers(check, enabled)

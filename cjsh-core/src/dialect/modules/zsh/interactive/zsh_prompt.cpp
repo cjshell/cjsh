@@ -199,7 +199,7 @@ class ZshPrompt {
             case 'g':
                 return static_cast<int>(getegid()) == count;
             case 'e':
-                return static_cast<int>(shell->dialect_state.evaluations.size()) >= count;
+                return static_cast<int>(shell->dialect_state.evaluations().size()) >= count;
             case 'j':
                 return static_cast<int>(JobManager::instance().get_all_jobs().size()) >= count;
             case 'V':
@@ -306,13 +306,13 @@ class ZshPrompt {
                 output += cjsh_env::get_shell_variable_value("SHLVL");
                 break;
             case 'e':
-                output += std::to_string(shell->dialect_state.evaluations.size());
+                output += std::to_string(shell->dialect_state.evaluations().size());
                 break;
             case 'x':
             case 'N': {
                 std::string name;
-                for (auto it = shell->dialect_state.evaluations.rbegin();
-                     it != shell->dialect_state.evaluations.rend(); ++it) {
+                for (auto it = shell->dialect_state.evaluations().rbegin();
+                     it != shell->dialect_state.evaluations().rend(); ++it) {
                     if (!it->name.empty() && (code == 'N' || it->context == "file")) {
                         name = it->name;
                         break;
@@ -483,7 +483,7 @@ std::string decode_zsh_prompt(std::string text, bool use_options) {
     const pipeline_status_utils::ScopedStatus saved;
     if (use_options && !config::secure_mode && shell->get_shell_option(ShellOption::PromptSubst) &&
         shell->get_interpreter() && text.find_first_of("$`\\") != std::string::npos) {
-        text = shell->get_interpreter()->expand_zsh_prompt(std::move(text));
+        text = shell->get_interpreter()->expand_prompt_substitutions(std::move(text));
     }
     return ZshPrompt(text, !use_options || shell->get_shell_option(ShellOption::PromptPercent),
                      use_options && shell->get_shell_option(ShellOption::PromptBang))

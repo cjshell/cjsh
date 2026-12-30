@@ -48,7 +48,7 @@ bool evaluate_unary_condition(const std::string& op, const std::string& operand)
         }
         if (const auto* mapping = config::active_profile().options) {
             const auto entry = mapping->by_name(operand);
-            return entry && shell && shell->get_shell_option(entry->option) != entry->inverted;
+            return entry && shell && entry->enabled(*shell);
         }
 
         const auto option = parse_shell_option(operand);

@@ -38,8 +38,11 @@
 #include "shell_dialect.h"
 #include "shell_env.h"
 
-void config::append_zsh_message(std::ostream& out, const ErrorInfo& error, std::string_view source,
+bool config::append_zsh_message(std::ostream& out, const ErrorInfo& error, std::string_view source,
                                 size_t line) {
+    if (error.type != ErrorType::UNKNOWN_ERROR) {
+        return false;
+    }
     const auto* frame = shell ? shell->dialect_state.active_frame() : nullptr;
     if (frame) {
         source = frame->name;
@@ -65,4 +68,5 @@ void config::append_zsh_message(std::ostream& out, const ErrorInfo& error, std::
         out << line << ':';
     }
     out << ' ' << prompt::caret_notation(error.message, true);
+    return true;
 }

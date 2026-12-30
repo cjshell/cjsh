@@ -99,9 +99,14 @@ enum class ReadInputStatus : std::uint8_t {
     Error,
 };
 
-struct ReadOptions {
+struct ReadOptions : ReadLineOptions {
+    ReadOptions() = default;
+    explicit ReadOptions(ReadLineOptions line)
+        : ReadLineOptions(std::move(line)), validate_at_assignment(true) {
+    }
+
+    bool validate_at_assignment = false;
     bool from_stack = false;
-    bool raw_mode = false;
     bool exact_nchars = false;
     bool silent = false;
     bool use_readline = false;
@@ -109,7 +114,6 @@ struct ReadOptions {
     bool query = false;
     char echo = 0;
     int nchars = -1;
-    std::string prompt;
     std::string initial_text;
     std::optional<std::string> array_name;
     std::string delim = kDefaultDelimiter;
@@ -337,7 +341,9 @@ int parse_read_options(const std::vector<std::string>& args, size_t& start_index
                 options.explicit_fd = true;
                 if (!numeric_utils::parse_int_strict(option_value, options.input_fd) ||
                     options.input_fd < 0 ||
-                    (!options.from_stack && fcntl(options.input_fd, F_GETFD) < 0)) {
+                    (!options.from_stack &&
+                     (cjsh_filesystem::PrivateFd::contains(options.input_fd) ||
+                      fcntl(options.input_fd, F_GETFD) < 0))) {
                     print_error({ErrorType::INVALID_ARGUMENT,
                                  kReadCommandName,
                                  "invalid file descriptor: " + option_value,
@@ -388,6 +394,11 @@ int poll_input_events(const InputWait& wait, int input_fd, int timeout_ms) {
 }
 
 bool input_is_ready(int input_fd) {
+    if (pending_script_input(input_fd)) {
+        return true;
+    }
+    // After the first consumer, the channel owns the remaining bytes.
+    input_fd = script_input_fd(input_fd);
     const int events = poll_input_events(InputWait(read_interrupted), input_fd, 0);
     if (events < 0) {
         return false;
@@ -449,23 +460,24 @@ ReadInputStatus collect_input(const ReadOptions& options, std::string& input) {
                        std::chrono::duration<double>(options.timeout_seconds));
     }
 
-    if (options.has_timeout || g_read_cache.fd != options.input_fd) {
+    int input_fd = script_input_fd(options.input_fd);
+    if (options.has_timeout || g_read_cache.fd != input_fd) {
         read_command_flush_buffer();
     }
 
-    ScopedReadTerminalMode terminal_mode(options.input_fd, options.silent, options.nchars > 0);
+    ScopedReadTerminalMode terminal_mode(input_fd, options.silent, options.nchars > 0);
 
     bool timed_out = false;
     bool reached_eof = false;
     int read_error = 0;
-    bool buffered_file = (g_read_cache.fd == options.input_fd);
+    bool buffered_file = (g_read_cache.fd == input_fd);
     if (!buffered_file && !options.has_timeout) {
         struct stat input_stat{};
         // Pipes and terminals must leave subsequent readers' bytes in the kernel.
         // Only seekable regular files can safely restore unread buffered bytes.
-        if (fstat(options.input_fd, &input_stat) == 0 && S_ISREG(input_stat.st_mode) &&
-            lseek(options.input_fd, 0, SEEK_CUR) >= 0) {
-            g_read_cache.fd = options.input_fd;
+        if (fstat(input_fd, &input_stat) == 0 && S_ISREG(input_stat.st_mode) &&
+            lseek(input_fd, 0, SEEK_CUR) >= 0) {
+            g_read_cache.fd = input_fd;
             g_read_cache.pos = 0;
             g_read_cache.len = 0;
             buffered_file = true;
@@ -477,7 +489,7 @@ ReadInputStatus collect_input(const ReadOptions& options, std::string& input) {
         ssize_t count = -1;
         errno = EINTR;
         while (count < 0 && errno == EINTR && !SignalHandler::input_must_stop()) {
-            count = read(options.input_fd, g_read_cache.data, sizeof(g_read_cache.data));
+            count = read(input_fd, g_read_cache.data, sizeof(g_read_cache.data));
         }
         reached_eof = count == 0;
         read_error = count < 0 ? errno : 0;
@@ -517,7 +529,10 @@ ReadInputStatus collect_input(const ReadOptions& options, std::string& input) {
                 out = g_read_cache.data[g_read_cache.pos++];
                 return true;
             }
-            if (const int ready = wait_for_input(*wait, deadline, options.input_fd); ready <= 0) {
+            if (input_fd != options.input_fd) {
+                input_fd = script_input_fd(options.input_fd);
+            }
+            if (const int ready = wait_for_input(*wait, deadline, input_fd); ready <= 0) {
                 timed_out = ready == 0;
                 read_error = ready < 0 ? EINTR : 0;
                 return false;
@@ -525,10 +540,10 @@ ReadInputStatus collect_input(const ReadOptions& options, std::string& input) {
             char byte = 0;
             ssize_t count = 0;
             do {
-                count = wait->read(options.input_fd, &byte, 1);
+                count = wait->read(input_fd, &byte, 1);
             } while (count < 0 &&
                      (errno == EINTR ? !read_interrupted()
-                                     : cjsh_filesystem::retry_blocking_read(options.input_fd)));
+                                     : cjsh_filesystem::retry_blocking_read(input_fd)));
             reached_eof = count == 0;
             if (count <= 0) {
                 if (count < 0) {
@@ -585,6 +600,9 @@ ReadInputStatus collect_input(const ReadOptions& options, std::string& input) {
 
     if (read_error != 0) {
         read_command_flush_buffer();
+        if (options.errors_are_eof) {
+            return input.empty() ? ReadInputStatus::EndOfFileNoData : ReadInputStatus::EndOfFile;
+        }
         if (read_error != EINTR) {
             print_error({ErrorType::RUNTIME_ERROR,
                          kReadCommandName,
@@ -638,6 +656,11 @@ bool assign_single_variable(const std::string& var_name, const std::string& valu
         parameters[size - 1] = value;
         flags::set_positional_parameters(parameters);
         return true;
+    }
+    if (options.validate_at_assignment && !is_valid_identifier(var_name)) {
+        print_error(
+            {ErrorType::INVALID_ARGUMENT, kReadCommandName, "invalid identifier: " + var_name, {}});
+        return false;
     }
     if (!readonly_manager_can_assign(var_name, kReadCommandName)) {
         return false;
@@ -927,6 +950,12 @@ bool assign_read_fields(const std::vector<std::string>& args, size_t var_begin, 
             const bool last = i + 1 == var_count;
             const bool remainder = last && (zsh || i + 1 < field_count);
             size_t slice_end = remainder ? end : field_stop;
+            if (remainder && !raw_mode && options.remainder_end && i + 1 < field_count) {
+                const auto adjusted =
+                    options.remainder_end(std::string_view(input).substr(0, end), quoted, ifs,
+                                          field_stop, get_field(i + 1).first);
+                slice_end = std::clamp(adjusted, begin, end);
+            }
             if (last && zsh) {
                 slice_end = std::max(begin, std::min(slice_end, end));
             }
@@ -952,7 +981,56 @@ bool assign_read_fields(const std::vector<std::string>& args, size_t var_begin, 
     return true;
 }
 
+int read_and_assign(const std::vector<std::string>& names, size_t start_index, size_t var_count,
+                    Shell* shell, const ReadOptions& options) {
+    const int error_status = config::is_posix_mode() ? 2 : 1;
+    if (!options.prompt.empty() && isatty(options.input_fd) != 0) {
+        std::cerr << options.prompt << std::flush;
+    }
+
+    std::string input;
+    ReadInputStatus read_status = collect_input(options, input);
+    if ((SignalHandler::startup_interrupted() && !SignalHandler::executing_trap()) ||
+        interrupt_ends_read()) {
+        return 128 + SIGINT;
+    }
+    if (options.query) {
+        const bool yes = input == "y" || input == "Y";
+        if (!assign_single_variable(names[start_index], yes ? "y" : "n", options, shell)) {
+            return 1;
+        }
+        return read_status == ReadInputStatus::Success ? (yes ? 0 : 1) : 2;
+    }
+
+    if (read_status != ReadInputStatus::Success) {
+        if (read_status == ReadInputStatus::EndOfFile ||
+            read_status == ReadInputStatus::EndOfFileNoData ||
+            read_status == ReadInputStatus::Timeout ||
+            read_status == ReadInputStatus::TimeoutNoData) {
+            const bool assigned =
+                assign_read_fields(names, start_index, var_count, input, options, shell);
+            // In POSIX mode, an assignment error counts more than the end of input.
+            if (!assigned && config::is_posix_mode()) {
+                return error_status;
+            }
+        }
+        if (read_status == ReadInputStatus::Timeout ||
+            read_status == ReadInputStatus::TimeoutNoData) {
+            return config::dialect_policy().builtin.extended_read ? 1 : 128 + SIGALRM;
+        }
+        return 1;
+    }
+
+    return assign_read_fields(names, start_index, var_count, input, options, shell) ? 0
+                                                                                    : error_status;
+}
+
 }  // namespace
+
+int read_variables(const std::vector<std::string>& names, Shell* shell, ReadLineOptions options) {
+    clear_input_stream_state();
+    return read_and_assign(names, 0, names.size(), shell, ReadOptions(std::move(options)));
+}
 
 void read_command_flush_buffer() {
     if (g_read_cache.fd < 0) {
@@ -1074,43 +1152,5 @@ int read_command(const std::vector<std::string>& args, Shell* shell) {
                                                  std::move(line).value_or(""), options, shell);
         return nonempty && assigned ? 0 : 1;
     }
-    if (!options.prompt.empty() && isatty(options.input_fd) != 0) {
-        std::cerr << options.prompt << std::flush;
-    }
-
-    std::string input;
-    ReadInputStatus read_status = collect_input(options, input);
-    if ((SignalHandler::startup_interrupted() && !SignalHandler::executing_trap()) ||
-        interrupt_ends_read()) {
-        return 128 + SIGINT;
-    }
-    if (options.query) {
-        const bool yes = input == "y" || input == "Y";
-        if (!assign_single_variable(names[start_index], yes ? "y" : "n", options, shell)) {
-            return 1;
-        }
-        return read_status == ReadInputStatus::Success ? (yes ? 0 : 1) : 2;
-    }
-
-    if (read_status != ReadInputStatus::Success) {
-        if (read_status == ReadInputStatus::EndOfFile ||
-            read_status == ReadInputStatus::EndOfFileNoData ||
-            read_status == ReadInputStatus::Timeout ||
-            read_status == ReadInputStatus::TimeoutNoData) {
-            const bool assigned =
-                assign_read_fields(names, start_index, var_count, input, options, shell);
-            // In POSIX mode, an assignment error counts more than the end of input.
-            if (!assigned && config::is_posix_mode()) {
-                return error_status;
-            }
-        }
-        if (read_status == ReadInputStatus::Timeout ||
-            read_status == ReadInputStatus::TimeoutNoData) {
-            return zsh ? 1 : 128 + SIGALRM;
-        }
-        return 1;
-    }
-
-    return assign_read_fields(names, start_index, var_count, input, options, shell) ? 0
-                                                                                    : error_status;
+    return read_and_assign(names, start_index, var_count, shell, options);
 }

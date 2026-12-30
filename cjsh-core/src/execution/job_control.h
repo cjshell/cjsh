@@ -30,6 +30,7 @@
 #define CJSH_CORE_SRC_EXECUTION_JOB_CONTROL_H
 
 #include <sys/types.h>
+#include <cstdint>
 #include <memory>
 #include <optional>
 #include <string>
@@ -37,6 +38,7 @@
 #include <unordered_set>
 #include <vector>
 
+#include "dialect.h"
 #include "error_out.h"
 #include "job_state.h"  // IWYU pragma: export
 #include "parser.h"
@@ -55,6 +57,13 @@ class JobManager {
 
     void remove_job(int job_id);
     void remove_finished_job(int job_id);
+    // Some wait implementations keep completed jobs until the shell starts another process.
+    void retain_waited_job(int job_id, bool report_signals);
+    static bool report_signal(int wait_status);
+    static void report_stage_signals(const JobControlJob& job, bool include_last);
+    static bool monitored_notices();
+    void prepare_job_slot();
+    void select_waited_jobs(config::ShellDialect target);
     // The state of a job as `jobs` and the notices show it.
     static std::string job_state_text(const JobControlJob& job);
     std::string job_line(const JobControlJob& job, bool long_format, bool group_id = false) const;
@@ -104,9 +113,16 @@ class JobManager {
     int next_job_id() const;
     int highest_job_slot(int except, int resuming = -1) const;
     std::unordered_map<int, std::shared_ptr<JobControlJob>> jobs;
+    std::uint64_t next_sequence = 0;
     int current_job = -1;
     int previous_job = -1;
     pid_t last_background_pid = -1;
+    struct WaitedJob {
+        config::ShellDialect dialect;
+        std::shared_ptr<JobControlJob> job;
+    };
+    std::unordered_map<int, WaitedJob> waited_jobs;
+    void fill_job_marks();
     std::unordered_map<pid_t, int> completed_pid_statuses;
     std::unordered_set<pid_t> disowned_pids;
     Shell* shell = nullptr;
@@ -125,6 +141,9 @@ struct ResolvedJob {
 std::optional<ResolvedJob> resolve_control_job_target(const std::vector<std::string>& args,
                                                       JobManager& job_manager,
                                                       const std::unordered_set<int>& hidden = {});
+
+bool resume_in_background(JobManager& job_manager, const std::shared_ptr<JobControlJob>& job,
+                          const char* command);
 
 pid_t wait_for_child_event(pid_t target, int* status, int options);
 

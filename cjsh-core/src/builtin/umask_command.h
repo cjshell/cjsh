@@ -29,9 +29,11 @@
 #ifndef CJSH_CORE_SRC_BUILTIN_UMASK_COMMAND_H
 #define CJSH_CORE_SRC_BUILTIN_UMASK_COMMAND_H
 
+#include <sys/types.h>
 #include <string>
 #include <vector>
 
+bool parse_symbolic_umask(const std::string& str, mode_t current_mask, mode_t& result);
 int umask_command(const std::vector<std::string>& args);
 
 #endif  // CJSH_CORE_SRC_BUILTIN_UMASK_COMMAND_H

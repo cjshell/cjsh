@@ -1322,7 +1322,10 @@ static std::optional<std::string> prompt_callback(const std::string& text) {
 }
 
 static std::string dialect_editor_prompt(const std::string& text) {
-    const auto expanded = config::active_profile().decode_prompt(text, true);
+    auto expanded = config::active_profile().decode_prompt(text, true);
+    if (!ic_uses_editor()) {
+        return expanded;
+    }
     std::string result;
     result.reserve(expanded.size());
     for (size_t i = 0; i < expanded.size(); ++i) {
@@ -1441,12 +1444,15 @@ std::string render_trace_prompt() {
 }
 
 void write_trace_line(std::string_view text) {
+    if (shell && shell->dialect_state.trace.suppressed) {
+        return;
+    }
     // One write keeps each trace line whole when other processes write to the same file.
     std::string line = render_trace_prompt();
     int output = STDERR_FILENO;
     if (config::dialect_policy().execution.trace_redirections && shell) {
         auto& trace = shell->dialect_state.trace;
-        output = trace.output;
+        output = trace.output ? trace.output->get() : STDERR_FILENO;
         // The first command of a substitution inherits the partial assignment.
         if (const auto* partial = std::exchange(trace.assignment, nullptr)) {
             line += *partial;

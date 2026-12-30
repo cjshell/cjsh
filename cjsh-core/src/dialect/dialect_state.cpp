@@ -74,7 +74,7 @@ void DialectState::set_job_title(std::string_view title) const {
 }
 
 const DialectState::Frame* DialectState::active_frame() const {
-    for (auto it = evaluations.rbegin(); it != evaluations.rend(); ++it) {
+    for (auto it = evaluations().rbegin(); it != evaluations().rend(); ++it) {
         if (!it->name.empty()) {
             return &*it;
         }
@@ -85,7 +85,7 @@ const DialectState::Frame* DialectState::active_frame() const {
 DialectState::Location DialectState::definition_location(std::string_view file, size_t line) const {
     // A nested definition keeps the physical source after the caller returns.
     size_t offset = 0;
-    for (auto it = evaluations.rbegin(); it != evaluations.rend(); ++it) {
+    for (auto it = evaluations().rbegin(); it != evaluations().rend(); ++it) {
         if (it->context == "eval") {
             if (!offset) {
                 offset = it->source.line;
@@ -107,14 +107,16 @@ DialectEvaluation::DialectEvaluation(std::string_view context, std::string_view 
     if (!config::dialect_policy().execution.evaluation_stack || !shell || context.empty()) {
         return;
     }
-    owner_ = &shell->dialect_state;
-    if (context == "file" || context == "eval" || context == "shfunc") {
+    auto& state = shell->dialect_state;
+    frames_ = &state.evaluation_stacks[static_cast<size_t>(config::shell_dialect())];
+    if (config::uses_job_slots() &&
+        (context == "file" || context == "eval" || context == "shfunc")) {
         job.emplace(context == "shfunc", context == "file");
     }
     DialectState::Frame frame{context, std::string(name), {}, {}, {}};
     if (!name.empty()) {
         size_t call_line = ActiveLineScope::current_line();
-        if (const auto* parent = owner_->active_frame()) {
+        if (const auto* parent = state.active_frame()) {
             if (parent->context == "shfunc" && call_line) {
                 --call_line;
             }
@@ -138,11 +140,11 @@ DialectEvaluation::DialectEvaluation(std::string_view context, std::string_view 
             frame.source = {std::string(source), line};
         }
     }
-    owner_->evaluations.push_back(std::move(frame));
+    frames_->push_back(std::move(frame));
 }
 
 DialectEvaluation::~DialectEvaluation() {
-    if (owner_) {
-        owner_->evaluations.pop_back();
+    if (frames_) {
+        frames_->pop_back();
     }
 }

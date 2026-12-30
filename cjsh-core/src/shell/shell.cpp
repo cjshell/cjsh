@@ -56,7 +56,6 @@
 #include "cjsh_filesystem.h"
 #include "command_lookup.h"
 #include "dialect.h"
-#include "dialect_registry.h"
 #include "error_out.h"
 #include "exec.h"
 #include "flags.h"
@@ -177,9 +176,9 @@ Shell::~Shell() {
     if (executor) {
         const int terminating_signal = SignalHandler::termination_signal();
         const bool hang_up_on_exit =
-            !config::active_profile().jobs && get_shell_option(ShellOption::Huponexit);
+            !config::uses_job_slots() && get_shell_option(ShellOption::Huponexit);
         if ((terminating_signal != 0 &&
-             (!config::active_profile().jobs || terminating_signal != SIGHUP)) ||
+             (!config::uses_job_slots() || terminating_signal != SIGHUP)) ||
             hang_up_on_exit) {
             executor->terminate_all_child_process(terminating_signal == SIGTERM ? SIGTERM : SIGHUP);
         } else {
@@ -291,7 +290,7 @@ void Shell::run_exit_handlers(int status) {
     }
     // A subshell that an exit hook started runs only its own EXIT trap.
     const bool inside_exit_hook = std::exchange(exit_handlers_pid, pid) != 0;
-    if (!inside_exit_hook && config::active_profile().jobs && !SignalHandler::is_forked_child() &&
+    if (!inside_exit_hook && config::uses_job_slots() && !SignalHandler::is_forked_child() &&
         SignalHandler::termination_signal() != SIGTERM) {
         JobManager::instance().hangup_running_jobs();
     }
@@ -304,6 +303,9 @@ void Shell::run_exit_handlers(int status) {
         pipeline_status_utils::set_last_status_env(status);
     };
     prepare_handler();
+    if (interpreter && config::dialect_policy().builtin.catch_script_errors) {
+        interpreter->clear_line_error();
+    }
     trap_manager_set_shell(this);
 
     if (!inside_exit_hook && interpreter != nullptr && !config::minimal_mode &&
@@ -321,7 +323,10 @@ void Shell::run_exit_handlers(int status) {
 
 void Shell::execute_exit_trap_and_hooks(int status, bool allow_hooks) {
     const bool explicit_exit = std::exchange(dialect_state.explicit_exit, false);
-    trap_manager_execute_exit_trap();
+    if (config::dialect_policy().execution.exit_trap_on_signal ||
+        !SignalHandler::termination_signal()) {
+        trap_manager_execute_exit_trap();
+    }
     if (!allow_hooks || !config::active_profile().hooks.exit) {
         return;
     }
@@ -365,10 +370,15 @@ int Shell::execute(const std::string& script, bool skip_validation, size_t first
     // With set -v, Bash also writes the text of a trap action. Zsh does not.
     const bool echo_input = input_text || config::dialect_policy().builtin.verbose_eval;
     if (get_shell_option(ShellOption::Noexec)) {
-        if (echo_input && get_shell_option(ShellOption::Verbose)) {
-            std::cerr << (script.back() == '\n' ? script : script + '\n');
+        const bool verbatim = config::dialect_policy().execution.verbose_input_verbatim;
+        if (echo_input && get_shell_option(ShellOption::Verbose) &&
+            !(verbatim && config::execute_command)) {
+            std::cerr << script;
+            if (!verbatim && script.back() != '\n') {
+                std::cerr << '\n';
+            }
         }
-        return skip_validation ? 0 : check_syntax(script);
+        return skip_validation ? 0 : check_syntax(script, first_line);
     }
 
     if (!interpreter) {
@@ -385,7 +395,7 @@ int Shell::execute_commands(const std::string& script, size_t first_line) {
 
 // noexec reads the text with the syntax tree parser and runs nothing. A pending
 // terminating signal stops a long parse.
-int Shell::check_syntax(const std::string& script) {
+int Shell::check_syntax(const std::string& script, size_t first_line) {
     int signal_status = -1;
     syntax::Parser parser(script, syntax::current_grammar_rules(), [this, &signal_status] {
         if (!SignalHandler::has_pending_signals()) {
@@ -399,10 +409,13 @@ int Shell::check_syntax(const std::string& script) {
         while (parser.next_complete_command()) {
         }
     } catch (const syntax::SyntaxError& error) {
-        print_error({ErrorType::SYNTAX_ERROR,
-                     "",
-                     "line " + std::to_string(parser.line_of(error.offset())) + ": " + error.what(),
-                     {}});
+        if (!print_dialect_syntax_error(error, script, 0, first_line)) {
+            print_error(
+                {ErrorType::SYNTAX_ERROR,
+                 "",
+                 "line " + std::to_string(parser.line_of(error.offset())) + ": " + error.what(),
+                 {}});
+        }
         return cjsh_env::script_error_exit(config::syntax_error_status());
     } catch (const syntax::ParseInterrupted&) {
         return std::max(signal_status, 0);
@@ -455,6 +468,14 @@ void Shell::trace_command(const std::vector<std::string>& args, size_t assignmen
         }
         trace_line += format_trace_token(args[i], i < assignment_count);
     }
+    if (assignment_count > 0 && config::dialect_policy().execution.trace_after_assignments) {
+        // The trace prompt sees the command's prefixes before dispatch installs them.
+        std::vector<std::pair<std::string, std::string>> assignments;
+        (void)cjsh_env::collect_env_assignments(args, assignments);
+        cjsh_env::TemporaryEnvAssignmentScope visible(shell.get(), assignments);
+        prompt::write_trace_line(trace_line);
+        return;
+    }
     prompt::write_trace_line(trace_line);
 }
 
@@ -496,7 +517,12 @@ int Shell::execute_prepared_command(cjsh_env::PreparedCommand command) {
     // builtins retain those assignments; other direct commands restore them on return.
     const auto& env_assignments = command.assignments;
     const auto& command_args = command.args;
-    const bool allow_builtins = command.is_builtin.value_or(true);
+    const auto* search = config::active_profile().search;
+    const bool allow_builtins =
+        command.is_builtin.value_or(true) &&
+        (command.default_path || !search || !search->prefer_external || command_args.empty() ||
+         !search->prefer_external(command_args[0],
+                                  cjsh_env::find_path_assignment_override(env_assignments)));
     if (allow_builtins && env_assignments.empty()) {
         if (auto status = builtins->try_builtin_or_runtime_command(command_args)) {
             return *status;
@@ -544,13 +570,17 @@ int Shell::execute_script_file(const std::filesystem::path& path, bool optional)
     const auto absolute_path = std::filesystem::absolute(path, abs_ec);
     const std::string display_path = (abs_ec ? path : absolute_path).string();
 
-    auto file = cjsh_filesystem::read_file_content(path.string());
+    cjsh_filesystem::ScriptInput input;
+    auto file = input.prepare(path.string());
     if (file.is_error()) {
         if (SignalHandler::input_must_stop()) {
             return SignalHandler::interrupt_pending() ? 128 + SIGINT : 1;
         }
         if (optional) {
             return 0;
+        }
+        if (const auto diagnose = config::active_profile().diagnostics.script_open) {
+            return diagnose(path.string(), input.error, input.failed_descriptor, true);
         }
         std::error_code status_ec;
         bool exists = std::filesystem::exists(path, status_ec);
@@ -576,11 +606,12 @@ int Shell::execute_script_file(const std::filesystem::path& path, bool optional)
 
     std::string content = std::move(file.value());
     remove_null_bytes(content);
-    return execute_script_content(content, display_path, path.string());
+    return execute_script_content(content, display_path, path.string(), &input);
 }
 
 int Shell::execute_script_content(const std::string& content, const std::string& source_path,
-                                  const std::string& sourced_as) {
+                                  const std::string& sourced_as,
+                                  const cjsh_filesystem::ScriptInput* input) {
     if (!interpreter) {
         print_error({ErrorType::FATAL_ERROR, "", "shell not initialized properly", {}});
     }
@@ -594,10 +625,18 @@ int Shell::execute_script_content(const std::string& content, const std::string&
     interpreter->push_call_frame(sourced_file ? "source" : "main",
                                  sourced_file ? sourced_as : source_path,
                                  ActiveLineScope::current_line());
-    int exit_code = interpreter->execute_source(content, 0, false, false, sourced_file, true);
-    interpreter->pop_call_frame();
-    interpreter->pop_source_scope();
-    interpreter->set_error_source(previous_error_source);
+    struct SourceScope {
+        ShellScriptInterpreter& interpreter;
+        const std::string& previous_error_source;
+        ~SourceScope() {
+            interpreter.pop_call_frame();
+            interpreter.pop_source_scope();
+            interpreter.set_error_source(previous_error_source);
+        }
+    } scope{*interpreter, previous_error_source};
+    int exit_code = input && input->streaming()
+                        ? input->execute(sourced_file, false, 0)
+                        : interpreter->execute_source(content, 0, false, false, sourced_file, true);
 
     // A source boundary consumes only an explicit return request.
     if (auto returned = interpreter->control_flow_state().consume_return()) {
@@ -833,7 +872,7 @@ void Shell::recover_prompt_terminal() {
         mark_terminal_dirty();
         return;
     }
-    ic_recover_terminal();
+    ic_recover_terminal_ex(!config::dialect_policy().startup.preserve_terminal_echo);
 }
 
 bool Shell::reclaim_terminal() const {
@@ -939,6 +978,7 @@ bool Shell::set_job_control_enabled(bool enabled) {
     job_control_enabled = enabled;
     job_control_suspended = false;
     shell_options[to_index(ShellOption::Monitor)] = enabled;
+    SignalHandler::monitor_changed(enabled);
     if (!requested_interactive) {
         // A script with monitor mode gives the terminal to each foreground job, as Bash does.
         // It keeps a private descriptor, because the script can redirect its input.
@@ -1065,6 +1105,23 @@ void Shell::capture_scoped_dialect_options(config::StickyDialectContext& context
     }
 }
 
+// local - saves set options, including explicit values that the current profile hides.
+void Shell::restore_local_options(const OptionSnapshot& snapshot) {
+    for (const auto& option : get_shell_option_descriptors()) {
+        if (option.shopt) {
+            continue;
+        }
+        const size_t i = to_index(option.option);
+        if (shell_options[i] != snapshot.values[i]) {
+            change_shell_option(option.option, snapshot.values[i]);
+        }
+        explicit_shell_options[i] = snapshot.explicit_flags[i];
+    }
+    dialect_state.options.local_flags = snapshot.emulation_options.local_flags;
+    config::history_expansion_enabled = snapshot.history_expansion;
+    sync_exported_options();
+}
+
 void Shell::restore_option_snapshot(const OptionSnapshot& snapshot) {
     replace_script_options(shell_options, snapshot.values);
     replace_script_options(explicit_shell_options, snapshot.explicit_flags);
@@ -1078,6 +1135,13 @@ void Shell::restore_option_snapshot(const OptionSnapshot& snapshot) {
 // behavior and use the same side effects as later set or shopt commands.
 void Shell::apply_startup_options(const std::vector<std::pair<std::string, bool>>& options) {
     for (const auto& [name, enabled] : options) {
+        if (const auto* mapping = config::active_profile().options) {
+            if (const auto entry = mapping->by_name(name);
+                entry && entry->option == ShellOption::Count) {
+                entry->set(*this, enabled);
+                continue;
+            }
+        }
         auto option = parse_shell_option(name);
         if (!option) {
             option = parse_shopt_option(name);
@@ -1092,11 +1156,14 @@ void Shell::apply_startup_options(const std::vector<std::pair<std::string, bool>
 // shared configuration or require terminal checks instead of a plain flag update.
 void Shell::set_shell_option(ShellOption option, bool value) {
     change_shell_option(option, value);
-    // A child process reads the current options from an exported SHELLOPTS.
-    if (interpreter != nullptr && config::dialect_policy().variables.shell_option_variables &&
-        std::getenv("SHELLOPTS") != nullptr) {
-        (void)cjsh_env::set_process_env("SHELLOPTS",
-                                        interpreter->get_variable_value("SHELLOPTS").c_str(), 1);
+    sync_exported_options();
+}
+
+void Shell::sync_exported_options() {
+    if (interpreter && config::dialect_policy().variables.shell_option_variables) {
+        auto& variables = interpreter->get_variable_manager();
+        variables.sync_computed_export("SHELLOPTS");
+        variables.sync_computed_export("BASHOPTS");
     }
 }
 
@@ -1106,6 +1173,7 @@ void Shell::set_globignore_dotglob(bool enabled) {
     if (config::dialect_policy().expansion.globignore || !explicit_shell_options[index]) {
         shell_options[index] = enabled;
         explicit_shell_options[index] = false;
+        sync_exported_options();
     }
 }
 
@@ -1133,17 +1201,29 @@ void Shell::change_shell_option(ShellOption option, bool value) {
     } else if (option == ShellOption::HistExpand) {
         config::history_expansion_enabled = value;
     } else if (option == ShellOption::Vi) {
-        if (value) {
+        if (value && policy.startup.exclusive_editor_options) {
             shell_options[to_index(ShellOption::Emacs)] = false;
             explicit_shell_options[to_index(ShellOption::Emacs)] = true;
         }
         (void)ic_enable_vi_mode(value);
     } else if (option == ShellOption::Emacs && value) {
-        shell_options[to_index(ShellOption::Vi)] = false;
-        explicit_shell_options[to_index(ShellOption::Vi)] = true;
+        if (policy.startup.exclusive_editor_options) {
+            shell_options[to_index(ShellOption::Vi)] = false;
+            explicit_shell_options[to_index(ShellOption::Vi)] = true;
+        }
         (void)ic_enable_vi_mode(false);
     }
     if (option == ShellOption::Monitor) {
+        if (const auto* jobs = config::active_profile().jobs;
+            value && jobs && jobs->terminal_warning && !cjsh_env::startup_active() &&
+            !SignalHandler::has_controlling_terminal()) {
+            print_error({ErrorType::UNKNOWN_ERROR,
+                         ErrorSeverity::WARNING,
+                         "set",
+                         jobs->terminal_warning,
+                         {}});
+            value = false;
+        }
         (void)set_job_control_enabled(value);
         return;
     }
@@ -1175,23 +1255,14 @@ bool Shell::get_dynamic_shell_option(ShellOption option) const {
     if (option == ShellOption::LoginShell) {
         return config::login_mode;
     }
-    if (option == ShellOption::Globskipdots && config::is_posix_mode()) {
-        return true;
-    }
-    if ((option == ShellOption::Globstar || option == ShellOption::BraceExpand ||
-         option == ShellOption::Autocd || option == ShellOption::Errtrace ||
-         option == ShellOption::Nullglob || option == ShellOption::Failglob ||
-         option == ShellOption::Dotglob || option == ShellOption::Nocaseglob ||
-         option == ShellOption::Nocasematch || option == ShellOption::PatsubReplacement ||
-         option == ShellOption::Lastpipe || option == ShellOption::Extdebug) &&
-        config::is_posix_mode()) {
-        return false;
-    }
     const auto index = to_index(option);
+    const auto& profile = config::active_profile();
+    if (profile.fixed_options[index]) {
+        return profile.option_defaults[index];
+    }
     if (explicit_shell_options[index]) {
         return shell_options[index];
     }
-    const auto& profile = config::dialect_profile(config::shell_dialect());
     switch (option) {
         case ShellOption::Dotglob:
             return profile.option_default(option) ||
@@ -1202,7 +1273,7 @@ bool Shell::get_dynamic_shell_option(ShellOption option) const {
             return profile.policy.expansion.nomatch_errors;
         case ShellOption::Emacs:
         case ShellOption::History:
-            return config::interactive_mode;
+            return profile.policy.startup.interactive_editor_defaults && config::interactive_mode;
         case ShellOption::Zle:
             return interactive_mode;
         case ShellOption::ExpandAliases:

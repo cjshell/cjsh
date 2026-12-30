@@ -1,0 +1,1 @@
+"chdir": ["cjsh --dialect dash -c 'chdir /tmp; pwd'", "Returns 0 when the directory change succeeds. Returns nonzero on an error."]

@@ -93,7 +93,7 @@
 #include "widget_command.h"
 
 bool BuiltinEntry::available() const {
-    return config::supports(feature) && (!enabled || enabled()) &&
+    return handler && config::supports(feature) && (!enabled || enabled()) &&
            (!(flags & kFlagFirstBoot) || cjsh_filesystem::is_first_boot());
 }
 
@@ -552,6 +552,10 @@ bool command_prefix_invokes_builtin() {
 }
 
 int posix_eval_syntax_error(int status) {
+    if (config::dialect_policy().builtin.catch_script_errors) {
+        // Unwind every nested input up to the regular builtin that handles the error.
+        return cjsh_env::script_error_exit(status);
+    }
     return command_prefix_depth == 0 ? posix_special_builtin_error(status) : status;
 }
 
@@ -571,6 +575,11 @@ bool builtin_retains_assignments(const std::vector<std::string>& args) {
         return false;
     }
 
+    // When a program replaces the shell, its environment needs every prefix.
+    if (args.size() > 1 && config::dialect_policy().variables.scope_prefix_attributes &&
+        builtin_has_flag(args[0], kFlagExec)) {
+        return false;
+    }
     return is_posix_special_builtin(args[0]);
 }
 
@@ -593,12 +602,15 @@ std::string Built_ins::get_previous_directory() const {
 
 void Built_ins::set_current_directory() {
     current_directory = cjsh_filesystem::safe_current_directory();
+    physical_directory = current_directory;
     // POSIX: a value of PWD from the environment applies only when it is a logical path of
     // the current directory. If not, PWD gets the physical path.
     if (cjsh_env::shell_variable_is_set("PWD")) {
         std::string logical_directory = cjsh_env::get_shell_variable_value("PWD");
-        if (cjsh_filesystem::names_current_directory(logical_directory)) {
+        if (cjsh_filesystem::names_current_directory(
+                logical_directory, config::dialect_policy().startup.allow_pwd_dot_segments)) {
             current_directory = std::move(logical_directory);
+            physical_directory.clear();
         }
     }
 }
@@ -614,7 +626,7 @@ std::vector<std::string> Built_ins::get_builtin_commands() const {
         if (posix_mode && is_posix_hidden_builtin(entry.flags)) {
             return;
         }
-        if (disabled_builtins.count(std::string(entry.name)) != 0) {
+        if (is_builtin_disabled(std::string(entry.name))) {
             return;
         }
         names.emplace_back(entry.name);
@@ -634,15 +646,16 @@ bool Built_ins::has_builtin_entry(const std::string& cmd) const {
 }
 
 void Built_ins::disable_builtin(const std::string& cmd) {
-    (void)disabled_builtins.insert(cmd);
+    (void)disabled_[static_cast<size_t>(config::shell_dialect())].insert(cmd);
 }
 
 void Built_ins::enable_builtin(const std::string& cmd) {
-    (void)disabled_builtins.erase(cmd);
+    (void)disabled_[static_cast<size_t>(config::shell_dialect())].erase(cmd);
 }
 
 bool Built_ins::is_builtin_disabled(const std::string& cmd) const {
-    return !disabled_builtins.empty() && disabled_builtins.count(cmd) != 0;
+    const auto& disabled = disabled_[static_cast<size_t>(config::shell_dialect())];
+    return !disabled.empty() && disabled.count(cmd) != 0;
 }
 
 std::vector<std::pair<std::string, bool>> Built_ins::list_builtins_with_status(
@@ -661,7 +674,7 @@ std::vector<std::pair<std::string, bool>> Built_ins::list_builtins_with_status(
             return;
         }
         const std::string name(entry.name);
-        const bool enabled = disabled_builtins.count(name) == 0;
+        const bool enabled = !is_builtin_disabled(name);
         result.emplace_back(name, enabled);
     });
     return result;
@@ -680,7 +693,8 @@ std::optional<int> Built_ins::try_builtin_command(const std::vector<std::string>
     if (entry != nullptr) {
         if (config::is_posix_mode()) {
             if (is_posix_hidden_builtin(entry->flags)) {
-                if (!cjsh_filesystem::find_executable_in_path(args[0]).empty()) {
+                if (!config::active_profile().grammar.diagnose_extensions ||
+                    !cjsh_filesystem::find_executable_in_path(args[0]).empty()) {
                     return std::nullopt;
                 }
                 if ((entry->flags & kFlagPosixRestricted) != 0) {
@@ -704,7 +718,8 @@ std::optional<int> Built_ins::try_builtin_command(const std::vector<std::string>
         // eval and dot return ordinary command statuses as well as their own
         // errors. Their errors are marked at the point of detection.
         // trap reports a bad condition and continues, as Bash and yash do.
-        if (special && status > 0 && (entry->flags & kFlagNoSpecialAbort) == 0) {
+        if (special && status > 0 && !cjsh_env::exit_requested() &&
+            (entry->flags & kFlagNoSpecialAbort) == 0) {
             (void)cjsh_env::posix_error_exit(status);
         }
         return status;

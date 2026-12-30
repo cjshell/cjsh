@@ -418,7 +418,9 @@ std::string ParameterExpansionEvaluator::expand(const std::string& param_expr, s
             }
         }
         std::string value = read_variable(var_name);
-        return std::to_string(string_utils::character_count(value));
+        return std::to_string(config::dialect_policy().expansion.byte_strings
+                                  ? value.size()
+                                  : string_utils::character_count(value));
     }
 
     size_t op_pos = std::string::npos;
@@ -775,6 +777,11 @@ std::string ParameterExpansionEvaluator::remove_pattern(const std::string& value
                                                         const std::string& pattern, bool prefix,
                                                         bool longest,
                                                         const ZshMatchOptions* options) {
+    // In a byte-oriented pattern, ? removes one byte even in a multibyte locale.
+    if (!options && pattern == "?" && !value.empty() &&
+        config::dialect_policy().expansion.byte_strings) {
+        return prefix ? value.substr(1) : value.substr(0, value.size() - 1);
+    }
     size_t begin = 0;
     size_t end = 0;
     if (!options || !options->has('S')) {

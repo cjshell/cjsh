@@ -65,6 +65,11 @@ ctest --preset release -j 2 -R '^(shell_dialect_tests|scoped_dialect\..*)$' --ou
 - `scoped_dialect.core` tests all pairs of session and script dialects. It checks the caller's state after each scope ends.
 - `scoped_dialect.hooks` checks prompts, bindings, completions, and directory hooks in a terminal.
 - The other `scoped_dialect` suites use external tools. CTest skips a suite if its tools are missing.
+- A module can supply `test_NAME.py` or `test_NAME.cpp` next to its profile. CTest registers each suite as `MODULE.NAME`.
+- Build the `cjsh_test_MODULE_NAME` target for a C++ suite. Give each suite a unique name within its module.
+- The [Dash runner](../cjsh-core/src/dialect/modules/dash/README.md) compares six input modes with a reference executable.
+
+CTest controls concurrent suites. Set `JOBS=1` with `ctest -j 2` to limit each recorded-case or crash-matrix suite to one worker.
 
 ### Compare shell performance
 
@@ -72,7 +77,8 @@ Run the manual timing scripts on an idle machine.
 Run `python3 tests/time_startup_binaries.py --external` to measure elapsed time from launch to the first prompt input marker.
 The timer sends `exit 42` at the marker and checks the exit status.
 
-Run `python3 tests/time_test_binaries.py` to compare the release build in `cjsh`, `posix`, `bash`, and `zsh` modes with available shells on `PATH`.
+Run `python3 tests/time_test_binaries.py` to compare each compiled dialect with available shells on `PATH`.
+The runner reads the primary names from `cjshopt dialect --list` in the release binary.
 Use `--help` to list the shell and workload names.
 For example, compare noninteractive startup and pipelines with Bash and Zsh.
 
@@ -94,7 +100,7 @@ StdDev shows the population standard deviation of wall time.
 The CSV file contains one row per measured run for each shell that completed the workload.
 
 The `vampire_numbers` workload uses CJsh, Bash 4 or later, Zsh, and OSH to find vampire numbers up to 125460.
-It skips POSIX mode because the script needs both `[[` and `local`.
+The script requires `[[` and `local`. The runner enables it for the native, Bash, and Zsh dialects.
 
 ## README measurements
 
@@ -445,7 +451,12 @@ ctest --preset release -R '^shell_dialect_tests$' -j 2 --output-on-failure
 ```
 
 To compare a script dialect directly with an installed shell, run the Oils suite with `--reference`.
-Use `--report-only` for `zsh`.
+Use `--report-only` for a comparison or for a profile without a pass list.
+The runner discovers profiles in the source tree.
+For new profiles, it checks that the binary supports the module.
+It preserves the profile name and dialect when a test invokes `$SH`.
+The report keeps both full diagnostic streams. Its match count compares stdout and exit status.
+Oils uses the profile name to select annotations unless an existing reference mapping applies.
 Give each run a separate work directory. The runner deletes its previous contents.
 
 ```sh
@@ -520,9 +531,11 @@ CI runs the full suite with the `ci-linux-clang-debug` preset, which enables
 AddressSanitizer and UndefinedBehaviorSanitizer. Reports fail the job and failure
 logs are uploaded as artifacts. The ordinary `debug` preset retains ASan; add
 `-DCJSH_ENABLE_UBSAN=ON` when configuring it to include UBSan.
-CTest marks sanitizer builds with `CJSH_TEST_SANITIZERS=1` for the resource-usage
-suite. That suite reports its release RSS budget as skipped under instrumentation;
-its other checks still run. The 50 MB limit remains enforced in release builds.
+CTest sets `CJSH_TEST_SANITIZERS=1` for resource checks and Python tests in dialect modules.
+The resource suite skips the release RSS check under instrumentation. Release builds enforce the 50 MB limit.
+UBSan opens a pipe to check virtual pointers. LeakSanitizer opens the process directory at exit.
+The Dash suites report skips for executions that leave fewer than two spare descriptors.
+The syntax checks still run. Release builds run every descriptor case.
 
 The fuzzing job runs each target for up to 120 seconds with
 [LLVM libFuzzer](https://llvm.org/docs/LibFuzzer.html), AddressSanitizer, and

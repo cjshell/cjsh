@@ -34,6 +34,7 @@
 #include <chrono>
 #include <cstdint>
 #include <cstdlib>
+#include <functional>
 #include <optional>
 #include <set>
 #include <string>
@@ -81,9 +82,15 @@ void reset_getopts_pos_if_optind(const std::string& name, std::string_view value
     if (name != "OPTIND") {
         return;
     }
+    if (const auto parse = config::active_profile().parse_optind) {
+        flags::positional_getopts() = {parse(value, false), 1};
+        return;
+    }
     int parsed_optind = 0;
-    if (!numeric_utils::parse_int_strict(value, parsed_optind) || parsed_optind <= 0 ||
-        (parsed_optind == 1 && !config::dialect_policy().builtin.local_getopts)) {
+    const bool valid = numeric_utils::parse_int_strict(value, parsed_optind) && parsed_optind > 0;
+    // OPTIND is visible across selections. Reset the private scanner as well.
+    flags::positional_getopts() = {valid ? static_cast<size_t>(parsed_optind) : 1U, 1};
+    if (!valid || (parsed_optind == 1 && !config::dialect_policy().builtin.local_getopts)) {
         (void)cjsh_env::set_shell_variable_value("GETOPTS_POS", "1");
     }
 }
@@ -103,18 +110,28 @@ void VariableManager::push_scope() {
     (void)saved_env_stack.emplace_back();
 }
 
-void VariableManager::save_local_options() {
+void VariableManager::save_local_options(bool include_posix_mode) {
     const size_t depth = function_scope_depth();
-    if (!local_options_.empty() && local_options_.back().depth == depth) {
-        return;
-    }
-    LocalOptions saved{depth, {}};
-    for (const auto& option : get_shell_option_descriptors()) {
-        if (!option.shopt) {
-            saved.values.push_back(shell->get_shell_option(option.option));
+    const auto dialect_depth = config::dialect_scope_depth();
+    if (!local_restores_.empty() && local_restores_.back().depth == depth &&
+        local_restores_.back().option_depth) {
+        if (*local_restores_.back().option_depth <= dialect_depth) {
+            return;
         }
+        // A narrower block already restored its own options.
+        local_restores_.pop_back();
     }
-    local_options_.push_back(std::move(saved));
+    local_restores_.push_back(
+        {depth, dialect_depth, [include_posix_mode, options = shell->capture_option_snapshot()] {
+             if (include_posix_mode) {
+                 config::set_posix_mode(false);
+             }
+             shell->restore_local_options(options);
+         }});
+}
+
+void VariableManager::restore_at_scope_exit(std::function<void()> restore) {
+    local_restores_.push_back({function_scope_depth(), std::nullopt, std::move(restore)});
 }
 
 void VariableManager::pop_scope() {
@@ -177,20 +194,12 @@ void VariableManager::pop_scope() {
         readonly_manager_set(hidden_readonly_.back().second);
         hidden_readonly_.pop_back();
     }
-    if (!local_options_.empty() && local_options_.back().depth > function_scope_depth()) {
-        // The local builtin can save options only outside POSIX mode.
-        config::set_posix_mode(false);
-        const auto& saved = local_options_.back().values;
-        size_t i = 0;
-        for (const auto& option : get_shell_option_descriptors()) {
-            if (!option.shopt) {
-                const bool value = saved[i++];
-                if (shell->get_shell_option(option.option) != value) {
-                    shell->set_shell_option(option.option, value);
-                }
-            }
+    while (!local_restores_.empty() && local_restores_.back().depth > function_scope_depth()) {
+        auto saved = std::move(local_restores_.back());
+        local_restores_.pop_back();
+        if (!saved.option_depth || *saved.option_depth == config::dialect_scope_depth()) {
+            saved.apply();
         }
-        local_options_.pop_back();
     }
     while (!saved_prompt_peers_.empty() &&
            saved_prompt_peers_.back().depth > local_variable_stack.size()) {
@@ -199,10 +208,17 @@ void VariableManager::pop_scope() {
         saved_prompt_peers_.pop_back();
     }
     while (!saved_getopts_pos_stack_.empty() &&
-           saved_getopts_pos_stack_.back().first > local_variable_stack.size()) {
-        const std::string pos = std::move(saved_getopts_pos_stack_.back().second);
+           saved_getopts_pos_stack_.back().depth > local_variable_stack.size()) {
+        auto saved = std::move(saved_getopts_pos_stack_.back());
         saved_getopts_pos_stack_.pop_back();
-        (void)cjsh_env::set_shell_variable_value("GETOPTS_POS", pos);
+        if (const auto parse = config::dialect_profile(saved.dialect).parse_optind) {
+            flags::positional_getopts() = {parse(get_variable_if_set("OPTIND").value_or("1"), true),
+                                           1};
+        } else if (saved.position) {
+            (void)cjsh_env::set_shell_variable_value("GETOPTS_POS", *saved.position);
+        } else {
+            (void)cjsh_env::unset_shell_variable_value("GETOPTS_POS");
+        }
     }
     while (!effective_locals_.empty() &&
            effective_locals_.back().first > local_variable_stack.size()) {
@@ -285,9 +301,10 @@ void VariableManager::set_local_variable(const std::string& name, const std::str
         }
         auto& slot = local->second;
         const std::string current = slot ? *slot : std::string{};
-        slot = transform_scalar(name, top, current, value, false);
+        auto next = transform_scalar(name, top, current, value, false);
+        reset_getopts_pos_if_optind(name, next);
+        slot = std::move(next);
         sync_prompt_peer(name, *slot, created);
-        reset_getopts_pos_if_optind(name, *slot);
         if (shell && shell->get_shell_option(ShellOption::Allexport)) {
             mark_local_as_exported(name);
         }
@@ -317,7 +334,9 @@ void VariableManager::declare_local_unset(const std::string& name, bool hide_spe
     sync_prompt_peer(name, {}, true);
     inherit_export(name);
     save_local_getopts_pos(name);
-    reset_getopts_pos_if_optind(name, std::string_view{});
+    if (!config::active_profile().parse_optind) {
+        reset_getopts_pos_if_optind(name, std::string_view{});
+    }
 }
 
 void VariableManager::save_local_getopts_pos(const std::string& name) {
@@ -325,13 +344,11 @@ void VariableManager::save_local_getopts_pos(const std::string& name) {
         return;
     }
     const size_t depth = local_variable_stack.size();
-    if (!saved_getopts_pos_stack_.empty() && saved_getopts_pos_stack_.back().first == depth) {
+    if (!saved_getopts_pos_stack_.empty() && saved_getopts_pos_stack_.back().depth == depth) {
         return;
     }
-    const std::string current_pos = cjsh_env::shell_variable_is_set("GETOPTS_POS")
-                                        ? cjsh_env::get_shell_variable_value("GETOPTS_POS")
-                                        : std::string("1");
-    saved_getopts_pos_stack_.emplace_back(depth, current_pos);
+    saved_getopts_pos_stack_.push_back(
+        {depth, config::shell_dialect(), get_variable_if_set("GETOPTS_POS")});
 }
 
 // Bash inherits the export attribute. Zsh hides the outer environment entry until return.
@@ -340,7 +357,9 @@ void VariableManager::inherit_export(const std::string& name) {
     const size_t outer = find_local_frame(name, frame);
     if (outer < local_variable_stack.size()
             ? is_exported_local(name, outer)
-            : cjsh_env::process_env_may_have(name) && getenv(name.c_str()) != nullptr) {
+            : (cjsh_env::process_env_may_have(name) && getenv(name.c_str()) != nullptr) ||
+                  (config::dialect_policy().variables.retain_local_export &&
+                   cjsh_env::is_marked_exported(name))) {
         if (config::dialect_policy().variables.typeset_attributes) {
             if (const auto* value = std::getenv(name.c_str())) {
                 saved_env_stack[frame].emplace_back(name, std::string(value));
@@ -377,7 +396,7 @@ void VariableManager::unexport_local(const std::string& name, size_t frame) {
     if (binding == saved.end()) {
         return;
     }
-    const bool keep_hidden = config::dialect_policy().variables.typeset_attributes;
+    const bool keep_hidden = config::dialect_policy().variables.keep_local_shadow;
     if (!keep_hidden && binding->second) {
         (void)cjsh_env::set_process_env(name.c_str(), binding->second->c_str(), 1);
     } else {
@@ -605,13 +624,14 @@ std::optional<std::string>* VariableManager::hidden_export(const std::string& na
 void VariableManager::store_global_scalar(const std::string& name, const std::string& stored) {
     if (shell) {
         (void)global_declared_unset.erase(name);
+        // Validate OPTIND before the new value becomes visible to a trap or a later command.
+        reset_getopts_pos_if_optind(name, stored);
         auto& env_vars = cjsh_env::env_vars();
         env_vars[name] = stored;
         sync_prompt_peer(name, stored);
         if (name == "PATH") {
             cjsh_filesystem::reset_path_hash();
         }
-        reset_getopts_pos_if_optind(name, stored);
         if (name == "PIPESTATUS" || name == "_") {
             cjsh_env::invalidate_special_var_cache();
         }
@@ -865,6 +885,17 @@ void VariableManager::declare_local(const std::string& name, bool inherit) {
     }
 }
 
+void VariableManager::declare_local_value(const std::string& name) {
+    if (local_variable_stack.empty() || !is_valid_identifier(name) ||
+        is_current_local_variable(name)) {
+        return;
+    }
+    // Copying a binding performs no assignment, even for a readonly value or under set -a.
+    auto value = get_variable_if_set(name);
+    declare_local_unset(name);
+    local_variable_stack.back()[name] = std::move(value);
+}
+
 bool VariableManager::unset_local_variable(const std::string& name) {
     const size_t frame = find_local_frame(name);
     if (frame == local_variable_stack.size()) {
@@ -878,7 +909,7 @@ bool VariableManager::unset_binding(const std::string& name, size_t frame) {
     if (frame == local_variable_stack.size()) {
         return unset_global_binding(name);
     }
-    if (config::dialect_policy().variables.typeset_attributes ||
+    if (config::dialect_policy().variables.keep_local_shadow ||
         frame == local_variable_stack.size() - 1 ||
         (config::dialect_policy().variables.local_unset && shell &&
          shell->get_shell_option(ShellOption::LocalvarUnset))) {
@@ -886,7 +917,11 @@ bool VariableManager::unset_binding(const std::string& name, size_t frame) {
     } else {
         (void)local_variable_stack[frame].erase(name);
     }
-    unexport_local(name, frame);
+    if (config::dialect_policy().variables.retain_local_export && is_exported_local(name, frame)) {
+        (void)cjsh_env::unset_process_env(name);
+    } else {
+        unexport_local(name, frame);
+    }
     (void)local_array_stack[frame].erase(name);
     (void)local_associative_array_stack[frame].erase(name);
     (void)local_nameref_stack[frame].erase(name);
@@ -1176,7 +1211,7 @@ void VariableManager::mark_local_as_exported(const std::string& name, size_t fra
     }
     // Raw getenv here: variable manager mirrors process env.
     auto& saved = saved_env_stack[frame];
-    if (!config::dialect_policy().variables.typeset_attributes || !saved_export(saved, name)) {
+    if (!config::dialect_policy().variables.keep_local_shadow || !saved_export(saved, name)) {
         const char* old_value = getenv(name.c_str());
         saved.emplace_back(
             name, old_value == nullptr ? std::nullopt : std::optional<std::string>{old_value});
@@ -1345,7 +1380,7 @@ bool VariableManager::assign_numeric_variable(const std::string& name, long long
                     scalar.emplace();
                 }
                 scalar->assign(buffer, length);
-                reset_getopts_pos_if_optind(name, value <= 1 ? "1" : "2");
+                reset_getopts_pos_if_optind(name, std::string_view(buffer, length));
                 export_local_value(name, frame, *scalar);
                 return true;
             }
@@ -1357,7 +1392,7 @@ bool VariableManager::assign_numeric_variable(const std::string& name, long long
             auto& env_vars = cjsh_env::env_vars();
             if (const auto it = env_vars.find(name); it != env_vars.end()) {
                 it->second.assign(buffer, length);
-                reset_getopts_pos_if_optind(name, value <= 1 ? "1" : "2");
+                reset_getopts_pos_if_optind(name, std::string_view(buffer, length));
                 if (name == "PIPESTATUS" || name == "_") {
                     cjsh_env::invalidate_special_var_cache();
                 }
@@ -1384,7 +1419,7 @@ bool VariableManager::assign_numeric_variable(const std::string& name, long long
             (void)global_declared_unset.erase(name);
             auto& slot = env_vars[name];
             slot.assign(buffer, length);
-            reset_getopts_pos_if_optind(name, value <= 1 ? "1" : "2");
+            reset_getopts_pos_if_optind(name, std::string_view(buffer, length));
             if (name == "PIPESTATUS" || name == "_") {
                 cjsh_env::invalidate_special_var_cache();
             }
@@ -1850,12 +1885,13 @@ bool VariableManager::assign_scalar_in_frame(const std::string& name, const std:
         auto& scalars = local_variable_stack[frame];
         if (const auto it = scalars.find(name); it != scalars.end()) {
             const std::string current = it->second ? *it->second : std::string{};
-            it->second = transform_scalar(name, frame, current, value, append);
+            auto next = transform_scalar(name, frame, current, value, append);
+            reset_getopts_pos_if_optind(name, next);
+            it->second = std::move(next);
             sync_prompt_peer(name, *it->second);
             if (name == "PATH") {
                 cjsh_filesystem::reset_path_hash();
             }
-            reset_getopts_pos_if_optind(name, *it->second);
             if (shell && shell->get_shell_option(ShellOption::Allexport)) {
                 mark_local_as_exported(name);
             }
@@ -1884,12 +1920,13 @@ bool VariableManager::assign_scalar_in_frame(const std::string& name, const std:
 
         auto& scalar = scalars[name];
         const std::string current = scalar ? *scalar : std::string{};
-        scalar = transform_scalar(name, frame, current, value, append);
+        auto next = transform_scalar(name, frame, current, value, append);
+        reset_getopts_pos_if_optind(name, next);
+        scalar = std::move(next);
         sync_prompt_peer(name, *scalar, true);
         if (name == "PATH") {
             cjsh_filesystem::reset_path_hash();
         }
-        reset_getopts_pos_if_optind(name, *scalar);
         export_local_value(name, frame, *scalar);
         return true;
     }

@@ -159,7 +159,7 @@ std::optional<std::vector<std::string>> expand_simple_glob(const std::string& pa
 // Return the position of the ] that ends the bracket expression at OPEN, or npos.
 size_t bracket_end(const std::string& text, size_t open) {
     size_t pos = open + 1;
-    if (pos < text.size() && (text[pos] == '!' || text[pos] == '^')) {
+    if (pos < text.size() && PatternMatcher::negates_bracket(text[pos])) {
         ++pos;
     }
     if (pos < text.size() && text[pos] == ']') {
@@ -488,14 +488,16 @@ void walk_pattern(const ParsedGlobPattern& pattern, size_t index, const std::str
     }
 #endif
     PatternMatcher pattern_matcher;
+    const auto& expansion = config::dialect_policy().expansion;
+    const bool use_pattern_matcher =
+        component.has_extglob || expansion.byte_strings ||
+        ((opts.globasciiranges || !expansion.caret_negates || expansion.portable_bracket_classes) &&
+         component.text.find('[') != std::string::npos);
     auto check_entry = [&](const std::string& name) {
         if (!component.allows_hidden && !opts.dotglob && is_hidden_name(name)) {
             return;
         }
         bool component_matches = false;
-        const bool use_pattern_matcher =
-            component.has_extglob ||
-            (opts.globasciiranges && component.text.find('[') != std::string::npos);
         if (use_pattern_matcher) {
             if (opts.nocaseglob) {
                 component_matches = pattern_matcher.matches_pattern(
@@ -986,10 +988,10 @@ std::vector<std::string> ExpansionEngine::expand_wildcards(const std::string& pa
     bool has_wildcards = false;
     bool has_bracket = false;
 
-    // a ] right after [, [!, or [^ is a member, as in []-], not the end of the set.
+    // A leading ] belongs to the set, including after a negation marker.
     auto has_bracket_wildcard = [&](size_t open_index) {
         size_t first = open_index + 1;
-        if (first < pattern.length() && (pattern[first] == '!' || pattern[first] == '^')) {
+        if (first < pattern.length() && PatternMatcher::negates_bracket(pattern[first])) {
             ++first;
         }
         if (first < pattern.length() && pattern[first] == ']') {
@@ -1085,8 +1087,8 @@ std::vector<std::string> ExpansionEngine::expand_wildcards(const std::string& pa
     const bool has_globignore = !globignore.empty();
     const bool globasciiranges_enabled =
         shell != nullptr && shell->get_shell_option(ShellOption::Globasciiranges);
-    const bool globskipdots_enabled = has_globignore || !non_posix || shell == nullptr ||
-                                      shell->get_shell_option(ShellOption::Globskipdots);
+    const bool globskipdots_enabled =
+        has_globignore || shell == nullptr || shell->get_shell_option(ShellOption::Globskipdots);
     const GlobOptions glob_opts{
         qualifiers.dots.value_or(non_posix && shell != nullptr &&
                                  shell->get_shell_option(ShellOption::Dotglob)),
@@ -1252,8 +1254,7 @@ std::vector<std::string> ExpansionEngine::expand_wildcards(const std::string& pa
     };
 
     const ParsedGlobPattern parsed = parse_glob_pattern(matching_pattern, globstar_enabled);
-    // A pattern without a bracket expression or a glob option can take the read of one
-    // directory. The walker matches each other pattern with fnmatch, which has [:class:] and ^.
+    // A simple pattern can use a single directory scan. The walker handles dialect rules.
     const bool simple = has_wildcards && !glob_opts.directory_order && !parsed.contains_globstar &&
                         !parsed.contains_extglob && !has_bracket && !glob_opts.dotglob &&
                         !glob_opts.nocaseglob && glob_opts.globskipdots && !has_globignore &&

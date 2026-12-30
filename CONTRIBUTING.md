@@ -143,7 +143,7 @@ vendored editor's maintenance notes.
 Check all C/C++ sources and headers, including tests, from the repository root:
 
 ```bash
-cmake --preset release
+cmake --preset release -DCJSH_DIALECTS=all
 python3 tests/lint.py
 ```
 
@@ -304,9 +304,10 @@ Pull requests and pushes to `master` run the GitHub Actions workflows in `.githu
 
 The **C/C++ Lint (LLVM 23)** job runs `tests/lint.py` on Ubuntu 24.04.
 The job fails if a tool reports a warning or a formatting error. Tool failures and timeouts also fail the job.
-To reproduce the job with LLVM 23 from apt.llvm.org, configure the release preset first.
+To reproduce the job with LLVM 23 from apt.llvm.org, configure all dialects first.
 
 ```bash
+cmake --preset release -DCJSH_DIALECTS=all
 python3 tests/lint.py --jobs 4 --clang-format clang-format-23 --clang-tidy clang-tidy-23
 ```
 

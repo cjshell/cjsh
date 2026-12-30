@@ -143,19 +143,28 @@ int try_substitution_exec(const std::vector<std::string>& launch_args, const Exe
 
 int exec_replacing_shell(const std::vector<std::string>& launch_args, const ExecOptions& options) {
     read_command_flush_buffer();
+    if (!share_script_input()) {
+        print_error_errno({ErrorType::RUNTIME_ERROR, "exec", "standard input", {}});
+        return 1;
+    }
     completion_history::apply_file_limit_at_exit();
     // A terminal already signals the whole foreground group. Preserve the parent PID on exec.
     const bool relay =
         SignalHandler::owns_substitution_group() && !SignalHandler::has_controlling_terminal();
     const int saved_errno =
         relay ? try_substitution_exec(launch_args, options) : try_exec(launch_args, options);
+    restore_script_input();
     // As in bash, a script whose interpreter does not exist is found but cannot start.
     const bool bad_interpreter =
         !config::is_posix_mode() && saved_errno == ENOENT &&
         access(cjsh_filesystem::resolve_executable_readonly(launch_args.front()).c_str(), F_OK) ==
             0;
-    const int status = bad_interpreter ? 126 : exec_utils::exec_failure_exit_code(saved_errno);
-    print_exec_runtime_error(launch_args[0] + ": " + std::strerror(saved_errno));
+    int status = bad_interpreter ? 126 : exec_utils::exec_failure_exit_code(saved_errno);
+    if (const auto report = config::active_profile().diagnostics.command_failure) {
+        status = report(launch_args.front(), saved_errno, true, std::nullopt);
+    } else {
+        print_exec_runtime_error(launch_args.front() + ": " + std::strerror(saved_errno));
+    }
     if (!config::interactive_mode && !config::dialect_policy().builtin.recover_failed_exec &&
         !shell->get_shell_option(ShellOption::Execfail)) {
         cjsh_env::request_exit();

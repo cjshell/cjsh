@@ -431,6 +431,8 @@ std::optional<int> ShellScriptInterpreter::try_tree_assignments(
     };
     // Zsh applies an external prefix in the child. A readonly error ends only that command.
     const bool external_prefix = prefix_scope && prefix_scope->is_external();
+    const bool combined_trace =
+        xtrace_enabled && config::dialect_policy().execution.trace_after_assignments;
     std::string trace_line;
     std::optional<int> substitution_status;
     for (size_t i = 0; i < assignments.size(); ++i) {
@@ -522,6 +524,11 @@ std::optional<int> ShellScriptInterpreter::try_tree_assignments(
         const std::string rhs_value = assignments[i].substr(rhs_start);
         if (command_trace) {
             trace_line += cjsh_env::quote_trace_value(rhs_value) + " ";
+        } else if (combined_trace) {
+            if (!trace_line.empty()) {
+                trace_line += ' ';
+            }
+            trace_line += normalized_target + (append ? "+=" : "=") + trace_xtrace_value(rhs_value);
         } else if (xtrace_enabled) {
             prompt::write_trace_line(normalized_target + (append ? "+=" : "=") +
                                      trace_xtrace_value(rhs_value));
@@ -548,7 +555,7 @@ std::optional<int> ShellScriptInterpreter::try_tree_assignments(
         pending_assignment_exit_status.reset();
         return 0;
     }
-    if (command_trace) {
+    if (command_trace || combined_trace) {
         prompt::write_trace_line(trace_line);
     }
     return set_last_status(substitution_status.value_or(default_status));

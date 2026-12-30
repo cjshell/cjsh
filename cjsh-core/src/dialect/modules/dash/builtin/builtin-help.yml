@@ -1,0 +1,3 @@
+chdir: |-
+  Usage: chdir [-L|-P] [DIR]
+  Change the current directory in Dash mode.

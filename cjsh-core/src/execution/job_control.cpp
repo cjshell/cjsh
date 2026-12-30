@@ -232,7 +232,7 @@ std::shared_ptr<JobControlJob> resolve_job_argument(const std::vector<std::strin
         }
 
         const auto jobs = job_manager.get_all_jobs();
-        if (config::active_profile().jobs || jobs.empty()) {
+        if (config::uses_job_slots() || jobs.empty()) {
             print_error({ErrorType::UNKNOWN_ERROR, args[0], "no current job", {}});
             return nullptr;
         }
@@ -387,7 +387,7 @@ int parse_signal(const std::string& signal_str) {
 std::optional<ResolvedJob> resolve_control_job_target(const std::vector<std::string>& args,
                                                       JobManager& job_manager,
                                                       const std::unordered_set<int>& hidden) {
-    if (config::active_profile().jobs && args.size() > 1) {
+    if (config::uses_job_slots() && args.size() > 1) {
         auto job = resolve_latest_job(args[1], job_manager, hidden);
         if (!job) {
             std::string_view spec = args[1];
@@ -412,6 +412,14 @@ std::optional<ResolvedJob> resolve_control_job_target(const std::vector<std::str
     }
     int job_id = job_manager.get_current_job();
     auto job = resolve_job_argument(args, job_manager, job_id);
+    // A reserved slot identifies a shell structure. It has no processes to control.
+    if (job && job->shell_slot && !config::uses_job_slots()) {
+        print_error({ErrorType::INVALID_ARGUMENT,
+                     args.front(),
+                     args.size() > 1 ? args[1] + ": no such job" : "no current job",
+                     {}});
+        return std::nullopt;
+    }
     if (!job) {
         return std::nullopt;
     }
@@ -618,13 +626,20 @@ JobControlJob::JobControlJob(int id, pid_t group_id, const std::vector<pid_t>& p
       process_group(has_process_group) {
 }
 
+int JobControlJob::StageSignal::number() const {
+    if (WIFSTOPPED(wait_status)) {
+        return WSTOPSIG(wait_status);
+    }
+    return WIFSIGNALED(wait_status) ? WTERMSIG(wait_status) : 0;
+}
+
 void JobControlJob::mark_running() {
     state.store(JobState::RUNNING, std::memory_order_relaxed);
     stopped_pids.clear();
     resumed_by_wait = false;
     for (size_t i = 0; i < stage_signals.size(); ++i) {
         if (remaining_pids.count(pids[i]) != 0) {
-            stage_signals[i] = 0;
+            stage_signals[i] = {};
         }
     }
     stop_signal = 0;
@@ -637,12 +652,11 @@ void JobControlJob::record_wait_status(pid_t pid, int wait_status) {
         return;
     }
     const size_t index = static_cast<size_t>(std::distance(pids.begin(), position));
-    if (config::active_profile().jobs && (WIFSTOPPED(wait_status) || WIFSIGNALED(wait_status))) {
+    if (WIFSTOPPED(wait_status) || WIFSIGNALED(wait_status)) {
         stage_signals.resize(pids.size());
-        stage_signals[index] =
-            WIFSTOPPED(wait_status) ? WSTOPSIG(wait_status) : WTERMSIG(wait_status);
+        stage_signals[index].wait_status = wait_status;
     } else if (!stage_signals.empty()) {
-        stage_signals[index] = 0;
+        stage_signals[index] = {};
     }
     if (WIFSTOPPED(wait_status)) {
         stopped_pids.insert(pid);
@@ -732,6 +746,73 @@ std::string JobManager::job_line(const JobControlJob& job, bool long_format, boo
     return line.str();
 }
 
+bool JobManager::monitored_notices() {
+    const auto* profile = config::active_profile().jobs;
+    const auto* owner = instance().shell;
+    return profile && profile->notify_monitored_scripts && owner && owner->is_job_control_enabled();
+}
+
+bool JobManager::report_signal(int wait_status) {
+    const auto* profile = config::active_profile().jobs;
+    if (!profile || !profile->report_signal) {
+        return false;
+    }
+    profile->report_signal(wait_status);
+    return true;
+}
+
+void JobManager::report_stage_signals(const JobControlJob& job, bool include_last) {
+    const size_t skip = include_last ? 0 : 1;
+    for (size_t index = 0; index + skip < job.stage_signals.size(); ++index) {
+        const int status = job.stage_signals[index].wait_status;
+        if (WIFSIGNALED(status)) {
+            (void)report_signal(status);
+        }
+    }
+}
+
+void JobManager::retain_waited_job(int job_id, bool report_signals) {
+    const auto job = get_job(job_id);
+    if (job && waited_jobs.emplace(job_id, WaitedJob{config::shell_dialect(), job}).second &&
+        report_signals) {
+        report_stage_signals(*job, true);
+    }
+}
+
+void JobManager::prepare_job_slot() {
+    if (waited_jobs.empty()) {
+        return;
+    }
+    // A foreground command also needs one slot. Preserve the other results for jobs and wait.
+    int id = 1;
+    while (jobs.count(id) && !waited_jobs.count(id)) {
+        ++id;
+    }
+    if (waited_jobs.count(id)) {
+        remove_finished_job(id);
+    }
+}
+
+// A repeated wait can see the completed job only in the dialect that retained it.
+// A new process can reuse its slot even while another dialect hides the result.
+void JobManager::select_waited_jobs(config::ShellDialect target) {
+    bool changed = false;
+    for (const auto& [id, saved] : waited_jobs) {
+        if (saved.dialect == target) {
+            changed |= jobs.emplace(id, saved.job).second;
+        } else if (jobs.erase(id)) {
+            changed = true;
+            if (shell && shell->executor) {
+                shell->executor->remove_job_by_pgid(saved.job->pgid);
+            }
+        }
+    }
+    if (changed) {
+        current_job = previous_job = -1;
+        fill_job_marks();
+    }
+}
+
 void JobManager::remove_finished_job(int job_id) {
     auto it = jobs.find(job_id);
     if (it != jobs.end() && shell && shell->executor) {
@@ -754,9 +835,10 @@ int JobManager::add_job(pid_t pgid, const std::vector<pid_t>& pids, const std::s
 
 int JobManager::next_job_id() const {
     int job_id = 1;
-    if (config::active_profile().jobs && shell) {
-        const auto& reserved = shell->dialect_state.foreground_jobs;
-        while (jobs.count(job_id) != 0 || reserved.count(job_id) != 0) {
+    const auto* profile = config::active_profile().jobs;
+    if (profile && (profile->use_slots || profile->reuse_numbers)) {
+        while (jobs.count(job_id) != 0 || (profile->use_slots && shell &&
+                                           shell->dialect_state.foreground_jobs.count(job_id))) {
             ++job_id;
         }
         return job_id;
@@ -771,12 +853,14 @@ int JobManager::next_job_id() const {
 int JobManager::add_job(const std::shared_ptr<JobControlJob>& job, const std::string& command) {
     const int job_id = next_job_id();
     job->job_id = job_id;
+    job->sequence = ++next_sequence;
     job->command = command;
-    if (config::active_profile().jobs) {
+    if (config::uses_job_slots()) {
         job->directory = cjsh_filesystem::safe_current_directory();
     }
+    (void)waited_jobs.erase(job_id);
     jobs[job_id] = job;
-    if (config::active_profile().jobs && shell) {
+    if (config::uses_job_slots() && shell) {
         if (shell->dialect_state.update_job_marks && job->background) {
             const auto current = get_job(current_job);
             const auto previous = get_job(previous_job);
@@ -794,10 +878,11 @@ int JobManager::add_job(const std::shared_ptr<JobControlJob>& job, const std::st
 }
 
 void JobManager::remove_job(int job_id) {
+    (void)waited_jobs.erase(job_id);
     auto it = jobs.find(job_id);
     if (it != jobs.end()) {
         (void)jobs.erase(it);
-        if (config::active_profile().jobs) {
+        if (config::uses_job_slots()) {
             if (current_job == job_id) {
                 current_job = previous_job > 0 ? previous_job : highest_job_slot(-1);
                 previous_job = highest_job_slot(current_job);
@@ -814,24 +899,28 @@ void JobManager::remove_job(int job_id) {
             previous_job = -1;
         }
 
-        // keep %+ and %- useful after completion or disown. use the newest remaining
-        // ids when recency markers no longer name entries in the table.
-        if (current_job < 0 || jobs.find(current_job) == jobs.end()) {
-            current_job = -1;
-            for (const auto& [id, job] : jobs) {
-                (void)job;
-                current_job = std::max(current_job, id);
+        fill_job_marks();
+    }
+}
+
+void JobManager::fill_job_marks() {
+    // Reused numbers cannot identify the latest job.
+    const auto newest = [&](int except) {
+        std::uint64_t latest = 0;
+        int result = -1;
+        for (const auto& [id, job] : jobs) {
+            if (id != except && job->sequence > latest) {
+                result = id;
+                latest = job->sequence;
             }
         }
-        if (previous_job < 0 || jobs.find(previous_job) == jobs.end()) {
-            previous_job = -1;
-            for (const auto& [id, job] : jobs) {
-                (void)job;
-                if (id != current_job) {
-                    previous_job = std::max(previous_job, id);
-                }
-            }
-        }
+        return result;
+    };
+    if (current_job < 0 || jobs.count(current_job) == 0) {
+        current_job = newest(-1);
+    }
+    if (previous_job < 0 || jobs.count(previous_job) == 0) {
+        previous_job = newest(current_job);
     }
 }
 
@@ -871,10 +960,11 @@ std::vector<std::shared_ptr<JobControlJob>> JobManager::get_all_jobs(bool includ
         }
     }
 
-    std::sort(result.begin(), result.end(),
-              [](const std::shared_ptr<JobControlJob>& a, const std::shared_ptr<JobControlJob>& b) {
-                  return a->job_id < b->job_id;
-              });
+    const auto* profile = config::active_profile().jobs;
+    std::sort(result.begin(), result.end(), [profile](const auto& a, const auto& b) {
+        return profile && profile->reuse_numbers ? a->sequence < b->sequence
+                                                 : a->job_id < b->job_id;
+    });
 
     return result;
 }
@@ -989,7 +1079,7 @@ void JobManager::notify_job_stopped(const std::shared_ptr<JobControlJob>& job) c
         return;
     }
 
-    if (!config::interactive_mode && !config::force_interactive) {
+    if (!config::interactive_mode && !config::force_interactive && !monitored_notices()) {
         return;
     }
 
@@ -1040,8 +1130,7 @@ void JobManager::notify_job_finished(const std::shared_ptr<JobControlJob>& job) 
     const bool is_background = job->background.load(std::memory_order_relaxed);
     const bool is_interactive = config::interactive_mode || config::force_interactive;
 
-    // bash prints no job notices in a non-interactive shell.
-    if (!is_interactive) {
+    if (!is_interactive && !monitored_notices()) {
         job->notified = true;
         return;
     }
@@ -1124,7 +1213,7 @@ void JobManager::handle_child_status(pid_t pid, int status, Exec* executor) {
         return;
     }
 
-    if (managed && config::active_profile().jobs && shell && job->background &&
+    if (managed && config::uses_job_slots() && shell && job->background &&
         (WIFSTOPPED(status) || (WIFCONTINUED(status) && !job->resumed_by_wait))) {
         auto& reports = shell->dialect_state.background_reports;
         if (reports.size() >= 256) {
@@ -1136,7 +1225,7 @@ void JobManager::handle_child_status(pid_t pid, int status, Exec* executor) {
     }
     job->record_wait_status(pid, status);
     if (managed) {
-        if (config::active_profile().jobs && job->stopped() && shell &&
+        if (config::uses_job_slots() && job->stopped() && shell &&
             shell->dialect_state.update_job_marks) {
             current_job = job->job_id;
             previous_job = highest_job_slot(current_job);
@@ -1144,7 +1233,7 @@ void JobManager::handle_child_status(pid_t pid, int status, Exec* executor) {
         if (job->completed()) {
             notify_job_finished(job);
             // Zsh keeps a process status after it prints the last notice for a job.
-            if (config::active_profile().jobs && job->background && job->notified &&
+            if (config::uses_job_slots() && job->background && job->notified &&
                 (config::interactive_mode || config::force_interactive)) {
                 remove_finished_job(job->job_id);
             }
@@ -1161,40 +1250,62 @@ void JobManager::update_current_previous(int new_current) {
     }
 }
 
-// prompt boundaries release deferred notifications. collect removals separately
-// so notification and recency updates cannot invalidate this traversal; retained
-// per-pid completion statuses are independent of visible job records.
+// A prompt releases deferred notifications. A monitored script consumes its jobs
+// in reverse launch order, so each notice sees the updated current and previous jobs.
 void JobManager::cleanup_finished_jobs(bool at_prompt) {
     allow_deferred_notifications = at_prompt;
-    std::vector<int> to_remove;
-
-    for (const auto& pair : jobs) {
-        auto job = pair.second;
+    const auto notify = [&](const std::shared_ptr<JobControlJob>& job) {
         const JobState state = job->state.load(std::memory_order_relaxed);
         if (at_prompt && state == JobState::STOPPED) {
             notify_job_stopped(job);
         }
-        if (state == JobState::DONE || state == JobState::TERMINATED) {
-            notify_job_finished(job);
+        if (state != JobState::DONE && state != JobState::TERMINATED) {
+            return false;
+        }
+        notify_job_finished(job);
+        return job->notified;
+    };
 
-            if (job->notified) {
-                to_remove.push_back(job->job_id);
+    if (monitored_notices()) {
+        const auto ordered = get_all_jobs(true);
+        for (auto it = ordered.rbegin(); it != ordered.rend(); ++it) {
+            const auto& job = *it;
+            if (notify(job)) {
+                for (pid_t pid : job->pids) {
+                    (void)consume_completed_pid_status(pid);
+                }
+                remove_finished_job(job->job_id);
             }
         }
-    }
-
-    for (int job_id : to_remove) {
-        remove_finished_job(job_id);
+    } else {
+        // Retain the markers until all notices refer to the same job table.
+        std::vector<int> to_remove;
+        for (const auto& [id, job] : jobs) {
+            if (notify(job)) {
+                to_remove.push_back(id);
+            }
+        }
+        for (int id : to_remove) {
+            remove_finished_job(id);
+        }
     }
     allow_deferred_notifications = false;
 }
 
-// The jobs builtin can still list the jobs of the parent.
 void JobManager::discard_wait_statuses() {
+    if (const auto* profile = config::active_profile().jobs;
+        profile && !profile->inherit_parent_jobs) {
+        const pid_t last = last_background_pid;
+        clear_all_jobs();
+        last_background_pid = last;
+        return;
+    }
+    // The jobs builtin can still list the jobs of the parent.
     if (shell) {
         shell->dialect_state.background_reports.clear();
     }
     completed_pid_statuses.clear();
+    waited_jobs.clear();
     for (const auto& [id, job] : jobs) {
         job->waitable = false;
     }
@@ -1208,6 +1319,7 @@ void JobManager::clear_all_jobs() {
         shell->dialect_state.background_reports.clear();
     }
     jobs.clear();
+    waited_jobs.clear();
     completed_pid_statuses.clear();
     disowned_pids.clear();
     current_job = -1;
@@ -1218,7 +1330,7 @@ void JobManager::clear_all_jobs() {
 // explicit wait consumes a retained result once, unlike the non-consuming query.
 // these entries can outlive the notification and removal of the visible job.
 std::optional<int> JobManager::consume_completed_pid_status(pid_t pid) {
-    if (config::active_profile().jobs && shell) {
+    if (config::uses_job_slots() && shell) {
         auto& reports = shell->dialect_state.background_reports;
         auto report = std::find_if(reports.begin(), reports.end(),
                                    [pid](const auto& entry) { return entry.first == pid; });

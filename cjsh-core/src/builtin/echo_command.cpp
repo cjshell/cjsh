@@ -133,6 +133,13 @@ bool append_echo_escapes(std::string& out, std::string_view input, bool print) {
         }
         const auto c = static_cast<unsigned char>(input[i]);
 
+        if (!config::dialect_policy().builtin.extended_escapes &&
+            (c == 'x' || c == 'u' || c == 'U')) {
+            out += '\\';
+            out += static_cast<char>(c);
+            ++i;
+            continue;
+        }
         switch (c) {
             case 'a':
                 out += '\a';

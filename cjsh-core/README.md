@@ -56,6 +56,7 @@ and the [test guide](../tests/README.md) for regression-test placement.
 | `dialect/modules/cjsh/` | Native grammar, behavior, and defaults |
 | `dialect/modules/posix/` | POSIX profile, the `sh` alias, and syntax checks |
 | `dialect/modules/bash/` | Bash profile, prompt evaluation, and host completion |
+| [`dialect/modules/dash/`](src/dialect/modules/dash/) | Dash profile, command handlers, diagnostics, and reference comparisons |
 | `dialect/modules/zsh/` | Zsh profile, builtins, job control, and multiple redirections |
 | `dialect/modules/zsh/interactive/` | Prompts, line editing, widgets, and completion |
 | `dialect/modules/zsh/interpreter/` | Function autoloading, math functions, variables, and parameter expansion |
@@ -77,7 +78,7 @@ and the [test guide](../tests/README.md) for regression-test placement.
 | Assignments and compound commands | [`tree_assignments.cpp`](src/interpreter/tree_assignments.cpp), [`tree_compound_executor.cpp`](src/interpreter/tree_compound_executor.cpp) |
 | Command, process, and arithmetic substitution | [`tree_substitution.cpp`](src/interpreter/tree_substitution.cpp) |
 | Parameter and array expansion | [`tree_parameter_expansion.cpp`](src/interpreter/tree_parameter_expansion.cpp), `dialect/modules/zsh/interpreter/tree_zsh_expansion.cpp` |
-| Argument fields, braces, and glob patterns | [`tree_word_expansion.cpp`](src/interpreter/tree_word_expansion.cpp) |
+| Argument fields, braces, and glob patterns | [`tree_word_expansion.cpp`](src/interpreter/tree_word_expansion.cpp), [`word_fields.h`](src/interpreter/word_fields.h) |
 | Single values, prompts, here-documents, and redirection targets | [`tree_word_values.cpp`](src/interpreter/tree_word_values.cpp) |
 | Scalar storage, scopes, and attributes | [`variable_manager.cpp`](src/interpreter/variable_manager.cpp), [`variable_attributes.cpp`](src/interpreter/variable_attributes.cpp) |
 | Array storage, name references, and dynamic variables | [`variable_arrays.cpp`](src/interpreter/variable_arrays.cpp), [`variable_references.cpp`](src/interpreter/variable_references.cpp), [`dynamic_parameters.cpp`](src/dialect/interpreter/dynamic_parameters.cpp) |
@@ -122,8 +123,9 @@ The example accepts both `--dialect example` and `--dialect example-sh`.
 An executable named `example-sh` selects the profile without a flag.
 
 - Select syntax with `profile.grammar`. Use [`profile.policy`](src/dialect/dialect_policy.h) for execution and expansion rules.
-- Use `DialectFeature` to select command groups. Use `ShellOption` to set defaults. Explicit script options take precedence.
+- Use `DialectFeature` to select command groups. Use `ShellOption` to set defaults. Explicit script options override adjustable defaults.
 - Register a sorted [`BuiltinTable`](src/dialect/dialect_builtins.h) to add or replace commands. An override applies only to that profile.
+  A null handler hides a shared builtin. For example, `{"fc", nullptr}` leaves an external `fc` available through `PATH`.
 - Mark handlers with `kFlagDeclaration` to expand assignment operands as declarations. Replacement commands select their own flags.
 - Use [prefix handlers](src/dialect/dialect_prefixes.h) to parse command options and select the assignment scope.
 - Use [syntax providers](src/dialect/dialect_syntax.h) for parameter syntax, glob patterns, and validation. The lexer uses the grammar of the current block.
@@ -131,13 +133,86 @@ An executable named `example-sh` selects the profile without a flag.
 - Set `profile.subscript` to resolve scalar and array ranges. Return zero-based bounds that include both endpoints.
 - Set `profile.encode_function` to choose the [environment representation](src/dialect/function_export.h) of an exported function.
 - Put provider implementations in `.cpp` files in the same module. Assign callbacks or service factories in the profile.
-- Include a header in another module subdirectory by its path from `src/`. CMake keeps those directories off the shared include path.
+- Use paths relative to `src/` for headers in another subdirectory of the same module. Keep other modules independent.
 - Use [`ScopedDialect`](src/dialect/shell_dialect.h) for temporary selection. The shell restores the caller’s options and preserves the dialect of sticky definitions.
 
 Keep command handlers and examples in the module’s `builtin/` directory.
 The [documentation generator](../docs/hooks/reference.py) reads the sorted `kBuiltins` array and `builtin-examples.yml`.
 Use `builtin-help.yml` for commands that construct their help at runtime.
 
+### Reuse shared behavior
+
+The [Dash profile](src/dialect/modules/dash/dash_dialect.h) uses the POSIX grammar without linking the POSIX module.
+Use `profile.use_posix_grammar()` to select the common grammar, option restrictions, and signal rules.
+The POSIX module selects its own validation callbacks. Keep strict validation separate from the grammar that executes a script.
+
+- Use `profile.enable()` to set a default. Use `profile.fix_options()` to keep a script option at its profile default.
+  The shell retains the caller's explicit setting. Dash uses this mechanism for `pipefail` and alias expansion.
+  Check `Shell::get_shell_option()` before you fix an option.
+  The session controls `Noexec`, `Monitor`, `Ignoreeof`, `Interactive`, `HistExpand`, and `LoginShell` directly.
+  The active grammar can also control `Extglob`.
+- Use `DialectOptions` to map names and short flags onto shared options.
+  An entry with `ShellOption::Count` stores a private flag for this profile. Use the entry's `set` and `enabled` methods.
+  An invocation query can precede the automatic selection of interactive mode and standard input.
+  Read `flags::ParseResult` to distinguish an explicit choice from an unspecified option.
+- Check the service that owns the behavior before adding a policy.
+  `VariableManager::declare_local` can inherit a full binding. It can also copy arrays and formatting attributes.
+  Use `declare_local_value` to copy only the visible scalar and preserve the export rules.
+  Dash needs this distinction when a Bash integer variable supplies a local value.
+  Use `restore_at_scope_exit` to restore state at the declaration site in reverse order.
+  Test a local declaration before and after `local -` with `set -a` active.
+- Keep operand parsing in the module when only the command syntax differs.
+  The Dash handlers use shared status, directory, mask, and job operations after they check the operands.
+  Each dialect keeps its own set of disabled builtins.
+- Use `policy.expansion.split_after_expansion` when an assignment to `IFS` affects earlier fragments of the same word.
+  Test changes to `IFS` between two quoted `$*` expansions. Check that a command substitution runs only once.
+  Use `split_positional_separately` with this policy to preserve list boundaries through the final split.
+  Test an unset variable and an empty variable after `"$@"`.
+- Use `skip_unset_patterns` to omit pattern evaluation for an absent parameter.
+  Test a pattern that assigns a variable. Repeat the test with an empty parameter.
+- Use `trim_positional` when a prefix or suffix can span several list elements.
+  The interpreter expands the pattern once and supplies the parsed parameter and the shared matcher.
+  With `split_positional_separately`, scalar contexts, quoted `$*`, and unquoted lists with unset `IFS` use a single value.
+  [Dash](src/dialect/modules/dash/dash_expansion.cpp) measures reverse matches from the end of the list.
+- Choose when the parser expands aliases with `AliasExpansion`.
+  Dash uses `CompleteCommand`. A definition on one line affects the next complete command.
+  Check a definition and its use on the same line, on successive lines, and in a substitution.
+- Use [`DialectSearch`](src/dialect/dialect_profile.h) for special `PATH` entries.
+  `directory` can skip a component or return an empty view for the current directory.
+  `candidate` builds the path for execution. Use it when an empty component or a trailing slash affects the result.
+  Test a relative component before and after another profile changes the working directory.
+  `prepare_pipeline_name` receives literal names before the shell creates children.
+  `prepare_command` receives the expanded command. Dash uses both stages to load functions from `%func` entries.
+- Preserve the search path when you report a failed command.
+  The `command_failure` callback receives the explicit path for `command -p` or a temporary `PATH` assignment.
+- Use `policy.execution.interpret_executable_text` to run executable text files without a shebang in the selected dialect.
+  Verify the child interpreter directly. Two different interpreters can print the same output for a portable script.
+- Use [`LocalScope::Kind::Command`](src/interpreter/interpreter.h) for a builtin that owns local declarations without accepting `return`.
+  Distinguish a script error from an explicit `exit`. The Dash [command handlers](src/dialect/modules/dash/builtin/dash_builtins.cpp) show when to call `recover_script_error`.
+- Use [`DialectJobs`](src/dialect/dialect_jobs.h) to select job numbering, notices, and signal reports.
+  Test job selection after a job exits. Verify it again after the shell reuses the number.
+  If the profile retains a completed job, repeat `wait` after an empty block in another profile.
+  Repeat the test with a command that reuses that job number.
+- Use `expand_env_path` to expand the interactive startup path.
+  Check a shell that has a controlling terminal and receives commands through a pipe.
+- Choose `policy.startup.buffer_script_input` if the parser owns the bytes that it reads beyond a command.
+  Test a builtin and a child that read standard input after a dialect switch.
+  Test a pipe with an active writer and a regular file. Check the unread suffix after a partial read.
+  Let a child inherit a duplicate of standard input. Use a FIFO to delay its read until the parent executes another line.
+  Include a line longer than the input buffer. Verify that the child reads each byte once.
+  Keep the pipe writer open after an external command. Verify that the next command runs before input reaches EOF.
+  Run two external commands before a read. Verify that one relay owns the unread input.
+- Use `policy.execution.private_redirection_backups` to hide saved descriptors from nested commands.
+  An outer redirection owns its backup even when a nested command selects a different dialect.
+- Check both fast and ordinary execution paths. A controlling terminal can change the path for command substitutions.
+- Include every rule that changes a cached result in the cache key.
+  Reuse one expression before, inside, and after a block to test cache isolation.
+- Add a failing case before you extend a shared interface. Use the old behavior as the default.
+  Verify every existing dialect that reaches the changed path.
+
+### Test a module
+
+Use `cjshopt dialect --list` to check the primary names in a build. Use `cjshopt dialect help` to check aliases.
 Run these commands from the repository root.
 
 ```sh
@@ -161,9 +236,34 @@ cjshopt dialect status
 example
 ```
 
+Use distinct suite names for [module tests](../tests/CMakeLists.txt). CTest registers `example.NAME` with the label `example`.
+
+- Put `test_NAME.py` beside the profile. CMake supplies the shell path as the first argument.
+  Return 77 if the test requires an unavailable reference shell.
+  CTest sets `CJSH_TEST_SANITIZERS=1` for instrumented builds. Report the count and reason for each skipped group.
+- Put `test_NAME.cpp` beside the profile to test a C++ interface.
+  CMake builds `cjsh_test_example_NAME` separately from the shell. Build that target before you run the test.
+  The [Dash profile test](src/dialect/modules/dash/test_profile.cpp) builds a derivative and checks that the original grammar stays intact.
+- Keep deterministic checks independent of the reference.
+  [Portable cases](src/dialect/modules/dash/test_portable.py) use the same inputs as live comparisons.
+  Verify their expected bytes with the reference shell before you commit them.
+
+The [Dash comparison runner](src/dialect/modules/dash/differential.py) tests the same script through six input modes.
+It compares status, stdout, stderr, file types, modes, bytes, and symbolic link targets.
+Use separate temporary directories with the same absolute path. Supply the same environment, argument zero, and file creation mask.
+Print variable values and append events to a file when a case depends on state or execution order.
+Verify that the two executable paths refer to different files. A symbolic link can select the module on both sides.
+Give each interactive case a fresh controlling terminal. A previous test can change its foreground process group.
+
+Test at least one build with this module alone. Then remove it from a disposable source copy and rebuild with `CJSH_DIALECTS=all`.
+Check the compile commands, help, selectors, completions, and `ctest -N`. Restore the directory and repeat those checks.
+A module must work without headers, source files, or tests from any other module.
+
 ## Selecting or removing dialects
 
-The default `CJSH_DIALECTS=all` includes every module.
+The default `CJSH_DIALECTS=all` includes every module outside the release presets.
+The release presets select cjsh, POSIX, Bash, and Zsh.
+Use `cmake --preset release -DCJSH_DIALECTS=all` to include Dash in a release build.
 To build only native cjsh and POSIX, configure a separate directory.
 
 ```sh

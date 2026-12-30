@@ -28,8 +28,9 @@
 
 # Language Compatibility Inventory
 
-The default build includes four dialects. Each uses the cjsh parser, executor, and builtins.
-A custom build can select a subset with the CMake setting `CJSH_DIALECTS`.
+Source builds include five dialects by default. Release presets include cjsh, POSIX, Bash, and Zsh.
+Set `CJSH_DIALECTS=all` when you configure a release build to include Dash.
+Use `CJSH_DIALECTS` to select a different subset.
 Run `cjsh --help` to see the available dialects. The shell rejects a name that the build omits.
 
 | Dialect | Run a script | When to use it |
@@ -37,6 +38,7 @@ Run `cjsh --help` to see the available dialects. The shell rejects a name that t
 | Native (default) | `cjsh script.sh` | Use cjsh extensions such as arrays and `[[ … ]]`. |
 | POSIX | `cjsh --posix script.sh` | Check portable `sh` scripts with native extensions such as `[[ … ]]` disabled. |
 | [Bash (experimental)](#experimental-bash-dialect) | `cjsh --dialect bash script.sh` | Test scripts that use GNU Bash 5.3 features. |
+| [Dash (experimental)](#experimental-dash-dialect) | `cjsh --dialect dash script.sh` | Run scripts that use Dash 0.5.12 behavior, including inherited local values. |
 | [Zsh (experimental)](#zsh) | `cjsh --dialect zsh script.zsh` | Run scripts with Zsh word splitting, array indexes, and glob qualifiers. |
 
 Each experimental dialect supports the features that this page describes. cjsh does not claim POSIX certification or full compatibility with another shell.
@@ -569,13 +571,15 @@ inherit the ERR trap only when `set -E` (`set -o errtrace`) is on.
 The [script tests](https://github.com/cjshell/cjsh/blob/master/tests/core/test_shell_dialect.py) check results from Zsh 5.9.
 The shared script cases cover command strings, files, standard input, `eval` operands, and sourced files.
 
-The invocation name `sh` selects `posix`. The names `bash` and `zsh` select the corresponding script dialect.
+The invocation name `sh` selects `posix`. The names `bash`, `dash`, and `zsh` select their corresponding script dialects.
 An explicit `--dialect NAME` or `--posix` overrides the invocation name. The last selector wins.
+Use `cjshopt dialect --list` to print each compiled dialect name on a separate line.
+The list starts with the default dialect. Use `cjshopt dialect help` to see aliases such as `sh`.
 Use `cjshopt dialect status` to print the active dialect name.
 Use `cjshopt dialect NAME` to change the session dialect for subsequent commands. The switch preserves explicit options and reads no startup files.
 Subshells and command substitutions inherit the mode. Their changes stay local.
 
-All dialects initialize shell defaults such as `PWD`, `SHLVL`, and `IFS` even when the user ID has no account entry.
+All dialects initialize `PWD` and `IFS` even when the user ID has no account entry. Dash preserves an inherited `SHLVL` and leaves an absent one unset.
 In POSIX mode, cjsh also sets `POSIXLY_CORRECT` to `1`.
 
 ### Scoped and sticky dialects
@@ -644,7 +648,7 @@ When the outer session invokes one later, cjsh enters its sticky dialect and res
 - After a scope enters or leaves POSIX mode, cjsh restores the caller's `POSIXLY_CORRECT` on return.
 - In `zsh`, a script can use `PIPESTATUS` as an ordinary variable. A scoped call that uses it for pipeline results restores the caller's variable.
 - When cjsh restores either variable, it preserves array keys, name references, numeric attributes, export settings, and readonly declarations.
-- Unstamped native hooks such as `chpwd` run in the session dialect even when a sticky `posix` or `bash` function calls `cd`.
+- Unstamped native hooks such as `chpwd` run in the session dialect even when a sticky `posix`, `dash`, or `bash` function calls `cd`.
 - A sticky Zsh function calls `chpwd` after a successful `cd` in any session. Use `cd -q` to skip it.
 - Assign a prompt variable outside a scope with sticky mode off (for example, `PS1='\S \p \g'`) to clear its dialect tag.
 
@@ -1130,6 +1134,43 @@ An `EXIT` trap that a function sets runs when the function returns.
 
 Options for scripts include `ALIASES`, `ALL_EXPORT`, `AUTO_CD`, `ERR_EXIT`, `FUNCTION_ARGZERO`, `KSH_ARRAYS`, `KSH_ZERO_SUBSCRIPT`, `PIPE_FAIL`, `SH_WORD_SPLIT`, `UNSET`, `VERBOSE`, and `XTRACE`.
 For filename generation, use `BAD_PATTERN`, `CASE_GLOB`, `EXTENDED_GLOB`, `GLOB`, `GLOB_DOTS`, `GLOB_SUBST`, `KSH_GLOB`, `NOMATCH`, or `NULL_GLOB`.
+
+## Experimental Dash dialect
+
+Use `cjsh --dialect dash script` for scripts that target Dash 0.5.12.
+The default build starts in native `cjsh` mode. Both `--posix` and the name `sh` still select the POSIX dialect.
+The Dash module uses the cjsh parser and execution engine. You can use the module without a separate Dash installation.
+
+```sh
+cjsh --dialect dash -c 'echo "$((2 + 3))"'
+cjsh -c 'cjshopt dialect dash; cjshopt dialect status'
+cjsh -c 'cjshopt dialect eval dash "echo ready"; cjshopt dialect status'
+cjsh -c 'cjshopt dialect dash { echo ready; }; cjshopt dialect status'
+```
+
+In Dash, `local NAME` inherits the visible value. An assignment changes the local value until the function returns.
+The following script prints `<outer>` twice. The POSIX dialect prints `<>` on the first line.
+
+```sh
+v=outer
+f() {
+    local v
+    printf '<%s>\n' "$v"
+    v=inner
+}
+f
+printf '<%s>\n' "$v"
+```
+
+- Use `local -` to restore shell options on return. The dot command uses the caller's positional parameters.
+- Use `echo -n` to omit the newline. Dash interprets backslash escapes without `-e`.
+- Use `$(...)` for command substitution and `$((...))` for arithmetic.
+  The reference version treats `$'text'` as a literal dollar sign followed by quoted text.
+- Use `set -o` to list options. Dash rejects `pipefail` and uses the last pipeline command's status.
+- The interactive shell reads the file that `ENV` names. A session switch reads no startup files.
+
+The [Dash module guide](https://github.com/cjshell/cjsh/blob/master/cjsh-core/src/dialect/modules/dash/README.md) lists the reference tests and their limits.
+The module targets the tested version. Other versions can accept different syntax and options.
 
 ## Experimental Bash dialect
 

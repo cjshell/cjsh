@@ -112,7 +112,9 @@ class VariableManager {
     void enter_subshell();
     void push_scope();
     void pop_scope();
-    void save_local_options();
+    void save_local_options(bool include_posix_mode);
+    // Run a restoration in reverse declaration order with saved shell options.
+    void restore_at_scope_exit(std::function<void()> restore);
     // Apply the effect of the local variable NAME now, and the outer one at the end of the scope.
     void apply_local_effect(const std::string& name);
 
@@ -239,6 +241,8 @@ class VariableManager {
         std::vector<Binding> bindings;
         std::vector<TiedPrefix> ties;
     };
+    static bool global_exported(const std::string& name);
+    void sync_computed_export(const std::string& name);
     static void swap_dialect_binding(const std::string& name, DialectBinding& binding,
                                      bool restore_caller = false);
     bool pipestatus_from_executor() const {
@@ -308,6 +312,8 @@ class VariableManager {
     // Make a variable in the current function scope. With INHERIT, it gets the value and
     // attributes that the name has in the previous scope.
     void declare_local(const std::string& name, bool inherit);
+    // Inherit the visible scalar without inheriting array storage or formatting attributes.
+    void declare_local_value(const std::string& name);
     bool unset_local_variable(const std::string& name);
     bool unset_variable(const std::string& target, bool* invalid_subscript = nullptr,
                         bool expand_subscript = true);
@@ -419,12 +425,18 @@ class VariableManager {
     VariableMap recycled_local_scalars_;
     // The scope depth and name of each local variable that has an effect on the shell.
     std::vector<std::pair<size_t, std::string>> effective_locals_;
-    struct LocalOptions {
+    struct LocalRestore {
         size_t depth;
-        std::vector<bool> values;
+        std::optional<size_t> option_depth;
+        std::function<void()> apply;
     };
-    std::vector<LocalOptions> local_options_;
-    std::vector<std::pair<size_t, std::string>> saved_getopts_pos_stack_;
+    std::vector<LocalRestore> local_restores_;
+    struct LocalGetopts {
+        size_t depth;
+        config::ShellDialect dialect;
+        std::optional<std::string> position;
+    };
+    std::vector<LocalGetopts> saved_getopts_pos_stack_;
     ArrayStack local_array_stack;
     ArrayMap global_array_variables;
     AssociativeArrayStack local_associative_array_stack;

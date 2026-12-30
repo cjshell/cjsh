@@ -64,6 +64,7 @@ using BuiltinHandler = int (*)(Built_ins&, const std::vector<std::string>&);
 
 struct BuiltinEntry {
     std::string_view name;
+    // A null handler hides a shared name and leaves external commands available.
     BuiltinHandler handler;
     unsigned flags = kFlagNone;
     config::DialectFeature feature = config::DialectFeature::Shared;

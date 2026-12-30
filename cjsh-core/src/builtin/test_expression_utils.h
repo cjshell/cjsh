@@ -43,7 +43,8 @@ bool evaluate_arithmetic_comparison(ShellScriptInterpreter& interpreter, std::st
 bool is_unary_operator(const std::string& op);
 bool evaluate_unary_operator(const std::string& op, const std::string& arg);
 std::optional<bool> evaluate_file_comparison(const std::string& left, const std::string& op,
-                                             const std::string& right);
+                                             const std::string& right,
+                                             bool require_both_files = false);
 
 template <typename Number>
 bool evaluate_numeric_comparison(Number left_val, std::string_view op, Number right_val) {

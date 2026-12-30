@@ -29,12 +29,25 @@
 #ifndef CJSH_CORE_SRC_BUILTIN_CD_COMMAND_H
 #define CJSH_CORE_SRC_BUILTIN_CD_COMMAND_H
 
+#include <filesystem>
+#include <optional>
 #include <string>
 #include <system_error>
 #include <vector>
 
 class Shell;
 
+// An empty result leaves the operand unchanged and suppresses CDPATH output.
+std::filesystem::path find_cdpath_target(const std::string& directory,
+                                         const std::string& current_directory,
+                                         bool append_slash = false);
+std::string normalize_logical_directory(const std::filesystem::path& path);
+
+// Return false on chdir failure. A later getcwd failure does not undo the change.
+bool enter_directory(const std::filesystem::path& path, bool logical_mode,
+                     std::string& next_directory, std::error_code& physical_path_error);
+
+std::optional<int> run_directory_hooks(Shell* shell, bool changed);
 int cd_command(const std::vector<std::string>& args, std::string& current_directory,
                std::string& previous_directory, Shell* shell = nullptr);
 

@@ -33,12 +33,15 @@
 
 #include <cstdint>
 #include <filesystem>
+#include <functional>
 #include <optional>
 #include <stdexcept>
 #include <string>
 #include <string_view>
 #include <utility>
 #include <vector>
+
+struct Command;
 
 namespace cjsh_filesystem {
 
@@ -176,6 +179,32 @@ class ScopedFd {
     int fd_;
 };
 
+// Keep internal files and redirection backups outside the shell's descriptor namespace.
+// Their numbers can change when a nested command refers to the same descriptor.
+class PrivateFd {
+   public:
+    explicit PrivateFd(bool protect = true);
+    ~PrivateFd();
+    PrivateFd(const PrivateFd&) = delete;
+    PrivateFd& operator=(const PrivateFd&) = delete;
+
+    static bool contains(int fd);
+    static bool preserve(const Command& command);
+
+    int get() const {
+        return file.get();
+    }
+    void reset(ScopedFd replacement = ScopedFd{}) {
+        file = std::move(replacement);
+    }
+
+   private:
+    ScopedFd file;
+    PrivateFd* next;
+    PrivateFd** link;
+    static thread_local PrivateFd* active;
+};
+
 enum class DirectoryMode : std::uint8_t {
     Existing,
     Create,
@@ -187,23 +216,44 @@ ScopedFd open_storage_file(int directory, const std::filesystem::path& name, int
                            bool private_only = false);
 ScopedFd open_storage_path(std::filesystem::path& path, int flags, bool allow_alias);
 
+// Save the destination after open succeeds. An open that returned the destination found it closed.
+using SaveDescriptor = std::function<Result<void>(int fd, bool was_closed)>;
 Result<void> redirect_fd(const std::string& file, int target_fd, int flags,
-                         bool force_overwrite = false);
+                         bool force_overwrite = false, const SaveDescriptor& save = {});
 Result<void> set_close_on_exec(int fd);
 // A read of FD failed because no data is available. Remove O_NONBLOCK from FD, as Bash does.
 // Return true when the caller can read again.
 bool retry_blocking_read(int fd);
 Result<void> create_pipe_cloexec(int pipe_fds[2]);
 void close_pipe(int pipe_fds[2]);
+// A stream relay must close all descriptors except its endpoints.
+void for_each_open_fd(const std::function<void(int)>& visit);
+void close_unrelated(int pipe_fd, const std::vector<int>& files);
 
 // True for a logical path of the current directory: an absolute path that has no dot or
 // dot-dot component and names the current directory. POSIX accepts only such a value of PWD.
-bool names_current_directory(const std::string& path);
+bool names_current_directory(const std::string& path, bool allow_dot_segments = false);
 
 // Append the input of FD to OUTPUT up to the end. A signal that ends the shell or the command
 // also ends a wait for a pipe or a terminal. The call then fails with EINTR.
 bool read_to_end(int fd, std::string& output);
+Result<void> write_file_content(const std::string& path, std::string_view content);
 Result<std::string> read_file_content(const std::string& path, bool require_regular_file = false);
+
+// Each active script owns its input until its execution ends.
+struct ScriptInput {
+    Result<std::string> prepare(const std::string& path, bool require_regular_file = false);
+    bool streaming() const {
+        return descriptor.get() >= 0;
+    }
+    int execute(bool sourced, bool prompts, int initial_status,
+                std::string_view pending = {}) const;
+    int error = 0;
+    int failed_descriptor = -1;
+
+   private:
+    PrivateFd descriptor;
+};
 Result<void> write_all(int fd, std::string_view data);
 Result<void> setup_here_document_stdin(std::string_view content, int target_fd);
 Result<void> setup_here_string_stdin(const std::string& here_string, int target_fd);
@@ -226,6 +276,8 @@ struct PathHashEntry {
     std::string path;
     std::uint64_t hits;
     bool manually_added;
+    bool needs_recheck = false;
+    std::uint64_t sequence = 0;
 };
 
 // HOME, or the account home when HOME is unset or empty. Empty when neither exists.
@@ -291,15 +343,19 @@ std::vector<std::string> get_path_completion_candidates_with_prefix(std::string_
                                                                     bool case_sensitive);
 std::string resolve_executable_for_execution(const std::string& name);
 std::string resolve_executable_readonly(const std::string& name);
+// Only the platform can identify the running image independently of the environment.
+std::string running_executable_path();
 std::string resolve_cjsh_executable_path(const std::vector<std::string>& startup_args = {});
 std::string resolve_cjsh_argv0(const std::vector<std::string>& startup_args = {},
                                const std::string& executable_path = {});
 bool hash_executable(const std::string& name, std::string* resolved_path = nullptr);
 bool set_path_hash_entry(const std::string& name, const std::string& path);
 bool remove_path_hash_entry(const std::string& name);
-std::optional<std::string> get_path_hash_entry(const std::string& name);
+std::optional<std::string> get_path_hash_entry(const std::string& name, bool current_only = false);
 std::vector<PathHashEntry> get_path_hash_entries();
 void reset_path_hash();
+// Retain the last paths for display. Search again when the shell executes a command.
+void recheck_path_hash_after_cd();
 
 std::string safe_current_directory();
 std::string formatted_current_directory(bool abbreviate_home, bool basename_only);

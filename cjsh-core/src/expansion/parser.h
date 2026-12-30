@@ -67,6 +67,8 @@ struct CommandRedirection {
     int target_fd{-1};
     std::string value;
     bool input_duplicate = false;
+    // An ordered here-document can read descriptors that earlier redirections changed.
+    std::function<std::string()> expand_document;
 
     int destination_fd() const;
 };
@@ -93,14 +95,14 @@ struct Command {
     // Exit status from command substitutions when a simple command expands to no command name.
     int empty_command_status = 0;
     std::string original_text;
-    // A simple command as the user gave it, for the jobs list.
-    std::string job_text;
+    // A dialect can omit all words in an assignment from the job listing.
+    std::optional<std::string> job_text;
     // The action sees the command after the executor resolves process substitutions.
     std::function<int(Command&)> tree_action;
     // Word expansion and redirection expansion can use different input streams.
     using ConnectPipes = cjsh::FunctionRef<void(Command&)>;
     std::function<int(Command&, ConnectPipes)> prepare_in_child;
-    bool trace_simple_command = false;
+    bool simple_command = false;
     bool subshell_job = false;
     // The stage is a ( ... ) subshell: a forked stage child can run it without another fork.
     bool subshell_stage = false;

@@ -35,6 +35,7 @@
 #include <memory>
 #include <optional>
 #include <string>
+#include <string_view>
 #include <system_error>
 #include <utility>
 #include <vector>
@@ -104,15 +105,22 @@ int execute_source_impl(const std::vector<std::string>& args, const std::string&
         }
         for (size_t start = 0; has_path && start <= path.size();) {
             const auto end = path.find(':', start);
-            std::filesystem::path candidate = path.substr(start, end - start);
-            // PATH_DIRS also prefixes an absolute operand of source or dot.
-            if (!candidate.empty()) {
-                candidate += '/';
+            std::optional<std::string_view> entry =
+                std::string_view(path).substr(start, end - start);
+            if (const auto* rules = config::active_profile().search; rules && rules->directory) {
+                entry = rules->directory(*entry, config::SearchKind::Source);
             }
-            candidate += filename;
-            if (readable(candidate)) {
-                target_path = std::move(candidate);
-                break;
+            if (entry) {
+                std::filesystem::path candidate = *entry;
+                // PATH_DIRS also prefixes an absolute operand of source or dot.
+                if (!candidate.empty()) {
+                    candidate += '/';
+                }
+                candidate += filename;
+                if (readable(candidate)) {
+                    target_path = std::move(candidate);
+                    break;
+                }
             }
             if (end == std::string::npos) {
                 break;
@@ -128,7 +136,7 @@ int execute_source_impl(const std::vector<std::string>& args, const std::string&
     if ((config::is_posix_mode() || !options.empty()) &&
         (target_path.empty() || access(target_path.c_str(), R_OK) != 0)) {
         print_error({ErrorType::FILE_NOT_FOUND, command_name, "cannot read file: " + filename, {}});
-        return posix_special_builtin_error(1);
+        return posix_special_builtin_error(config::dialect_policy().errors.source_error_status);
     }
     if (std::filesystem::exists(target_path, status_ec) &&
         std::filesystem::is_directory(target_path, status_ec)) {

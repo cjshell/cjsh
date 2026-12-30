@@ -93,7 +93,8 @@ bool zsh_extended_glob() {
 
 // The offset of the character after the one at POS.
 size_t character_end(std::string_view text, size_t pos) {
-    if (static_cast<unsigned char>(text[pos]) < 128) {
+    if (static_cast<unsigned char>(text[pos]) < 128 ||
+        config::dialect_policy().expansion.byte_strings) {
         return pos + 1;
     }
     std::mbstate_t state{};
@@ -104,19 +105,25 @@ wchar_t wide_character(std::string_view character) {
     if (static_cast<unsigned char>(character[0]) < 128) {
         return static_cast<wchar_t>(character[0]);
     }
+    // Keep non-ASCII bytes distinct from decoded characters and locale classes.
+    constexpr wchar_t kFirstInvalid = 0x110000;
+    const auto byte =
+        static_cast<wchar_t>(kFirstInvalid + static_cast<unsigned char>(character[0]));
+    if (config::dialect_policy().expansion.byte_strings) {
+        return byte;
+    }
     std::mbstate_t state{};
     wchar_t wide = 0;
     const size_t length = std::mbrtowc(&wide, character.data(), character.size(), &state);
     if (length == static_cast<size_t>(-1) || length == static_cast<size_t>(-2)) {
-        // A byte that is not a character differs from every character.
-        constexpr wchar_t kFirstInvalid = 0x110000;
-        return static_cast<wchar_t>(kFirstInvalid + static_cast<unsigned char>(character[0]));
+        return byte;
     }
     return wide;
 }
 
 bool has_ascii_ranges() {
-    return shell == nullptr || shell->get_shell_option(ShellOption::Globasciiranges);
+    return config::dialect_policy().expansion.byte_strings || shell == nullptr ||
+           shell->get_shell_option(ShellOption::Globasciiranges);
 }
 
 bool in_range(wchar_t character, const ClassItem& item) {
@@ -473,6 +480,16 @@ class GlobPatternParser {
             return std::nullopt;
         }
         std::string name = pattern_.substr(position_ + 2, close - position_ - 2);
+        if (config::dialect_policy().expansion.portable_bracket_classes) {
+            static constexpr std::string_view classes[] = {"alnum", "alpha", "blank", "cntrl",
+                                                           "digit", "graph", "lower", "print",
+                                                           "punct", "space", "upper", "xdigit"};
+            if (marker != ':' ||
+                std::find(std::begin(classes), std::end(classes), name) == std::end(classes)) {
+                // The parser reads the opening bracket as a literal.
+                return std::nullopt;
+            }
+        }
         position_ = close + 2;
         return name;
     }
@@ -498,8 +515,8 @@ class GlobPatternParser {
     bool read_bracket(PatternNode& node) {
         const size_t begin = position_++;
         node.kind = PatternNodeKind::CharacterClass;
-        node.negated = position_ < pattern_.size() &&
-                       (pattern_[position_] == '!' || pattern_[position_] == '^');
+        node.negated =
+            position_ < pattern_.size() && PatternMatcher::negates_bracket(pattern_[position_]);
         position_ += node.negated ? 1 : 0;
         for (const size_t first = position_;;) {
             if (position_ >= pattern_.size()) {
@@ -905,6 +922,9 @@ struct CompiledPattern {
     bool capture_whole = false;
     bool top_level_alternatives = false;
     bool ascii_ranges = false;
+    bool caret_negates = true;
+    bool portable_bracket_classes = false;
+    bool byte_strings = false;
     size_t character_limit = 0;
     bool has_endpoints = false;
     std::vector<CompiledAlternative> alternatives;
@@ -977,13 +997,17 @@ const CompiledPattern& compiled_pattern_for(const std::string& pattern,
         }
     }
     // The locale and the range option select what a bracket expression matches.
-    const size_t character_limit = MB_CUR_MAX;
+    const auto& expansion = config::dialect_policy().expansion;
+    const size_t character_limit = expansion.byte_strings ? 1 : MB_CUR_MAX;
     const bool ascii_ranges = has_ascii_ranges();
     auto& slot = cache[h & (kCacheSize - 1)];
     if (!slot || slot->pattern != pattern || slot->extglob_enabled != extglob_enabled ||
         slot->zsh_groups != zsh_groups || slot->zsh_extended != zsh_extended_glob() ||
         slot->top_level_alternatives != top_level_alternatives ||
-        slot->character_limit != character_limit || slot->ascii_ranges != ascii_ranges) {
+        slot->caret_negates != expansion.caret_negates ||
+        slot->portable_bracket_classes != expansion.portable_bracket_classes ||
+        slot->byte_strings != expansion.byte_strings || slot->character_limit != character_limit ||
+        slot->ascii_ranges != ascii_ranges) {
         GlobPatternParser parser(pattern, top_level_alternatives);
         auto parsed = parser.parse();
         CompiledPattern compiled;
@@ -995,6 +1019,9 @@ const CompiledPattern& compiled_pattern_for(const std::string& pattern,
         compiled.capture_whole = parser.capture_whole();
         compiled.top_level_alternatives = top_level_alternatives;
         compiled.ascii_ranges = ascii_ranges;
+        compiled.caret_negates = expansion.caret_negates;
+        compiled.portable_bracket_classes = expansion.portable_bracket_classes;
+        compiled.byte_strings = expansion.byte_strings;
         compiled.character_limit = character_limit;
         compiled.has_endpoints =
             std::all_of(parsed.begin(), parsed.end(), is_supported_endpoint_sequence);
@@ -1008,6 +1035,10 @@ const CompiledPattern& compiled_pattern_for(const std::string& pattern,
 }
 
 }  // namespace
+
+bool PatternMatcher::negates_bracket(char first) {
+    return first == '!' || (first == '^' && config::dialect_policy().expansion.caret_negates);
+}
 
 bool PatternMatcher::can_match_substitution(const std::string& pattern) {
     if (pattern.find("[!]") == std::string::npos && pattern.find("[^]") == std::string::npos) {
@@ -1023,7 +1054,7 @@ bool PatternMatcher::can_match_substitution(const std::string& pattern) {
                 node.kind == PatternNodeKind::ExtendedGroup) {
                 return true;
             }
-            if (node.kind == PatternNodeKind::CharacterClass &&
+            if (node.kind == PatternNodeKind::CharacterClass && node.negated &&
                 (node.bracket.compare(0, 3, "[!]") == 0 ||
                  node.bracket.compare(0, 3, "[^]") == 0)) {
                 width_mismatch = true;
@@ -1125,7 +1156,8 @@ std::optional<std::vector<size_t>> PatternMatcher::match_end_positions(const std
     const size_t no_match = std::string::npos;
     // The offset after each character. It stays empty for text that has only ASCII bytes.
     std::vector<size_t> next_character;
-    if (std::any_of(text.begin(), text.end(), [](unsigned char ch) { return ch >= 128; })) {
+    if (compiled.character_limit > 1 &&
+        std::any_of(text.begin(), text.end(), [](unsigned char ch) { return ch >= 128; })) {
         next_character.assign(text.size() + 1, no_match);
         for (size_t pos = 0; pos < text.size(); pos = next_character[pos]) {
             next_character[pos] = character_end(text, pos);

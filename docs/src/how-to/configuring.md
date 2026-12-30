@@ -80,7 +80,7 @@ Run `cjshopt --help` for the full list. The options used most often:
 | `exit-confirmation` | When `exit` asks for confirmation |
 | `keybind` | Key bindings and profiles |
 | `style_def` | Syntax and prompt styles |
-| `dialect` | Select `cjsh`, `posix` (alias `sh`), `bash`, or `zsh` at runtime. Use `cjshopt dialect status` to check the selection. |
+| `dialect` | Select a dialect at runtime. Use `cjshopt dialect --list` to see the available names. Use `cjshopt dialect status` to check the selection. |
 
 Add `cjshopt title-line off` to `~/.cjshrc` to hide the startup title line.
 Use `cjshopt title-line status` to check the current setting.

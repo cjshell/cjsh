@@ -332,22 +332,36 @@ void trace_redirected_command(const Command& cmd) {
 // fields cannot replace this sequence. callers decide how to report or unwind errors.
 template <typename ErrorHandler>
 bool apply_ordered_redirections(const Command& cmd, DialectRedirections* multios,
-                                ErrorHandler&& on_error) {
+                                ErrorHandler&& on_error,
+                                const cjsh_filesystem::SaveDescriptor& save = {}) {
     auto fail = [&](ErrorType type, const std::string& message, bool abort_input = false) {
         on_error(type, message, abort_input);
         return false;
     };
 
+    auto save_target = [&](int fd) {
+        if (save) {
+            const auto result = save(fd, false);
+            if (result.is_error()) {
+                return fail(ErrorType::RUNTIME_ERROR, result.error());
+            }
+        }
+        return true;
+    };
+
     auto redirect_file = [&](const std::string& path, int fd, int flags, bool force_overwrite) {
         if ((flags & O_WRONLY) != 0 && (flags & O_TRUNC) != 0 &&
             cjsh_filesystem::should_noclobber_prevent_overwrite(path, force_overwrite)) {
+            if (const auto format = config::active_profile().diagnostics.redirection) {
+                return fail(ErrorType::PERMISSION_DENIED, format(path, true, EEXIST));
+            }
             return fail(ErrorType::PERMISSION_DENIED,
                         path + ": cannot overwrite existing file (noclobber is set)");
         }
 
         // A pipeline child can exit as its peer opens a FIFO. A retry could wait forever.
         SignalMask fifo_mask(SIGCHLD);
-        auto redirect_result = cjsh_filesystem::redirect_fd(path, fd, flags, force_overwrite);
+        auto redirect_result = cjsh_filesystem::redirect_fd(path, fd, flags, force_overwrite, save);
         if (redirect_result.is_error()) {
             return fail(ErrorType::UNKNOWN_ERROR, redirect_result.error());
         }
@@ -398,15 +412,19 @@ bool apply_ordered_redirections(const Command& cmd, DialectRedirections* multios
                 }
                 break;
             case CommandRedirectionType::Duplicate: {
-                // Zsh checks the source even when both descriptor numbers match.
+                const auto validation = config::dialect_policy().execution.validate_descriptors;
                 if (redirection.target_fd == redirection.fd &&
-                    !config::dialect_policy().execution.validate_descriptors) {
+                    validation != config::DescriptorValidation::All) {
                     break;
+                }
+                if (!save_target(redirection.fd)) {
+                    return false;
                 }
                 auto dup_result = cjsh_filesystem::safe_dup2(redirection.target_fd, redirection.fd);
                 if (dup_result.is_error()) {
-                    if (config::dialect_policy().execution.validate_descriptors &&
-                        fcntl(redirection.target_fd, F_GETFD) == -1 && errno == EBADF) {
+                    if (validation == config::DescriptorValidation::Distinct ||
+                        (validation == config::DescriptorValidation::All &&
+                         fcntl(redirection.target_fd, F_GETFD) == -1 && errno == EBADF)) {
                         return fail(
                             ErrorType::UNKNOWN_ERROR,
                             std::to_string(redirection.target_fd) + ": bad file descriptor");
@@ -419,11 +437,17 @@ bool apply_ordered_redirections(const Command& cmd, DialectRedirections* multios
                 break;
             }
             case CommandRedirectionType::Close:
+                if (!save_target(redirection.fd)) {
+                    return false;
+                }
                 cjsh_filesystem::safe_close(redirection.fd);
                 break;
             case CommandRedirectionType::BothOutput: {
                 if (!redirect_file(redirection.value, STDOUT_FILENO, O_WRONLY | O_CREAT | O_TRUNC,
                                    false)) {
+                    return false;
+                }
+                if (!save_target(STDERR_FILENO)) {
                     return false;
                 }
                 auto dup_result = cjsh_filesystem::safe_dup2(STDOUT_FILENO, STDERR_FILENO);
@@ -437,10 +461,22 @@ bool apply_ordered_redirections(const Command& cmd, DialectRedirections* multios
             case CommandRedirectionType::HereString: {
                 const bool is_document = redirection.type == CommandRedirectionType::HereDoc;
                 const int target_fd = redirection.fd >= 0 ? redirection.fd : STDIN_FILENO;
-                auto result =
-                    is_document
-                        ? cjsh_filesystem::setup_here_document_stdin(redirection.value, target_fd)
-                        : cjsh_filesystem::setup_here_string_stdin(redirection.value, target_fd);
+                // Earlier redirections apply to substitutions in the body. A failed open skips it.
+                std::string expanded;
+                if (redirection.expand_document) {
+                    try {
+                        expanded = redirection.expand_document();
+                    } catch (const std::runtime_error& error) {
+                        return fail(ErrorType::RUNTIME_ERROR, error.what());
+                    }
+                }
+                if (!save_target(target_fd)) {
+                    return false;
+                }
+                const auto& body = redirection.expand_document ? expanded : redirection.value;
+                auto result = is_document
+                                  ? cjsh_filesystem::setup_here_document_stdin(body, target_fd)
+                                  : cjsh_filesystem::setup_here_string_stdin(body, target_fd);
                 if (result.is_error()) {
                     const char* input = is_document ? "here document" : "here string";
                     return fail(ErrorType::RUNTIME_ERROR,
@@ -782,23 +818,32 @@ int append_flags(CommandRedirectionType type) {
 }
 
 void apply_child_redirections(const Command& command) {
+    // Another stage can move a private descriptor after this stage prepares its redirects.
+    if (!command.redirection_order.empty() && !cjsh_filesystem::PrivateFd::preserve(command)) {
+        child_exit_with_error(ErrorType::RUNTIME_ERROR, "",
+                              "cannot preserve a private file descriptor", 1);
+    }
     // The child keeps the caller's trace descriptor until it exits or executes a program.
-    if (command.trace_simple_command && shell && shell->get_shell_option(ShellOption::Xtrace) &&
-        shell->dialect_state.trace.output == STDERR_FILENO && command.redirects_fd(STDERR_FILENO)) {
+    if (command.simple_command && config::dialect_policy().execution.trace_redirections && shell &&
+        shell->get_shell_option(ShellOption::Xtrace) && !shell->dialect_state.trace.output &&
+        command.redirects_fd(STDERR_FILENO)) {
         const int minimum = first_backup_fd(command);
         const int copy = minimum < 0 ? -1 : cjsh_filesystem::dup_cloexec(STDERR_FILENO, minimum);
         if (minimum < 0 || (copy < 0 && errno != EBADF)) {
             child_exit_with_error(ErrorType::RUNTIME_ERROR, "", "cannot save the trace descriptor",
                                   EXIT_FAILURE);
         }
-        shell->dialect_state.trace.output = copy;
+        static thread_local cjsh_filesystem::PrivateFd child_trace;
+        child_trace.reset(cjsh_filesystem::ScopedFd(copy));
+        shell->dialect_state.trace.output = &child_trace;
     }
     auto multios = prepare_redirections(command);
     const auto fail = [&](ErrorType type, const std::string& message, bool = false) {
         if (multios) {
             multios->wait(true);
         }
-        child_exit_with_error(type, "", message, EXIT_FAILURE);
+        child_exit_with_error(type, "", message,
+                              config::dialect_policy().errors.redirection_status);
     };
     try {
         (void)apply_ordered_redirections(command, multios.get(), fail);
@@ -812,6 +857,32 @@ void apply_child_redirections(const Command& command) {
 }
 
 }  // namespace exec_internal
+
+namespace cjsh_filesystem {
+
+// A redirection must see the original user descriptors. This includes both
+// operands of a duplication and every launch path, including posix_spawn.
+bool PrivateFd::preserve(const Command& command) {
+    for (auto* item = active; item; item = item->next) {
+        const int fd = item->get();
+        if (fd < 0 || std::none_of(
+                          command.redirection_order.begin(), command.redirection_order.end(),
+                          [fd](const CommandRedirection& op) {
+                              return op.destination_fd() == fd || op.target_fd == fd;
+                          })) {
+            continue;
+        }
+        const int minimum = first_backup_fd(command);
+        ScopedFd copy(minimum < 0 ? -1 : dup_cloexec(fd, minimum));
+        if (copy.get() < 0) {
+            return false;
+        }
+        item->reset(std::move(copy));
+    }
+    return true;
+}
+
+}  // namespace cjsh_filesystem
 
 int Exec::pin_command_redirections(Command& cmd, const std::function<int()>& action,
                                    std::vector<int>& kept, bool& invoked) {
@@ -838,9 +909,9 @@ int Exec::pin_command_redirections(Command& cmd, const std::function<int()>& act
             const int copy = cjsh_filesystem::dup_cloexec(fd, first_copy);
             if (copy >= 0) {
                 kept.push_back(copy);
-                pinned.push_back({CommandRedirectionType::Duplicate, fd, copy, {}});
+                pinned.push_back({CommandRedirectionType::Duplicate, fd, copy, {}, false, {}});
             } else if (errno == EBADF) {
-                pinned.push_back({CommandRedirectionType::Close, fd, -1, {}});
+                pinned.push_back({CommandRedirectionType::Close, fd, -1, {}, false, {}});
             } else {
                 throw std::runtime_error(std::string("cannot keep file descriptor: ") +
                                          std::strerror(errno));
@@ -848,7 +919,8 @@ int Exec::pin_command_redirections(Command& cmd, const std::function<int()>& act
         }
         return action();
     };
-    const std::string command_name = cmd.args.empty() ? std::string() : cmd.args.front();
+    const size_t first = cmd.assignment_word_count;
+    const std::string command_name = first < cmd.args.size() ? cmd.args[first] : std::string();
     const int status =
         run_with_command_redirections(cmd, pin_and_run, command_name, false, &invoked);
     if (!invoked) {
@@ -872,9 +944,15 @@ int Exec::run_with_command_redirections(Command& cmd, const std::function<int()>
         *action_invoked = false;
     }
 
+    if (!cmd.redirection_order.empty() && !cjsh_filesystem::PrivateFd::preserve(cmd)) {
+        set_error(ErrorType::RUNTIME_ERROR, command_name,
+                  "cannot preserve a private file descriptor", {});
+        return EX_OSERR;
+    }
     std::vector<int> redirected_fds;
     redirected_fds.reserve(cmd.redirection_order.size() + (preserve_action_fds ? 3U : 1U));
-    if (preserve_action_fds) {
+    const bool incremental = config::dialect_policy().execution.incremental_redirections;
+    if (preserve_action_fds && !incremental) {
         redirected_fds = {STDIN_FILENO, STDOUT_FILENO, STDERR_FILENO};
     }
     auto record_fd = [&](int fd) {
@@ -920,33 +998,53 @@ int Exec::run_with_command_redirections(Command& cmd, const std::function<int()>
     }
 
     struct SavedDescriptor {
-        int fd;
-        int backup;
-        int flags;
+        int fd = -1;
+        cjsh_filesystem::PrivateFd backup{
+            config::dialect_policy().execution.private_redirection_backups};
+        int flags = 0;
     };
-    std::vector<SavedDescriptor> saved_descriptors;
-    saved_descriptors.reserve(redirected_fds.size());
-    auto close_backups = [&] {
-        for (const auto& saved : saved_descriptors) {
-            cjsh_filesystem::safe_close(saved.backup);
+    std::vector<SavedDescriptor> saved_descriptors(redirected_fds.size());
+    size_t saved_count = 0;
+    const auto save_descriptor = [&](int fd, bool was_closed) {
+        using Result = cjsh_filesystem::Result<void>;
+        if (incremental &&
+            (!std::binary_search(redirected_fds.begin(), redirected_fds.end(), fd) ||
+             std::any_of(saved_descriptors.begin(), saved_descriptors.end(),
+                         [fd](const SavedDescriptor& saved) { return saved.fd == fd; }))) {
+            return Result::ok();
         }
-    };
-    for (int fd : redirected_fds) {
-        const int flags = fcntl(fd, F_GETFD);
+        const int flags = was_closed ? -1 : fcntl(fd, F_GETFD);
         // originally closed descriptors must become closed again, not copies of
         // stdin or some arbitrary backup. retain flags for descriptors that were open.
-        if (flags == -1 && errno == EBADF) {
-            saved_descriptors.push_back({fd, -1, -1});
-            continue;
+        if (was_closed || (flags == -1 && errno == EBADF)) {
+            saved_descriptors[saved_count++].fd = fd;
+            return Result::ok();
         }
         const int backup = flags == -1 ? -1 : cjsh_filesystem::dup_cloexec(fd, min_fd);
         if (backup == -1) {
-            close_backups();
-            set_error(ErrorType::RUNTIME_ERROR, command_name,
-                      "failed to save original file descriptors", {});
-            return EXIT_FAILURE;
+            const int number = errno;
+            if (incremental) {
+                cjsh_filesystem::safe_close(fd);
+            }
+            return Result::error(std::to_string(fd) + ": " + std::strerror(number));
         }
-        saved_descriptors.push_back({fd, backup, flags});
+        auto& saved = saved_descriptors[saved_count++];
+        saved.fd = fd;
+        saved.backup.reset(cjsh_filesystem::ScopedFd(backup));
+        saved.flags = flags;
+        return Result::ok();
+    };
+    cjsh_filesystem::SaveDescriptor save;
+    if (incremental) {
+        save = save_descriptor;
+    } else {
+        for (int fd : redirected_fds) {
+            if (save_descriptor(fd, false).is_error()) {
+                set_error(ErrorType::RUNTIME_ERROR, command_name,
+                          "failed to save original file descriptors", {});
+                return EXIT_FAILURE;
+            }
+        }
     }
 
     ProcessSubstitutionResources proc_resources;
@@ -961,10 +1059,13 @@ int Exec::run_with_command_redirections(Command& cmd, const std::function<int()>
         }
         if (!persist_fd_changes) {
             for (const auto& saved : saved_descriptors) {
-                if (saved.backup == -1) {
+                if (saved.fd < 0) {
+                    continue;
+                }
+                if (saved.backup.get() == -1) {
                     cjsh_filesystem::safe_close(saved.fd);
                 } else {
-                    (void)cjsh_filesystem::safe_dup2(saved.backup, saved.fd);
+                    (void)cjsh_filesystem::safe_dup2(saved.backup.get(), saved.fd);
                     // dup2 clears FD_CLOEXEC, so only a set flag needs restoring.
                     if (saved.flags != 0) {
                         (void)fcntl(saved.fd, F_SETFD, saved.flags);
@@ -972,7 +1073,9 @@ int Exec::run_with_command_redirections(Command& cmd, const std::function<int()>
                 }
             }
         }
-        close_backups();
+        for (auto& saved : saved_descriptors) {
+            saved.backup.reset();
+        }
         if (multios && (!persist_fd_changes || terminate_process_subs)) {
             multios->wait(terminate_process_subs);
         }
@@ -991,10 +1094,12 @@ int Exec::run_with_command_redirections(Command& cmd, const std::function<int()>
         ErrorInfo redirection_error;
         bool abort_input = false;
         if (!apply_ordered_redirections(
-                cmd, multios.get(), [&](ErrorType type, const std::string& message, bool fatal) {
+                cmd, multios.get(),
+                [&](ErrorType type, const std::string& message, bool fatal) {
                     abort_input = fatal;
                     redirection_error = {type, "", message, {}};
-                })) {
+                },
+                save)) {
             // Report the error while the earlier redirections of the command apply, as Bash does.
             // A negated pipeline gives status 0, and no later step prints the
             // error of a status 0.
@@ -1007,17 +1112,17 @@ int Exec::run_with_command_redirections(Command& cmd, const std::function<int()>
             if (abort_input && shell && shell->get_interpreter()) {
                 return shell->get_interpreter()->stop_failed_expansion();
             }
-            return EXIT_FAILURE;
+            return config::dialect_policy().errors.redirection_status;
         }
         proc_resources.close_descriptors(true);
         proc_resources.pass_argument_descriptors();
 
         std::optional<DialectState::TraceScope> trace;
-        if (cmd.trace_simple_command && shell &&
-            shell->dialect_state.trace.output == STDERR_FILENO) {
+        if (cmd.simple_command && config::dialect_policy().execution.trace_redirections && shell &&
+            !shell->dialect_state.trace.output) {
             for (const auto& saved : saved_descriptors) {
                 if (saved.fd == STDERR_FILENO) {
-                    trace.emplace(shell->dialect_state.trace, DialectState::Trace{saved.backup});
+                    trace.emplace(shell->dialect_state.trace, DialectState::Trace{&saved.backup});
                     break;
                 }
             }

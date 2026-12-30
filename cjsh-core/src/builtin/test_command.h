@@ -29,9 +29,22 @@
 #ifndef CJSH_CORE_SRC_BUILTIN_TEST_COMMAND_H
 #define CJSH_CORE_SRC_BUILTIN_TEST_COMMAND_H
 
+#include <cstddef>
 #include <string>
+#include <string_view>
 #include <vector>
 
-int test_command(const std::vector<std::string>& args);
+struct TestRules {
+    // Some shells use the expression grammar even with two to four operands.
+    bool by_argument_count = true;
+    std::string_view excluded_unary;
+    bool require_both_files = false;
+    // Return the number of leading operators that negate the expression once.
+    size_t (*negation_prefix)(const std::string* operands, size_t count) = nullptr;
+};
+
+bool is_test_binary_operator(const std::string& s);
+
+int test_command(const std::vector<std::string>& args, const TestRules& rules = {});
 
 #endif  // CJSH_CORE_SRC_BUILTIN_TEST_COMMAND_H

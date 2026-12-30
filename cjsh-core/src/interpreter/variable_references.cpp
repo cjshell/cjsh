@@ -68,6 +68,33 @@ void VariableManager::clear_prompt_variable_dialect(std::string_view name) {
     (void)prompt_var_dialects_.erase(std::string(name));
 }
 
+bool VariableManager::global_exported(const std::string& name) {
+    if (cjsh_env::is_marked_exported(name)) {
+        return true;
+    }
+    if (shell && shell->get_interpreter()) {
+        auto& vm = shell->get_interpreter()->get_variable_manager();
+        if (const auto* hidden = vm.hidden_export(name, vm.function_scope_depth())) {
+            return hidden->has_value();
+        }
+    }
+    return std::getenv(name.c_str()) != nullptr;
+}
+
+void VariableManager::sync_computed_export(const std::string& name) {
+    const bool visible = std::getenv(name.c_str()) != nullptr;
+    auto* hidden = hidden_export(name, function_scope_depth());
+    if (visible || (hidden && *hidden)) {
+        const auto value = get_variable_value(name);
+        if (hidden && *hidden) {
+            *hidden = value;
+        }
+        if (visible) {
+            (void)cjsh_env::set_process_env(name.c_str(), value.c_str(), 1);
+        }
+    }
+}
+
 void VariableManager::swap_dialect_binding(const std::string& name, DialectBinding& binding,
                                            bool restore_caller) {
     // Only move the global binding. A lookup could read a local or evaluate a name reference.
@@ -82,11 +109,24 @@ void VariableManager::swap_dialect_binding(const std::string& name, DialectBindi
         }
     };
     std::optional<std::string> previous_value;
+    std::optional<std::string>* hidden = nullptr;
     if (const char* value = std::getenv(name.c_str())) {
         previous_value = value;
     }
     if (shell && shell->get_interpreter()) {
         auto& vm = shell->get_interpreter()->get_variable_manager();
+        // The oldest local export owns the global environment value until it returns.
+        hidden = vm.hidden_export(name, vm.function_scope_depth());
+        if (hidden) {
+            previous_value = *hidden;
+            const auto frame = vm.find_local_frame(name);
+            if (frame < vm.function_scope_depth() && vm.is_exported_local(name, frame)) {
+                const auto& locals = vm.local_variable_stack[frame];
+                if (const auto it = locals.find(name); it != locals.end() && it->second) {
+                    (void)cjsh_env::set_process_env(name.c_str(), it->second->c_str(), 1);
+                }
+            }
+        }
         swap_slot(cjsh_env::env_vars(), binding.scalar);
         swap_slot(vm.global_array_variables, binding.indexed);
         swap_slot(vm.global_associative_array_variables, binding.associative);
@@ -117,9 +157,14 @@ void VariableManager::swap_dialect_binding(const std::string& name, DialectBindi
         binding.scalar = previous_value;
     }
     const bool exported = cjsh_env::is_marked_exported(name);
-    cjsh_env::mirror_unset_from_process_env(name);
-    if (binding.process_value) {
-        (void)cjsh_env::set_process_env(name.c_str(), binding.process_value->c_str(), 1);
+    if (hidden) {
+        *hidden = std::move(binding.process_value);
+        cjsh_env::forget_exported(name);
+    } else {
+        cjsh_env::mirror_unset_from_process_env(name);
+        if (binding.process_value) {
+            (void)cjsh_env::set_process_env(name.c_str(), binding.process_value->c_str(), 1);
+        }
     }
     binding.process_value = std::move(previous_value);
     if (std::exchange(binding.exported, exported)) {

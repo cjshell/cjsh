@@ -87,6 +87,32 @@ foreach(fuzzer IN ITEMS parser validation exec pattern)
 endforeach()
 
 # Exercise the selected modules before registering fixtures that require the full distribution.
+foreach(module IN LISTS CJSH_ENABLED_DIALECTS)
+    set(module_dir "${CMAKE_CURRENT_SOURCE_DIR}/../cjsh-core/src/dialect/modules/${module}")
+    file(GLOB module_tests CONFIGURE_DEPENDS "${module_dir}/test_*.cpp" "${module_dir}/test_*.py")
+    foreach(test_file IN LISTS module_tests)
+        get_filename_component(suite "${test_file}" NAME_WE)
+        string(REGEX REPLACE "^test_" "" suite "${suite}")
+        set(test_name "${module}.${suite}")
+        if(test_file MATCHES "[.]cpp$")
+            set(target "cjsh_test_${module}_${suite}")
+            add_executable("${target}" "${test_file}")
+            target_include_directories("${target}" PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/core")
+            target_link_libraries("${target}" PRIVATE cjsh_core)
+            cjsh_add_test(NAME "${test_name}" COMMAND "${target}")
+            set_tests_properties("${test_name}" PROPERTIES LABELS "${module};unit")
+        elseif(Python3_Interpreter_FOUND)
+            cjsh_add_test(NAME "${test_name}"
+                COMMAND "${Python3_EXECUTABLE}" -B "${test_file}" $<TARGET_FILE:cjsh>)
+            set_tests_properties("${test_name}" PROPERTIES LABELS "${module}" SKIP_RETURN_CODE 77
+                ENVIRONMENT "CJSH_TEST_SANITIZERS=$<OR:$<CONFIG:Debug>,$<BOOL:${CJSH_ENABLE_UBSAN}>>")
+            if(suite STREQUAL "differential")
+                set_tests_properties("${test_name}" PROPERTIES COST 150)
+            endif()
+        endif()
+    endforeach()
+endforeach()
+
 if(Python3_Interpreter_FOUND)
     cjsh_add_test(NAME scoped_dialect.core
         COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/core/test_scoped_dialects.py"
@@ -456,7 +482,7 @@ if(Python3_Interpreter_FOUND)
                 $<TARGET_FILE:cjsh> "${CMAKE_CURRENT_SOURCE_DIR}/bash/mixed_cases.txt")
     cjsh_add_test(NAME shell_dialect_tests
         COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/core/test_shell_dialect.py"
-                $<TARGET_FILE:cjsh>)
+                $<TARGET_FILE:cjsh> ${CJSH_ENABLED_DIALECTS})
     if(UNIX)
         foreach(scoped_group hooks starship+zoxide_bash oh-my-posh+zoxide_bash zoxide_posix fzf)
             cjsh_add_test(NAME scoped_dialect.${scoped_group}
@@ -468,9 +494,10 @@ if(Python3_Interpreter_FOUND)
                 ENVIRONMENT "TERM=xterm-256color")
         endforeach()
     endif()
+    string(JOIN "," benchmark_dialects ${CJSH_ENABLED_DIALECTS})
     cjsh_add_test(NAME time_test_dialect_tests
         COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/core/test_time_test_binaries.py"
-                $<TARGET_FILE:cjsh>)
+                $<TARGET_FILE:cjsh> "--dialects=${benchmark_dialects}")
     cjsh_add_test(NAME syntax_regression_tests
         COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/core/test_syntax_regressions.py"
                 $<TARGET_FILE:cjsh> $<TARGET_FILE:syntax_validation_probe>)

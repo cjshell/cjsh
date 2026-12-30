@@ -132,7 +132,6 @@ COMMAND_PLAN = [
 ]
 BASELINE_SHELLS = ["cjsh", "bash", "zsh", "fish", "nu", "osh", "yash", "elvish", "ion", "shed"]
 CJSH_BINARY = "./build/release/cjsh"
-CJSH_DIALECTS = ["cjsh", "posix", "bash", "zsh"]
 
 NATIVE = "./cjsh --dialect cjsh"
 
@@ -269,11 +268,21 @@ def run_command_with_timing(shell_cmd: str, command: str) -> RunMetrics:
     )
 
 
+def compiled_dialects(binary: str) -> List[str]:
+    """Read primary names from the executable that runs the workloads."""
+    return subprocess.check_output(
+        [binary, "--no-config", "--no-sh-warning", "-c", "cjshopt dialect --list"],
+        text=True, timeout=10,
+    ).splitlines()
+
+
 def get_shell_command(shell: str, command_key: str) -> Optional[str]:
     if shell.startswith("./cjsh --dialect "):
         dialect_args = shell.removeprefix("./cjsh ")
         # This script uses [[ and local. Its reference shells are Bash and Zsh.
-        if command_key == "vampire_numbers" and dialect_args == "--dialect posix":
+        if command_key == "vampire_numbers" and dialect_args not in {
+            "--dialect cjsh", "--dialect bash", "--dialect zsh"
+        }:
             return None
         if command_key == "prime_sieve" and dialect_args == "--dialect zsh":
             dialect_args += " -O shwordsplit"
@@ -397,7 +406,7 @@ def main(argv: Optional[List[str]] = None) -> None:
     os.chdir(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
     if not os.access(CJSH_BINARY, os.X_OK) or not os.path.isfile(CJSH_BINARY):
         parser.error(f"Build {CJSH_BINARY} before you run the benchmark.")
-    shells = [(f"./cjsh --dialect {dialect}", CJSH_BINARY) for dialect in CJSH_DIALECTS]
+    shells = [(f"./cjsh --dialect {dialect}", CJSH_BINARY) for dialect in compiled_dialects(CJSH_BINARY)]
     for name in dict.fromkeys(args.shell or BASELINE_SHELLS):
         path = shutil.which(name)
         if path:

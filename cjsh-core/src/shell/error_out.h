@@ -97,6 +97,14 @@ class ActiveLineScope {
     size_t offset_;
 };
 
+namespace syntax {
+class SyntaxError;
+}
+
+std::string script_syntax_message(const syntax::SyntaxError& error, std::string_view source,
+                                  size_t base, size_t first_line, const std::string& path);
+bool print_dialect_syntax_error(const syntax::SyntaxError& error, std::string_view source,
+                                size_t base = 0, size_t first_line = 0);
 void print_error(const ErrorInfo& error);
 void print_error_errno(const ErrorInfo& error);
 

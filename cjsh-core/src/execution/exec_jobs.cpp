@@ -62,7 +62,8 @@
 using exec_internal::extract_exit_code;
 
 void Exec::set_error_from_wait_status(const std::string& command, int status) {
-    if (const std::string message = wait_status_utils::signal_message(status); !message.empty()) {
+    if (const std::string message = wait_status_utils::signal_message(status);
+        !message.empty() && !JobManager::report_signal(status)) {
         print_error({ErrorType::UNKNOWN_ERROR, command, message, {}});
     }
     const int exit_code = extract_exit_code(status);
@@ -334,6 +335,7 @@ void Exec::wait_for_job(int job_id) {
     } else if (job->completed()) {
         last_exit_code = extract_exit_code(job->last_status);
         note_foreground_job_end(*job);
+        JobManager::report_stage_signals(*job, false);
         set_error_from_wait_status(job->command_name, job->last_status);
     }
 }

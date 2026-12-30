@@ -32,7 +32,6 @@
 #include "dialect.h"
 #include "dialect_profile.h"
 #include "dialect_syntax.h"
-#include "shell_option.h"
 
 namespace config {
 
@@ -43,12 +42,9 @@ constexpr DialectProfile posix_profile(DialectProfile profile) {
     profile.enable({DialectFeature::ExtensionBuiltins});
     auto& policy = profile.policy;
     policy.builtin.force_exit = true;
-    policy.execution.posix_job_notices = true;
-    policy.execution.posix_signal_defaults = true;
-    profile.grammar.posix = true;
+    profile.use_posix_grammar();
     profile.grammar.validation = &posix_validation;
     policy.startup.interactive_huponexit = true;
-    profile.enable({ShellOption::InteractiveComments});
     return profile;
 }
 

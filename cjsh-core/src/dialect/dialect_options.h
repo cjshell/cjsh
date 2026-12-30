@@ -56,6 +56,10 @@ std::optional<ShellOption> parse_shell_option(const std::string& name);
 std::optional<ShellOption> parse_shopt_option(const std::string& name);
 std::optional<ShellOption> parse_shell_option_short(char short_flag);
 
+namespace flags {
+struct ParseResult;
+}
+
 class Shell;
 struct DialectEmulation;
 
@@ -66,6 +70,11 @@ struct DialectOption {
     bool default_on = false;
     bool inverted = false;
     bool flag_inverted = false;
+    ShellOption excludes = ShellOption::Count;
+
+    // ShellOption::Count selects storage private to the current dialect.
+    void set(Shell&, bool enable) const;
+    bool enabled(const Shell&, bool fallback = false) const;
 };
 
 struct DialectOptions {
@@ -76,6 +85,11 @@ struct DialectOptions {
     std::string (*flags)(const Shell&);
     void (*print)(const Shell&, bool);
     void (*apply)(Shell&, const DialectEmulation&);
+    // An exclusive map controls all names and flags, including host extensions.
+    bool exclusive = false;
+    bool separate_arguments = false;
+    bool apply_in_order = false;
+    void (*startup_query)(const flags::ParseResult&, bool) = nullptr;
 
     const DialectOption* begin() const {
         return first;

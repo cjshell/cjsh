@@ -246,7 +246,7 @@ CommandDoc make_trap_command_doc() {
 }
 
 const CommandDoc* lookup_dynamic_builtin_doc(const std::string& doc_target) {
-    if (doc_target == "jobs" && config::active_profile().jobs) {
+    if (doc_target == "jobs" && config::uses_job_slots()) {
         static const CommandDoc zsh_jobs =
             make_doc("List background jobs",
                      {make_option("-d", "Show each job's working directory"),

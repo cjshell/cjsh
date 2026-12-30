@@ -31,9 +31,8 @@
 #include "builtin_help.h"
 
 #include <algorithm>
-#include <cstdlib>
+#include <cstddef>
 #include <string>
-#include <utility>
 #include <vector>
 #include "error_out.h"
 #include "flags.h"
@@ -47,77 +46,29 @@
 
 namespace {
 
-// A readonly result variable keeps its value and makes getopts return status 2.
-bool g_readonly_destination = false;
-// An invalid result name makes getopts fail after it reads the option.
-bool g_invalid_destination = false;
-
-void set_special_var(Shell* shell, const std::string& key, const std::string& value,
-                     bool name_destination = false) {
-    if (name_destination && !is_valid_identifier(key)) {
-        g_invalid_destination = true;
-        return;
+size_t find_option(const std::string& spec, char option, bool colon_option) {
+    if (option != ':') {
+        return spec.find(option);
     }
-    if (!readonly_manager_can_assign(key, "getopts")) {
-        g_readonly_destination = g_readonly_destination || name_destination || key == "OPTARG";
-        return;
+    if (colon_option) {
+        // A colon can name an option unless it marks a required argument.
+        for (size_t i = 0; i < spec.size(); ++i) {
+            if (spec[i] == ':') {
+                return i;
+            }
+            if (i + 1 < spec.size() && spec[i + 1] == ':') {
+                ++i;
+            }
+        }
     }
-    (void)cjsh_env::set_shell_or_local_variable_value(shell, key, value);
-}
-
-void set_special_var(Shell* shell, const std::string& key, int value) {
-    set_special_var(shell, key, std::to_string(value));
-}
-
-void unset_special_var(Shell* shell, const std::string& key) {
-    if (readonly_manager_can_assign(key, "getopts")) {
-        (void)cjsh_env::unset_shell_or_local_variable_value(shell, key);
-    } else {
-        g_readonly_destination = true;
-    }
+    return std::string::npos;
 }
 
 }  // namespace
 
-int getopts_parse(const std::vector<std::string>& args, Shell* shell);
-
-int getopts_command(const std::vector<std::string>& args, Shell* shell) {
-    g_readonly_destination = false;
-    g_invalid_destination = false;
-    const int status = getopts_parse(args, shell);
-    if (std::exchange(g_invalid_destination, false)) {
-        if (config::is_posix_mode()) {
-            print_error(
-                {ErrorType::INVALID_ARGUMENT, "getopts", args[2] + ": invalid identifier", {}});
-            return 2;
-        }
-        print_error({ErrorType::INVALID_ARGUMENT,
-                     "getopts",
-                     "`" + args[2] + "': not a valid identifier",
-                     {}});
-        return 1;
-    }
-    return std::exchange(g_readonly_destination, false) ? 2 : status;
-}
-
-int getopts_parse(const std::vector<std::string>& args, Shell* shell) {
-    if (builtin_handle_help(args,
-                            {"Usage: getopts OPTSTRING NAME [ARG ...]",
-                             "Parse positional parameters as options, storing results in NAME.",
-                             "With no ARG values, uses the shell's positional parameters."})) {
-        return 0;
-    }
-
-    if (args.size() < 3) {
-        print_error({ErrorType::INVALID_ARGUMENT,
-                     "getopts",
-                     "missing OPTSTRING or NAME operand",
-                     {"Usage: getopts OPTSTRING NAME [ARG ...]"}});
-        return 2;
-    }
-
+GetoptsResult scan_getopts(const std::vector<std::string>& args, flags::GetoptsCursor& cursor,
+                           GetoptsRules rules) {
     const std::string& optstring = args[1];
-    const std::string& name = args[2];
     const bool explicit_args = args.size() > 3;
     const size_t argv_count =
         explicit_args ? args.size() - 3 : flags::get_positional_parameter_count();
@@ -128,123 +79,201 @@ int getopts_parse(const std::vector<std::string>& args, Shell* shell) {
         return explicit_args ? args[index + 3] : flags::get_positional_parameter(index);
     };
 
-    const bool zsh = config::dialect_policy().builtin.local_getopts;
+    using Advance = GetoptsRules::Advance;
+    const bool early = rules.advance == Advance::GroupStart;
+    if (cursor.index == 0 || (early && cursor.index > argv_count + 1)) {
+        cursor = {};
+    }
+    // An early index points past the word that contains the next option.
+    if (early && cursor.offset > 1 && cursor.index > 1) {
+        --cursor.index;
+    }
+    auto current = argv_at(cursor.index - 1);
+    if (cursor.offset > 1 && (early || !current.empty()) && cursor.offset >= current.size()) {
+        current = argv_at(cursor.index);
+        ++cursor.index;
+        cursor.offset = 1;
+    }
+    const bool plus = rules.plus_options && !current.empty() && current.front() == '+';
+    if ((!early || cursor.offset == 1) &&
+        (current.size() < 2 || (current.front() != '-' && !plus) || current == "--")) {
+        if (current == "--") {
+            ++cursor.index;
+        } else if (rules.advance == Advance::GroupEnd) {
+            cursor.index = std::min(cursor.index, argv_count + 1);
+        }
+        cursor.offset = 1;
+        return {GetoptsKind::End, {}, {}};
+    }
 
-    int optind = 1;
-    int char_index = 1;
+    const char option = current[cursor.offset++];
+    const std::string value = plus ? std::string("+") + option : std::string(1, option);
+    const size_t pos = find_option(optstring, option, rules.colon_option);
+    GetoptsKind kind = GetoptsKind::Unknown;
+    if (pos != std::string::npos) {
+        if (pos + 1 >= optstring.size() || optstring[pos + 1] != ':') {
+            kind = GetoptsKind::Flag;
+        } else if (cursor.offset < current.size()) {
+            const auto argument = current.substr(cursor.offset);
+            ++cursor.index;
+            cursor.offset = 1;
+            return {GetoptsKind::Argument, value, argument};
+        } else if (cursor.index < argv_count) {
+            const auto argument = argv_at(cursor.index);
+            cursor.index += 2;
+            cursor.offset = 1;
+            return {GetoptsKind::Argument, value, argument};
+        } else {
+            kind = GetoptsKind::Missing;
+        }
+    }
+    if (early) {
+        ++cursor.index;
+        if (kind == GetoptsKind::Missing) {
+            cursor.offset = 1;
+        }
+    } else if (rules.advance == Advance::GroupEnd && cursor.offset >= current.size()) {
+        ++cursor.index;
+        cursor.offset = 1;
+    }
+    return {kind, value, {}};
+}
+
+int getopts_command(const std::vector<std::string>& args, Shell* shell) {
+    if (builtin_handle_help(args,
+                            {"Usage: getopts OPTSTRING NAME [ARG ...]",
+                             "Parse positional parameters as options, storing results in NAME.",
+                             "With no ARG values, uses the shell's positional parameters."})) {
+        return 0;
+    }
+    if (args.size() < 3) {
+        print_error({ErrorType::INVALID_ARGUMENT,
+                     "getopts",
+                     "missing OPTSTRING or NAME operand",
+                     {"Usage: getopts OPTSTRING NAME [ARG ...]"}});
+        return 2;
+    }
+
     auto* interpreter = shell->get_interpreter();
-    {
-        const auto index = interpreter ? interpreter->get_variable_value("OPTIND")
-                                       : cjsh_env::get_shell_variable_value("OPTIND");
-        if (!numeric_utils::parse_int_strict(index, optind) || optind < 1) {
-            optind = 1;
-        }
-        if (!numeric_utils::parse_int_strict(cjsh_env::get_shell_variable_value("GETOPTS_POS"),
-                                             char_index) ||
-            char_index < 1) {
-            char_index = 1;
-        }
+    const bool local = config::dialect_policy().builtin.local_getopts;
+    const auto index = interpreter ? interpreter->get_variable_value("OPTIND")
+                                   : cjsh_env::get_shell_variable_value("OPTIND");
+    int optind = 1;
+    int offset = 1;
+    if (!numeric_utils::parse_int_strict(index, optind) || optind < 1) {
+        optind = 1;
     }
-    const auto save = [&] {
-        set_special_var(shell, "OPTIND", optind);
-        (void)cjsh_env::set_shell_variable_value("GETOPTS_POS", std::to_string(char_index));
-    };
+    if (!numeric_utils::parse_int_strict(cjsh_env::get_shell_variable_value("GETOPTS_POS"),
+                                         offset) ||
+        offset < 1) {
+        offset = 1;
+    }
+    flags::GetoptsCursor cursor{static_cast<size_t>(optind), static_cast<size_t>(offset)};
+    GetoptsRules rules;
+    if (local) {
+        rules.advance = GetoptsRules::Advance::NextCall;
+        rules.plus_options = true;
+    }
+    const auto result = scan_getopts(args, cursor, rules);
 
-    std::string current_arg = argv_at(static_cast<size_t>(optind - 1));
-    // Zsh advances past a completed flag group on the next call.
-    if (char_index > 1 && !current_arg.empty() &&
-        static_cast<size_t>(char_index) >= current_arg.size()) {
-        current_arg = argv_at(static_cast<size_t>(optind));
-        ++optind;
-        char_index = 1;
-    }
-    const bool plus = zsh && !current_arg.empty() && current_arg.front() == '+';
-    if (current_arg.size() < 2 || (current_arg.front() != '-' && !plus) || current_arg == "--") {
-        if (current_arg == "--") {
-            ++optind;
-        } else if (!zsh) {
-            optind = std::min(optind, static_cast<int>(argv_count) + 1);
-        }
-        char_index = 1;
-        save();
-        if (!zsh) {
-            unset_special_var(shell, "OPTARG");
-        }
-        if (!zsh) {
-            set_special_var(shell, name, "?", true);
-        }
-        return 1;
-    }
-
-    const char opt = current_arg[static_cast<size_t>(char_index++)];
-    std::string opt_val(1, opt);
-    if (plus) {
-        opt_val.insert(opt_val.begin(), '+');
-    }
+    const std::string& name = args[2];
+    const bool silent = !args[1].empty() && args[1].front() == ':';
     const bool optarg_set =
-        !zsh || (interpreter && interpreter->get_variable_manager().variable_is_set("OPTARG"));
-    const auto set_arg = [&](const std::string& value) {
-        if (optarg_set) {
-            set_special_var(shell, "OPTARG", value);
+        !local || (interpreter && interpreter->get_variable_manager().variable_is_set("OPTARG"));
+    bool invalid_name = false;
+    bool readonly = false;
+    const auto set_name = [&](const std::string& value) {
+        if (!is_valid_identifier(name)) {
+            invalid_name = true;
+        } else if (!readonly_manager_can_assign(name, "getopts")) {
+            readonly = true;
+        } else {
+            (void)cjsh_env::set_shell_or_local_variable_value(shell, name, value);
         }
+    };
+    const auto set_arg = [&](const std::string& value) {
+        if (!optarg_set) {
+            return;
+        }
+        if (!readonly_manager_can_assign("OPTARG", "getopts")) {
+            readonly = true;
+            return;
+        }
+        (void)cjsh_env::set_shell_or_local_variable_value(shell, "OPTARG", value);
     };
     const auto clear_arg = [&] {
-        if (zsh) {
+        if (local) {
             set_arg("");
+        } else if (!readonly_manager_can_assign("OPTARG", "getopts")) {
+            readonly = true;
         } else {
-            unset_special_var(shell, "OPTARG");
+            (void)cjsh_env::unset_shell_or_local_variable_value(shell, "OPTARG");
         }
     };
-    const auto finish_flag = [&] {
-        if (!zsh && static_cast<size_t>(char_index) >= current_arg.size()) {
-            ++optind;
-            char_index = 1;
+    const auto save = [&] {
+        if (readonly_manager_can_assign("OPTIND", "getopts")) {
+            (void)cjsh_env::set_shell_or_local_variable_value(shell, "OPTIND",
+                                                              std::to_string(cursor.index));
+        }
+        (void)cjsh_env::set_shell_variable_value("GETOPTS_POS", std::to_string(cursor.offset));
+    };
+    const auto report = [&](const std::string& message) {
+        if (config::is_posix_mode() || local ||
+            cjsh_env::get_shell_variable_value("OPTERR") != "0") {
+            print_error(
+                {ErrorType::INVALID_ARGUMENT, "getopts", message + result.option.back(), {}});
+        }
+    };
+    if (result.kind == GetoptsKind::End) {
+        save();
+        if (!local) {
+            clear_arg();
+            set_name("?");
+        }
+    } else {
+        set_name(result.kind == GetoptsKind::Unknown ? "?" : result.option);
+        switch (result.kind) {
+            case GetoptsKind::Unknown:
+                if (silent) {
+                    set_arg(result.option);
+                } else {
+                    clear_arg();
+                    report("illegal option -- ");
+                }
+                break;
+            case GetoptsKind::Missing:
+                if (silent) {
+                    set_name(":");
+                    set_arg(result.option);
+                } else {
+                    report("option requires an argument -- ");
+                    set_name("?");
+                    clear_arg();
+                }
+                break;
+            case GetoptsKind::Flag:
+                clear_arg();
+                break;
+            case GetoptsKind::Argument:
+                set_arg(result.argument);
+                break;
+            case GetoptsKind::End:
+                break;
         }
         save();
-        return 0;
-    };
-    const bool silent_errors = !optstring.empty() && optstring.front() == ':';
-    const auto report = [&](const std::string& message) {
-        // OPTERR is a Bash variable. POSIX mode ignores it.
-        if (config::is_posix_mode() || zsh || cjsh_env::get_shell_variable_value("OPTERR") != "0") {
-            print_error({ErrorType::INVALID_ARGUMENT, "getopts", message + opt, {}});
-        }
-    };
-    const size_t opt_pos = opt == ':' ? std::string::npos : optstring.find(opt);
-    if (opt_pos == std::string::npos) {
-        set_special_var(shell, name, "?", true);
-        if (silent_errors) {
-            set_arg(opt_val);
-        } else {
-            clear_arg();
-            report("illegal option -- ");
-        }
-        return finish_flag();
     }
-    set_special_var(shell, name, opt_val, true);
-    if (opt_pos + 1 >= optstring.size() || optstring[opt_pos + 1] != ':') {
-        clear_arg();
-        return finish_flag();
-    }
-
-    if (static_cast<size_t>(char_index) < current_arg.size()) {
-        set_arg(current_arg.substr(static_cast<size_t>(char_index)));
-        ++optind;
-    } else if (static_cast<size_t>(optind) < argv_count) {
-        set_arg(argv_at(static_cast<size_t>(optind)));
-        optind += 2;
-    } else {
-        if (silent_errors) {
-            set_special_var(shell, name, ":", true);
-            set_arg(opt_val);
-        } else {
-            report("option requires an argument -- ");
-            set_special_var(shell, name, "?", true);
-            clear_arg();
+    if (invalid_name) {
+        if (config::is_posix_mode()) {
+            print_error(
+                {ErrorType::INVALID_ARGUMENT, "getopts", name + ": invalid identifier", {}});
+            return 2;
         }
-        return finish_flag();
+        print_error(
+            {ErrorType::INVALID_ARGUMENT, "getopts", "`" + name + "': not a valid identifier", {}});
+        return 1;
     }
-    char_index = 1;
-    save();
-    return 0;
+    if (readonly) {
+        return 2;
+    }
+    return result.kind == GetoptsKind::End ? 1 : 0;
 }

@@ -247,6 +247,7 @@ class Parser {
     size_t skip_continuations(size_t pos) const;
     size_t paren_at(size_t pos) const;
     std::string_view match_operator(size_t& end);
+    void finish_word(Word& word) const;
     Word scan_word();
     size_t compact_literal_end(size_t begin, size_t& braces) const;
     void scan_word_discard_ast(Token& token);
@@ -345,6 +346,7 @@ class Parser {
     bool allow_zsh_glob_word_ = false;
     bool in_regex_group_ = false;  // # is text inside the parentheses of a regular expression
     bool allow_assignment_subscript_spaces_ = false;
+    bool literal_delimiter_ = false;
     bool array_element_ = false;  // the next word is an element of an array literal
     bool compact_function_brace_body_ = false;
     bool nofork_body_ = false;  // the tokens are in the body of a ${ list; } substitution
@@ -360,6 +362,7 @@ class Parser {
     size_t ticks_ = 0;
     size_t interrupt_checks_ = 0;
     std::optional<Token> peeked_;
+    Span last_word_;
     PendingDocuments pending_here_documents_;
     std::unordered_set<size_t> not_arithmetic_;  // offsets of (( that are not arithmetic
     // A tolerant scan records regions here. A strict parse leaves it null.

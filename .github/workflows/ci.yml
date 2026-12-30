@@ -176,7 +176,7 @@ jobs:
         run: python3 -m unittest discover -s tests/tooling -p 'test_*.py' -v
 
       - name: Configure compilation database
-        run: cmake --preset release
+        run: cmake --preset release -DCJSH_DIALECTS=all
 
       - name: Check formatting and static analysis
         run: |

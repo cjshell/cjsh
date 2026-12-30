@@ -1079,7 +1079,7 @@ int declare_command(const std::vector<std::string>& args, Shell* shell,
     for (size_t i = operand_start; i < args.size(); ++i) {
         if (command_name == "local" && args[i] == "-" &&
             config::dialect_policy().builtin.local_option_snapshot) {
-            variable_manager.save_local_options();
+            variable_manager.save_local_options(true);
             continue;
         }
         const auto operand = parse_assignment_operand(args[i], command_name);

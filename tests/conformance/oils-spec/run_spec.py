@@ -90,7 +90,8 @@ def accepted_results(case, spec, label):
     exception = EXCEPTIONS.get(label, {}).get((spec, case['line']))
     if exception is not None:
         return {'exception': {**case['expect'], **exception}}
-    reference = REFERENCE_SHELL[label]
+    # A new module uses its own annotation name unless a pinned suite defines another name.
+    reference = REFERENCE_SHELL.get(label, label.removeprefix('cjsh_'))
     results = {'default': case['expect']}
     for rule, variant in case['variants'].get(reference, {}).items():
         results[f'{reference}:{rule}'] = {**case['expect'], **variant}
@@ -164,6 +165,11 @@ def run_case(sh_label, argv, case, idx, spec, tmp_root, home, path_env, full_out
     d = os.path.join(tmp_root, sh_label, '%s-%03d' % (spec, idx))
     shutil.rmtree(d, ignore_errors=True)
     os.makedirs(d)
+    if full_output:
+        # A paired run must isolate both shells from other cases and from each other.
+        home = d + '.home'
+        shutil.rmtree(home, ignore_errors=True)
+        os.mkdir(home)
     if '_tmp/' in case['code'] and 'mkdir' not in case['code']:
         # The suite runs from its own repository, which has this directory.
         os.mkdir(os.path.join(d, '_tmp'))
@@ -216,7 +222,7 @@ def run_case(sh_label, argv, case, idx, spec, tmp_root, home, path_env, full_out
     verdict = 'PASS' if match else 'CRASH' if status < 0 else 'FAIL'
     limit = 300 if verdict == 'CRASH' else 400
     return verdict, {'status': status, 'stdout': out if full_output else out[-limit:],
-                     'stderr': err[-300:], 'match': match}
+                     'stderr': err if full_output else err[-300:], 'match': match}
 
 
 def run_pair(label, argv, reference, case, idx, spec, tmp_root, home, path_env):

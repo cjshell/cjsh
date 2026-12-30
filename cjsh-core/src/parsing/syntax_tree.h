@@ -78,14 +78,24 @@ struct WordPart {
         bool reply_capture = false;
     };
 
+    struct TerminalParameter {
+        Span name;
+        Span operand;
+        Parts expansions;
+    };
+
     WordPartKind kind = WordPartKind::Literal;
     Span span;
-    std::variant<Parts, Elements, Substitution, std::string> payload;
+    std::variant<Parts, Elements, Substitution, std::string, TerminalParameter> payload;
 
     const Parts& parts() const {
         static const Parts empty;
         const auto* parts = std::get_if<Parts>(&payload);
-        return parts ? *parts : empty;
+        if (parts) {
+            return *parts;
+        }
+        const auto* parameter = std::get_if<TerminalParameter>(&payload);
+        return parameter ? parameter->expansions : empty;
     }
 
     std::string_view generated_text() const {

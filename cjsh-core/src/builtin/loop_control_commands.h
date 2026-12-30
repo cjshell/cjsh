@@ -34,6 +34,7 @@
 
 int break_command(const std::vector<std::string>& args);
 int continue_command(const std::vector<std::string>& args);
+int return_with_status(int exit_code);
 int return_command(const std::vector<std::string>& args);
 
 #endif  // CJSH_CORE_SRC_BUILTIN_LOOP_CONTROL_COMMANDS_H

@@ -29,6 +29,7 @@
 #ifndef CJSH_CORE_SRC_PARSING_GRAMMAR_RULES_H
 #define CJSH_CORE_SRC_PARSING_GRAMMAR_RULES_H
 
+#include <cstddef>
 #include <string_view>
 
 #include "dialect.h"
@@ -39,6 +40,20 @@ namespace syntax {
 // The parser uses the same extension flags for syntax checks and execution.
 struct GrammarFlags {
     bool posix = false;
+    // Strict checkers can diagnose extensions even when the language treats them as ordinary words.
+    bool diagnose_extensions = true;
+    bool dollar_single_quotes = true;
+    bool case_fallthrough = true;
+    bool require_for_separator = false;  // Treat do as a word until a separator ends the list.
+    bool reserve_clause_keywords = false;
+    bool repeat_case_word = false;  // An operator in pattern position repeats the last word.
+    bool simple_function_body = false;
+    bool single_digit_descriptors = false;
+    bool arithmetic_fallback = true;
+    bool literal_arithmetic_quotes = false;
+    bool literal_here_delimiter = false;
+    bool continued_here_delimiter = true;
+    bool terminate_here_line = true;
     bool runtime_extensions = false;
     bool double_bracket_test = false;  // [[ expression ]]
     bool function_keyword = false;     // function name { list; }
@@ -130,6 +145,8 @@ struct GrammarRules : GrammarFlags {
     config::ShellDialect dialect = config::default_dialect;
     const PatternSyntax* pattern_syntax = nullptr;
     const ParameterSyntax* parameter_syntax = nullptr;
+    // Return the operator width when a parameter and its operand end expansion of this word.
+    size_t (*word_ending_operator)(std::string_view name, std::string_view rest) = nullptr;
     const DialectValidation* validation = nullptr;
 };
 

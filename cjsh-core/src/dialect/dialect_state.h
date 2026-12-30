@@ -30,6 +30,7 @@
 #define CJSH_CORE_SRC_DIALECT_DIALECT_STATE_H
 
 #include <unistd.h>
+#include <array>
 #include <cstddef>
 #include <cstdint>
 #include <optional>
@@ -48,6 +49,9 @@ struct DialectEmulation {
     std::vector<std::pair<ShellOption, bool>> overrides;
 };
 
+namespace cjsh_filesystem {
+class PrivateFd;
+}
 class LocalTrapScope;
 
 struct DialectState {
@@ -81,8 +85,9 @@ struct DialectState {
 
     // Simple commands trace to the caller's descriptor. Functions use their own stderr.
     struct Trace {
-        int output = STDERR_FILENO;
+        const cjsh_filesystem::PrivateFd* output = nullptr;
         const std::string* assignment = nullptr;
+        bool suppressed = false;
     } trace;
     class TraceScope {
        public:
@@ -100,6 +105,7 @@ struct DialectState {
         Trace saved;
     };
     using AliasMap = std::unordered_map<std::string, std::string>;
+    std::vector<std::string> alias_order;
     AliasMap global_aliases;
     AliasMap suffix_aliases;
     const AliasMap::value_type* suffix_alias(const std::string& name) const;
@@ -120,7 +126,11 @@ struct DialectState {
         Location call_file;
         Location source;
     };
-    std::vector<Frame> evaluations;
+    using Evaluations = std::vector<Frame>;
+    std::array<Evaluations, config::dialects.size()> evaluation_stacks;
+    const Evaluations& evaluations() const {
+        return evaluation_stacks[static_cast<size_t>(config::shell_dialect())];
+    }
 
     const Frame* active_frame() const;
     Location definition_location(std::string_view file, size_t line) const;
@@ -149,7 +159,7 @@ class DialectEvaluation {
     DialectEvaluation& operator=(const DialectEvaluation&) = delete;
 
    private:
-    DialectState* owner_ = nullptr;
+    DialectState::Evaluations* frames_ = nullptr;
     std::optional<JobSlotScope> job;
 };
 

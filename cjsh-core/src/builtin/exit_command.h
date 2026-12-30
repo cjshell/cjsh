@@ -34,6 +34,7 @@
 #include <vector>
 
 std::optional<int> parse_status_operand(const std::string& value, bool end_of_options);
+int exit_with_status(std::optional<int> status, bool force_exit = false);
 int exit_command(const std::vector<std::string>& args);
 
 #endif  // CJSH_CORE_SRC_BUILTIN_EXIT_COMMAND_H

@@ -41,6 +41,9 @@ struct ParseResult {
     std::optional<std::string> script_file;
     std::vector<std::string> script_args;
     std::vector<std::pair<std::string, bool>> shell_options;
+    // A startup query can precede the defaults for the terminal and input stream.
+    std::optional<bool> interactive;
+    std::optional<bool> read_stdin;
     // (shopt namespace, reusable output) for invocation -o/+o/-O/+O without names.
     std::vector<std::pair<bool, bool>> option_queries;
     int exit_code = 0;
@@ -53,6 +56,13 @@ void warn_if_invoked_via_sh();
 void save_startup_arguments(int argc, char* argv[]);
 std::vector<std::string>& startup_args();
 
+// A dialect can keep option scanning with each positional parameter list.
+struct GetoptsCursor {
+    size_t index = 1;
+    size_t offset = 1;
+};
+
+GetoptsCursor& positional_getopts();
 void set_positional_parameters(const std::vector<std::string>& params);
 int shift_positional_parameters(size_t count, bool from_end = false);
 const std::vector<std::string>& get_positional_parameters();
@@ -85,6 +95,7 @@ class ScopedPositionalParameters {
     std::vector<std::string> saved_;
     size_t saved_offset_;
     bool saved_assigned_;
+    GetoptsCursor saved_getopts_;
     bool keep_ = false;
 };
 

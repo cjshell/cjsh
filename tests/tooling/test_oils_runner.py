@@ -45,6 +45,60 @@ SPEC = importlib.util.spec_from_file_location(
 run_spec = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(run_spec)
 TOOLS = ROOT / "tests/conformance/oils-spec/tools.py"
+DRIVER = importlib.util.spec_from_file_location(
+    "run_conformance", ROOT / "tests/conformance/run_conformance.py"
+)
+driver = importlib.util.module_from_spec(DRIVER)
+DRIVER.loader.exec_module(driver)
+
+
+class ModuleReportTests(unittest.TestCase):
+    def test_read_profiles_without_a_registry(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            for name in ("cjsh", "example", "unrelated"):
+                (root / name).mkdir()
+            for name in ("cjsh", "example"):
+                (root / name / f"{name}_dialect.h").touch()
+            self.assertEqual(driver.dialect_choices(root), ["example", "native"])
+            (root / "example/example_dialect.h").unlink()
+            self.assertEqual(driver.dialect_choices(root), ["native"])
+
+    def test_module_invocation_name_survives_a_child_call(self) -> None:
+        with tempfile.TemporaryDirectory(prefix="module report ") as tmp:
+            root = Path(tmp)
+            shell = root / "shell"
+            shell.write_text("""#!/bin/sh
+case $1 in
+    -c) echo "${0##*/}";;
+    child) "$0" print-name;;
+    print-name) echo "${0##*/}";;
+    *) exit 2;;
+esac
+""")
+            shell.chmod(0o700)
+            launcher = Path(driver.report_launcher(str(shell), "example", root))
+            self.assertTrue(launcher.is_symlink())
+            self.assertEqual(launcher.resolve(), shell.resolve())
+            self.assertEqual(subprocess.check_output([launcher, "child"], timeout=10), b"example\n")
+
+    def test_child_invocations_keep_the_selected_module(self) -> None:
+        with tempfile.TemporaryDirectory(prefix="module report ") as tmp:
+            root = Path(tmp)
+            shell = root / "shell"
+            shell.write_text("""#!/bin/sh
+test "$1" = --dialect && test "$2" = example || exit 2
+shift 2
+if test "$1" = -c; then echo example; else printf '<%s>' "$@"; fi
+""")
+            shell.chmod(0o700)
+            launch = driver.report_launcher(str(shell), "example", root)
+            self.assertEqual(Path(launch).name, "example")
+            child = subprocess.run([launch, "one", "two words", ""], capture_output=True,
+                                   text=True, timeout=10, check=True)
+            self.assertEqual((child.stdout, child.stderr), ("<one><two words><>", ""))
+            with self.assertRaisesRegex(SystemExit, "missing"):
+                driver.report_launcher(str(shell), "missing", root)
 
 
 class RunCaseTests(unittest.TestCase):
@@ -67,6 +121,29 @@ class RunCaseTests(unittest.TestCase):
                 )
                 self.assertEqual(result["verdict"], "FAIL")
                 self.assertEqual(result["match"], match)
+
+    def test_paired_cases_get_an_empty_home_at_the_same_path(self) -> None:
+        with tempfile.TemporaryDirectory() as work, mock.patch.dict(os.environ, {"OILS_ROOT": work}):
+            case = {"code": 'test ! -e "$HOME/mark" || exit 7; : >"$HOME/mark"; echo "$HOME"',
+                    "line": 1, "expect": {}, "variants": {}}
+            homes = set()
+            for index in (0, 1):
+                result = run_spec.run_pair(
+                    "cjsh", ["/bin/sh"], ["/bin/sh"], case, index, "runner", work, work, "/usr/bin:/bin"
+                )
+                self.assertTrue(result["match"])
+                self.assertEqual(result["detail"]["status"], 0)
+                homes.add(result["detail"]["stdout"])
+            self.assertEqual(len(homes), 2)
+
+    def test_comparison_retains_full_diagnostics(self) -> None:
+        with tempfile.TemporaryDirectory() as work, mock.patch.dict(os.environ, {"OILS_ROOT": work}):
+            case = {"code": "printf '%0600d' 0 >&2", "line": 1, "expect": {}, "variants": {}}
+            result = run_spec.run_pair(
+                "cjsh", ["/bin/sh"], ["/bin/sh"], case, 0, "runner", work, work, "/usr/bin:/bin"
+            )
+            for side in (result, result["reference"]):
+                self.assertEqual(side["detail"]["stderr"], "0" * 600)
 
     def test_compare_counts_a_cjsh_timeout_and_excludes_a_reference_timeout(self) -> None:
         ok = ("PASS", {"stdout": "", "status": 0})
@@ -176,6 +253,13 @@ from-bash
 
     def test_supported_dialects(self) -> None:
         self.assertEqual(set(run_spec.REFERENCE_SHELL), {"cjsh", "cjsh_posix", "cjsh_bash", "cjsh_zsh"})
+
+    def test_unlisted_profile_uses_only_its_own_annotations(self) -> None:
+        case = {"line": 1, "expect": {"status": 0}, "variants": {
+            "example": {"OK": {"status": 2}}, "other": {"OK": {"status": 3}},
+        }}
+        self.assertEqual(run_spec.accepted_results(case, "fixture", "cjsh_example"),
+                         {"default": {"status": 0}, "example:OK": {"status": 2}})
 
     def test_pass_records_the_matching_rule(self) -> None:
         for label, output, status, rule in (

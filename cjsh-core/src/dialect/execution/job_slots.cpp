@@ -52,7 +52,7 @@ JobSlotScope::JobSlotScope(bool reuse, bool source) {
     const auto child = manager.get_job(1);
     const bool in_group = child && child->shell_slot && manager.get_current_job() != 1;
     if (reuse && (in_group || !state.foreground_jobs.empty()) &&
-        std::none_of(state.evaluations.begin(), state.evaluations.end(),
+        std::none_of(state.evaluations().begin(), state.evaluations().end(),
                      [](const auto& frame) { return frame.context == "file"; })) {
         return;
     }
@@ -168,6 +168,7 @@ void JobManager::reserve_subshell_slot() {
         state.foreground_jobs.clear();
     }
     jobs.clear();
+    waited_jobs.clear();
     disowned_pids.clear();
     // The subshell occupies slot 1 until wait or disown releases it.
     auto child = std::make_shared<JobControlJob>();

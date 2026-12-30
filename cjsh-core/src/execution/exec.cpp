@@ -118,9 +118,15 @@ pid_t spawn_external_command(const std::vector<std::string>& args, const std::st
 bool can_tail_exec_external(bool monitor_mode, const std::string& cached_exec_path,
                             const std::vector<std::pair<std::string, std::string>>& env_assignments,
                             bool has_output_pty, bool has_proc_subs) {
-    if (monitor_mode || config::interactive_mode || config::force_interactive ||
+    // A monitored child can replace itself so its parent receives the signal, not exit 130.
+    const auto* jobs = config::active_profile().jobs;
+    const bool replace_child = jobs && jobs->trap_foreground_interrupt && shell &&
+                               shell->get_shell_option(ShellOption::Monitor) &&
+                               SignalHandler::is_forked_child();
+    if (monitor_mode ||
+        (!replace_child && (config::interactive_mode || config::force_interactive ||
+                            SignalHandler::owns_substitution_group())) ||
         cached_exec_path.empty() || has_output_pty || has_proc_subs ||
-        SignalHandler::owns_substitution_group() ||
         SignalHandler::has_pending_termination_signal() ||
         (SignalHandler::startup_interrupted() && !SignalHandler::executing_trap()) ||
         shell == nullptr || shell->has_active_exit_handlers() ||
@@ -135,6 +141,7 @@ bool can_tail_exec_external(bool monitor_mode, const std::string& cached_exec_pa
 std::optional<std::string> inline_pipeline_output(const std::vector<std::string>& args) {
     if (args.empty() || (args[0] != "echo" && args[0] != "printf") || !shell ||
         !shell->get_builtins() || !shell->get_builtins()->is_builtin_command(args[0]) ||
+        !builtin_has_flag(args[0], kFlagFastStandalone) ||
         shell->get_shell_option(ShellOption::Xtrace) ||
         trap_manager_has_active_traps_for_current_pid()) {
         return std::nullopt;
@@ -295,31 +302,24 @@ int execute_builtin_or_special_command(const std::vector<std::string>& cmd_args)
     return 1;
 }
 
-bool is_builtin_or_special_command(const std::vector<std::string>& cmd_args) {
+bool is_builtin_or_special_command(const std::vector<std::string>& cmd_args,
+                                   std::optional<std::string_view> path = std::nullopt) {
     if (cmd_args.empty() || !shell) {
         return false;
     }
 
     Built_ins* builtins = shell->get_builtins();
-    return builtins != nullptr && (builtins->is_builtin_or_runtime_command(cmd_args[0]) != 0);
-}
-
-std::optional<std::string_view> find_path_assignment_override(
-    const std::vector<std::pair<std::string, std::string>>& env_assignments) {
-    std::optional<std::string_view> override_path;
-    for (const auto& [name, value] : env_assignments) {
-        if (name == "PATH") {
-            override_path = value;
-        }
-    }
-    return override_path;
+    const auto* search = config::active_profile().search;
+    return builtins != nullptr && builtins->is_builtin_or_runtime_command(cmd_args[0]) &&
+           (!search || !search->prefer_external || !search->prefer_external(cmd_args[0], path));
 }
 
 CommandExecutionPlan resolve_command_exec_plan(
     const std::vector<std::string>& cmd_args, std::optional<bool> known_builtin = std::nullopt,
     bool default_path = false, std::optional<std::string_view> path_override = std::nullopt) {
     CommandExecutionPlan plan;
-    plan.is_builtin = known_builtin ? *known_builtin : is_builtin_or_special_command(cmd_args);
+    plan.is_builtin =
+        known_builtin ? *known_builtin : is_builtin_or_special_command(cmd_args, path_override);
 
     if (!cmd_args.empty() && !plan.is_builtin) {
         if (default_path) {
@@ -327,6 +327,11 @@ CommandExecutionPlan resolve_command_exec_plan(
         } else if (path_override.has_value()) {
             plan.cached_exec_path =
                 cjsh_filesystem::find_executable_in_path_string(cmd_args[0], *path_override);
+        } else if (config::dialect_policy().execution.functions_replace_hash && shell &&
+                   shell->get_interpreter() &&
+                   shell->get_interpreter()->has_function(cmd_args[0])) {
+            // The command prefix bypasses a function without replacing its table entry.
+            plan.cached_exec_path = cjsh_filesystem::resolve_executable_readonly(cmd_args[0]);
         } else {
             plan.cached_exec_path = cjsh_filesystem::resolve_executable_for_execution(cmd_args[0]);
         }
@@ -422,34 +427,14 @@ bool is_background_command_job(const Command& cmd) {
 }
 
 std::string job_display_text(const Command& cmd) {
-    if (!cmd.job_text.empty()) {
-        return cmd.job_text;
+    if (cmd.job_text) {
+        return *cmd.job_text;
     }
     return cmd.tree_action || cmd.prepare_in_child ? cmd.original_text : join_arguments(cmd.args);
 }
 
 bool prints_job_notices() {
     return config::interactive_mode || config::force_interactive;
-}
-
-bool open_pipeline_pipe(std::array<int, 2>& ends) {
-    if (pipe(ends.data()) == -1) {
-        return false;
-    }
-    // Closing the original pipe ends must leave the stage's standard descriptors intact.
-    // Mark pipe ends close-on-exec so posix_spawn stages inherit only dup2 targets.
-    for (int& fd : ends) {
-        if (fd <= STDERR_FILENO) {
-            const int moved = cjsh_filesystem::dup_cloexec(fd, STDERR_FILENO + 1);
-            if (moved == -1) {
-                return false;
-            }
-            cjsh_filesystem::safe_close(std::exchange(fd, moved));
-        } else if (cjsh_filesystem::set_close_on_exec(fd).is_error()) {
-            return false;
-        }
-    }
-    return true;
 }
 
 std::array<int, 2> make_launch_barrier(bool foreground_job_control, int shell_terminal) {
@@ -463,8 +448,9 @@ std::array<int, 2> make_launch_barrier(bool foreground_job_control, int shell_te
 // POSIX: without job control, an asynchronous list ignores SIGINT and SIGQUIT.
 void ignore_interrupts_in_async_list() {
     // Record the dispositions so that the commands in the list also ignore these signals.
-    SignalHandler::ignore_signal(SIGINT);
-    SignalHandler::ignore_signal(SIGQUIT);
+    const bool inherit = config::dialect_policy().execution.preserve_ignored_signals;
+    SignalHandler::ignore_signal(SIGINT, inherit);
+    SignalHandler::ignore_signal(SIGQUIT, inherit);
 }
 
 void wait_for_launch_and_reset_signals(const std::array<int, 2>& barrier) {
@@ -659,18 +645,6 @@ bool Exec::requires_fork(const Command& cmd) const {
     return cmd.background || !cmd.process_substitutions.empty() || !cmd.redirection_order.empty();
 }
 
-bool Exec::can_execute_in_process(const Command& cmd) const {
-    if (cmd.args.empty()) {
-        return false;
-    }
-
-    if (is_builtin_or_special_command(cmd.args)) {
-        return !requires_fork(cmd);
-    }
-
-    return false;
-}
-
 // The index of the name that a sequence of "command" words runs.
 static size_t command_name_index(const std::vector<std::string>& args) {
     size_t i = 0;
@@ -773,7 +747,7 @@ int Exec::execute_prepared_command_sync(cjsh_env::PreparedCommand command) {
     const auto& env_assignments = command.assignments;
     auto& cmd_args_value = command.args;
 
-    const auto path_override = find_path_assignment_override(env_assignments);
+    const auto path_override = cjsh_env::find_path_assignment_override(env_assignments);
     auto [is_builtin, cached_exec_path] = resolve_command_exec_plan(
         cmd_args_value, command.is_builtin, command.default_path, path_override);
 
@@ -827,7 +801,9 @@ int Exec::execute_prepared_command_sync(cjsh_env::PreparedCommand command) {
         // The default or overridden path does not hold the command. execvp must not search PATH.
         if ((command.default_path || path_override.has_value()) && !is_builtin &&
             cached_exec_path.empty()) {
-            report_exec_failure(cmd_args_value, ENOENT);
+            report_exec_failure(
+                cmd_args_value, ENOENT,
+                command.default_path ? cjsh_filesystem::default_utility_path() : path_override);
         }
         exec_builtin_or_external_child(cmd_args_value, is_builtin, cached_exec_path);
     }
@@ -923,7 +899,7 @@ int Exec::execute_prepared_command_sync(cjsh_env::PreparedCommand command) {
     int job_id = add_job(job);
 
     std::string full_command =
-        command.job_text.empty() ? join_arguments(args) : std::move(command.job_text);
+        command.job_text ? std::move(*command.job_text) : join_arguments(args);
     int new_job_id = JobManager::instance().add_job(job, full_command);
 
     put_job_in_foreground(job_id);
@@ -944,9 +920,8 @@ int Exec::execute_prepared_command_sync(cjsh_env::PreparedCommand command) {
         }
     }
 
-    if (completed_status.has_value()) {
-        set_error_from_wait_status(args[0], *completed_status);
-    } else {
+    // wait_for_job has already recorded the result of a completed foreground job.
+    if (!completed_status.has_value()) {
         auto exit_result = job_utils::make_exit_error_result(
             args[0], exit_code, "command completed successfully", "command failed with exit code ");
         set_error(exit_result.type, args[0], exit_result.message);
@@ -1058,10 +1033,17 @@ int Exec::execute_pipeline(const std::vector<Command>& input_commands) {
                                          builtin_retains_assignments(cmd.args);
 
         if (assignments_persist) {
-            apply_assignments_to_shell_env(env_assignments);
+            if (config::dialect_policy().variables.scope_prefix_attributes) {
+                TemporaryEnvAssignmentScope bindings(shell.get(), env_assignments, true);
+            } else {
+                apply_assignments_to_shell_env(env_assignments);
+            }
         }
 
-        if (!runs_function && can_execute_in_process(cmd)) {
+        const auto path_override = cjsh_env::find_path_assignment_override(env_assignments);
+        const bool builtin =
+            !runs_function && is_builtin_or_special_command(cmd.args, path_override);
+        if (builtin && !requires_fork(cmd)) {
             int exit_code = 0;
             if (assignments_persist) {
                 exit_code = execute_builtin_or_special_command(cmd.args);
@@ -1089,7 +1071,7 @@ int Exec::execute_pipeline(const std::vector<Command>& input_commands) {
             return finalize_exit(function_exit);
         }
 
-        if (is_builtin_or_special_command(cmd.args)) {
+        if (builtin) {
             int builtin_exit = 0;
             if (assignments_persist) {
                 builtin_exit = execute_builtin_with_redirections(cmd);
@@ -1099,6 +1081,22 @@ int Exec::execute_pipeline(const std::vector<Command>& input_commands) {
             }
             set_last_pipeline_statuses({builtin_exit});
             return finalize_exit(builtin_exit);
+        }
+
+        if (!cmd.redirection_order.empty() && cmd.process_substitutions.empty() &&
+            config::dialect_policy().execution.incremental_redirections) {
+            // Keep the saved descriptors until the program finishes. The inner
+            // launch owns the original assignment words and no redirections.
+            const auto launch = [&] {
+                Command program = commands.front();
+                program.redirection_order.clear();
+                program.negate_pipeline = false;
+                program.traced = true;
+                return execute_pipeline({std::move(program)});
+            };
+            const int status = run_with_command_redirections(cmd, launch, cmd.args.front(), false);
+            set_last_single_pipeline_status(status);
+            return finalize_exit(status);
         }
 
         ProcessSubstitutionResources proc_resources;
@@ -1111,8 +1109,6 @@ int Exec::execute_pipeline(const std::vector<Command>& input_commands) {
             return finalize_exit(EX_OSERR);
         }
 
-        const auto path_override =
-            has_temporary_env ? find_path_assignment_override(env_assignments) : std::nullopt;
         std::string cached_exec_path;
         if (!cmd.args.empty()) {
             cached_exec_path =
@@ -1191,7 +1187,7 @@ int Exec::execute_pipeline(const std::vector<Command>& input_commands) {
             proc_resources.pass_argument_descriptors();
 
             if (path_override.has_value() && cached_exec_path.empty()) {
-                report_exec_failure(cmd.args, ENOENT);
+                report_exec_failure(cmd.args, ENOENT, path_override);
             }
             const char* exec_override =
                 cached_exec_path.empty() ? nullptr : cached_exec_path.c_str();
@@ -1351,8 +1347,7 @@ int Exec::execute_pipeline(const std::vector<Command>& input_commands) {
     std::vector<int> stage_statuses(commands.size(), 0);
     pid_t pgid = 0;
 
-    // allocate the whole pipe topology before forking stages. every child inherits
-    // these endpoints and must close all originals once its stdin/stdout are wired.
+    // Each child closes the inherited endpoints after it connects its standard descriptors.
     std::vector<std::array<int, 2>> pipes(commands.size() - 1, {-1, -1});
     std::vector<ProcessSubstitutionResources> stage_substitutions;
     auto cleanup_stage_substitutions = [&](bool terminate_children) {
@@ -1411,16 +1406,17 @@ int Exec::execute_pipeline(const std::vector<Command>& input_commands) {
 
     try {
         stage_substitutions.reserve(commands.size());
-        for (size_t i = 0; i < commands.size() - 1; i++) {
-            if (!open_pipeline_pipe(pipes[i])) {
+        for (size_t i = 0; i < commands.size(); i++) {
+            if (const size_t failed = pipeline_descriptors.prepare_stage(i)) {
+                if (const auto* message = config::dialect_policy().errors.fatal_pipe_error) {
+                    print_error({ErrorType::RUNTIME_ERROR, "", message, {}});
+                    return fail_pipeline(cjsh_env::script_error_exit(2));
+                }
                 set_error(ErrorType::RUNTIME_ERROR, "",
-                          "failed to create pipe " + std::to_string(i + 1) +
+                          "failed to create pipe " + std::to_string(failed) +
                               " for pipeline: " + std::string(strerror(errno)));
                 return fail_pipeline(EX_OSERR);
             }
-        }
-
-        for (size_t i = 0; i < commands.size(); i++) {
             Command cmd = commands[i];
             ActiveLineScope stage_line(cmd.source_line > 0 ? cmd.source_line
                                                            : ActiveLineScope::current_line());
@@ -1624,11 +1620,20 @@ int Exec::execute_pipeline(const std::vector<Command>& input_commands) {
                     if (!cjsh_env::remove_readonly_assignments(env_assignments, true)) {
                         _exit(1);
                     }
-                    if (has_temporary_env) {
-                        cjsh_env::apply_env_assignments(env_assignments);
-                    }
                     ShellScriptInterpreter* interpreter =
                         shell ? shell->get_interpreter() : nullptr;
+                    std::optional<TemporaryEnvAssignmentScope> bindings;
+                    if (has_temporary_env &&
+                        config::dialect_policy().variables.scope_prefix_attributes) {
+                        // A child that runs shell code must also see the prefix in its shell
+                        // variables.
+                        const bool persist =
+                            builtin_retains_assignments(cmd.args) &&
+                            !(interpreter && interpreter->resolves_to_function(cmd.args.front()));
+                        bindings.emplace(shell.get(), env_assignments, persist);
+                    } else if (has_temporary_env) {
+                        cjsh_env::apply_env_assignments(env_assignments);
+                    }
                     // POSIX: the redirections of trap end with the command. The EXIT trap action
                     // then writes to the descriptors of the subshell, as in yash. trap
                     // starts no command, so the copies cannot keep a pipe of a caller open.
@@ -1643,34 +1648,41 @@ int Exec::execute_pipeline(const std::vector<Command>& input_commands) {
                             finish_shell_child(execute_builtin_with_redirections(std::move(cmd)));
                         }
                     }
-                    // explicit redirections override pipeline wiring in source order.
-                    // a stage can intentionally read from a file instead of its upstream pipe.
-                    apply_child_redirections(cmd);
-
-                    if (cmd.tree_action) {
-                        if (cmd.subshell_stage && interpreter) {
-                            interpreter->run_next_subshell_in_place();
+                    const auto run_stage = [&]() -> int {
+                        if (cmd.tree_action) {
+                            if (cmd.subshell_stage && interpreter) {
+                                interpreter->run_next_subshell_in_place();
+                            }
+                            return cmd.tree_action(cmd);
                         }
-                        finish_shell_child(cmd.tree_action(cmd));
+                        if (interpreter && interpreter->resolves_to_function(cmd.args[0])) {
+                            SignalHandler::enter_subshell();
+                            trap_manager_enter_subshell(TrapSubshell::Pipeline);
+                            return interpreter->invoke_function(cmd.args);
+                        }
+                        const auto path_override =
+                            has_temporary_env
+                                ? cjsh_env::find_path_assignment_override(env_assignments)
+                                : std::nullopt;
+                        const auto plan =
+                            resolve_command_exec_plan(cmd.args, std::nullopt, false, path_override);
+                        if (plan.is_builtin) {
+                            SignalHandler::enter_subshell();
+                            trap_manager_enter_subshell(TrapSubshell::Pipeline);
+                        } else if (path_override.has_value() && plan.cached_exec_path.empty()) {
+                            report_exec_failure(cmd.args, ENOENT, path_override);
+                        }
+                        exec_builtin_or_external_child(cmd.args, plan.is_builtin,
+                                                       plan.cached_exec_path);
+                    };
+                    // Simple commands can save the pipe descriptors as each redirect succeeds.
+                    if (cmd.simple_command && !cmd.redirection_order.empty() &&
+                        config::dialect_policy().execution.incremental_redirections) {
+                        finish_shell_child(
+                            run_with_command_redirections(cmd, run_stage, command_name, false));
                     }
-                    if (interpreter && interpreter->resolves_to_function(cmd.args[0])) {
-                        SignalHandler::enter_subshell();
-                        trap_manager_enter_subshell(TrapSubshell::Pipeline);
-                        finish_shell_child(interpreter->invoke_function(cmd.args));
-                    }
-                    const auto path_override = has_temporary_env
-                                                   ? find_path_assignment_override(env_assignments)
-                                                   : std::nullopt;
-                    const auto plan =
-                        resolve_command_exec_plan(cmd.args, std::nullopt, false, path_override);
-                    if (plan.is_builtin) {
-                        SignalHandler::enter_subshell();
-                        trap_manager_enter_subshell(TrapSubshell::Pipeline);
-                    } else if (path_override.has_value() && plan.cached_exec_path.empty()) {
-                        report_exec_failure(cmd.args, ENOENT);
-                    }
-                    exec_builtin_or_external_child(cmd.args, plan.is_builtin,
-                                                   plan.cached_exec_path);
+                    apply_child_redirections(cmd);
+                    finish_shell_child(run_stage());
                 } catch (...) {
                     exec_utils::exit_child_after_exception();
                 }
@@ -1861,6 +1873,9 @@ int Exec::execute_pipeline(const std::vector<Command>& input_commands) {
                         SignalHandler::note_startup_interrupt();
                     }
                     stage_statuses[idx] = extract_exit_code(status);
+                    if (idx + 1 < stage_pids.size() && WIFSIGNALED(status)) {
+                        (void)JobManager::report_signal(status);
+                    }
                     if (idx + 1 == stage_pids.size()) {
                         last_stage_wait_status = status;
                         has_last_stage_wait_status = true;
@@ -1920,9 +1935,7 @@ int Exec::execute_pipeline(const std::vector<Command>& input_commands) {
     for (size_t i = 0; i < commands.size(); ++i) {
         if (i > 0) {
             pipeline_command += " | ";
-            if (config::active_profile().jobs) {
-                job->stage_offsets.push_back(pipeline_command.size());
-            }
+            job->stage_offsets.push_back(pipeline_command.size());
         }
         pipeline_command += job_display_text(commands[i]);
     }
@@ -1938,8 +1951,10 @@ int Exec::execute_pipeline(const std::vector<Command>& input_commands) {
     if (job->background) {
         put_job_in_background(job_id);
         if (!job->suppress_notifications && prints_job_notices()) {
-            if (config::active_profile().jobs) {
-                config::active_profile().jobs->started(*job);
+            if (const auto* jobs = config::active_profile().jobs) {
+                if (jobs->started) {
+                    jobs->started(*job);
+                }
             } else if (config::dialect_policy().execution.posix_job_notices) {
                 // POSIX: the format is "[%d] %d\n". Like Bash, the process ID is the value of $!.
                 std::cerr << "[" << new_job_id << "] " << (pids.empty() ? pgid : pids.back())

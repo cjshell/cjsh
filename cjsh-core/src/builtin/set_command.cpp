@@ -111,10 +111,11 @@ void print_option_status(Shell* shell, bool reusable = false) {
 bool add_short_flag(char flag, bool enable, Shell* shell, OptionChanges& changes) {
     if (const auto* mapping = config::active_profile().options) {
         if (const auto entry = mapping->by_flag(flag)) {
-            changes.emplace_back([shell, entry, enable] {
-                shell->set_shell_option(entry->option, enable != entry->inverted);
-            });
+            changes.emplace_back([shell, entry, enable] { entry->set(*shell, enable); });
             return true;
+        }
+        if (mapping->exclusive) {
+            return false;
         }
     }
 
@@ -182,9 +183,7 @@ bool handle_named_option(const std::string& raw_option, bool enable, Shell* shel
         if (!entry) {
             return false;
         }
-        changes.emplace_back([shell, entry, enable] {
-            shell->set_shell_option(entry->option, enable != entry->inverted);
-        });
+        changes.emplace_back([shell, entry, enable] { entry->set(*shell, enable); });
         return true;
     }
     const auto option = parse_shell_option(normalized_key);
@@ -283,7 +282,7 @@ int set_command(const std::vector<std::string>& args, Shell* shell) {
         return 0;
     }
 
-    const bool zsh = (config::active_profile().options != nullptr);
+    const bool zsh = config::supports(config::DialectFeature::EmulationOptions);
     const bool names_only = zsh && args.size() == 2 && args[1] == "+";
     if (args.size() == 1 || names_only) {
         if (names_only) {
@@ -351,15 +350,27 @@ int set_command(const std::vector<std::string>& args, Shell* shell) {
     std::vector<std::string> positional_params;
     positional_params.reserve(args.size());
     OptionChanges changes;
+    const auto* mapping = config::active_profile().options;
+    const bool exclusive = mapping && mapping->exclusive;
     auto apply_changes = [&changes] {
         for (const auto& change : changes) {
             change();
         }
+        changes.clear();
     };
 
     // check the option name of -o or +o. returns 0 when it is valid, else the error status.
     auto handle_o = [&](const std::string& option_name, const std::string& context,
                         bool enable_option, size_t& i) -> int {
+        if (exclusive) {
+            const auto entry = mapping->by_name(option_name);
+            if (!entry) {
+                return report_invalid_option("-o " + option_name);
+            }
+            changes.emplace_back(
+                [shell, entry, enable_option] { entry->set(*shell, enable_option); });
+            return 0;
+        }
         if (option_name.empty()) {
             return report_invalid_option(context);
         }
@@ -414,8 +425,8 @@ int set_command(const std::vector<std::string>& args, Shell* shell) {
                 positional_specified = true;
                 continue;
             }
-            if (arg == "-" || (arg == "+" && config::active_profile().options)) {
-                if (arg == "-" && !config::active_profile().options) {
+            if (arg == "-" || (arg == "+" && zsh)) {
+                if (arg == "-" && !zsh) {
                     (void)add_short_flag('x', false, shell, changes);
                     (void)add_short_flag('v', false, shell, changes);
                 }
@@ -428,26 +439,28 @@ int set_command(const std::vector<std::string>& args, Shell* shell) {
                 continue;
             }
 
-            if (config::is_posix_mode() && (arg.rfind("--errexit-severity", 0) == 0 ||
-                                            arg.rfind("--errexit_severity", 0) == 0)) {
+            if (!exclusive && config::is_posix_mode() &&
+                (arg.rfind("--errexit-severity", 0) == 0 ||
+                 arg.rfind("--errexit_severity", 0) == 0)) {
                 print_error({ErrorType::INVALID_ARGUMENT,
                              "set",
                              "errexit severity is disabled in POSIX mode",
                              {}});
                 return 2;
             }
-            if (!config::dialect_policy().builtin.reject_errexit_severity && !arg.empty() &&
-                arg[0] == '-' && handle_long_errexit_severity(args, i, shell, changes)) {
+            if (!exclusive && !config::dialect_policy().builtin.reject_errexit_severity &&
+                !arg.empty() && arg[0] == '-' &&
+                handle_long_errexit_severity(args, i, shell, changes)) {
                 continue;
             }
 
-            if (arg.rfind("--", 0) == 0) {
+            if (!exclusive && arg.rfind("--", 0) == 0) {
                 return report_invalid_option(arg);
             }
 
             if (arg.size() > 1 && (arg[0] == '-' || arg[0] == '+')) {
                 const bool enable = arg[0] == '-';
-                if (arg[1] == 'o' && arg.size() > 2) {
+                if (arg[1] == 'o' && arg.size() > 2 && !(mapping && mapping->separate_arguments)) {
                     if (const int status = handle_o(arg.substr(2), arg, enable, i)) {
                         return status;
                     }
@@ -483,12 +496,17 @@ int set_command(const std::vector<std::string>& args, Shell* shell) {
                     } else if (i + 1 >= args.size()) {
                         apply_changes();
                         print_option_status(shell, !enable);
-                        return 0;
+                        if (!mapping || !mapping->separate_arguments) {
+                            return 0;
+                        }
                     } else {
                         ++i;
                         if (const int status = handle_o(args[i], arg, enable, i)) {
                             return status;
                         }
+                    }
+                    if (mapping && mapping->apply_in_order) {
+                        apply_changes();
                     }
                 }
                 continue;

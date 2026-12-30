@@ -27,6 +27,7 @@
 */
 
 #include "interpreter.h"
+#include "dialect_options.h"
 
 #include <sys/types.h>
 #include <sys/wait.h>
@@ -226,6 +227,24 @@ void ShellScriptInterpreter::check_expansion_signals() {
     }
 }
 
+int ShellScriptInterpreter::recover_script_error(int status) {
+    if (cjsh_env::script_error_requested()) {
+        status = cjsh_env::get_exit_code().value_or(status);
+        cjsh_env::clear_exit_request();
+    } else if (cjsh_env::exit_requested() || !line_stopped()) {
+        return status;
+    }
+    clear_line_error();
+    return status;
+}
+
+void ShellScriptInterpreter::clear_line_error() {
+    g_parameter_expansion_fatal_error = false;
+    list_abort_ = false;
+    arithmetic_abort_ = false;
+    clear_input_stop();
+}
+
 int ShellScriptInterpreter::stop_failed_expansion(int status) {
     if (zsh_try_error_.has_value()) {
         zsh_try_error_ = true;
@@ -333,7 +352,8 @@ const std::string& ShellScriptInterpreter::get_error_source() const {
 }
 
 void ShellScriptInterpreter::abandon_line() {
-    if (config::interactive_mode && config::execute_command) {
+    if (config::interactive_mode && config::execute_command &&
+        !config::dialect_policy().startup.recover_interactive_input) {
         list_abort_ = true;  // -i -c continues at the next line, as an interactive shell does
     } else {
         g_parameter_expansion_fatal_error = true;
@@ -478,7 +498,7 @@ int ShellScriptInterpreter::execute_function_call(
     if (profile.policy.execution.trace_redirections) {
         trace.emplace(shell->dialect_state.trace, DialectState::Trace{});
     }
-    if (profile.options) {
+    if (profile.options && profile.options->apply) {
         emulation.emplace(*shell, function_definition->emulation);
     }
     if (function_definition->traced) {
@@ -497,11 +517,7 @@ int ShellScriptInterpreter::execute_function_call(
         }
     } restore_loop_depth{loop_depth, std::exchange(loop_depth, 0)};
 
-    variable_manager.push_scope();
-    if (config::dialect_policy().builtin.local_getopts) {
-        variable_manager.set_local_variable("OPTIND", "1");
-        (void)cjsh_env::set_shell_variable_value("GETOPTS_POS", "1");
-    }
+    const LocalScope locals(*this, LocalScope::Kind::Function);
     const size_t active_func_depth = variable_manager.function_scope_depth();
     const std::string call_source =
         !function_definition->defined_source.empty()
@@ -515,7 +531,6 @@ int ShellScriptInterpreter::execute_function_call(
         ShellScriptInterpreter& interp;
         TailContext tail_exec;
         ~PopCallFrame() {
-            interp.variable_manager.pop_scope();
             interp.tail_context_ = tail_exec;
             interp.pop_call_frame();
         }
@@ -527,6 +542,10 @@ int ShellScriptInterpreter::execute_function_call(
             function.first, (config::dialect_policy().execution.function_arg_zero &&
                              shell->get_shell_option(ShellOption::FunctionArgZero)));
         flags::ScopedPositionalParameters positional_params(std::move(parameters));
+        if (config::dialect_policy().builtin.local_getopts) {
+            variable_manager.set_local_variable("OPTIND", "1");
+            (void)cjsh_env::set_shell_variable_value("GETOPTS_POS", "1");
+        }
         const auto& definition = *function_definition;
         const auto& tree = *definition.tree_list;
         const auto& body = tree.items.front().and_or.pipelines.front().commands.front();
@@ -552,7 +571,40 @@ int ShellScriptInterpreter::execute_function_call(
         }
     }
 
-    return set_last_status(exit_code);
+    return set_last_status(locals.finish(exit_code));
+}
+
+ShellScriptInterpreter::LocalScope::LocalScope(ShellScriptInterpreter& owner, Kind kind)
+    : owner_(owner), parent_(owner.local_scope_), kind_(kind) {
+    owner_.variable_manager.push_scope();
+    owner_.local_scope_ = this;
+    if (kind_ == Kind::Command) {
+        ++owner_.command_scope_depth_;
+    }
+}
+
+ShellScriptInterpreter::LocalScope::~LocalScope() {
+    owner_.variable_manager.pop_scope();
+    owner_.local_scope_ = parent_;
+    if (kind_ == Kind::Command) {
+        --owner_.command_scope_depth_;
+    }
+}
+
+int ShellScriptInterpreter::LocalScope::finish(int status) const {
+    if (error_.empty() || cjsh_env::exit_requested()) {
+        return status;
+    }
+    const ActiveLineScope line(owner_.last_pipeline_line_);
+    return owner_.handle_runtime_exception(InterpreterError(error_));
+}
+
+void ShellScriptInterpreter::defer_local_error(std::string message) {
+    if (!local_scope_) {
+        throw InterpreterError(message);
+    }
+    // A sourced file can add a call frame without creating a new local scope.
+    local_scope_->error_ = std::move(message);
 }
 
 int ShellScriptInterpreter::invoke_function(const std::vector<std::string>& args) {
@@ -726,7 +778,9 @@ int ShellScriptInterpreter::with_tree_command(size_t line, cjsh::FunctionRef<int
         return 1;
     }
 
-    return action();
+    const int status = action();
+    control_flow.finish_command(status);
+    return status;
 }
 
 // wire arithmetic reads and writes to live variable scope. assignments update an
@@ -759,11 +813,15 @@ std::string ShellScriptInterpreter::format_decimal(double value, bool fixed, int
 long long ShellScriptInterpreter::evaluate_arithmetic_expression(std::string_view expr,
                                                                  std::optional<double>* real,
                                                                  int* literal_base) {
-    // A variable's value is itself an expression, as in bash: x=1+2; $((x*2)) is 6.
     static const auto read_value = [](void* context, std::string_view name_view,
                                       std::optional<double>* decimal) -> long long {
         auto* self = static_cast<ShellScriptInterpreter*>(context);
         const std::string name(name_view);
+        if (!config::dialect_policy().expansion.extended_arithmetic) {
+            return ArithmeticEvaluator::integer_operand(
+                self->variable_manager.get_variable_value(name));
+        }
+        // The extended grammar treats variable values as expressions.
         std::string_view var_value;
         bool known_set = false;
         const bool require_value = shell && shell->get_shell_option(ShellOption::Nounset);
@@ -927,8 +985,9 @@ long long ShellScriptInterpreter::evaluate_arithmetic_expression(std::string_vie
     };
 
     ArithmeticEvaluator evaluator(this, read_var, write_var, resolve_target);
-    if (!config::dialect_policy().expansion.floating_arithmetic) {
-        return evaluator.evaluate(expr);
+    const auto& expansion = config::dialect_policy().expansion;
+    if (!expansion.floating_arithmetic) {
+        return evaluator.evaluate(expr, nullptr, expansion.extended_arithmetic);
     }
     ArithmeticEvaluator::FloatingPoint floating;
     if (shell && config::active_profile().modules) {
@@ -1059,18 +1118,7 @@ int ShellScriptInterpreter::run_pipeline(const std::vector<Command>& cmds) {
     return set_last_status(exit_code);
 }
 
-// supply parameter evaluation with live scope, assignment checks, array access,
-// and context-sensitive word expansion. default words and patterns do not share
-// ordinary argv splitting rules, especially inside a quoted POSIX expansion.
-std::string ShellScriptInterpreter::expand_parameter_expression(
-    const std::string& param_expr,
-    const std::function<std::string(const std::string&)>& operand_expander, size_t name_end,
-    const std::function<std::string(const std::string&)>& pattern_expander,
-    std::vector<std::string>* elements, const ZshMatchOptions* options) {
-    if (elements == nullptr && is_valid_identifier(param_expr) &&
-        (!shell || !shell->get_shell_option(ShellOption::Nounset))) {
-        return variable_manager.get_variable_value(param_expr);
-    }
+ParameterExpansionEvaluator& ShellScriptInterpreter::parameter_evaluator() {
     if (!param_evaluator_) {
         auto var_reader = [this](const std::string& name) -> std::string {
             if (active_param_context_ != nullptr && active_param_context_->element != nullptr) {
@@ -1079,6 +1127,10 @@ std::string ShellScriptInterpreter::expand_parameter_expression(
             return variable_manager.get_variable_value(name);
         };
         auto var_writer = [this](const std::string& name, const std::string& value) {
+            if (config::dialect_policy().expansion.identifier_assignments_only &&
+                !is_valid_identifier(name)) {
+                throw InterpreterError("invalid name: " + name, InterpreterError::Kind::ListAbort);
+            }
             if (readonly_manager_is(name)) {
                 throw InterpreterError(name + ": readonly variable",
                                        InterpreterError::Kind::ListAbort);
@@ -1098,6 +1150,9 @@ std::string ShellScriptInterpreter::expand_parameter_expression(
         };
         auto array_length_reader = [this](const std::string& name) -> std::optional<size_t> {
             if (name == "@" || name == "*") {
+                if (config::dialect_policy().expansion.joined_positional_length) {
+                    return parameter_utils::get_special_parameter_value(name).size();
+                }
                 return flags::get_positional_parameter_count();
             }
             return variable_manager.get_array_length(name);
@@ -1144,7 +1199,22 @@ std::string ShellScriptInterpreter::expand_parameter_expression(
             },
             std::move(pattern_word_expander));
     }
+    return *param_evaluator_;
+}
 
+// supply parameter evaluation with live scope, assignment checks, array access,
+// and context-sensitive word expansion. default words and patterns do not share
+// ordinary argv splitting rules, especially inside a quoted POSIX expansion.
+std::string ShellScriptInterpreter::expand_parameter_expression(
+    const std::string& param_expr,
+    const std::function<std::string(const std::string&)>& operand_expander, size_t name_end,
+    const std::function<std::string(const std::string&)>& pattern_expander,
+    std::vector<std::string>* elements, const ZshMatchOptions* options) {
+    if (elements == nullptr && is_valid_identifier(param_expr) &&
+        (!shell || !shell->get_shell_option(ShellOption::Nounset))) {
+        return variable_manager.get_variable_value(param_expr);
+    }
+    auto& evaluator = parameter_evaluator();
     std::optional<std::string> operand_cache;
     std::optional<std::string> pattern_cache;
     ParamExpandContext context{nullptr,        &operand_expander, &pattern_expander,
@@ -1178,16 +1248,16 @@ std::string ShellScriptInterpreter::expand_parameter_expression(
                 string_utils::first_character(cjsh_env::get_ifs_delimiters_view(ifs_storage));
             elements->assign(1, string_utils::join_strings(*elements, separator));
             context.element = &elements->front();
-            elements->front() = param_evaluator_->expand(param_expr, name_end, options);
+            elements->front() = evaluator.expand(param_expr, name_end, options);
             return {};
         }
         for (auto& value : *elements) {
             context.element = &value;
-            value = param_evaluator_->expand(param_expr, name_end, options);
+            value = evaluator.expand(param_expr, name_end, options);
         }
         return {};
     }
-    return param_evaluator_->expand(param_expr, name_end);
+    return evaluator.expand(param_expr, name_end);
 }
 
 std::string ShellScriptInterpreter::get_variable_value(const std::string& var_name) {

@@ -69,14 +69,14 @@
 namespace {
 
 size_t first_job_operand(const std::vector<std::string>& args) {
-    return config::active_profile().jobs && args.size() > 1 && args[1] == "--" ? 2 : 1;
+    return config::uses_job_slots() && args.size() > 1 && args[1] == "--" ? 2 : 1;
 }
 
 bool require_monitor_mode(const char* command) {
     if (shell && shell->is_job_control_enabled()) {
         return true;
     }
-    if (config::active_profile().jobs) {
+    if (config::uses_job_slots()) {
         print_error({ErrorType::UNKNOWN_ERROR, command, "no job control in this shell.", {}});
     } else {
         print_error({ErrorType::RUNTIME_ERROR, command, "no job control", {"Use 'set -m' first"}});
@@ -93,8 +93,9 @@ bool require_own_job(const char* command, const JobControlJob& job) {
     return false;
 }
 
-bool signal_job_processes(const std::shared_ptr<JobControlJob>& job, int signal) {
-    if (!job) {
+bool signal_job_processes(const std::shared_ptr<JobControlJob>& job, int signal,
+                          bool require_group = false) {
+    if (!job || (require_group && !job->process_group)) {
         errno = ESRCH;
         return false;
     }
@@ -117,28 +118,6 @@ bool signal_job_processes(const std::shared_ptr<JobControlJob>& job, int signal)
     return sent;
 }
 
-bool resume_in_background(JobManager& job_manager, const std::shared_ptr<JobControlJob>& job,
-                          const char* command) {
-    if (job->output_relay) {
-        job->output_relay->forward.store(false);
-    }
-    if (config::active_profile().jobs) {
-        job_manager.resume_job_slot(*job);
-    }
-    if (!signal_job_processes(job, SIGCONT)) {
-        print_error_errno({ErrorType::RUNTIME_ERROR, command, "SIGCONT", {}});
-        return false;
-    }
-
-    job->mark_running();
-    job->background.store(true, std::memory_order_relaxed);
-    job->notified = false;
-    if (config::active_profile().jobs) {
-        job_manager.set_last_background_pid(job->last_pid);
-    }
-    return true;
-}
-
 int open_controlling_terminal(bool& should_close) {
     should_close = false;
 #ifdef O_CLOEXEC
@@ -154,6 +133,29 @@ int open_controlling_terminal(bool& should_close) {
 }
 
 }  // namespace
+
+bool job_control_helpers::resume_in_background(JobManager& job_manager,
+                                               const std::shared_ptr<JobControlJob>& job,
+                                               const char* command) {
+    if (job->output_relay) {
+        job->output_relay->forward.store(false);
+    }
+    if (config::uses_job_slots()) {
+        job_manager.resume_job_slot(*job);
+    }
+    if (!signal_job_processes(job, SIGCONT)) {
+        print_error_errno({ErrorType::RUNTIME_ERROR, command, "SIGCONT", {}});
+        return false;
+    }
+
+    job->mark_running();
+    job->background.store(true, std::memory_order_relaxed);
+    job->notified = false;
+    if (config::uses_job_slots()) {
+        job_manager.set_last_background_pid(job->last_pid);
+    }
+    return true;
+}
 
 int suspend_command(const std::vector<std::string>& args) {
     if (builtin_handle_help(
@@ -191,7 +193,7 @@ int bg_command(const std::vector<std::string>& args) {
     job_manager.update_job_statuses();
 
     if (!shell || !shell->is_job_control_enabled()) {
-        if (!config::active_profile().jobs && job_manager.get_all_jobs().empty()) {
+        if (!config::uses_job_slots() && job_manager.get_all_jobs().empty()) {
             (void)job_control_helpers::resolve_control_job_target({"bg"}, job_manager);
             return 1;
         }
@@ -208,7 +210,7 @@ int bg_command(const std::vector<std::string>& args) {
         }
         auto resolved_job = job_control_helpers::resolve_control_job_target(lookup, job_manager);
         if (!resolved_job) {
-            if (config::active_profile().jobs) {
+            if (config::uses_job_slots()) {
                 return i < args.size() ? 127 : 1;
             }
             had_error = true;
@@ -234,7 +236,7 @@ int bg_command(const std::vector<std::string>& args) {
                 print_posix_job();
                 continue;
             }
-            if (config::active_profile().jobs) {
+            if (config::uses_job_slots()) {
                 print_error({ErrorType::UNKNOWN_ERROR, "bg", "job already in background", {}});
                 return 1;
             }
@@ -246,11 +248,11 @@ int bg_command(const std::vector<std::string>& args) {
             continue;
         }
 
-        if (!resume_in_background(job_manager, job, "bg")) {
+        if (!job_control_helpers::resume_in_background(job_manager, job, "bg")) {
             had_error = true;
             continue;
         }
-        if (config::active_profile().jobs) {
+        if (config::uses_job_slots()) {
             continue;
         }
         job_manager.set_current_job(job_id);
@@ -339,7 +341,7 @@ static int foreground_job(JobManager& job_manager, const job_control_helpers::Re
 
     // Write the line before the job continues, so the output of the job follows it.
     std::optional<JobSlotScope> foreground;
-    if (config::active_profile().jobs) {
+    if (config::uses_job_slots()) {
         job_manager.resume_job_slot(*job);
         // Keep the builtin's slot while the foreground job changes the job marks.
         foreground.emplace(false);
@@ -363,7 +365,7 @@ static int foreground_job(JobManager& job_manager, const job_control_helpers::Re
     job->mark_running();
     job->background.store(false, std::memory_order_relaxed);
     job->notified = false;
-    if (!config::active_profile().jobs) {
+    if (!config::uses_job_slots()) {
         job_manager.set_current_job(job_id);
     }
 
@@ -398,7 +400,7 @@ static int foreground_job(JobManager& job_manager, const job_control_helpers::Re
 }
 
 int fg_command(const std::vector<std::string>& args) {
-    const bool zsh = (config::active_profile().jobs != nullptr);
+    const bool zsh = config::uses_job_slots();
     if (builtin_handle_help(args, {"Usage: fg [JOB_SPEC|PID]", "Bring a job to the foreground."})) {
         return 0;
     }
@@ -434,7 +436,7 @@ int fg_command(const std::vector<std::string>& args) {
 }
 
 int jobs_command(const std::vector<std::string>& args) {
-    const bool zsh = (config::active_profile().jobs != nullptr);
+    const bool zsh = config::uses_job_slots();
     if (zsh &&
         builtin_handle_help(
             args, {"Usage: jobs [-dlprs] [JOB_SPEC ...]", "       jobs -Z TITLE", "List jobs.",
@@ -453,7 +455,7 @@ int jobs_command(const std::vector<std::string>& args) {
 
     auto& job_manager = JobManager::instance();
     job_manager.update_job_statuses();
-    if (config::active_profile().jobs) {
+    if (config::uses_job_slots()) {
         job_manager.refresh_job_slots();
     }
 
@@ -578,7 +580,7 @@ int jobs_command(const std::vector<std::string>& args) {
     return had_error ? (zsh ? 127 : 1) : 0;
 }
 
-int wait_command(const std::vector<std::string>& args) {
+int wait_command(const std::vector<std::string>& args, WaitRules rules) {
     if (builtin_handle_help(args,
                             {"Usage: wait [-fn] [-p VARNAME] [ID ...]",
                              "Wait for specified jobs or processes. Without IDs, wait for all.",
@@ -590,7 +592,7 @@ int wait_command(const std::vector<std::string>& args) {
 
     auto& job_manager = JobManager::instance();
     job_manager.update_job_statuses();
-    if (config::active_profile().jobs) {
+    if (config::uses_job_slots()) {
         job_manager.refresh_job_slots();
     }
 
@@ -598,12 +600,15 @@ int wait_command(const std::vector<std::string>& args) {
     bool force_completion = false;
     std::string result_variable;
 
-    const bool zsh = (config::active_profile().jobs != nullptr);
+    const bool zsh = config::uses_job_slots();
     size_t operand_index = first_job_operand(args);
     std::vector<BuiltinParsedShortOption> options;
     if (!zsh && !builtin_parse_short_options_ex(
                     args, operand_index, "wait",
-                    [](char option) { return (option == 'n' || option == 'f' || option == 'p'); },
+                    [&](char option) {
+                        return rules.extended_options &&
+                               (option == 'n' || option == 'f' || option == 'p');
+                    },
                     [](char option) { return option == 'p'; }, options)) {
         return 2;
     }
@@ -666,7 +671,7 @@ int wait_command(const std::vector<std::string>& args) {
             auto resolved =
                 job_control_helpers::resolve_control_job_target({"wait", operand}, job_manager);
             if (!resolved) {
-                return {nullptr, -1, operand, 127};
+                return {nullptr, -1, operand, rules.stop_on_invalid_job ? invalid_status : 127};
             }
             job = resolved->job;
         } else if (zsh && *pid < 0) {
@@ -691,6 +696,7 @@ int wait_command(const std::vector<std::string>& args) {
         return {job, pid.value_or(-1), operand};
     };
 
+    const bool resolve_in_order = zsh || rules.stop_on_invalid_job;
     const bool had_operands = operand_index < args.size();
     if (!had_operands) {
         for (const auto& job : job_manager.get_all_jobs(zsh)) {
@@ -700,13 +706,17 @@ int wait_command(const std::vector<std::string>& args) {
         }
     } else {
         for (size_t i = operand_index; i < args.size(); ++i) {
-            // A Zsh operand can change which jobs the next operand names.
-            targets.push_back(zsh ? WaitTarget{nullptr, -1, args[i]} : resolve(args[i]));
+            // A previous operand can change the job list or end the command.
+            targets.push_back(resolve_in_order ? WaitTarget{nullptr, -1, args[i]}
+                                               : resolve(args[i]));
         }
     }
 
+    // A profile can retain the notice until the next prompt after wait.
+    const bool defer_notice = zsh || (config::active_profile().jobs && config::interactive_mode) ||
+                              JobManager::monitored_notices();
     for (const auto& target : targets) {
-        if (!zsh && target.job) {
+        if (!defer_notice && target.job) {
             target.job->suppress_notifications = true;
         }
     }
@@ -731,7 +741,9 @@ int wait_command(const std::vector<std::string>& args) {
                     (void)job_manager.consume_completed_pid_status(pid);
                 }
             }
-            if (!zsh || job->notified) {
+            if (rules.retain_completed) {
+                job_manager.retain_waited_job(job->job_id, had_operands);
+            } else if (!defer_notice || job->notified) {
                 job_manager.remove_finished_job(job->job_id);
             }
         }
@@ -854,20 +866,24 @@ int wait_command(const std::vector<std::string>& args) {
         }
     }
 
-    int last_exit_status = 0;
+    int last_exit_status = rules.last_known_status ? 127 : 0;
     bool pid_error = false;
     for (auto& target : targets) {
-        if (zsh && had_operands) {
+        if (resolve_in_order && had_operands) {
             target = resolve(target.operand);
         }
         if (target.error_status != 0) {
+            if (rules.last_known_status && target.error_status == 127) {
+                continue;
+            }
             last_exit_status = target.error_status;
             if (zsh && target.pid < 0) {
                 return last_exit_status;
             }
             pid_error = zsh;
             // POSIX mode stops at an operand that is not a number.
-            if (config::is_posix_mode() && last_exit_status == invalid_status) {
+            if ((config::is_posix_mode() || rules.stop_on_invalid_job) &&
+                last_exit_status == invalid_status) {
                 return last_exit_status;
             }
             continue;
@@ -959,9 +975,11 @@ int wait_command(const std::vector<std::string>& args) {
                 continue;
             }
             unknown_child(target.operand);
-            if (zsh) {
-                pid_error = true;
-                last_exit_status = 127;
+            if (resolve_in_order) {
+                pid_error = zsh;
+                if (!rules.last_known_status) {
+                    last_exit_status = 127;
+                }
                 continue;
             }
             return 127;
@@ -992,7 +1010,7 @@ int disown_command(const std::vector<std::string>& args) {
 
     auto& job_manager = JobManager::instance();
     job_manager.update_job_statuses();
-    if (config::active_profile().jobs) {
+    if (config::uses_job_slots()) {
         job_manager.refresh_job_slots();
     }
 
@@ -1000,7 +1018,7 @@ int disown_command(const std::vector<std::string>& args) {
     bool running_only = false;
     bool mark_hup_only = false;
     std::vector<std::string> operands;
-    const bool zsh = (config::active_profile().jobs != nullptr);
+    const bool zsh = config::uses_job_slots();
     bool parse_options = !zsh;
 
     for (size_t i = 1; i < args.size(); ++i) {
@@ -1109,7 +1127,7 @@ int disown_command(const std::vector<std::string>& args) {
         if (zsh) {
             if (job->stopped()) {
                 if (shell && shell->get_shell_option(ShellOption::AutoContinue)) {
-                    if (!resume_in_background(job_manager, job, "disown")) {
+                    if (!job_control_helpers::resume_in_background(job_manager, job, "disown")) {
                         return 1;
                     }
                 } else {
@@ -1235,6 +1253,38 @@ int jobname_command(const std::vector<std::string>& args) {
     return 0;
 }
 
+int send_kill_target(int signal, const std::string& target, bool require_group) {
+    auto& manager = JobManager::instance();
+    std::shared_ptr<JobControlJob> job;
+    if (auto pid = job_control_helpers::parse_pid_specifier(target)) {
+        if (kill(*pid, signal) < 0) {
+            print_error_errno({ErrorType::RUNTIME_ERROR, "kill", "kill", {}});
+            return 1;
+        }
+        job = manager.get_job_by_pid_or_pgid(*pid);
+    } else {
+        const auto resolved =
+            job_control_helpers::resolve_control_job_target({"kill", target}, manager);
+        if (!resolved) {
+            return 2;
+        }
+        job = resolved->job;
+        if (job && !signal_job_processes(job, signal, require_group)) {
+            print_error_errno({ErrorType::RUNTIME_ERROR, "kill", "signal job", {}});
+            return 1;
+        }
+    }
+    if (job) {
+        if (signal == SIGSTOP || signal == SIGTSTP || signal == SIGTTIN || signal == SIGTTOU) {
+            job->state.store(JobState::STOPPED, std::memory_order_relaxed);
+            job->stop_signal = signal;
+        } else if (signal == SIGCONT) {
+            job->mark_running();
+        }
+    }
+    return 0;
+}
+
 int kill_command(const std::vector<std::string>& args) {
     auto run = [&]() -> int {
         static const std::vector<std::string> usage_lines = {
@@ -1259,7 +1309,7 @@ int kill_command(const std::vector<std::string>& args) {
         int signal = SIGTERM;
         size_t start_index = 1;
 
-        const bool zsh = (config::active_profile().jobs != nullptr);
+        const bool zsh = config::uses_job_slots();
 
         if (!args[1].empty() && args[1][0] == '-') {
             const bool table = args[1] == "-L" && !config::is_posix_mode() && !zsh;
@@ -1374,75 +1424,13 @@ int kill_command(const std::vector<std::string>& args) {
             return 2;
         }
 
-        auto& job_manager = JobManager::instance();
-        job_manager.update_job_statuses();
-
-        auto update_job_state_after_signal = [&](const std::shared_ptr<JobControlJob>& job) {
-            if (!job) {
-                return;
-            }
-            if (signal == SIGSTOP || signal == SIGTSTP || signal == SIGTTIN || signal == SIGTTOU) {
-                job->state.store(JobState::STOPPED, std::memory_order_relaxed);
-                job->stop_signal = signal;
-            } else if (signal == SIGCONT) {
-                job->mark_running();
-            }
-        };
-
+        JobManager::instance().update_job_statuses();
         bool had_error = false;
-
-        auto send_signal_to_job = [&](const std::shared_ptr<JobControlJob>& job) {
-            if (!job) {
-                return;
-            }
-            if (!signal_job_processes(job, signal)) {
-                print_error_errno({ErrorType::RUNTIME_ERROR, "kill", "signal job", {}});
-                had_error = true;
-                return;
-            }
-            update_job_state_after_signal(job);
-        };
-
-        auto handle_job_target = [&](const std::string& original) -> bool {
-            std::vector<std::string> lookup_args = {"kill", original};
-            auto resolved =
-                job_control_helpers::resolve_control_job_target(lookup_args, job_manager);
-            if (!resolved) {
-                had_error = true;
-                return false;
-            }
-
-            send_signal_to_job(resolved->job);
-            return true;
-        };
-
         for (size_t i = start_index; i < args.size(); ++i) {
-            const std::string& target = args[i];
-
-            if (!target.empty() && target[0] == '%') {
-                handle_job_target(target);
-                continue;
-            }
-
-            bool treated_as_pid = false;
-            auto parsed_pid = job_control_helpers::parse_pid_specifier(target);
-            if (parsed_pid.has_value()) {
-                pid_t pid = *parsed_pid;
-                if (kill(pid, signal) < 0) {
-                    print_error_errno({ErrorType::RUNTIME_ERROR, "kill", "kill", {}});
-                    had_error = true;
-                } else {
-                    auto job = job_manager.get_job_by_pid_or_pgid(pid);
-                    update_job_state_after_signal(job);
-                }
-                treated_as_pid = true;
-            }
-
-            if (!treated_as_pid) {
-                handle_job_target(target);
+            if (send_kill_target(signal, args[i]) != 0) {
+                had_error = true;
             }
         }
-
         return had_error ? 1 : 0;
     };
 

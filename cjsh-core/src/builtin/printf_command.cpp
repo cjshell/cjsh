@@ -147,27 +147,35 @@ static inline int from_octal(char c) {
     return c - '0';
 }
 
-static void verify_numeric(const char* s, char* end, const char* original) {
+static void verify_numeric(const char* s, const char* end, const PrintfRules& rules) {
+    if (rules.numeric_error) {
+        if (s == end || *end != '\0' || errno != 0) {
+            const int error = errno;
+            rules.numeric_error(s, static_cast<size_t>(end - s), error);
+            exit_status = 1;
+        }
+        return;
+    }
     if (s == end) {
         print_error({ErrorType::INVALID_ARGUMENT,
                      "printf",
-                     std::string("expected a numeric value: ") + original,
+                     std::string("expected a numeric value: ") + s,
                      {}});
         exit_status = 1;
     } else if (errno != 0) {
-        print_error({ErrorType::INVALID_ARGUMENT, "printf", std::string(original), {}});
+        print_error({ErrorType::INVALID_ARGUMENT, "printf", std::string(s), {}});
         exit_status = 1;
     } else if (*end != '\0') {
         print_error({ErrorType::INVALID_ARGUMENT,
                      "printf",
-                     std::string("value not completely converted: ") + original,
+                     std::string("value not completely converted: ") + s,
                      {}});
         exit_status = 1;
     }
 }
 
 template <typename Numeric, typename Parser>
-Numeric parse_printf_numeric(const char* s, Parser parse) {
+Numeric parse_printf_numeric(const char* s, const PrintfRules& rules, Parser parse) {
     if (!s || !*s) {
         return Numeric{};
     }
@@ -182,9 +190,8 @@ Numeric parse_printf_numeric(const char* s, Parser parse) {
         char quote = *s;
         const auto ch = static_cast<unsigned char>(*++s);
         val = static_cast<Numeric>(ch);
-        size_t consumed = 1;
 
-        if (MB_CUR_MAX > 1 && *(s + 1) && *(s + 1) != quote) {
+        if (rules.multibyte_characters && MB_CUR_MAX > 1 && *(s + 1) && *(s + 1) != quote) {
             mbstate_t mbstate;
             (void)memset(&mbstate, 0, sizeof(mbstate));
             wchar_t wc;
@@ -192,7 +199,6 @@ Numeric parse_printf_numeric(const char* s, Parser parse) {
             size_t bytes = mbrtowc(&wc, s, slen, &mbstate);
             if (bytes > 0 && bytes != (size_t)-1 && bytes != (size_t)-2) {
                 val = static_cast<Numeric>(wc);
-                consumed = bytes;
             }
         }
 
@@ -221,12 +227,12 @@ Numeric parse_printf_numeric(const char* s, Parser parse) {
     } else {
         errno = 0;
         val = static_cast<Numeric>(parse(s, &end));
-        verify_numeric(s, end, s);
+        verify_numeric(s, end, rules);
     }
     return val;
 }
 
-static intmax_t vstrtoimax(const char* s) {
+static intmax_t vstrtoimax(const char* s, const PrintfRules& rules) {
     if ((s[0] >= '1' && s[0] <= '9') || (s[0] == '0' && s[1] == '\0')) {
         intmax_t value = 0;
         const auto parsed = std::from_chars(s, s + std::strlen(s), value);
@@ -235,10 +241,10 @@ static intmax_t vstrtoimax(const char* s) {
         }
     }
     return parse_printf_numeric<intmax_t>(
-        s, [](const char* value, char** end) { return strtoll(value, end, 0); });
+        s, rules, [](const char* value, char** end) { return strtoll(value, end, 0); });
 }
 
-static uintmax_t vstrtoumax(const char* s) {
+static uintmax_t vstrtoumax(const char* s, const PrintfRules& rules) {
     if (config::dialect_policy().builtin.multibyte_printf) {
         std::string_view digits(s);
         if (!digits.empty() && digits.front() == '+') {
@@ -257,12 +263,12 @@ static uintmax_t vstrtoumax(const char* s) {
         }
     }
     return parse_printf_numeric<uintmax_t>(
-        s, [](const char* value, char** end) { return strtoull(value, end, 0); });
+        s, rules, [](const char* value, char** end) { return strtoull(value, end, 0); });
 }
 
-static long double vstrtold(const char* s) {
+static long double vstrtold(const char* s, const PrintfRules& rules) {
     return parse_printf_numeric<long double>(
-        s, [](const char* value, char** end) { return strtold(value, end); });
+        s, rules, [](const char* value, char** end) { return strtold(value, end); });
 }
 
 static void print_esc_char(char c) {
@@ -308,7 +314,8 @@ static int print_esc(const char* escstart, bool octal_0) {
 
     const bool zsh = config::dialect_policy().builtin.multibyte_printf;
 
-    if (zsh && (*p == '"' || *p == 'E')) {
+    if ((zsh && (*p == '"' || *p == 'E')) ||
+        (!config::dialect_policy().builtin.extended_escapes && *p && strchr("xUuE\"", *p))) {
         printf_putchar('\\');
         printf_putchar(*p++);
     } else if (*p == 'x') {
@@ -371,7 +378,8 @@ static int print_esc(const char* escstart, bool octal_0) {
 }
 
 static void print_esc_string(const std::string& value) {
-    if (config::dialect_policy().builtin.multibyte_printf) {
+    if (config::dialect_policy().builtin.multibyte_printf ||
+        !config::dialect_policy().builtin.extended_escapes) {
         std::string decoded;
         output_stopped = !append_echo_escapes(decoded, value);
         printf_write(decoded);
@@ -450,14 +458,15 @@ static void printf_value(const char* fmt, T value) {
 }
 
 static void print_direc(std::string_view flags, char conversion, std::optional<int> field_width,
-                        std::optional<int> precision, const std::string* argument) {
+                        std::optional<int> precision, const std::string* argument,
+                        const PrintfRules& rules) {
     if (conversion == 's' || conversion == 'c' || conversion == 'q') {
         print_text(argument ? std::string_view(*argument) : std::string_view{}, conversion, flags,
                    field_width.value_or(0), precision);
         return;
     }
     if (flags.empty() && !field_width && !precision && (conversion == 'd' || conversion == 'i')) {
-        const long long val = argument ? vstrtoimax(argument->c_str()) : 0;
+        const long long val = argument ? vstrtoimax(argument->c_str(), rules) : 0;
         char digits[32];
         const auto parsed = std::to_chars(digits, digits + sizeof(digits), val);
         if (parsed.ec == std::errc()) {
@@ -476,11 +485,10 @@ static void print_direc(std::string_view flags, char conversion, std::optional<i
     }
     if (std::string_view("diouxX").find(conversion) != std::string_view::npos) {
         format += "ll";
-        format += conversion;
-    } else {
+    } else if (rules.long_double) {
         format += 'L';
-        format += conversion;
     }
+    format += conversion;
     const char* fmt_ptr = format.c_str();
 
     switch (conversion) {
@@ -491,10 +499,10 @@ static void print_direc(std::string_view flags, char conversion, std::optional<i
         case 'x':
         case 'X': {
             if (conversion == 'd' || conversion == 'i') {
-                long long val = argument ? vstrtoimax(argument->c_str()) : 0;
+                long long val = argument ? vstrtoimax(argument->c_str(), rules) : 0;
                 printf_value(fmt_ptr, val);
             } else {
-                unsigned long long val = argument ? vstrtoumax(argument->c_str()) : 0;
+                unsigned long long val = argument ? vstrtoumax(argument->c_str(), rules) : 0;
                 printf_value(fmt_ptr, val);
             }
             break;
@@ -507,8 +515,13 @@ static void print_direc(std::string_view flags, char conversion, std::optional<i
         case 'F':
         case 'g':
         case 'G': {
-            long double val = argument ? vstrtold(argument->c_str()) : 0.0;
-            printf_value(fmt_ptr, val);
+            if (rules.long_double) {
+                printf_value(fmt_ptr, argument ? vstrtold(argument->c_str(), rules) : 0.0L);
+            } else {
+                printf_value(fmt_ptr, argument ? parse_printf_numeric<double>(argument->c_str(),
+                                                                              rules, std::strtod)
+                                               : 0.0);
+            }
             break;
         }
     }
@@ -516,6 +529,7 @@ static void print_direc(std::string_view flags, char conversion, std::optional<i
 
 struct arg_cursor {
     const char* f;
+    bool positional_arguments;
     int curr_arg;
     int curr_s_arg;
     int end_arg;
@@ -530,7 +544,7 @@ static void get_curr_arg(int pos, arg_cursor& ac) {
     int arg = 0;
     const char* f = ac.f;
 
-    if (pos < 3 && std::isdigit(static_cast<unsigned char>(*f)) != 0) {
+    if (ac.positional_arguments && pos < 3 && std::isdigit(static_cast<unsigned char>(*f)) != 0) {
         long long value = 0;
         bool overflow = false;
         const char* digit_ptr = f;
@@ -578,16 +592,18 @@ static void get_curr_arg(int pos, arg_cursor& ac) {
     }
 }
 
-static int print_formatted(const std::string& format, int argc, const std::string* argv) {
+static int print_formatted(const std::string& format, int argc, const std::string* argv,
+                           const PrintfRules& rules) {
     const char* const end = format.data() + format.size();
     arg_cursor ac;
+    ac.positional_arguments = rules.extended_directives;
     ac.curr_arg = ac.curr_s_arg = ac.end_arg = ac.direc_arg = -1;
     ac.error = false;
     ac.error_msg.clear();
 
     for (ac.f = format.data(); ac.f < end && !output_stopped; ac.f++) {
         if (*ac.f == '%') {
-            ac.f++;
+            const char* directive = ac.f++;
 
             if (*ac.f == '%') {
                 printf_putchar('%');
@@ -600,7 +616,7 @@ static int print_formatted(const std::string& format, int argc, const std::strin
                 return -1;
             }
 
-            if (*ac.f == 'q') {
+            if (rules.extended_directives && *ac.f == 'q') {
                 get_curr_arg(3, ac);
                 if (ac.error) {
                     report_format_error(ac.error_msg);
@@ -613,7 +629,7 @@ static int print_formatted(const std::string& format, int argc, const std::strin
             }
 
             const char* flags_start = ac.f;
-            while (*ac.f && strchr("-+ #0'", *ac.f)) {
+            while (*ac.f && strchr(rules.extended_directives ? "-+ #0'" : "-+ #0", *ac.f)) {
                 ac.f++;
             }
 
@@ -628,7 +644,7 @@ static int print_formatted(const std::string& format, int argc, const std::strin
                 }
                 long long width_value = 0;
                 if (ac.curr_arg >= 0 && ac.curr_arg < argc) {
-                    width_value = vstrtoimax(argv[ac.curr_arg].c_str());
+                    width_value = vstrtoimax(argv[ac.curr_arg].c_str(), rules);
                 }
                 // std::llabs(LLONG_MIN) overflows, so compare both bounds.
                 if (width_value > kMaxPrintfFieldWidth || width_value < -kMaxPrintfFieldWidth) {
@@ -672,7 +688,7 @@ static int print_formatted(const std::string& format, int argc, const std::strin
                     }
                     long long precision_value = 0;
                     if (ac.curr_arg >= 0 && ac.curr_arg < argc) {
-                        precision_value = vstrtoimax(argv[ac.curr_arg].c_str());
+                        precision_value = vstrtoimax(argv[ac.curr_arg].c_str(), rules);
                     }
                     if (precision_value > kMaxPrintfPrecision) {
                         report_format_error("precision too large");
@@ -703,12 +719,12 @@ static int print_formatted(const std::string& format, int argc, const std::strin
                 }
             }
 
-            while (*ac.f && strchr("hlLjzt", *ac.f)) {
+            while (rules.extended_directives && *ac.f && strchr("hlLjzt", *ac.f)) {
                 ac.f++;
             }
 
-            if (!config::is_posix_mode() && !config::dialect_policy().builtin.multibyte_printf &&
-                *ac.f == '(') {
+            if (rules.extended_directives && !config::is_posix_mode() &&
+                !config::dialect_policy().builtin.multibyte_printf && *ac.f == '(') {
                 const char* fmt_start = ac.f + 1;
                 const char* close_paren = std::strchr(fmt_start, ')');
                 if (close_paren == nullptr || close_paren[1] != 'T') {
@@ -732,7 +748,7 @@ static int print_formatted(const std::string& format, int argc, const std::strin
                 if (ac.curr_arg < 0 || ac.curr_arg >= argc || argv[ac.curr_arg][0] == '\0') {
                     epoch = std::time(nullptr);
                 } else {
-                    const long long raw_val = vstrtoimax(argv[ac.curr_arg].c_str());
+                    const long long raw_val = vstrtoimax(argv[ac.curr_arg].c_str(), rules);
                     if (raw_val == -1) {
                         epoch = std::time(nullptr);
                     } else if (raw_val == -2) {
@@ -742,12 +758,18 @@ static int print_formatted(const std::string& format, int argc, const std::strin
                     }
                 }
                 auto formatted = format_local_time(epoch, time_fmt).value_or("");
-                print_direc(flags, 's', field_width, precision, &formatted);
+                print_direc(flags, 's', field_width, precision, &formatted, rules);
                 continue;
             }
 
             const char conversion = *ac.f;
-            if (std::string_view("aAbcdeEfFgGioqsuxX").find(conversion) == std::string_view::npos) {
+            if ((!rules.extended_directives && conversion == 'q') ||
+                std::string_view("aAbcdeEfFgGioqsuxX").find(conversion) == std::string_view::npos) {
+                if (rules.invalid_directive) {
+                    const auto length = conversion ? static_cast<size_t>(ac.f - directive + 1) : 0;
+                    exit_status = rules.invalid_directive({directive, length});
+                    return 0;
+                }
                 print_error({ErrorType::INVALID_ARGUMENT,
                              "printf",
                              "invalid conversion specification",
@@ -788,7 +810,7 @@ static int print_formatted(const std::string& format, int argc, const std::strin
                 const std::string escaped = argument ? shell_escape(*argument) : shell_escape("");
                 print_text(escaped, 'q', flags, field_width.value_or(0), precision);
             } else {
-                print_direc(flags, conversion, field_width, precision, argument);
+                print_direc(flags, conversion, field_width, precision, argument, rules);
             }
 
         } else if (*ac.f == '\\') {
@@ -827,6 +849,37 @@ std::optional<std::string> format_local_time(std::time_t epoch, const std::strin
         capacity *= 2;
     }
     return std::nullopt;
+}
+
+int printf_format(const std::vector<std::string>& args, size_t format_index,
+                  const PrintfRules& rules) {
+    if (format_index >= args.size()) {
+        return 2;
+    }
+    exit_status = 0;
+    output_stopped = false;
+    const std::string& format = args[format_index];
+    const size_t operand_count = args.size() - (format_index + 1);
+    const std::string* argv = args.data() + format_index + 1;
+    int argc = static_cast<int>(operand_count);
+    int args_used;
+    do {
+        args_used = print_formatted(format, argc, argv, rules);
+        if (args_used < 0) {
+            exit_status = 1;
+            break;
+        }
+        // Missing operands count as format slots, but do not advance past argv.
+        if (output_stopped || args_used >= argc) {
+            break;
+        }
+        argc -= args_used;
+        argv += args_used;
+    } while (args_used > 0 && argc > 0);
+    if (capture == nullptr) {
+        (void)fflush(stdout);
+    }
+    return exit_status;
 }
 
 int printf_command(const std::vector<std::string>& args) {
@@ -914,41 +967,15 @@ int printf_command(const std::vector<std::string>& args) {
         return config::dialect_policy().builtin.multibyte_printf ? 1 : 2;
     }
 
-    const auto format_output = [&] {
-        exit_status = 0;
-        output_stopped = false;
-        const std::string& format = args[format_index];
-        const size_t operand_count = args.size() - (format_index + 1);
-        const std::string* argv = args.data() + format_index + 1;
-        int argc = static_cast<int>(operand_count);
-        int args_used;
-        do {
-            args_used = print_formatted(format, argc, argv);
-            if (args_used < 0) {
-                return 1;
-            }
-            // Missing operands count as format slots, but do not advance past argv.
-            if (output_stopped || args_used >= argc) {
-                break;
-            }
-            argc -= args_used;
-            argv += args_used;
-        } while (args_used > 0 && argc > 0);
-        if (capture == nullptr) {
-            (void)fflush(stdout);
-        }
-        return exit_status;
-    };
-
     if (variable.empty()) {
-        return format_output();
+        return printf_format(args, format_index, {});
     }
 
     int status = 1;
     std::string value;
     try {
         const ScopedPrintfCapture scoped_capture(value);
-        status = format_output();
+        status = printf_format(args, format_index, {});
     } catch (const std::bad_alloc&) {
         // Release the partial value first, because the error report allocates memory.
         value = std::string();

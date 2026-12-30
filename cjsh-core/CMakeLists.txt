@@ -46,6 +46,8 @@ set(CJSH_ENABLED_DIALECTS "${CJSH_ENABLED_DIALECTS}" PARENT_SCOPE)
 
 set(CJSH_MAIN_SOURCE "${CMAKE_CURRENT_SOURCE_DIR}/src/cjsh.cpp")
 set(CJSH_CORE_SOURCES ${CJSH_ALL_CPP})
+# The tests directory builds each module test as a separate executable.
+list(FILTER CJSH_CORE_SOURCES EXCLUDE REGEX "/src/dialect/modules/[^/]+/test_[^/]+[.]cpp$")
 list(REMOVE_ITEM CJSH_CORE_SOURCES "${CJSH_MAIN_SOURCE}")
 
 set(CJSH_INCLUDE_DIRS "${CMAKE_CURRENT_SOURCE_DIR}/src" "${CMAKE_CURRENT_BINARY_DIR}/include")

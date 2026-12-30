@@ -97,6 +97,41 @@ int digit_value(char c, int base) {
     return value < base ? value : -1;
 }
 
+// Parse the unsigned part of a C integer. Stop before the first invalid digit.
+struct Magnitude {
+    unsigned long long value;
+    size_t length;
+};
+
+Magnitude integer_magnitude(std::string_view text) {
+    int base = 10;
+    size_t prefix = 0;
+    if (text.size() > 1 && text.front() == '0') {
+        if (text[1] == 'x' || text[1] == 'X') {
+            base = 16;
+            prefix = 2;
+        } else if (text[1] == 'b' || text[1] == 'B') {
+            base = 2;
+            prefix = 2;
+        } else {
+            base = 8;
+        }
+    }
+    unsigned long long value = 0;
+    const auto result =
+        std::from_chars(text.data() + prefix, text.data() + text.size(), value, base);
+    if (result.ec == std::errc::invalid_argument) {
+        // A prefix without digits still starts with a valid zero.
+        return {0, prefix ? 1U : 0U};
+    }
+    if (result.ec == std::errc::result_out_of_range) {
+        value = std::numeric_limits<unsigned long long>::max();
+    }
+    return {value, static_cast<size_t>(result.ptr - text.data())};
+}
+
+constexpr unsigned long long kMaxInteger = std::numeric_limits<long long>::max();
+
 constexpr size_t kArithBytecodeMaxOps = 64;
 constexpr size_t kArithBytecodeMaxStack = 64;
 constexpr size_t kArithCacheSize = 32;
@@ -152,14 +187,38 @@ ArithmeticEvaluator::ArithmeticEvaluator(void* context, FastVariableReader var_r
       fast_target_resolver_(target_resolver) {
 }
 
-long long ArithmeticEvaluator::evaluate(std::string_view expr, FloatingPoint* floating) {
+long long ArithmeticEvaluator::integer_operand(std::string_view text) {
+    constexpr std::string_view spaces = " \t\n\v\f\r";
+    const auto first = text.find_first_not_of(spaces);
+    if (first == std::string_view::npos) {
+        return 0;
+    }
+    auto digits = text.substr(first, text.find_last_not_of(spaces) + 1 - first);
+    const bool negative = digits.front() == '-';
+    if (negative || digits.front() == '+') {
+        digits.remove_prefix(1);
+    }
+    const auto magnitude = integer_magnitude(digits);
+    if (!magnitude.length || magnitude.length != digits.size() ||
+        magnitude.value > kMaxInteger + (negative ? 1ULL : 0ULL)) {
+        throw ArithmeticError("Invalid integer: " + std::string(text));
+    }
+    if (magnitude.value > kMaxInteger) {
+        return std::numeric_limits<long long>::min();
+    }
+    const auto value = static_cast<long long>(magnitude.value);
+    return negative ? -value : value;
+}
+
+long long ArithmeticEvaluator::evaluate(std::string_view expr, FloatingPoint* floating,
+                                        bool extended) {
     if (active_) {
         // A callback can evaluate another expression. Share the callbacks and isolate the parser.
         ArithmeticEvaluator nested(fast_context_, fast_reader_, fast_writer_,
                                    fast_target_resolver_);
         nested.read_variable = std::ref(read_variable);
         nested.write_variable = std::ref(write_variable);
-        return nested.evaluate(expr, floating);
+        return nested.evaluate(expr, floating, extended);
     }
     active_ = true;
     struct EvaluationScope {
@@ -170,6 +229,7 @@ long long ArithmeticEvaluator::evaluate(std::string_view expr, FloatingPoint* fl
         }
     } scope{*this};
     floating_ = floating;
+    extended_ = extended;
 
     text_ = expr;
     pos_ = 0;
@@ -177,6 +237,10 @@ long long ArithmeticEvaluator::evaluate(std::string_view expr, FloatingPoint* fl
     skip_ = 0;
     skip_spaces();
 
+    // The fast paths compile extended operators and share cached expressions.
+    if (!extended_) {
+        return evaluate_expression();
+    }
     if (pos_ >= text_.size()) {
         return 0;
     }
@@ -188,6 +252,10 @@ long long ArithmeticEvaluator::evaluate(std::string_view expr, FloatingPoint* fl
             return cached;
         }
     }
+    return evaluate_expression();
+}
+
+long long ArithmeticEvaluator::evaluate_expression() {
     const Value result = comma(0);
     skip_spaces();
     if (pos_ < text_.size()) {
@@ -466,7 +534,8 @@ void ArithmeticEvaluator::skip_spaces() {
     }
 }
 
-ArithmeticEvaluator::OpToken ArithmeticEvaluator::scan_op(std::string_view text, size_t at) {
+ArithmeticEvaluator::OpToken ArithmeticEvaluator::scan_op(std::string_view text, size_t at,
+                                                          bool extended) {
     const size_t size = text.size();
     if (at >= size) {
         return {Op::None, 0};
@@ -488,7 +557,7 @@ ArithmeticEvaluator::OpToken ArithmeticEvaluator::scan_op(std::string_view text,
             }
             return n == '=' ? OpToken{Op::Ge, 2} : OpToken{Op::Gt, 1};
         case '*':
-            if (n == '*') {
+            if (extended && n == '*') {
                 return {Op::Pow, 2};
             }
             return n == '=' ? OpToken{Op::MulAssign, 2} : OpToken{Op::Mul, 1};
@@ -507,12 +576,12 @@ ArithmeticEvaluator::OpToken ArithmeticEvaluator::scan_op(std::string_view text,
             }
             return n == '=' ? OpToken{Op::OrAssign, 2} : OpToken{Op::BitOr, 1};
         case '+':
-            if (n == '+') {
+            if (extended && n == '+') {
                 return {Op::Inc, 2};
             }
             return n == '=' ? OpToken{Op::AddAssign, 2} : OpToken{Op::Add, 1};
         case '-':
-            if (n == '-') {
+            if (extended && n == '-') {
                 return {Op::Dec, 2};
             }
             return n == '=' ? OpToken{Op::SubAssign, 2} : OpToken{Op::Sub, 1};
@@ -546,7 +615,7 @@ ArithmeticEvaluator::OpToken ArithmeticEvaluator::peek_op() {
     }
     skip_spaces();
     const size_t after_spaces = pos_;
-    OpToken token = scan_op(text_, after_spaces);
+    OpToken token = scan_op(text_, after_spaces, extended_);
     peek_pos_ = after_spaces;
     peek_after_spaces_ = after_spaces;
     peek_tok_ = token;
@@ -732,7 +801,7 @@ void ArithmeticEvaluator::store(std::string_view name, const Value& value) {
 
 ArithmeticEvaluator::Value ArithmeticEvaluator::comma(unsigned depth) {
     Value value = assignment(depth);
-    while (accept(Op::Comma)) {
+    while (extended_ && accept(Op::Comma)) {
         value = assignment(depth);
         value.name = {};
     }
@@ -746,11 +815,18 @@ ArithmeticEvaluator::Value ArithmeticEvaluator::assignment(unsigned depth) {
         return target;
     }
     if (target.name.empty()) {
+        if (!extended_) {
+            return target;
+        }
         fail("attempted assignment to non-variable");
     }
     pos_ += tok.len;
     Value result = assignment(depth + 1);
     if (tok.op != Op::Assign) {
+        // In the integer grammar the right operand can change the target before the read.
+        if (!extended_) {
+            target.number = read(target.name);
+        }
         result = combine(tok.op, target, result);
     }
     store(target.name, result);
@@ -824,7 +900,7 @@ ArithmeticEvaluator::Value ArithmeticEvaluator::binary(unsigned depth, int min_p
         const int prec = tok.precedence();
         if (prec < min_prec) {
             // Report an invalid character before an enclosing assignment writes a value.
-            if (tok.op == Op::None && pos_ < text_.size() &&
+            if (extended_ && tok.op == Op::None && pos_ < text_.size() &&
                 !is_valid_identifier_char(text_[pos_])) {
                 fail("syntax error: invalid arithmetic operator");
             }
@@ -980,7 +1056,7 @@ ArithmeticEvaluator::Value ArithmeticEvaluator::primary(unsigned depth, Op prefi
     // a[expr] names an element. Resolve non-associative subscripts once so compound
     // assignments and increments do not re-evaluate subscript side effects.
     bool has_subscript = false;
-    if (pos_ < text_.size() && text_[pos_] == '[') {
+    if (extended_ && pos_ < text_.size() && text_[pos_] == '[') {
         int depth = 0;
         size_t close = pos_;
         for (; close < text_.size(); ++close) {
@@ -1018,7 +1094,10 @@ ArithmeticEvaluator::Value ArithmeticEvaluator::primary(unsigned depth, Op prefi
         }
         return value;
     }
-    const long long value = peek_op().op == Op::Assign ? 0 : read(name);
+    const auto op = peek_op().op;
+    const bool defer_read =
+        op == Op::Assign || (!extended_ && op >= Op::MulAssign && op <= Op::OrAssign);
+    const long long value = defer_read ? 0 : read(name);
     return {value, name};
 }
 
@@ -1094,6 +1173,12 @@ std::optional<unsigned long long> ArithmeticEvaluator::zsh_literal(std::string_v
 }
 
 long long ArithmeticEvaluator::number_literal() {
+    if (!extended_) {
+        const auto literal = integer_magnitude(text_.substr(pos_));
+        pos_ += literal.length;
+        return literal.value > kMaxInteger ? std::numeric_limits<long long>::max()
+                                           : static_cast<long long>(literal.value);
+    }
     const size_t start = pos_;
     const char* const data = text_.data();
     const size_t size = text_.size();

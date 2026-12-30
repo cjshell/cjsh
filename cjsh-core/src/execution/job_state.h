@@ -55,6 +55,7 @@ enum class JobState : std::uint8_t {
 
 struct JobControlJob {
     int job_id = 0;
+    std::uint64_t sequence = 0;
     pid_t owner = getpid();  // The shell process that started the job.
     pid_t pgid = 0;
     std::vector<pid_t> pids;
@@ -64,7 +65,12 @@ struct JobControlJob {
     std::string command;
     std::string directory;
     std::vector<size_t> stage_offsets;
-    std::vector<int> stage_signals;
+    // Keep raw stop and termination reports, including the core flag.
+    struct StageSignal {
+        int wait_status = 0;
+        int number() const;
+    };
+    std::vector<StageSignal> stage_signals;
     std::string command_name;
     bool auto_background_on_stop{false};
     bool auto_background_on_stop_silent{false};

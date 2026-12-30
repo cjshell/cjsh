@@ -32,6 +32,7 @@
 #include <string>
 #include <vector>
 
+std::vector<std::string> readonly_manager_list();
 void readonly_manager_set(const std::string& name);
 
 bool readonly_manager_is(const std::string& name);

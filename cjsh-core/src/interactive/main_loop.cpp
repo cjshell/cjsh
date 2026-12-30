@@ -112,7 +112,7 @@ bool last_prompt_started_with_newline = false;
 // resets the count, and a blank line, a comment, or an unfinished command does not.
 int consecutive_eof_count = 0;
 
-bool line_has_command(const std::string& line) {
+bool line_has_command(const std::string& line, bool& complete) {
     // the parser keeps a view of its source, so the source must outlive it.
     const std::string source = line + "\n";
     try {
@@ -120,6 +120,7 @@ bool line_has_command(const std::string& line) {
                               syntax::with_runtime_extensions(syntax::current_grammar_rules()));
         return parser.next_complete_command().has_value();
     } catch (const syntax::SyntaxError&) {
+        complete = false;
         return false;
     }
 }
@@ -225,12 +226,13 @@ bool ignore_history_command(std::string_view submitted, const std::string& expan
     return false;
 }
 
-CommandProcessResult process_command_line(const std::string& command) {
+CommandProcessResult process_command_line(const std::string& command, size_t& input_lines) {
     const auto& profile = config::active_profile();
     auto* history = profile.history ? &shell->dialect_history() : nullptr;
     const auto* event = profile.hooks.add_history;
     const int history_status = event ? shell->execute_dialect_hooks(event, {command + "\n"}) : 0;
     if (command.empty()) {
+        ++input_lines;
         return {cjsh_env::exit_requested(), 0};
     }
 
@@ -282,7 +284,8 @@ CommandProcessResult process_command_line(const std::string& command) {
         }
     }
 
-    const bool has_command = line_has_command(expanded_command);
+    bool complete = true;
+    const bool has_command = line_has_command(expanded_command, complete);
     if (has_command) {
         consecutive_eof_count = 0;
     }
@@ -335,7 +338,14 @@ CommandProcessResult process_command_line(const std::string& command) {
     const std::string command_directory = history_working_directory();
     const auto command_start_time = std::chrono::steady_clock::now();
     shell_script_interpreter::detail::clear_shell_interrupt();
-    int exit_code = shell->execute_commands(expanded_command);
+    const size_t first_line = profile.policy.startup.continuous_line_numbers ? input_lines : 0;
+    // A syntax error before the newline leaves the next command on the same logical line.
+    input_lines += static_cast<size_t>(std::count(command.begin(), command.end(), '\n')) +
+                   (complete ? 1U : 0U);
+    // The editor consumes the newline. Restore it for parsers that track input lines.
+    const bool restore_newline = complete && profile.policy.startup.continuous_line_numbers;
+    int exit_code = restore_newline ? shell->execute_commands(expanded_command + "\n", first_line)
+                                    : shell->execute_commands(expanded_command, first_line);
     const auto command_end_time = std::chrono::steady_clock::now();
     const auto elapsed_ms =
         std::chrono::duration_cast<std::chrono::milliseconds>(command_end_time - command_start_time)
@@ -569,9 +579,13 @@ std::optional<std::string> get_next_command() {
             if (input != nullptr) {
                 ic_free(input);
             }
+            const auto& startup = config::dialect_policy().startup;
+            if (startup.newline_on_eof) {
+                std::cerr << '\n';
+            }
             if (shell->get_shell_option(ShellOption::Ignoreeof)) {
-                long max_eof = 10;
-                if (cjsh_env::shell_variable_is_set("IGNOREEOF")) {
+                long max_eof = startup.fixed_eof_retries ? startup.fixed_eof_retries : 10;
+                if (!startup.fixed_eof_retries && cjsh_env::shell_variable_is_set("IGNOREEOF")) {
                     const std::string val = cjsh_env::get_shell_variable_value("IGNOREEOF");
                     long parsed = 10;
                     if (!val.empty() && numeric_utils::parse_long_strict(val, parsed) &&
@@ -580,7 +594,7 @@ std::optional<std::string> get_next_command() {
                     }
                 }
                 if (++consecutive_eof_count <= max_eof) {
-                    std::cerr << "Use 'exit' to leave the shell.\n";
+                    std::cerr << startup.eof_warning << '\n';
                     continue;
                 }
                 consecutive_eof_count = 0;
@@ -1000,6 +1014,7 @@ void main_process_loop() {
     (void)ic_enable_typeahead(true);
 
     std::string command_to_run;
+    size_t input_lines = 0;
     while (true) {
         // dispatch traps and termination outside readline before starting another
         // prompt. this also handles signals that interrupted the previous read.
@@ -1029,7 +1044,7 @@ void main_process_loop() {
         command_to_run = std::move(*next_command);
 
         ic_mark_command_start();
-        CommandProcessResult command_result = process_command_line(command_to_run);
+        CommandProcessResult command_result = process_command_line(command_to_run, input_lines);
 
         // avoid an extra blank line when the prompt already supplies one, when
         // clear was submitted, or when there will not be another prompt.

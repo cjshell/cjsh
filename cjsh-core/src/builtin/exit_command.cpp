@@ -104,7 +104,7 @@ int exit_command(const std::vector<std::string>& args) {
                              "Use --force to bypass confirmation and run normal exit cleanup."})) {
         return 0;
     }
-    int exit_code = trap_manager_active_exit_status().value_or(get_last_command_status());
+    std::optional<int> exit_code;
     bool force_exit = false;
     std::vector<std::string> operands;
     bool end_of_options = false;
@@ -142,7 +142,13 @@ int exit_command(const std::vector<std::string>& args) {
         exit_code = *status;
     }
 
-    if (config::active_profile().jobs && !SignalHandler::shutting_down() &&
+    return exit_with_status(exit_code, force_exit);
+}
+
+int exit_with_status(std::optional<int> status, bool force_exit) {
+    int exit_code =
+        status ? *status : trap_manager_active_exit_status().value_or(get_last_command_status());
+    if (config::uses_job_slots() && !SignalHandler::shutting_down() &&
         !JobManager::instance().confirm_exit_with_jobs()) {
         shell->get_interpreter()->drop_line();
         return 0;
@@ -157,7 +163,7 @@ int exit_command(const std::vector<std::string>& args) {
     // only stopped jobs count, as in Bash and yash.
     const bool posix = config::is_posix_mode();
     const bool should_check_confirmation =
-        !config::active_profile().jobs && config::interactive_mode &&
+        !config::uses_job_slots() && config::interactive_mode &&
         !SignalHandler::is_forked_child() && !force_exit && !running_dash_c &&
         !cjsh_env::startup_active() && !SignalHandler::shutting_down() &&
         !SignalHandler::executing_trap() &&
@@ -167,7 +173,7 @@ int exit_command(const std::vector<std::string>& args) {
     const bool consecutive_exit_attempt =
         g_last_exit_warning == ExitWarningState::CONFIRMATION_REQUIRED &&
         current_command_sequence == g_last_exit_warning_command + 1;
-    if (consecutive_exit_attempt && operands.empty()) {
+    if (consecutive_exit_attempt && !status) {
         exit_code = g_pending_exit_status;
     }
 

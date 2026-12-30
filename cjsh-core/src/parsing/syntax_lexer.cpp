@@ -207,8 +207,8 @@ std::string_view Parser::match_operator(size_t& end) {
             end = op_end;
             return true;
         }
-        if (scan_ != nullptr) {
-            return false;  // A tolerant scan reads a shorter operator.
+        if (scan_ != nullptr || !rules_.diagnose_extensions) {
+            return false;  // Read the shorter operator.
         }
         not_available("'" + std::string(op) + "'", pos_);
     };
@@ -261,7 +261,7 @@ std::string_view Parser::match_operator(size_t& end) {
                     end = p1 + 1;
                     return ";;";
                 }
-                if (data[p1] == '&') {
+                if (data[p1] == '&' && rules_.case_fallthrough) {
                     end = p1 + 1;
                     return ";&";
                 }
@@ -413,7 +413,8 @@ Parser::Token Parser::lex() {
 
     const bool process_substitution =
         (ch == '<' || ch == '>') && paren_at(pos_ + 1) != std::string_view::npos;
-    if (process_substitution && !rules_.process_substitution && scan_ == nullptr) {
+    if (process_substitution && !rules_.process_substitution && rules_.diagnose_extensions &&
+        scan_ == nullptr) {
         not_available("process substitution", pos_);
     }
     // A tolerant POSIX scan reads <( as two operators, as the POSIX grammar does.
@@ -497,6 +498,7 @@ Word Parser::here_document_word() {
         pos_ = std::min(source_.find_first_of("$`\\", begin + 1), source_.size());
         append_literal(word, begin, pos_);
     }
+    finish_word(word);
     return word;
 }
 
@@ -727,8 +729,8 @@ Word Parser::scan_word() {
                 const auto equals = assignment_equals(text, true, rules_.zsh_assignments);
                 if (equals && *equals + 1 == text.size()) {
                     if (!rules_.array_assignment) {
-                        if (scan_ != nullptr) {
-                            break;  // A tolerant POSIX scan ends the word before (.
+                        if (scan_ != nullptr || !rules_.diagnose_extensions) {
+                            break;  // The next token is the opening parenthesis.
                         }
                         not_available("array assignment", word.span.begin);
                     }
@@ -774,6 +776,11 @@ Word Parser::scan_word() {
                 word.parts.push_back(scan_double_quoted());
                 break;
             case '`':
+                if (literal_delimiter_) {
+                    append_literal(word, pos_, pos_ + 1);
+                    ++pos_;
+                    break;
+                }
                 word.parts.push_back(scan_backquote(false));
                 break;
             case '$': {
@@ -816,6 +823,7 @@ Word Parser::scan_word() {
         }
     }
     word.span.end = pos_;
+    finish_word(word);
     return word;
 }
 
@@ -1046,7 +1054,7 @@ WordPart Parser::scan_double_quoted() {
                        pos_ + 1 < source_.size());
             }
             pos_ = std::min(pos_ + 2, source_.size());
-        } else if (ch == '`') {
+        } else if (ch == '`' && !literal_delimiter_) {
             auto bq = scan_backquote(true);
             if (!discard_ast_) {
                 parts.push_back(std::move(bq));
@@ -1090,6 +1098,9 @@ bool raw_parentheses_balance(std::string_view text) {
 }  // namespace
 
 std::optional<WordPart> Parser::scan_dollar(bool in_double_quotes) {
+    if (literal_delimiter_) {
+        return std::nullopt;
+    }
     const size_t begin = pos_;
     const size_t after = skip_continuations(pos_ + 1);
     if (after >= source_.size()) {
@@ -1110,6 +1121,9 @@ std::optional<WordPart> Parser::scan_dollar(bool in_double_quotes) {
                 return part;
             }
 
+            if (!rules_.arithmetic_fallback && scan_ == nullptr) {
+                fail("unterminated arithmetic expansion: missing '))'", begin);
+            }
             // Not arithmetic: read $( ( ... ) ... ) again as a command substitution.
             WordPart substitution =
                 scan_nested_list(begin, after + 1, WordPartKind::CommandSubstitution);
@@ -1156,7 +1170,7 @@ std::optional<WordPart> Parser::scan_dollar(bool in_double_quotes) {
         pos_ = after;
         return scan_double_quoted();
     }
-    if (ch == '\'' && !in_double_quotes) {
+    if (ch == '\'' && !in_double_quotes && rules_.dollar_single_quotes) {
         pos_ = after;
         return scan_single_quoted(begin, WordPartKind::DollarSingleQuoted);
     }
@@ -1292,7 +1306,14 @@ WordPart Parser::scan_braced_parameter(size_t begin, size_t body, bool in_double
     } else {
         op = skip_continuations(op + 1);
     }
-    if (!rules_.bash_parameter_operators && scan_ == nullptr) {
+    const size_t width =
+        rules_.word_ending_operator && op < source_.size()
+            ? rules_.word_ending_operator(source_.substr(body, op - body), source_.substr(op))
+            : 0;
+    if (width) {
+        pos_ = op + width;
+    }
+    if (!rules_.bash_parameter_operators && rules_.diagnose_extensions && scan_ == nullptr) {
         check_posix_parameter(begin, body);
     }
     size_t subscript_depth = 0;
@@ -1355,6 +1376,10 @@ WordPart Parser::scan_braced_parameter(size_t begin, size_t body, bool in_double
         }
     }
     part.span = {begin, pos_};
+    if (width && closed && !discard_ast_) {
+        part.payload =
+            WordPart::TerminalParameter{{body, op}, {op + width, pos_ - 1}, std::move(parts)};
+    }
     record(RegionKind::Parameter, part.span, closed);
     return part;
 }
@@ -1419,8 +1444,10 @@ bool Parser::scan_arithmetic(std::vector<WordPart>* parts, bool substitution) {
             }
             --parens;
             ++pos_;
+        } else if (rules_.literal_arithmetic_quotes && (ch == '"' || ch == '\'')) {
+            ++pos_;
         } else {
-            scan_nested_construct(parts ? *parts : ignored, false);
+            scan_nested_construct(parts ? *parts : ignored, rules_.literal_arithmetic_quotes);
         }
     }
     return false;
@@ -1793,7 +1820,7 @@ bool Parser::read_here_document(HereDocument& document, std::optional<std::strin
             line.remove_prefix(std::min(line.find_first_not_of('\t'), line.size()));
         }
         pos_ = line_end < source_.size() ? line_end + 1 : source_.size();
-        if (line == document.delimiter) {
+        if (line == document.delimiter && (!continued || rules_.continued_here_delimiter)) {
             document.body.end = line_begin;
             record(RegionKind::HereDocumentBody, document.body, true, document.quoted);
             size_t marker = line_begin;

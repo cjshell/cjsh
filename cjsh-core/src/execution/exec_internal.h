@@ -38,6 +38,7 @@
 #include <cstdlib>
 #include <optional>
 #include <string>
+#include <string_view>
 #include <utility>
 #include <vector>
 
@@ -65,9 +66,12 @@ inline void close_output_pty(const std::optional<PtyPair>& output_pty) {
 }
 
 struct PipelineDescriptors {
-    const std::vector<std::array<int, 2>>& pipes;
+    std::vector<std::array<int, 2>>& pipes;
     const std::array<int, 2>& launch_barrier;
     const std::optional<PtyPair>& output_pty;
+
+    // Return the one-based pipe number on failure and zero on success.
+    size_t prepare_stage(size_t stage) const;
 
     void close_pipes() const {
         for (const auto& ends : pipes) {
@@ -120,7 +124,8 @@ inline std::atomic<int> g_command_not_found_handler_depth{0};
 pid_t fork_command_child(bool background = false);
 [[noreturn]] void child_exit_with_error(ErrorType type, const std::string& command,
                                         const std::string& message, int status = EXIT_FAILURE);
-[[noreturn]] void report_exec_failure(const std::vector<std::string>& args, int saved_errno);
+[[noreturn]] void report_exec_failure(const std::vector<std::string>& args, int saved_errno,
+                                      std::optional<std::string_view> search_path = std::nullopt);
 
 int extract_exit_code(int status);
 

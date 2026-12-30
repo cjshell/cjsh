@@ -107,6 +107,14 @@ SignalHandler* SignalHandler::instance() {
 namespace {
 volatile sig_atomic_t substitution_owner = 0;
 
+bool reset_stop_signal(int signum) {
+    if (signum != SIGTSTP && signum != SIGTTIN && signum != SIGTTOU) {
+        return false;
+    }
+    const auto* jobs = config::dialect_profile(config::session_dialect()).jobs;
+    return jobs && jobs->reset_stop_signals;
+}
+
 bool uses_posix_signal_defaults() {
     return config::dialect_policy(config::session_dialect()).execution.posix_signal_defaults;
 }
@@ -281,20 +289,28 @@ SignalHandler::SignalHandler() {
     for (auto& observed : s_observed_signals) {
         observed = 0;
     }
-    // capture inherited dispositions before installing shell policy. inherited
-    // ignores must remain distinguishable from ignores used only by the shell.
+    // Record inherited ignores before the shell installs its own handlers.
     for (const auto& info : signal_table()) {
-        struct sigaction action{};
-        if (sigaction(info.signal, nullptr, &action) == 0) {
-            s_inherited_actions[info.signal] = action;
-            if (action.sa_handler != SIG_DFL && action.sa_handler != SIG_IGN) {
-                mark_signal_modified(info.signal);
-            }
+        if (info.can_trap) {
+            remember_disposition(info.signal);
         }
     }
     rebuild_child_policy_cache();
     signal_unblock_all();
     s_instance.store(this);
+}
+
+bool SignalHandler::remember_disposition(int signum) {
+    struct sigaction action{};
+    if (sigaction(signum, nullptr, &action) != 0) {
+        return false;
+    }
+    s_inherited_actions.emplace(signum, action);
+    if (action.sa_handler != SIG_DFL && action.sa_handler != SIG_IGN) {
+        mark_signal_modified(signum);
+    }
+    invalidate_child_policy_cache();
+    return true;
 }
 
 void SignalHandler::invalidate_child_policy_cache() {
@@ -312,23 +328,22 @@ void SignalHandler::rebuild_child_policy_cache() {
 #if defined(__APPLE__) || defined(__linux__)
     (void)sigemptyset(&s_child_default_signals);
 #endif
-    for (const auto& info : available_signals()) {
-        if (!info.can_trap) {
-            continue;
-        }
-        const auto state_it = s_signal_states.find(info.signal);
-        // The shell does not ignore CHLD for itself, so a child process gets the default action.
-        const bool ignored = inherited_ignored(info.signal) ||
-                             (info.signal != SIGCHLD && state_it != s_signal_states.end() &&
-                              state_it->second.disposition == SignalDisposition::IGNORE);
-        if (info.signal > 0 && info.signal < NSIG) {
-            s_child_ignored_cache[static_cast<size_t>(info.signal)] = ignored;
+    for (const auto& [signum, inherited] : s_inherited_actions) {
+        const auto state_it = s_signal_states.find(signum);
+        // Children use the default CHLD action unless the parent already ignored it at startup.
+        const auto disposition = state_it != s_signal_states.end() ? state_it->second.disposition
+                                                                   : SignalDisposition::DEFAULT;
+        const bool reset =
+            reset_stop_signal(signum) && shell &&
+            (shell->monitors_job_signals() || disposition == SignalDisposition::TRAPPED);
+        const bool ignored = (inherited.sa_handler == SIG_IGN && !reset) ||
+                             (signum != SIGCHLD && disposition == SignalDisposition::IGNORE);
+        s_child_ignored_cache[static_cast<size_t>(signum)] = ignored;
 #if defined(__APPLE__) || defined(__linux__)
-            if (!ignored) {
-                (void)sigaddset(&s_child_default_signals, info.signal);
-            }
-#endif
+        if (!ignored) {
+            (void)sigaddset(&s_child_default_signals, signum);
         }
+#endif
     }
     s_child_policy_cache_valid = true;
 }
@@ -367,15 +382,11 @@ void reset_child_signals() {
     if (!SignalHandler::s_child_policy_cache_valid) {
         SignalHandler::rebuild_child_policy_cache();
     }
-    for (const auto& info : SignalHandler::available_signals()) {
-        if (!info.can_trap) {
-            continue;
+    for (const auto& entry : SignalHandler::s_inherited_actions) {
+        const int signum = entry.first;
+        if (SignalHandler::s_signal_modified[static_cast<size_t>(signum)]) {
+            (void)signal(signum, SignalHandler::child_ignored(signum) ? SIG_IGN : SIG_DFL);
         }
-        if (info.signal > 0 && info.signal < NSIG &&
-            !SignalHandler::s_signal_modified[static_cast<size_t>(info.signal)]) {
-            continue;
-        }
-        (void)signal(info.signal, SignalHandler::child_ignored(info.signal) ? SIG_IGN : SIG_DFL);
     }
     sigset_t set{};
     sigemptyset(&set);
@@ -386,10 +397,10 @@ void reset_child_signals() {
 // child policy. successful exec never returns; failure unwinds this guard instead.
 ExecSignalGuard::ExecSignalGuard() {
     (void)sigprocmask(SIG_SETMASK, nullptr, &mask);
-    for (const auto& info : SignalHandler::available_signals()) {
+    for (const auto& entry : SignalHandler::s_inherited_actions) {
         struct sigaction action{};
-        if (info.can_trap && sigaction(info.signal, nullptr, &action) == 0) {
-            actions.emplace_back(info.signal, action);
+        if (sigaction(entry.first, nullptr, &action) == 0) {
+            actions.emplace_back(entry.first, action);
         }
     }
     reset_child_signals();
@@ -480,6 +491,14 @@ ForegroundWait::~ForegroundWait() {
 
 void ForegroundWait::child_finished(int status) {
     SignalHandler::note_child_ended();
+    if (WIFSIGNALED(status) && WTERMSIG(status) == SIGINT && shell &&
+        shell->is_job_control_enabled() && !SignalHandler::child_ignored(SIGINT)) {
+        const auto* jobs = config::dialect_profile(config::session_dialect()).jobs;
+        if (jobs && jobs->trap_foreground_interrupt) {
+            SignalHandler::s_sigint_received = 1;
+            SignalHandler::s_signal_pending.store(true, std::memory_order_release);
+        }
+    }
     if (SignalHandler::s_sigint_received == 0 || !SignalHandler::sigint_ends_shell()) {
         return;
     }
@@ -713,6 +732,10 @@ void SignalHandler::enter_subshell() {
     for (auto& [signum, state] : s_signal_states) {
         if (state.disposition == SignalDisposition::TRAPPED) {
             unobserve_signal(signum);
+            if (reset_stop_signal(signum) && inherited_ignored(signum)) {
+                // The child drops the handler that replaced an inherited ignore.
+                s_inherited_actions.at(signum).sa_handler = SIG_DFL;
+            }
             if (!child_ignored(signum)) {
                 struct sigaction current{};
                 if (sigaction(signum, nullptr, &current) == 0 && current.sa_handler != SIG_IGN) {
@@ -758,14 +781,38 @@ void SignalHandler::signal_unblock_all() {
     (void)sigprocmask(SIG_SETMASK, &iset, nullptr);
 }
 
-// Only interactive shells can trap signals they inherited as ignored.
+// Some interactive shells can replace a disposition that the parent set to SIG_IGN.
 void SignalHandler::set_signal_disposition(int signum, SignalDisposition disp) {
-    if (!is_valid_signal(signum)) {
+    // The runtime can install handlers for real-time signals that have no static name.
+    if (signum <= 0 || signum >= NSIG) {
         return;
     }
+    if (!is_valid_signal(signum)) {
+#if defined(SIGRTMIN) && defined(SIGRTMAX)
+        if (signum < SIGRTMIN || signum > SIGRTMAX) {
+            return;
+        }
+        // Real-time signals have no static entry. Save each one before its first change.
+        if (s_inherited_actions.count(signum) == 0 && !remember_disposition(signum)) {
+            return;
+        }
+#else
+        return;
+#endif
+    }
 
-    if (signum == SIGKILL || signum == SIGSTOP ||
-        (inherited_ignored(signum) && !config::interactive_mode)) {
+    if (signum == SIGKILL || signum == SIGSTOP) {
+        return;
+    }
+    const auto& policy = config::dialect_policy(config::session_dialect()).execution;
+    const bool monitored_stop = reset_stop_signal(signum) && shell && shell->monitors_job_signals();
+    const bool override_stop =
+        monitored_stop || (reset_stop_signal(signum) && disp == SignalDisposition::IGNORE);
+    if (inherited_ignored(signum) &&
+        (!config::interactive_mode || policy.preserve_ignored_signals) && !override_stop) {
+        if (reset_stop_signal(signum) && disp == SignalDisposition::DEFAULT) {
+            restore_signal_disposition(signum, s_inherited_actions.at(signum));
+        }
         return;
     }
 
@@ -785,7 +832,7 @@ void SignalHandler::set_signal_disposition(int signum, SignalDisposition disp) {
 
     switch (disp) {
         case SignalDisposition::DEFAULT: {
-            if (config::interactive_mode) {
+            if (config::interactive_mode && !policy.preserve_ignored_signals) {
                 auto inherited_it = s_inherited_actions.find(signum);
                 if (inherited_it != s_inherited_actions.end() &&
                     inherited_it->second.sa_handler == SIG_IGN) {
@@ -797,10 +844,11 @@ void SignalHandler::set_signal_disposition(int signum, SignalDisposition disp) {
             const bool interactive_job_control =
                 interactive_shell && shell != nullptr && shell->is_job_control_enabled();
             const bool shell_system_ignore =
-                interactive_shell &&
-                (signum == SIGQUIT || signum == SIGTERM ||
-                 (interactive_job_control &&
-                  (signum == SIGTSTP || signum == SIGTTIN || signum == SIGTTOU)));
+                monitored_stop ||
+                (interactive_shell &&
+                 (signum == SIGQUIT || signum == SIGTERM ||
+                  (interactive_job_control &&
+                   (signum == SIGTSTP || signum == SIGTTIN || signum == SIGTTOU))));
             if (interactive_shell && signum == SIGINT) {
                 install_signal_handler(signum, nullptr, false, true);
                 state.disposition = SignalDisposition::SYSTEM;
@@ -841,14 +889,15 @@ void SignalHandler::set_signal_disposition(int signum, SignalDisposition disp) {
         }
 
         case SignalDisposition::TRAPPED: {
-            if (config::interactive_mode) {
+            if (config::interactive_mode && !policy.preserve_ignored_signals) {
                 auto inherited_it = s_inherited_actions.find(signum);
                 if (inherited_it != s_inherited_actions.end() &&
                     inherited_it->second.sa_handler == SIG_IGN) {
                     inherited_it->second.sa_handler = SIG_DFL;
                 }
             }
-            install_signal_handler(signum, nullptr, signum == SIGCHLD, config::interactive_mode);
+            install_signal_handler(signum, nullptr, signum == SIGCHLD,
+                                   config::interactive_mode || monitored_stop);
             state.disposition = SignalDisposition::TRAPPED;
             invalidate_child_policy_cache();
             observe_signal(signum);
@@ -861,8 +910,32 @@ void SignalHandler::set_signal_disposition(int signum, SignalDisposition disp) {
     }
 }
 
-void SignalHandler::ignore_signal(int signum) {
+void SignalHandler::ignore_signal(int signum, bool inherited) {
     set_signal_disposition(signum, SignalDisposition::IGNORE);
+    if (inherited && s_inherited_actions.count(signum)) {
+        s_inherited_actions.at(signum).sa_handler = SIG_IGN;
+        invalidate_child_policy_cache();
+    }
+}
+
+void SignalHandler::monitor_changed(bool enabled) {
+    if (!reset_stop_signal(SIGTSTP)) {
+        return;
+    }
+    invalidate_child_policy_cache();
+    for (const int number : {SIGTSTP, SIGTTIN, SIGTTOU}) {
+        mark_signal_modified(number);
+        if (!enabled || !inherited_ignored(number)) {
+            continue;
+        }
+        if (number == SIGTTIN && !trap_manager_has_trap(number)) {
+            // The terminal handshake resets SIGTTIN even after monitor mode ends.
+            s_inherited_actions.at(number).sa_handler = SIG_DFL;
+        } else if (trap_manager_has_trap(number) &&
+                   s_signal_states[number].disposition != SignalDisposition::IGNORE) {
+            set_signal_disposition(number, SignalDisposition::TRAPPED);
+        }
+    }
 }
 
 void SignalHandler::restore_signal_disposition(int signum, const struct sigaction& action) {
@@ -946,6 +1019,13 @@ void SignalHandler::process_trapped_signal(int signum) {
             RunningTrap(const RunningTrap&) = delete;
             RunningTrap& operator=(const RunningTrap&) = delete;
         } running(signum);
+        // The trap consumes the foreground interrupt even if its action resets the trap.
+        if (signum == SIGINT && shell && shell->executor) {
+            const auto* jobs = config::dialect_profile(config::session_dialect()).jobs;
+            if (jobs && jobs->trap_foreground_interrupt) {
+                shell->executor->clear_foreground_interrupt();
+            }
+        }
         trap_manager_execute_trap(signum);
     }
     if (signum == SIGCHLD) {
@@ -1028,7 +1108,9 @@ bool SignalHandler::has_controlling_terminal() {
 }
 
 pid_t SignalHandler::fork_substitution_member(bool background) {
+    JobManager::instance().prepare_job_slot();
     read_command_flush_buffer();
+    reserve_script_input();
     if (!owns_substitution_group()) {
         return fork();
     }
@@ -1427,8 +1509,11 @@ SignalProcessingResult SignalHandler::process_pending_signals(Exec* executor, bo
     };
 
     bool sigint_received = false;
-    // a foreground waiter keeps an untrapped non-interactive SIGINT until its child ends.
-    if (s_sigint_received != 0 && (s_foreground_waits.load() == 0 || !sigint_ends_shell())) {
+    // A waiter can defer an interrupt until the interpreter can abandon the command.
+    if (s_sigint_received != 0 &&
+        (s_foreground_waits.load() == 0 || is_signal_observed(SIGINT) ||
+         (config::interactive_mode &&
+          !config::dialect_policy().execution.defer_foreground_interrupt))) {
         s_sigint_received = 0;
         sigint_received = true;
 
