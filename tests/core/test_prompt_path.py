@@ -38,7 +38,78 @@ from unittest.mock import patch
 from test_idle_hook_interactive import IdleHookSession
 
 
-def check_prompt(binary: str, injector: str, root: Path, options: list[str]) -> None:
+def wait_for_remote(session: IdleHookSession) -> None:
+    # Check that the next redraw can use the result without Tab.
+    deadline = time.monotonic() + 5
+    start = len(session.output)
+    session.write(b"qremote")
+    while b"/drive/qremote" not in session.output[start:]:
+        if time.monotonic() >= deadline:
+            raise AssertionError("The status line did not show the remote command.")
+        session.wait_for_normalized(b"ready> qremote", start)
+        if b"/drive/qremote" not in session.output[start:]:
+            start = len(session.output)
+            session.write(b"\x7fe")
+
+
+def check_menu(session: IdleHookSession, parent: socket.socket, drive: Path) -> None:
+    wait_for_remote(session)
+    start = len(session.output)
+    session.write(b"\x03")
+    session.wait_for_prompt(start)
+    session.run_command(b"cjshopt completion-learning off; cjshopt completion-auto-menu on")
+    start = len(session.output)
+    session.write(b"z")
+    if parent.recv(1) != b"?":
+        raise AssertionError("The automatic menu did not check the remote executable.")
+    session.wait_for_normalized(b"ready> z", start)
+    start = len(session.output)
+    session.write(b"z")
+    session.wait_for_normalized(b"ready> zz", start)
+    session.wait_for_normalized(b"zzlocal", start)
+    if b"zzremote" in session.output[start:]:
+        raise AssertionError("The menu offered a command before the permission check finished.")
+    # The next prompt must accept input while the first check still waits.
+    start = len(session.output)
+    session.write(b"\x03")
+    session.wait_for_prompt(start)
+    start = len(session.output)
+    session.write(b"zz")
+    session.wait_for_normalized(b"ready> zz", start)
+    session.wait_for_normalized(b"zzlocal", start)
+    parent.sendall(b"!")
+    if parent.recv(1) != b"?":
+        raise AssertionError("The new prompt reused the previous permission check.")
+    parent.sendall(b"!")
+    parent.close()
+
+    # A later edit must include checked commands and omit nonexecutable files.
+    deadline = time.monotonic() + 5
+    while time.monotonic() < deadline:
+        start = len(session.output)
+        session.write(b"\x7fz")
+        session.wait_for_normalized(b"ready> zz", start)
+        if b"zzremote" in session.output[start:]:
+            if b"zzplain" in session.output[start:]:
+                raise AssertionError("The automatic menu offered a nonexecutable file.")
+            break
+    else:
+        raise AssertionError("The automatic menu did not show the remote executable.")
+
+    # Permission changes alone do not change a directory timestamp.
+    (drive / "zzremote").chmod(0o644)
+    (drive / "zzplain").chmod(0o755)
+    start = len(session.output)
+    session.write(b"\t")
+    session.wait_for_normalized(b"zzplain", start)
+    session.wait_for_normalized(b"zzlocal", start)
+    if b"zzremote" in session.output[start:]:
+        raise AssertionError("Tab still offered a command without execute permission.")
+
+
+def check_prompt(
+    binary: str, injector: str, root: Path, options: list[str], *, menu: bool = False
+) -> None:
     drive = root / "drive"
     local = root / "local"
     drive.mkdir()
@@ -46,7 +117,11 @@ def check_prompt(binary: str, injector: str, root: Path, options: list[str]) -> 
     mounts = root / "mounts"
     mount_path = str(drive).replace(" ", r"\040")
     mounts.write_text(f"fixture {mount_path} 9p rw 0 0\n")
-    for directory, name in [(local, "qtool"), (drive, "qtool"), (drive, "qremote")]:
+    tools = [(local, "qtool"), (drive, "qtool"), (drive, "qremote")]
+    if menu:
+        tools.extend([(local, "zzlocal"), (drive, "zzremote")])
+        (drive / "zzplain").touch()
+    for directory, name in tools:
         tool = directory / name
         tool.write_text(f"#!/bin/sh\necho selected-{directory.name}\n")
         tool.chmod(0o755)
@@ -63,11 +138,16 @@ def check_prompt(binary: str, injector: str, root: Path, options: list[str]) -> 
             "CJSH_TEST_MOUNTS": str(mounts),
             "PS1": "ready> ",
         }
+        if menu:
+            env["CJSH_TEST_FILE"] = str(drive / "zzremote")
         with patch.dict(os.environ, env):
             session = IdleHookSession(binary, str(root), editor_args=["--no-history", *options],
                                       terminal_size=(24, 160))
         try:
             session.wait_for_prompt(0)
+            if menu:
+                check_menu(session, parent, drive)
+                return
             for attempt in range(2):
                 (local / f"change{attempt}").touch()
                 start = len(session.output)
@@ -87,17 +167,7 @@ def check_prompt(binary: str, injector: str, root: Path, options: list[str]) -> 
             session.wait_for_prompt(start, command_completed=True)
             parent.sendall(b"!")
             parent.close()
-            # Check that the next redraw can use the result without Tab.
-            deadline = time.monotonic() + 5
-            start = len(session.output)
-            session.write(b"qremote")
-            while b"/drive/qremote" not in session.output[start:]:
-                if time.monotonic() >= deadline:
-                    raise AssertionError("The status line did not show the remote command.")
-                session.wait_for_normalized(b"ready> qremote", start)
-                if b"/drive/qremote" not in session.output[start:]:
-                    start = len(session.output)
-                    session.write(b"\x7fe")
+            wait_for_remote(session)
             if "--no-completions" not in options:
                 (drive / "qremote").rename(drive / "qremote_new")
                 start = len(session.output)
@@ -109,9 +179,11 @@ def check_prompt(binary: str, injector: str, root: Path, options: list[str]) -> 
 
 if __name__ == "__main__":
     if os.environ.get("CJSH_TEST_SKIP_PRELOAD_INJECTION") == "1":
-        print("CJSH_TEST_COUNTS passed=0 failed=0 skipped=2")
+        print("CJSH_TEST_COUNTS passed=0 failed=0 skipped=3")
         sys.exit(0)
     for args in ([], ["--no-completions"]):
         with tempfile.TemporaryDirectory(prefix="cjsh-prompt-") as temp:
             check_prompt(sys.argv[1], sys.argv[2], Path(temp), args)
-    print("CJSH_TEST_COUNTS passed=2 failed=0 skipped=0")
+    with tempfile.TemporaryDirectory(prefix="cjsh-menu-") as temp:
+        check_prompt(sys.argv[1], sys.argv[2], Path(temp), [], menu=True)
+    print("CJSH_TEST_COUNTS passed=3 failed=0 skipped=0")
