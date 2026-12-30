@@ -26,7 +26,7 @@
   SOFTWARE.
 -->
 
-# CJ's Shell (cjsh)&ensp;[![Version](https://img.shields.io/github/v/release/cjshell/cjsh?label=version)](https://github.com/cjshell/cjsh/releases/latest)&ensp;[![Tests](https://img.shields.io/github/actions/workflow/status/cjshell/cjsh/ci.yml?label=tests)](https://github.com/cjshell/cjsh/actions/workflows/ci.yml)&ensp;[![Documentation](https://img.shields.io/badge/documentation-online-blue)](https://cjshell.github.io/cjsh/)
+# CJ's Shell (cjsh)&ensp;[![Version](https://img.shields.io/github/v/release/cjshell/cjsh?label=version)](https://github.com/cjshell/cjsh/releases/latest)&ensp;[![Tests](https://img.shields.io/github/check-runs/cjshell/cjsh/master?label=tests)](https://github.com/cjshell/cjsh/commits/master)&ensp;[![Documentation](https://img.shields.io/badge/documentation-online-blue)](https://cjshell.github.io/cjsh/)
 
 cjsh combines POSIX shell scripting with fuzzy completion, syntax highlighting, multiline editing, and searchable history. One binary includes the shell and its editor.
 

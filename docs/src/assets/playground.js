@@ -6,6 +6,7 @@ const playground = document.querySelector(".playground")
 const screen = playground.querySelector(".screen")
 const status = playground.querySelector("output")
 const crt = document.querySelector(".crt")
+const loading = crt.querySelector(".loading")
 const root = document.documentElement
 const encoder = new TextEncoder()
 
@@ -66,6 +67,8 @@ let running
 let stopped
 // The 3D view, while it shows this session.
 let view
+// The frame of the 3D view, while it is open.
+let page
 
 // The guest offers 16 input buffers of one page each. Batch fast typing and split long pastes.
 function sendInput() {
@@ -82,7 +85,7 @@ function start() {
   worker?.terminate()
   terminal.reset()
   running = stopped = false
-  status.value = "Starting Linux and cjsh…"
+  status.value = loading.querySelector("output").value = "Starting Linux and cjsh…"
   // The worker owns the shell, so a busy loop cannot freeze the page.
   const url = new URL("../playground/3d/worker.js", import.meta.url)
   url.hash = terminal.cols + "x" + terminal.rows
@@ -97,6 +100,7 @@ function start() {
     if (!running) {
       running = true
       status.value = "cjsh runs in this page."
+      loading.querySelector("output").value = "Drawing the monitor…"
     }
     // The 3D view starts with a copy of this terminal, so it gets only the output that follows the copy.
     terminal.write(data, () => view?.onmessage({ data }))
@@ -117,7 +121,7 @@ terminal.onData(text => {
   input += text
 })
 terminal.onResize(({ rows, cols }) => worker.postMessage({ size: [cols, rows] }))
-new ResizeObserver(() => crt.firstChild || fit.fit()).observe(screen)
+new ResizeObserver(() => page || fit.fit()).observe(screen)
 playground.querySelector(".restart").addEventListener("click", () => {
   start()
   terminal.focus()
@@ -129,14 +133,17 @@ function showView() {
   const open = location.hash === "#3d" && innerWidth > 820
   root.dataset.view = open ? "3d" : "flat"
   for (const part of document.body.children) part.inert = open && part !== crt
+  const wasOpen = !!page
+  page?.remove()
+  page = undefined
+  // The loading screen covers the 3D view until showMonitor removes it.
+  crt.removeAttribute("data-ready")
   if (open) {
-    const page = document.createElement("iframe")
+    page = document.createElement("iframe")
     page.title = "Playground on a 3D monitor"
     page.src = new URL("../playground/3d/index.html?3d=1", import.meta.url)
-    page.onload = () => checkSpeed(page)
-    crt.replaceChildren(page)
-  } else if (crt.firstChild) {
-    crt.replaceChildren()
+    crt.prepend(page)
+  } else if (wasOpen) {
     view = undefined
     fit.fit()
     terminal.focus()
@@ -146,6 +153,23 @@ function showView() {
 function closeView() {
   history.pushState(null, "", location.pathname)
   showView()
+}
+
+loading.querySelector("a").addEventListener("click", event => {
+  event.preventDefault()
+  closeView()
+})
+
+function showMonitor() {
+  // playground-3d.js calls this function after each change of the classes in the 3D view.
+  if (crt.hasAttribute("data-ready")) return
+  crt.toggleAttribute("data-ready", true)
+  checkSpeed(page)
+}
+
+function reportFailure() {
+  closeView()
+  status.value = "The 3D view did not load, so this page shows the flat view."
 }
 
 // Close the 3D view and do not offer it again in this tab.
@@ -198,6 +222,8 @@ window.playground = {
     })
     return port
   },
+  ready: showMonitor,
+  fail: reportFailure,
   close: closeView,
   remove: removeView,
 }

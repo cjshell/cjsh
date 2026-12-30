@@ -93,10 +93,14 @@ if (showcase) {
   }
 
   function prepareRecording() {
-    const recording = terminal.contentDocument.getAnimations()[0]
+    // Each row of the terminal has an animation. All of them have the same duration.
+    const recordingDocument = terminal.contentDocument
+    const animations = recordingDocument.getAnimations()
+    const [recording] = animations
     if (!recording) return
-    // The animation in each recording never ends. A new iteration means that the recording is complete.
-    terminal.contentDocument.onanimationiteration = () => {
+    // The animations never end. A new iteration means that the recording is complete. Use the event of one animation.
+    recordingDocument.onanimationiteration = () => {
+      recordingDocument.onanimationiteration = null
       if (repeat) return
       const choices = [...tabs.querySelectorAll("input")]
       select(choices[(choices.indexOf(selected) + 1) % choices.length])
@@ -105,12 +109,21 @@ if (showcase) {
     line = progress.animate({ transform: ["scaleX(0)", "scaleX(1)"] }, { ...recording.effect.getTiming(), easing: "linear" })
     // Pause before the seek. Chromium can paint the first frame after a seek in a running animation.
     updatePlayback()
-    recording.currentTime = line.currentTime = position
-    // The page and the recording can start their animations at different times.
-    Promise.all([recording.ready, line.ready]).then(() => { line.currentTime = recording.currentTime }, () => {})
+    for (const animation of [...animations, line]) animation.currentTime = position
+    // The page and the recording can start their animations at different times. Each document has its own clock, and
+    // the clock of the recording can be late on a busy page. The browser updates both clocks before each frame.
+    Promise.all([recording.ready, line.ready]).then(() => requestAnimationFrame(() => {
+      if (line.playState !== "idle") line.currentTime = recording.currentTime
+    }), () => {})
   }
 
   terminal.addEventListener("load", prepareRecording)
+  // Put the other recordings in the browser cache, so that a selection does not wait for the network.
+  window.addEventListener("load", () => {
+    for (const { dataset } of tabs.querySelectorAll("input:not(:checked)")) {
+      fetch(dataset.recording, { priority: "low" }).then(response => response.text()).catch(() => {})
+    }
+  })
   if (terminal.contentDocument) prepareRecording()
 
   function select(choice) {

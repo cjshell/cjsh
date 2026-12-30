@@ -196,48 +196,57 @@ def render(data, out_path):
         ("  " + line).rstrip() for line in LICENSE.split("\n")) + "\n-->\n"
     classes.clear()
     w, h, frames = data["w"], data["h"], data["frames"]
-    # start the clock just before the shell draws its first output
-    first = next(f["t"] for f in frames if any(r.strip() for r in f["rows"]))
-    shift = first - 0.4
-    frames = [f for f in frames if f["t"] >= shift or f is frames[0]]
-    frames[0]["t"] = shift
+    # Start with the first output, because an empty terminal looks like a recording that did not load.
+    shift = next(f["t"] for f in frames if any(r.strip() for r in f["rows"]))
+    frames = [f for f in frames if f["t"] >= shift]
     total = data["end"] - shift
+    times = [(f["t"] - shift) / total * 100 for f in frames]
 
-    rows, defs, film = {}, [], []
-    fh = h * LH
-    # A gap between the frames keeps the next frame out of view when a browser scales the recording.
-    step = fh + LH
-    for i, f in enumerate(frames):
-        uses = []
-        for r, row in enumerate(f["rows"]):
+    # A browser lays out every element before it shows the recording. Give each row its own reel that
+    # contains only the changes of that row, because a reel of full screens repeats most of the text.
+    reels, keyframes = [], []
+    # Firefox draws a short reel in advance as a separate layer, which delays the first frame. Put a full
+    # screen between the contents of a row to make each reel too tall for this.
+    step = h * LH
+
+    def animate(name, values):
+        """Add an animation that shows each of the values, one for each frame, as a transform."""
+        keys = [f"{t:.3f}%{{transform:translate({value})}}" for i, (t, value) in enumerate(zip(times, values))
+                if not i or value != values[i - 1]]
+        keyframes.append(f"@keyframes {name}{{{''.join(keys)}100%{{transform:translate({values[-1]})}}}}"
+                         f".{name}{{animation-name:{name}}}")
+
+    # Move a hidden cursor out of view.
+    animate("cursor", [f"{round(f['cx'] * CW, 2)}px,{f['cy'] * LH}px" if f["cur"] else f"0,{-2 * LH}px" for f in frames])
+    reels.append(f'<rect class="reel cursor" width="{CW}" height="{LH}"/>')
+    for r in range(h):
+        contents, offsets = {}, []
+        for f in frames:
+            row = f["rows"][r] if r < len(f["rows"]) else ""
             if not SGR.sub("", row).strip() and "48" not in row and "7m" not in row:
-                continue
-            if row not in rows:
-                rows[row] = f"r{len(rows)}"
-                defs.append(f'<g id="{rows[row]}">{render_row(row)}</g>')
-            uses.append(f'<use xlink:href="#{rows[row]}" y="{r * LH}"/>')
-        if f["cur"]:
-            uses.insert(0, f'<rect class="cur" x="{round(f["cx"] * CW, 2)}" y="{f["cy"] * LH}" '
-                        f'width="{CW}" height="{LH}"/>')
-        film.append(f'<g transform="translate(0 {i * step})">{"".join(uses)}</g>')
+                row = ""
+            offsets.append(f"0,{-contents.setdefault(row, len(contents)) * step}px")
+        if not any(contents):
+            continue
+        film = "".join(f'<g transform="translate(0 {i * step + LH / 2:g})">{render_row(row)}</g>'
+                       for row, i in contents.items() if row)
+        if len(contents) > 1:
+            animate(f"row{r}", offsets)
+            film = f'<g class="reel row{r}">{film}</g>'
+        # Half a line of space above and below each row keeps tall glyphs in view.
+        reels.append(f'<svg y="{r * LH - LH / 2:g}" height="{2 * LH}">{film}</svg>')
 
-    keys = []
-    for i, f in enumerate(frames):
-        keys.append(f"{(f['t'] - shift) / total * 100:.3f}%{{transform:translateY({-i * step}px)}}")
-    keys.append(f"100%{{transform:translateY({-(len(frames) - 1) * step}px)}}")
-
-    sw, sh = round(w * CW + 2 * PAD), round(fh + 2 * PAD)
+    sw, sh = round(w * CW + 2 * PAD), round(h * LH + 2 * PAD)
     # An embedded object can load the site font. An image uses the fallback fonts.
     font = os.path.relpath("docs/src/assets/fonts/geist-mono.woff2", os.path.dirname(out_path) or ".")
     css = "".join(f".{n}{{{r}}}" for n, r in classes.values())
-    svg = f"""{header}<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="{sw}" height="{sh}" viewBox="0 0 {sw} {sh}" preserveAspectRatio="xMinYMin" xml:space="preserve" font-family="'Geist Mono','SF Mono',SFMono-Regular,Menlo,Consolas,'DejaVu Sans Mono','Liberation Mono',monospace" font-size="{FONT}">
-<style>@font-face{{font-family:"Geist Mono";font-weight:100 900;src:url({font})}}@keyframes play{{{"".join(keys)}}}.reel{{animation:play {total:.2f}s steps(1,end) infinite}}text{{white-space:pre}}.cur{{fill:{FG};opacity:.45}}{css}</style>
+    svg = f"""{header}<svg xmlns="http://www.w3.org/2000/svg" width="{sw}" height="{sh}" viewBox="0 0 {sw} {sh}" preserveAspectRatio="xMinYMin" xml:space="preserve" font-family="'Geist Mono','SF Mono',SFMono-Regular,Menlo,Consolas,'DejaVu Sans Mono','Liberation Mono',monospace" font-size="{FONT}">
+<style>@font-face{{font-family:"Geist Mono";font-weight:100 900;src:url({font})}}.reel{{animation:{total:.2f}s steps(1,end) infinite}}{"".join(keyframes)}text{{white-space:pre}}.cursor{{fill:{FG};opacity:.45}}{css}</style>
 <rect width="{sw}" height="{sh}" fill="{BG}"/>
-<defs>{"".join(defs)}</defs>
-<svg x="{PAD}" y="{PAD}" width="{round(w * CW)}" height="{fh}"><g class="reel">{"".join(film)}</g></svg>
+<svg x="{PAD}" y="{PAD}" width="{round(w * CW)}" height="{h * LH}">{"".join(reels)}</svg>
 </svg>
 """
     with open(out_path, "w", encoding="utf-8") as f:
         f.write(svg)
-    print(f"{len(frames)} frames, {len(rows)} unique rows, {total:.1f}s, {len(svg) / 1024:.0f} KiB")
+    print(f"{len(frames)} frames, {total:.1f}s, {len(svg) / 1024:.0f} KiB")
 

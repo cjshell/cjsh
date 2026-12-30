@@ -591,7 +591,8 @@ class DemoRenderTests(unittest.TestCase):
             self.assertIn("sample.svg", svg_text)
             self.assertIn("MIT License", svg_text)
             self.assertIn("&lt;a&amp;b&gt;", svg_text)
-            self.assertIn("@keyframes play", svg_text)
+            self.assertEqual(svg_text.count("$ echo"), 1, "draw a row again only after it changes")
+            self.assertIn(".reel{animation:1.40s", svg_text, "start with the first output")
             root = ET.fromstring(svg_text)
             self.assertTrue(root.tag.endswith("svg"))
 
@@ -617,9 +618,14 @@ class DemoRenderTests(unittest.TestCase):
                 self.assertIn("Created 2024 @ ", svg, "keep the startup lines in the recording")
                 for title in titles:
                     self.assertIn(f"># {title}</text>", svg, "record the scene again")
-                height = int(re.findall(r'<svg x=.* height="(\d+)">', svg)[0])
-                second = int(re.findall(r'<g transform="translate\(0 (\d+)\)">', svg)[1])
-                self.assertGreater(second, height, "leave a gap between the frames")
+                self.assertNotIn("<use", svg, "a browser lays out each copy of a row, which delays the first frame")
+                rows = re.findall(r'<svg y="[-\d]+" height="(\d+)">(.*?)</svg>', svg)
+                self.assertGreater(len(rows), 1)
+                for height, reel in rows:
+                    offsets, contents = zip(*re.findall(r'<g transform="translate\(0 (\d+)\)">(.*?)</g>', reel))
+                    self.assertEqual(len(set(contents)), len(contents), "draw a row again only after it changes")
+                    for first, second in zip(offsets, offsets[1:]):
+                        self.assertGreater(int(second) - int(first), int(height), "leave a gap between the contents")
 
 
 if __name__ == "__main__":

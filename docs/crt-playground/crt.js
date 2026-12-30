@@ -246,6 +246,9 @@ let restartFallbackTimer = 0
 let awaitingRestartAck = false
 let syncRestartAck = null
 let outputReady = false
+let endBoot
+// This promise ends at the first output of the shell, or if the shell cannot start.
+const booted = new Promise(resolve => { endBoot = resolve })
 
 function setBarState(topOpen, bottomOpen) {
   topBarOpen = topOpen
@@ -349,6 +352,7 @@ function spawnWorker() {
     if (!data) {
       vmState = "stopped"
       flatPreviousBtn.disabled = true
+      endBoot()
       statusEl.value = flatMode
         ? "cjsh stopped. Select Restart to start a new session."
         : "cjsh stopped. Select RST on the monitor to start a new session."
@@ -358,6 +362,7 @@ function spawnWorker() {
     if (!outputReady) {
       outputReady = true
       vmState = "ready"
+      endBoot()
       flatPreviousBtn.disabled = false
       lastActivityAt = performance.now()
       statusEl.value = "cjsh runs in this page."
@@ -375,6 +380,7 @@ function spawnWorker() {
     current.terminate()
     worker = null
     vmState = "error"
+    endBoot()
     flatPreviousBtn.disabled = true
     statusEl.value = "The playground stopped with an error. Check WebAssembly support and select Restart."
     syncIndicators()
@@ -2505,7 +2511,14 @@ function init3DScene() {
     glRenderer.render(glScene, camera)
   }
 
-  requestAnimationFrame(animate)
+  // Some browsers compile the shaders for several seconds. Compile them before the first frame, because a
+  // frame that waits for them also stops the loading screen. The camera then moves to a terminal with a prompt.
+  Promise.all([glRenderer.compileAsync(glScene, camera), booted]).then(() => {
+    requestAnimationFrame(now => {
+      animate(now)
+      document.body.classList.add("drawn")
+    })
+  })
   return true
 }
 

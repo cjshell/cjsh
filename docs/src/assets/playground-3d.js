@@ -4,8 +4,14 @@ if (parent.playground) {
   window.Worker = function (url) {
     return parent.playground.connect(...url.hash.slice(1).split("x").map(Number))
   }
+  // A script that does not load, or an error before the first image, must not leave the reader on the loading screen.
+  addEventListener("error", ({ target }) => {
+    if (document.body.classList.contains("drawn")) return
+    if (target === window || target.matches("script")) parent.playground.fail()
+  }, true)
   // The playground page is the flat view.
   new MutationObserver(() => {
+    if (document.body.classList.contains("drawn")) parent.playground.ready()
     if (!document.body.classList.contains("flat-mode")) return
     // The page disables its button if it cannot draw the monitor.
     if (document.querySelector(".toggle-flat").disabled) parent.playground.remove()
