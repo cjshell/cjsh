@@ -47,7 +47,7 @@ INCLUDE_PATTERN = re.compile(r'^\s*#\s*include\s*[<"]([^>"]+)[>"]', re.MULTILINE
 BUILTIN_REGISTRY_PATTERN = re.compile(
     r"array<BuiltinEntry,\s*(\d+)>\s+kBuiltins\s*=\s*\{\{(.*?)\}\};", re.DOTALL
 )
-BUILTIN_NAME_PATTERN = re.compile(r'^\s*\{"([^"]+)"', re.MULTILINE)
+BUILTIN_NAME_PATTERN = re.compile(r'^\s*\{"([^"\s]+)"', re.MULTILINE)
 YAML_KEY_PATTERN = re.compile(r'^"([^"]+)":\s*\[', re.MULTILINE)
 CHANGELOG_RELEASE_PATTERN = re.compile(
     r"^## \[([0-9][^\]]*)\] - (\d{4}-\d{2}-\d{2})$", re.MULTILINE
@@ -155,20 +155,18 @@ def strip_fenced_code_blocks(text: str) -> list[tuple[int, str]]:
 def audit_docs(root: Path) -> dict[str, Any]:
     missing_builtin_examples: list[str] = []
     extra_builtin_examples: list[str] = []
-    builtin_cpp = root / "cjsh-core/src/builtin/builtin.cpp"
+    source = root / "cjsh-core/src"
     examples_yml = root / "docs/hooks/builtin-examples.yml"
-    if builtin_cpp.is_file() and examples_yml.is_file():
-        source = builtin_cpp.read_text(encoding="utf-8", errors="replace")
-        match = BUILTIN_REGISTRY_PATTERN.search(source)
-        if match:
-            registered = set(BUILTIN_NAME_PATTERN.findall(match.group(2)))
-            documented = set(
-                YAML_KEY_PATTERN.findall(
-                    examples_yml.read_text(encoding="utf-8", errors="replace")
-                )
-            )
-            missing_builtin_examples = sorted(registered - documented)
-            extra_builtin_examples = sorted(documented - registered)
+    if source.is_dir() and examples_yml.is_file():
+        registered = set()
+        documented = set()
+        for path in source.rglob("builtin/*.cpp"):
+            for match in BUILTIN_REGISTRY_PATTERN.finditer(path.read_text(encoding="utf-8")):
+                registered.update(BUILTIN_NAME_PATTERN.findall(match.group(2)))
+        for path in (examples_yml, *source.rglob("builtin/builtin-examples.yml")):
+            documented.update(YAML_KEY_PATTERN.findall(path.read_text(encoding="utf-8")))
+        missing_builtin_examples = sorted(registered - documented)
+        extra_builtin_examples = sorted(documented - registered)
 
     markdown_paths: list[Path] = []
     for rel in DOC_FILES:

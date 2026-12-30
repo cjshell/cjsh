@@ -568,7 +568,7 @@ int ulimit_command(const std::vector<std::string>& args) {
     if (remaining == 0) {
         return print_limit(*selected, hard_flag) ? 0 : 1;
     }
-    if (remaining > 1 && !config::is_bash_mode()) {
+    if (remaining > 1 && !config::dialect_policy().builtin.multiple_limits) {
         print_error({ErrorType::INVALID_ARGUMENT,
                      "ulimit",
                      "too many arguments",

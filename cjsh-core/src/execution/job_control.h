@@ -30,7 +30,6 @@
 #define CJSH_CORE_SRC_EXECUTION_JOB_CONTROL_H
 
 #include <sys/types.h>
-#include <cstdint>
 #include <memory>
 #include <optional>
 #include <string>
@@ -90,30 +89,20 @@ class JobManager {
     void notify_job_finished(const std::shared_ptr<JobControlJob>& job) const;
     void handle_child_status(pid_t pid, int status, Exec* executor = nullptr);
 
-    void notify_zsh_started(const JobControlJob& job) const;
-    void resume_zsh_job(const JobControlJob& job, bool wait = false);
-    void enter_zsh_subshell();
-    void refresh_zsh_jobs();
-    bool confirm_zsh_exit();
-    void hangup_zsh_jobs();
+    void resume_job_slot(const JobControlJob& job, bool wait = false);
+    void reserve_subshell_slot();
+    void refresh_job_slots();
+    bool confirm_exit_with_jobs();
+    void hangup_running_jobs();
     void discard_wait_statuses();
     void clear_all_jobs();
     std::optional<int> consume_completed_pid_status(pid_t pid);
 
    private:
-    friend class ZshJobScope;
+    friend class JobSlotScope;
     JobManager() = default;
     int next_job_id() const;
-    int highest_zsh_job(int except, int resuming = -1) const;
-    enum class ZshNotice : std::uint8_t {
-        List,
-        Foreground,
-        Resume
-    };
-    std::string zsh_job_line(const JobControlJob& job, bool long_format, bool group_id,
-                             ZshNotice notice) const;
-    void notify_zsh_status(const JobControlJob& job) const;
-    void write_zsh_notice(const std::string& text) const;
+    int highest_job_slot(int except, int resuming = -1) const;
     std::unordered_map<int, std::shared_ptr<JobControlJob>> jobs;
     int current_job = -1;
     int previous_job = -1;

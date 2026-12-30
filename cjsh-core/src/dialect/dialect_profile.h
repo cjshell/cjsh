@@ -32,42 +32,98 @@
 #include <array>
 #include <cstddef>
 #include <initializer_list>
+#include <iosfwd>
+#include <memory>
+#include <optional>
+#include <string>
+#include <string_view>
+#include <utility>
+#include <vector>
 
 #include "dialect.h"
+#include "dialect_policy.h"  // IWYU pragma: export
+#include "function_export.h"
 #include "grammar_rules.h"
 #include "shell_option.h"
 
+class BuiltinTable;
+struct DialectOptions;
+struct DialectPrefixes;
+struct DialectJobs;
+struct DialectExpansion;
+struct DialectArrayWriter;
+class DialectEditor;
+class DialectHistory;
+class DialectModules;
+class DialectRedirections;
+struct Command;
+struct ic_completion_env_s;
+struct ErrorInfo;
+class PatternMatcher;
+class ShellScriptInterpreter;
+class VariableManager;
+
 namespace config {
 
-struct DialectPolicy {
-    DialectRuntime runtime = DialectRuntime::Common;
-    bool posix_grammar = false;
-    bool extended_assignments = false;
-    bool assignment_failure_aborts_list = false;
-    bool brace_expansion = false;
-    bool one_based_arrays = false;
-    bool default_word_split = true;
-    bool nomatch_errors = false;
-    bool zsh_globbing = false;
-    bool supplies_pipestatus = true;
-    bool pipestatus_array = false;
-    bool extended_dynamic_vars = false;
-    bool bash_dynamic_vars = false;
-    bool zsh_dynamic_vars = false;
-    bool dynamic_random = false;
-    bool dynamic_comp_wordbreaks = false;
-    bool namerefs = false;
-    bool reports_bad_subscripts = false;
-    bool posix_job_notices = false;
-    bool posix_signal_defaults = false;
-    bool home_from_passwd = false;
-    bool scoped_eval_and_source = false;
-    bool interactive_aliases_only = false;
-    bool interactive_huponexit = false;
-    int invocation_error_status = 2;
-    int syntax_error_status = 2;
-    int sourced_syntax_error_status = 2;
-    ShellOption extended_glob_option = ShellOption::Extglob;
+struct CharacterWidth {
+    size_t length;
+    bool printable;
+};
+
+struct ParameterTie {
+    const char* scalar;
+    const char* array;
+};
+
+struct SubscriptRange {
+    // Both bounds use zero-based offsets. The range includes the last offset.
+    std::pair<long long, long long> bounds;
+    long long raw_start = 0;
+    bool present = true;
+};
+
+using SubscriptHandler = SubscriptRange(ShellScriptInterpreter&, const PatternMatcher&,
+                                        std::string_view expression, long long size,
+                                        std::string_view target,
+                                        std::optional<std::string_view> scalar);
+
+struct DialectParameters {
+    using Predicate = bool (*)(std::string_view);
+    using Lookup = bool (*)(const VariableManager&, std::string_view);
+
+    Predicate dynamic;
+    Lookup has_scalar;
+    std::string (*read_scalar)(const VariableManager&, std::string_view);
+    Lookup has_array;
+    std::vector<std::string> (*read_array)(const VariableManager&, std::string_view);
+    Predicate assignable = nullptr;
+    Predicate requires_elements = nullptr;
+    Predicate omit_declaration = nullptr;
+    const char* command = nullptr;
+    const char* writable_subshell = nullptr;
+    std::initializer_list<const char*> listed;
+    const DialectArrayWriter* (*array_writer)(std::string_view) = nullptr;
+};
+
+extern const DialectParameters shell_parameters;
+bool readonly_shell_parameter(std::string_view name);
+
+struct RegexRules {
+    const char* capture_array = nullptr;
+    void (*store_match)(VariableManager&, const std::vector<std::string>&, const std::string&,
+                        size_t, size_t) = nullptr;
+    ShellOption case_option = ShellOption::Nocasematch;
+    bool expand_tilde = true;
+    bool literal_quotes = true;
+    bool report_errors = false;
+    int error_status = 2;
+};
+
+struct DialectHooks {
+    const char* array_suffix = nullptr;
+    const char* exit = nullptr;
+    const char* add_history = nullptr;
+    bool preexec_command_forms = false;
 };
 
 struct DialectProfile {
@@ -76,6 +132,31 @@ struct DialectProfile {
     const char* label;
     const char* description;
     const char* alias = nullptr;
+    std::optional<std::string> (*prompt_callback)(const std::string&) = nullptr;
+    std::string (*decode_prompt)(std::string, bool) = nullptr;
+    void (*complete_word)(ic_completion_env_s*, const std::string&) = nullptr;
+    FunctionExport (*encode_function)(const std::string&,
+                                      const std::string&) = encode_shell_function;
+    const BuiltinTable* builtins = nullptr;
+    const DialectOptions* options = nullptr;
+    const DialectPrefixes* prefixes = nullptr;
+    std::unique_ptr<DialectEditor> (*editor)() = nullptr;
+    std::unique_ptr<DialectHistory> (*history)() = nullptr;
+    std::unique_ptr<DialectModules> (*modules)() = nullptr;
+    const DialectParameters* parameters = nullptr;
+    SubscriptHandler* subscript = nullptr;
+    bool (*readonly_parameter)(std::string_view) = nullptr;
+    const char* (*default_parameter)(std::string_view) = nullptr;
+    ParameterTie (*parameter_tie)(std::string_view) = nullptr;
+    std::string_view (*prompt_peer)(std::string_view) = nullptr;
+    void (*initialize_environment)(const char* user) = nullptr;
+    std::unique_ptr<DialectRedirections> (*redirections)(const Command&) = nullptr;
+    const DialectJobs* jobs = nullptr;
+    const DialectExpansion* expansion = nullptr;
+    CharacterWidth (*character_width)(std::string_view) = nullptr;
+    void (*format_error)(std::ostream&, const ErrorInfo&, std::string_view, size_t) = nullptr;
+    RegexRules regex{};
+    DialectHooks hooks{};
     DialectPolicy policy{};
     syntax::GrammarRules grammar{id};
     std::array<bool, static_cast<size_t>(DialectFeature::Count)> features{};
@@ -108,11 +189,22 @@ struct DialectProfile {
         }
     }
 
+    constexpr void enable_shell_parameters() {
+        parameters = &shell_parameters;
+        readonly_parameter = readonly_shell_parameter;
+        regex.capture_array = "BASH_REMATCH";
+        policy.variables.shell_option_variables = true;
+        policy.expansion.parameter_transforms = true;
+        policy.expansion.globignore = true;
+        policy.variables.readonly_pipestatus = true;
+    }
+
     constexpr void enable_extensions() {
-        policy.extended_assignments = true;
-        policy.brace_expansion = true;
-        policy.extended_dynamic_vars = true;
-        policy.namerefs = true;
+        policy.execution.allexport_functions = true;
+        policy.variables.extended_assignments = true;
+        policy.expansion.brace_expansion = true;
+        policy.variables.extended_dynamic_vars = true;
+        policy.variables.namerefs = true;
         grammar.enable_extensions();
         grammar.extended_glob = true;
         grammar.time_keyword = true;
@@ -122,35 +214,6 @@ struct DialectProfile {
         grammar.control_escape_takes_quote = false;
     }
 };
-
-constexpr DialectProfile cjsh_profile(DialectProfile profile) {
-    profile.enable_extensions();
-    profile.policy.runtime = DialectRuntime::Native;
-    profile.enable({DialectFeature::BashBuiltins});
-    profile.policy.bash_dynamic_vars = true;
-    profile.policy.reports_bad_subscripts = true;
-    profile.policy.home_from_passwd = true;
-    profile.policy.scoped_eval_and_source = true;
-    profile.policy.interactive_huponexit = true;
-    profile.policy.invocation_error_status = 1;
-    profile.grammar.reject_in_loop_variable = true;
-    profile.grammar.auto_background = true;
-    profile.grammar.compact_function_body = true;
-    profile.grammar.relaxed_compound_lists = true;
-    profile.enable({ShellOption::Autocd, ShellOption::InteractiveComments});
-    return profile;
-}
-
-constexpr DialectProfile posix_profile(DialectProfile profile) {
-    // POSIX checks for an external command before it rejects a restricted builtin.
-    profile.enable({DialectFeature::BashBuiltins});
-    profile.policy.posix_grammar = true;
-    profile.policy.posix_job_notices = true;
-    profile.policy.posix_signal_defaults = true;
-    profile.policy.interactive_huponexit = true;
-    profile.enable({ShellOption::InteractiveComments});
-    return profile;
-}
 
 }  // namespace config
 

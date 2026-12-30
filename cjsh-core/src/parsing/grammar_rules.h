@@ -29,18 +29,16 @@
 #ifndef CJSH_CORE_SRC_PARSING_GRAMMAR_RULES_H
 #define CJSH_CORE_SRC_PARSING_GRAMMAR_RULES_H
 
-#include <cstddef>
-#include <optional>
 #include <string_view>
-#include <vector>
 
 #include "dialect.h"
+#include "dialect_syntax.h"
 
 namespace syntax {
 
 // The parser uses the same extension flags for syntax checks and execution.
-struct GrammarRules {
-    config::ShellDialect dialect = config::ShellDialect::Posix;
+struct GrammarFlags {
+    bool posix = false;
     bool runtime_extensions = false;
     bool double_bracket_test = false;  // [[ expression ]]
     bool function_keyword = false;     // function name { list; }
@@ -93,12 +91,15 @@ struct GrammarRules {
     bool zsh_assignments = false;
     bool zsh_background = false;
     bool zsh_functions = false;
-    bool zsh_globs = false;
     bool zsh_groups = false;
     bool zsh_loops = false;
-    bool zsh_parameters = false;
     bool zsh_redirections = false;
     bool zsh_regex = false;
+
+    constexpr bool rejects_local_option(std::string_view operand) const {
+        return reject_local_options && !operand.empty() &&
+               (operand.front() == '-' || operand.front() == '+');
+    }
 
     constexpr void enable_extensions() {
         double_bracket_test = true;
@@ -121,6 +122,18 @@ struct GrammarRules {
     }
 };
 
+struct GrammarRules : GrammarFlags {
+    constexpr GrammarRules() = default;
+    constexpr explicit GrammarRules(config::ShellDialect selector) : dialect(selector) {
+    }
+
+    config::ShellDialect dialect = config::default_dialect;
+    const PatternSyntax* pattern_syntax = nullptr;
+    const ParameterSyntax* parameter_syntax = nullptr;
+    const DialectValidation* validation = nullptr;
+};
+
+bool same_grammar(const GrammarRules& left, const GrammarRules& right);
 GrammarRules grammar_rules(config::ShellDialect dialect, bool extended_glob);
 
 // Execution recognizes extensions so the runtime validator can report them.
@@ -129,64 +142,6 @@ GrammarRules with_runtime_extensions(GrammarRules rules);
 
 // The rules for the current dialect and extglob option.
 GrammarRules current_grammar_rules();
-struct ZshModifier {
-    std::string_view separator;
-    std::string_view count;
-    size_t length = 0;
-    char operation = 0;
-    bool global = false;
-    bool words = false;
-    bool repeat = false;
-};
-
-ZshModifier zsh_modifier(std::string_view text);
-// Read a parenthesized flag list. Leave the parameter name at the start of expr.
-std::string_view zsh_parameter_flags(std::string_view& expr, bool* indirect = nullptr);
-struct ZshParameterPrefix {
-    size_t size = 0;
-    std::optional<bool> split;
-    std::optional<bool> expand;
-    std::optional<bool> glob;
-};
-
-// A double prefix cancels the corresponding option for one expansion.
-constexpr ZshParameterPrefix zsh_parameter_prefix(std::string_view expr) {
-    ZshParameterPrefix prefix;
-    while (prefix.size + 1 < expr.size()) {
-        const char ch = expr[prefix.size];
-        if (ch != '=' && ch != '^' && ch != '~') {
-            break;
-        }
-        const bool enable = expr[prefix.size + 1] != ch;
-        (ch == '=' ? prefix.split : ch == '^' ? prefix.expand : prefix.glob) = enable;
-        prefix.size += enable ? 1 : 2;
-    }
-    return prefix;
-}
-struct ZshGlobQualifiers {
-    struct Filter {
-        char type;
-        bool invert;
-        bool follow;
-    };
-    std::vector<Filter> filters;
-    std::string_view modifiers;
-    std::optional<bool> numeric;
-    std::optional<bool> dots;
-    std::optional<bool> nullglob;
-    char order = 'n';
-    bool reverse = false;
-    long long first = 1;
-    long long last = -1;
-};
-std::optional<ZshGlobQualifiers> zsh_glob_qualifiers(std::string_view suffix);
-inline bool is_zsh_glob_qualifier(std::string_view suffix) {
-    return zsh_glob_qualifiers(suffix).has_value();
-}
-size_t zsh_number_pattern_size(std::string_view text);
-bool may_have_zsh_pattern(std::string_view text);
-bool has_zsh_ksh_glob_operator(std::string_view text);
-bool has_zsh_unclosed_glob_bracket(std::string_view text);
 
 // The reserved words of the grammar. Use this list for parsing, alias expansion, and type.
 // The operators of a [[ ]] command.

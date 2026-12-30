@@ -100,124 +100,6 @@ void replace_script_options(OptionValues& current, OptionValues next) {
     current = next;
 }
 
-constexpr auto kBashOptions = config::DialectFeature::BashOptions;
-constexpr auto kZshOptions = config::DialectFeature::ZshOptions;
-
-// keep invocation parsing and builtin option listings on the same names. shopt
-// entries use a separate lookup path from the options accepted by set -o.
-constexpr std::array<ShellOptionDescriptor, static_cast<size_t>(ShellOption::Count)>
-    kShellOptionDescriptors = {
-        {{ShellOption::Errexit, 'e', "errexit"},
-         {ShellOption::Noclobber, 'C', "noclobber"},
-         {ShellOption::Nounset, 'u', "nounset"},
-         {ShellOption::Xtrace, 'x', "xtrace"},
-         {ShellOption::Verbose, 'v', "verbose"},
-         {ShellOption::Noexec, 'n', "noexec"},
-         {ShellOption::Noglob, 'f', "noglob"},
-         {ShellOption::Globstar, 0, "globstar", true},
-         {ShellOption::Allexport, 'a', "allexport"},
-         {ShellOption::Huponexit, 0, "huponexit", true},
-         {ShellOption::Pipefail, 0, "pipefail"},
-         {ShellOption::Monitor, 'm', "monitor"},
-         {ShellOption::Hashall, 'h', "hashall"},
-         {ShellOption::Notify, 'b', "notify"},
-         {ShellOption::Ignoreeof, 0, "ignoreeof"},
-         {ShellOption::Nolog, 0, "nolog"},
-         {ShellOption::Vi, 0, "vi"},
-         {ShellOption::Emacs, 0, "emacs"},
-         {ShellOption::Extglob, 0, "extglob", true},
-         {ShellOption::KshGlob, 0, "kshglob", true, kZshOptions},
-         {ShellOption::ExpandAliases, 0, "expand_aliases", true},
-         {ShellOption::BraceExpand, 'B', "braceexpand"},
-         {ShellOption::HistExpand, 'H', "histexpand"},
-         {ShellOption::Autocd, 0, "autocd", true},
-         {ShellOption::Errtrace, 'E', "errtrace"},
-         {ShellOption::Nullglob, 0, "nullglob", true},
-         {ShellOption::Failglob, 0, "failglob", true},
-         {ShellOption::Dotglob, 0, "dotglob", true},
-         {ShellOption::Nocaseglob, 0, "nocaseglob", true},
-         {ShellOption::Nocasematch, 0, "nocasematch", true},
-         {ShellOption::Globskipdots, 0, "globskipdots", true},
-         {ShellOption::InheritErrexit, 0, "inherit_errexit", true, kBashOptions},
-         {ShellOption::Promptvars, 0, "promptvars", true, kBashOptions},
-         {ShellOption::Checkwinsize, 0, "checkwinsize", true, kBashOptions},
-         {ShellOption::Functrace, 'T', "functrace"},
-         {ShellOption::Physical, 'P', "physical"},
-         {ShellOption::History, 0, "history"},
-         {ShellOption::PatsubReplacement, 0, "patsub_replacement", true, kBashOptions},
-         {ShellOption::Globasciiranges, 0, "globasciiranges", true, kBashOptions},
-         {ShellOption::Lastpipe, 0, "lastpipe", true, kBashOptions},
-         {ShellOption::Cmdhist, 0, "cmdhist", true, kBashOptions},
-         {ShellOption::Histappend, 0, "histappend", true, kBashOptions},
-         {ShellOption::InteractiveComments, 0, "interactive_comments", true, kBashOptions},
-         {ShellOption::Sourcepath, 0, "sourcepath", true, kBashOptions},
-         {ShellOption::Progcomp, 0, "progcomp", true, kBashOptions},
-         {ShellOption::AssocExpandOnce, 0, "assoc_expand_once", true, kBashOptions},
-         {ShellOption::Extdebug, 0, "extdebug", true},
-         {ShellOption::XpgEcho, 0, "xpg_echo", true, kBashOptions},
-         {ShellOption::Execfail, 0, "execfail", true, kBashOptions},
-         {ShellOption::ShiftVerbose, 0, "shift_verbose", true, kBashOptions},
-         {ShellOption::CdableVars, 0, "cdable_vars", true, config::DialectFeature::CdableVars},
-         {ShellOption::LoginShell, 0, "login_shell", true, kBashOptions},
-         {ShellOption::VarredirClose, 0, "varredir_close", true, kBashOptions},
-         {ShellOption::Hostcomplete, 0, "hostcomplete", true, kBashOptions},
-         {ShellOption::Checkhash, 0, "checkhash", true, kBashOptions},
-         {ShellOption::LocalvarInherit, 0, "localvar_inherit", true, kBashOptions},
-         {ShellOption::LocalvarUnset, 0, "localvar_unset", true, kBashOptions},
-         {ShellOption::ShortLoops, 0, "shortloops", true, kZshOptions},
-         {ShellOption::ShortRepeat, 0, "shortrepeat", true, kZshOptions},
-         {ShellOption::ShWordSplit, 0, "shwordsplit", true, kZshOptions},
-         {ShellOption::GlobSubst, 0, "globsubst", true, kZshOptions},
-         {ShellOption::BraceCcl, 0, "braceccl", true, kZshOptions},
-         {ShellOption::NumericGlobSort, 0, "numericglobsort", true, kZshOptions},
-         {ShellOption::CaseMatch, 0, "casematch", true, kZshOptions},
-         {ShellOption::Equals, 0, "equals", true, kZshOptions},
-         {ShellOption::PrintEightBit, 0, "printeightbit", true, kZshOptions},
-         {ShellOption::RcExpandParam, 0, "rcexpandparam", true, kZshOptions},
-         {ShellOption::BadPattern, 0, "badpattern", true, kZshOptions},
-         {ShellOption::AppendCreate, 0, "appendcreate", true, kZshOptions},
-         {ShellOption::AppendHistory, 0, "appendhistory", true, kZshOptions},
-         {ShellOption::ExtendedHistory, 0, "extendedhistory", true, kZshOptions},
-         {ShellOption::IncAppendHistory, 0, "incappendhistory", true, kZshOptions},
-         {ShellOption::IncAppendHistoryTime, 0, "incappendhistorytime", true, kZshOptions},
-         {ShellOption::ClobberEmpty, 0, "clobberempty", true, kZshOptions},
-         {ShellOption::KshArrays, 0, "ksharrays", true, kZshOptions},
-         {ShellOption::KshZeroSubscript, 0, "kshzerosubscript", true, kZshOptions},
-         {ShellOption::AliasFuncDef, 0, "aliasfuncdef", true, kZshOptions},
-         {ShellOption::FunctionArgZero, 0, "functionargzero", true, kZshOptions},
-         {ShellOption::Rcs, 0, "rcs", true, kZshOptions},
-         {ShellOption::Beep, 0, "beep", true, kZshOptions},
-         {ShellOption::CheckJobs, 0, "checkjobs", true, kZshOptions},
-         {ShellOption::CheckRunningJobs, 0, "checkrunningjobs", true, kZshOptions},
-         {ShellOption::AutoContinue, 0, "autocontinue", true, kZshOptions},
-         {ShellOption::AutoList, 0, "autolist", true, kZshOptions},
-         {ShellOption::AlwaysToEnd, 0, "alwaystoend", true, kZshOptions},
-         {ShellOption::AutoMenu, 0, "automenu", true, kZshOptions},
-         {ShellOption::CompleteInWord, 0, "completeinword", true, kZshOptions},
-         {ShellOption::ListAmbiguous, 0, "listambiguous", true, kZshOptions},
-         {ShellOption::MenuComplete, 0, "menucomplete", true, kZshOptions},
-         {ShellOption::BgNice, 0, "bgnice", true, kZshOptions},
-         {ShellOption::ListTypes, 0, "listtypes", true, kZshOptions},
-         {ShellOption::HashDirs, 0, "hashdirs", true, kZshOptions},
-         {ShellOption::PathDirs, 0, "pathdirs", true, kZshOptions},
-         {ShellOption::PushdSilent, 0, "pushdsilent", true, kZshOptions},
-         {ShellOption::Interactive, 0, "interactive", true, kZshOptions},
-         {ShellOption::Zle, 0, "zle", true, kZshOptions},
-         {ShellOption::LocalOptions, 0, "localoptions", true, kZshOptions},
-         {ShellOption::LocalPatterns, 0, "localpatterns", true, kZshOptions},
-         {ShellOption::LocalTraps, 0, "localtraps", true, kZshOptions},
-         {ShellOption::PosixAliases, 0, "posixaliases", true, kZshOptions},
-         {ShellOption::PosixBuiltins, 0, "posixbuiltins", true, kZshOptions},
-         {ShellOption::GlobalExport, 0, "globalexport", true, kZshOptions},
-         {ShellOption::ShGlob, 0, "shglob", true, kZshOptions},
-         {ShellOption::PromptSubst, 0, "promptsubst", true, kZshOptions},
-         {ShellOption::PromptPercent, 0, "promptpercent", true, kZshOptions},
-         {ShellOption::PromptBang, 0, "promptbang", true, kZshOptions},
-         {ShellOption::Multibyte, 0, "multibyte", true, kZshOptions},
-         {ShellOption::Multios, 0, "multios", true, kZshOptions},
-         {ShellOption::ShNullCmd, 0, "shnullcmd", true, kZshOptions},
-         {ShellOption::CshNullCmd, 0, "cshnullcmd", true, kZshOptions}}};
-
 struct ErrexitSeverityDescriptor {
     ErrorSeverity severity;
     const char* name;
@@ -253,140 +135,6 @@ const char* errexit_severity_name(ErrorSeverity severity) {
 }
 
 }  // namespace
-
-const std::array<ShellOptionDescriptor, static_cast<size_t>(ShellOption::Count)>&
-get_shell_option_descriptors() {
-    return kShellOptionDescriptors;
-}
-
-std::optional<ShellOption> parse_shell_option(const std::string& name) {
-    for (const auto& descriptor : kShellOptionDescriptors) {
-        if (!descriptor.shopt && name == descriptor.name) {
-            return descriptor.option;
-        }
-    }
-    return std::nullopt;
-}
-
-std::optional<ShellOption> parse_shopt_option(const std::string& name) {
-    for (const auto& descriptor : kShellOptionDescriptors) {
-        if (descriptor.shopt && name == descriptor.name) {
-            return descriptor.option;
-        }
-    }
-    return std::nullopt;
-}
-
-std::optional<ShellOption> parse_shell_option_short(char short_flag) {
-    for (const auto& descriptor : kShellOptionDescriptors) {
-        if (descriptor.short_flag == short_flag && descriptor.short_flag != 0) {
-            return descriptor.option;
-        }
-    }
-    return std::nullopt;
-}
-
-void ZshState::set_job_title(std::string_view title) const {
-    // Restart and $0 use the original strings. Only the process argument bytes may change.
-    const auto& original = flags::startup_args();
-    if (!process_argv || original.empty()) {
-        return;
-    }
-    size_t capacity = original.front().size();
-    for (size_t i = 1; i < original.size(); ++i) {
-        if (process_argv[i - 1] + original[i - 1].size() + 1 != process_argv[i]) {
-            break;
-        }
-        capacity += original[i].size();
-#ifndef __APPLE__
-        ++capacity;
-#endif
-    }
-#ifdef __APPLE__
-    // Darwin reads argc strings. Keep one terminator per argument and a nonempty first string.
-    if (title.empty()) {
-        title = " ";
-    }
-#endif
-    title = title.substr(0, capacity);
-    for (size_t i = 0; i < original.size(); ++i) {
-        const size_t bytes = original[i].size() + 1;
-        const size_t used = std::min(bytes, title.size());
-        std::copy_n(title.begin(), used, process_argv[i]);
-        std::fill_n(process_argv[i] + used, bytes - used, '\0');
-        title.remove_prefix(used);
-    }
-}
-
-const ZshState::Frame* ZshState::active_frame() const {
-    for (auto it = evaluations.rbegin(); it != evaluations.rend(); ++it) {
-        if (!it->name.empty()) {
-            return &*it;
-        }
-    }
-    return nullptr;
-}
-
-ZshState::Location ZshState::definition_location(std::string_view file, size_t line) const {
-    // A nested definition keeps the physical source after the caller returns.
-    size_t offset = 0;
-    for (auto it = evaluations.rbegin(); it != evaluations.rend(); ++it) {
-        if (it->context == "eval") {
-            if (!offset) {
-                offset = it->source.line;
-            }
-        } else if (!it->name.empty()) {
-            if (!offset && it->context == "shfunc") {
-                return {it->source.file, it->source.line + line};
-            }
-            return {it->source.file, offset + line + 1};
-        }
-    }
-    return {file.empty() && config::execute_command ? "zsh" : std::string(file), offset + line + 1};
-}
-
-ZshEvaluation::ZshEvaluation(std::string_view context, std::string_view name,
-                             std::string_view source, size_t line) {
-    if (!config::is_zsh_mode() || !shell || context.empty()) {
-        return;
-    }
-    owner_ = &shell->zsh;
-    if (context == "file" || context == "eval" || context == "shfunc") {
-        job.emplace(context == "shfunc", context == "file");
-    }
-    ZshState::Frame frame{context, std::string(name), {}, {}, {}};
-    if (!name.empty()) {
-        size_t call_line = ActiveLineScope::current_line();
-        if (const auto* parent = owner_->active_frame()) {
-            if (parent->context == "shfunc" && call_line) {
-                --call_line;
-            }
-            frame.caller = {parent->name, call_line};
-            const size_t offset =
-                parent->context == "eval" && call_line ? call_line - 1 : call_line;
-            frame.call_file = {parent->source.file, parent->source.line + offset};
-        } else {
-            const auto& script = shell->get_interpreter()->get_error_source();
-            const auto& caller = context == "file" ? script : cjsh_env::env_vars()["0"];
-            frame.caller = {context == "file" && caller.empty() ? "zsh" : caller, call_line};
-            frame.call_file = frame.caller;
-        }
-        if (context == "eval") {
-            frame.source = frame.call_file;
-        } else if (context == "file") {
-            frame.source.file = frame.name;
-        } else {
-            frame.source = {std::string(source), line};
-        }
-    }
-    owner_->evaluations.push_back(std::move(frame));
-}
-
-ZshEvaluation::~ZshEvaluation() {
-    if (owner_) {
-        owner_->evaluations.pop_back();
-    }
-}
 
 // Build the subsystems before installing signal handlers that need terminal ownership.
 Shell::Shell() : shell_pid(getpid()) {
@@ -429,8 +177,9 @@ Shell::~Shell() {
     if (executor) {
         const int terminating_signal = SignalHandler::termination_signal();
         const bool hang_up_on_exit =
-            !config::is_zsh_mode() && get_shell_option(ShellOption::Huponexit);
-        if ((terminating_signal != 0 && (!config::is_zsh_mode() || terminating_signal != SIGHUP)) ||
+            !config::active_profile().jobs && get_shell_option(ShellOption::Huponexit);
+        if ((terminating_signal != 0 &&
+             (!config::active_profile().jobs || terminating_signal != SIGHUP)) ||
             hang_up_on_exit) {
             executor->terminate_all_child_process(terminating_signal == SIGTERM ? SIGTERM : SIGHUP);
         } else {
@@ -523,9 +272,11 @@ bool Shell::has_active_exit_handlers() const {
     if (trap_manager_has_active_exit_trap_for_current_pid()) {
         return true;
     }
-    if (config::is_zsh_mode() && interpreter &&
-        (interpreter->has_function("zshexit") ||
-         interpreter->get_variable_manager().is_indexed_array("zshexit_functions"))) {
+    const auto& events = config::active_profile().hooks;
+    if (events.exit && interpreter &&
+        (interpreter->has_function(events.exit) ||
+         (events.array_suffix && interpreter->get_variable_manager().is_indexed_array(
+                                     std::string(events.exit) + events.array_suffix)))) {
         return true;
     }
     return config::login_mode;
@@ -540,9 +291,9 @@ void Shell::run_exit_handlers(int status) {
     }
     // A subshell that an exit hook started runs only its own EXIT trap.
     const bool inside_exit_hook = std::exchange(exit_handlers_pid, pid) != 0;
-    if (!inside_exit_hook && config::is_zsh_mode() && !SignalHandler::is_forked_child() &&
+    if (!inside_exit_hook && config::active_profile().jobs && !SignalHandler::is_forked_child() &&
         SignalHandler::termination_signal() != SIGTERM) {
-        JobManager::instance().hangup_zsh_jobs();
+        JobManager::instance().hangup_running_jobs();
     }
     read_command_flush_buffer();
 
@@ -569,13 +320,13 @@ void Shell::run_exit_handlers(int status) {
 }
 
 void Shell::execute_exit_trap_and_hooks(int status, bool allow_hooks) {
-    const bool explicit_exit = std::exchange(zsh.explicit_exit, false);
+    const bool explicit_exit = std::exchange(dialect_state.explicit_exit, false);
     trap_manager_execute_exit_trap();
-    if (!allow_hooks || !config::is_zsh_mode()) {
+    if (!allow_hooks || !config::active_profile().hooks.exit) {
         return;
     }
-    // A child runs zshexit only for an explicit exit, including one in its EXIT trap.
-    const bool trap_exit = std::exchange(zsh.explicit_exit, false);
+    // A child runs exit hooks only for an explicit exit, including one in its EXIT trap.
+    const bool trap_exit = std::exchange(dialect_state.explicit_exit, false);
     if (getpid() != shell_pid && !explicit_exit && !trap_exit) {
         return;
     }
@@ -583,14 +334,14 @@ void Shell::execute_exit_trap_and_hooks(int status, bool allow_hooks) {
     cjsh_env::clear_exit_request();
     pipeline_status_utils::set_last_status_env(explicit_exit ? status
                                                              : override_status.value_or(status));
-    (void)execute_zsh_hooks("zshexit");
+    (void)execute_dialect_hooks(config::active_profile().hooks.exit);
     if (override_status && !cjsh_env::exit_requested()) {
         cjsh_env::set_exit_code(*override_status);
     }
 }
 
 int Shell::run_exit_trap(int status) {
-    if (!zsh.explicit_exit && !trap_manager_has_active_exit_trap_for_current_pid()) {
+    if (!dialect_state.explicit_exit && !trap_manager_has_active_exit_trap_for_current_pid()) {
         return status;
     }
     read_command_flush_buffer();
@@ -612,7 +363,7 @@ int Shell::execute(const std::string& script, bool skip_validation, size_t first
         return 0;
     }
     // With set -v, Bash also writes the text of a trap action. Zsh does not.
-    const bool echo_input = input_text || config::is_bash_mode();
+    const bool echo_input = input_text || config::dialect_policy().builtin.verbose_eval;
     if (get_shell_option(ShellOption::Noexec)) {
         if (echo_input && get_shell_option(ShellOption::Verbose)) {
             std::cerr << (script.back() == '\n' ? script : script + '\n');
@@ -660,11 +411,11 @@ int Shell::check_syntax(const std::string& script) {
 }
 
 void Shell::trace_command(const Command& command) const {
-    if (!command.zsh_trace) {
+    if (!command.command_trace) {
         trace_command(command.args, command.assignment_word_count);
         return;
     }
-    const auto& trace = *command.zsh_trace;
+    const auto& trace = *command.command_trace;
     std::string line = trace.prefix;
     if (!trace.declaration.empty()) {
         line += trace.declaration;
@@ -836,7 +587,7 @@ int Shell::execute_script_content(const std::string& content, const std::string&
     // nested source calls temporarily replace diagnostic context and establish a
     // return boundary without discarding the surrounding shell's state.
     const bool sourced_file = !sourced_as.empty();
-    const ZshEvaluation evaluation(sourced_file ? "file" : "", sourced_as);
+    const DialectEvaluation evaluation(sourced_file ? "file" : "", sourced_as);
     const std::string previous_error_source = interpreter->get_error_source();
     interpreter->set_error_source(source_path);
     interpreter->push_source_scope();
@@ -1235,7 +986,8 @@ std::unordered_map<std::string, std::string>& Shell::get_abbreviations() {
     return abbreviations;
 }
 
-const ZshState::AliasMap::value_type* ZshState::suffix_alias(const std::string& name) const {
+const DialectState::AliasMap::value_type* DialectState::suffix_alias(
+    const std::string& name) const {
     const auto dot = name.rfind('.');
     if (dot == std::string::npos || dot == 0 || suffix_aliases.empty()) {
         return nullptr;
@@ -1273,7 +1025,7 @@ Shell::OptionSnapshot Shell::capture_option_snapshot() const {
     OptionSnapshot snapshot;
     snapshot.values = shell_options;
     snapshot.explicit_flags = explicit_shell_options;
-    snapshot.zsh_options = zsh.options;
+    snapshot.emulation_options = dialect_state.options;
     snapshot.extglob_override = extglob_override;
     snapshot.extglob = config::extglob_enabled;
     snapshot.history_expansion = config::history_expansion_enabled;
@@ -1282,7 +1034,7 @@ Shell::OptionSnapshot Shell::capture_option_snapshot() const {
 
 void Shell::apply_scoped_dialect_options(config::ShellDialect target,
                                          const config::StickyDialectPtr& context) {
-    zsh.options = context ? context->zsh_options : config::ZshOptionState{};
+    dialect_state.options = context ? context->emulation_options : config::DialectOptionState{};
     replace_script_options(shell_options, {});
     replace_script_options(explicit_shell_options, {});
     if (context) {
@@ -1294,12 +1046,12 @@ void Shell::apply_scoped_dialect_options(config::ShellDialect target,
     }
     extglob_override = context ? context->extglob_override : std::nullopt;
     const auto& policy = config::dialect_policy(target);
-    config::extglob_enabled =
-        !policy.posix_grammar && dialect_option(policy.extended_glob_option, target);
+    config::extglob_enabled = !config::uses_posix_grammar(target) &&
+                              dialect_option(policy.expansion.extended_glob_option, target);
 }
 
 void Shell::capture_scoped_dialect_options(config::StickyDialectContext& context) const {
-    context.zsh_options = zsh.options;
+    context.emulation_options = dialect_state.options;
     context.extglob_override = extglob_override;
     context.option_overrides.clear();
     for (size_t i = 0; i < static_cast<size_t>(ShellOption::Count); ++i) {
@@ -1316,7 +1068,7 @@ void Shell::capture_scoped_dialect_options(config::StickyDialectContext& context
 void Shell::restore_option_snapshot(const OptionSnapshot& snapshot) {
     replace_script_options(shell_options, snapshot.values);
     replace_script_options(explicit_shell_options, snapshot.explicit_flags);
-    zsh.options = snapshot.zsh_options;
+    dialect_state.options = snapshot.emulation_options;
     extglob_override = snapshot.extglob_override;
     config::extglob_enabled = snapshot.extglob;
     config::history_expansion_enabled = snapshot.history_expansion;
@@ -1341,7 +1093,7 @@ void Shell::apply_startup_options(const std::vector<std::pair<std::string, bool>
 void Shell::set_shell_option(ShellOption option, bool value) {
     change_shell_option(option, value);
     // A child process reads the current options from an exported SHELLOPTS.
-    if (interpreter != nullptr && config::uses_bash_variables() &&
+    if (interpreter != nullptr && config::dialect_policy().variables.shell_option_variables &&
         std::getenv("SHELLOPTS") != nullptr) {
         (void)cjsh_env::set_process_env("SHELLOPTS",
                                         interpreter->get_variable_value("SHELLOPTS").c_str(), 1);
@@ -1351,7 +1103,7 @@ void Shell::set_shell_option(ShellOption option, bool value) {
 // A pattern in GLOBIGNORE changes the Bash default without changing other dialects.
 void Shell::set_globignore_dotglob(bool enabled) {
     const auto index = to_index(ShellOption::Dotglob);
-    if (config::uses_bash_variables() || !explicit_shell_options[index]) {
+    if (config::dialect_policy().expansion.globignore || !explicit_shell_options[index]) {
         shell_options[index] = enabled;
         explicit_shell_options[index] = false;
     }
@@ -1372,12 +1124,12 @@ void Shell::change_shell_option(ShellOption option, bool value) {
         config::no_exec = false;
     }
     const auto& policy = config::dialect_policy();
-    if (option == policy.extended_glob_option) {
+    if (option == policy.expansion.extended_glob_option) {
         // A single Zsh set command can select POSIX before it applies extendedglob.
-        if (option == ShellOption::Extglob && !policy.posix_grammar) {
+        if (option == ShellOption::Extglob && !config::is_posix_mode()) {
             extglob_override = value;
         }
-        config::extglob_enabled = value && !policy.posix_grammar;
+        config::extglob_enabled = value && !config::is_posix_mode();
     } else if (option == ShellOption::HistExpand) {
         config::history_expansion_enabled = value;
     } else if (option == ShellOption::Vi) {
@@ -1413,7 +1165,7 @@ bool Shell::get_dynamic_shell_option(ShellOption option) const {
         return interactive_mode;
     }
     if (option == ShellOption::Extglob) {
-        return config::dialect_policy().extended_glob_option == ShellOption::Extglob
+        return config::dialect_policy().expansion.extended_glob_option == ShellOption::Extglob
                    ? config::extglob_enabled
                    : dialect_option(option, config::shell_dialect());
     }
@@ -1443,23 +1195,23 @@ bool Shell::get_dynamic_shell_option(ShellOption option) const {
     switch (option) {
         case ShellOption::Dotglob:
             return profile.option_default(option) ||
-                   (profile.policy.bash_dynamic_vars && shell_options[index]);
+                   (profile.policy.expansion.globignore && shell_options[index]);
         case ShellOption::Rcs:
             return profile.option_default(option) && !config::no_config;
         case ShellOption::Failglob:
-            return profile.policy.nomatch_errors;
+            return profile.policy.expansion.nomatch_errors;
         case ShellOption::Emacs:
         case ShellOption::History:
             return config::interactive_mode;
         case ShellOption::Zle:
             return interactive_mode;
         case ShellOption::ExpandAliases:
-            return !profile.policy.interactive_aliases_only || config::interactive_mode;
+            return !profile.policy.startup.interactive_aliases_only || config::interactive_mode;
         case ShellOption::Huponexit:
             return profile.option_default(option) ||
-                   (profile.policy.interactive_huponexit && config::interactive_mode);
+                   (profile.policy.startup.interactive_huponexit && config::interactive_mode);
         case ShellOption::BraceExpand:
-            return profile.policy.brace_expansion;
+            return profile.policy.expansion.brace_expansion;
         default:
             return profile.option_default(option);
     }
@@ -1488,7 +1240,7 @@ bool Shell::should_abort_on_nonzero_exit(int exit_code) const {
     if (!is_errexit_enabled() || errexit_suppression_depth != 0) {
         return false;
     }
-    if (config::is_posix_mode() || config::is_bash_mode()) {
+    if (config::is_posix_mode() || config::dialect_policy().builtin.reject_errexit_severity) {
         return true;
     }
 

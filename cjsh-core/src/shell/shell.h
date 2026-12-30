@@ -44,17 +44,15 @@
 #include <vector>
 
 #include <termios.h>
-#include <unistd.h>
 
-#include "dialect.h"
+#include "dialect_options.h"  // IWYU pragma: export
+#include "dialect_services.h"
+#include "dialect_state.h"  // IWYU pragma: export
 #include "error_out.h"
 #include "parser.h"
 #include "shell_dialect.h"
 #include "shell_option.h"  // IWYU pragma: export
 #include "signal_handler.h"
-#include "zsh_editor.h"
-#include "zsh_history.h"
-#include "zsh_modules.h"
 
 namespace cjsh_env {
 struct PreparedCommand;
@@ -64,138 +62,6 @@ class Exec;
 class Built_ins;
 class ShellScriptInterpreter;
 struct Command;
-
-struct ZshEmulation {
-    std::string_view name = "zsh";
-    bool reset = false;
-    std::vector<std::pair<ShellOption, bool>> overrides;
-};
-
-class ZshTrapScope;
-
-struct ZshState {
-    config::ZshOptionState options;
-    ZshEditor editor;
-    ZshHistory history;
-    ZshModules modules;
-    ZshTrapScope* trap_scope = nullptr;
-    bool explicit_exit = false;
-    char* const* process_argv = nullptr;
-    void set_job_title(std::string_view title) const;
-
-    struct TerminalSize {
-        int rows = -1;
-        int columns = -1;
-        int default_rows = 24;
-        int default_columns = 80;
-
-        int dimension(const std::string& name) const {
-            if (rows < 0) {
-                return 0;
-            }
-            if (name == "LINES") {
-                return rows > 0 ? rows : default_rows;
-            }
-            return columns > 0 ? columns : default_columns;
-        }
-    } terminal;
-
-    std::unordered_set<int> foreground_jobs;
-    std::vector<std::pair<pid_t, int>> background_reports;
-    bool update_job_marks = true;
-    std::optional<std::uint64_t> jobs_checked_at;
-
-    // Simple commands trace to the caller's descriptor. Functions use their own stderr.
-    struct Trace {
-        int output = STDERR_FILENO;
-        const std::string* assignment = nullptr;
-    } trace;
-    class TraceScope {
-       public:
-        TraceScope(Trace& active, Trace next)
-            : current(active), saved(std::exchange(active, next)) {
-        }
-        ~TraceScope() {
-            current = saved;
-        }
-        TraceScope(const TraceScope&) = delete;
-        TraceScope& operator=(const TraceScope&) = delete;
-
-       private:
-        Trace& current;
-        Trace saved;
-    };
-    using AliasMap = std::unordered_map<std::string, std::string>;
-    AliasMap global_aliases;
-    AliasMap suffix_aliases;
-    const AliasMap::value_type* suffix_alias(const std::string& name) const;
-    std::string substitution_pattern;
-    std::string substitution_replacement;
-    struct Location {
-        std::string file;
-        size_t line = 0;
-
-        std::string text() const {
-            return file + ":" + std::to_string(line);
-        }
-    };
-    struct Frame {
-        std::string_view context;
-        std::string name;
-        Location caller;
-        Location call_file;
-        Location source;
-    };
-    std::vector<Frame> evaluations;
-
-    const Frame* active_frame() const;
-    Location definition_location(std::string_view file, size_t line) const;
-};
-
-// A shell command can occupy a job number without appearing in the jobs listing.
-class ZshJobScope {
-   public:
-    explicit ZshJobScope(bool reuse, bool source = false);
-    ~ZshJobScope();
-    ZshJobScope(const ZshJobScope&) = delete;
-    ZshJobScope& operator=(const ZshJobScope&) = delete;
-
-   private:
-    ZshState* owner = nullptr;
-    int slot = 0;
-    bool update_marks = false;
-};
-
-class ZshEvaluation {
-   public:
-    explicit ZshEvaluation(std::string_view context, std::string_view name = {},
-                           std::string_view source = {}, size_t line = 0);
-    ~ZshEvaluation();
-    ZshEvaluation(const ZshEvaluation&) = delete;
-    ZshEvaluation& operator=(const ZshEvaluation&) = delete;
-
-   private:
-    ZshState* owner_ = nullptr;
-    std::optional<ZshJobScope> job;
-};
-
-struct ShellOptionDescriptor {
-    ShellOption option;
-    char short_flag;
-    const char* name;
-    bool shopt = false;
-    config::DialectFeature feature = config::DialectFeature::Shared;
-
-    bool available() const {
-        return config::supports(feature);
-    }
-};
-
-const std::array<ShellOptionDescriptor, static_cast<size_t>(ShellOption::Count)>&
-get_shell_option_descriptors();
-std::optional<ShellOption> parse_shell_option(const std::string& name);
-std::optional<ShellOption> parse_shopt_option(const std::string& name);
-std::optional<ShellOption> parse_shell_option_short(char short_flag);
 
 enum class HookType : std::uint8_t {
     Precmd,
@@ -284,12 +150,13 @@ class Shell {
     std::vector<std::string> get_hooks(HookType hook_type) const;
     void clear_hooks(HookType hook_type);
     void execute_hooks(HookType hook_type, const std::vector<std::string>& arguments = {});
-    int execute_zsh_hooks(const std::string& event, const std::vector<std::string>& arguments = {});
+    int execute_dialect_hooks(const std::string& event,
+                              const std::vector<std::string>& arguments = {});
 
     struct OptionSnapshot {
         std::array<bool, static_cast<size_t>(ShellOption::Count)> values{};
         std::array<bool, static_cast<size_t>(ShellOption::Count)> explicit_flags{};
-        config::ZshOptionState zsh_options;
+        config::DialectOptionState emulation_options;
         std::optional<bool> extglob_override;
         bool extglob = false;
         bool history_expansion = false;
@@ -304,19 +171,33 @@ class Shell {
 
     void apply_startup_options(const std::vector<std::pair<std::string, bool>>& options);
     void set_shell_option(ShellOption option, bool value);
-    ZshState zsh;
-    class ZshOptionScope {
+    DialectState dialect_state;
+    DialectService<DialectEditor> editors;
+    DialectService<DialectHistory> histories;
+    DialectService<DialectModules> module_sets;
+
+    DialectEditor& dialect_editor() {
+        return editors.get(config::active_profile().editor);
+    }
+    DialectHistory& dialect_history() {
+        return histories.get(config::active_profile().history);
+    }
+    DialectModules& dialect_modules() {
+        return module_sets.get(config::active_profile().modules);
+    }
+    class EmulationScope {
        public:
-        explicit ZshOptionScope(Shell& owner,
-                                const std::shared_ptr<const ZshEmulation>& sticky = {});
-        ~ZshOptionScope();
-        ZshOptionScope(const ZshOptionScope&) = delete;
-        ZshOptionScope& operator=(const ZshOptionScope&) = delete;
+        explicit EmulationScope(Shell& owner,
+                                const std::shared_ptr<const DialectEmulation>& sticky = {});
+        ~EmulationScope();
+        EmulationScope(const EmulationScope&) = delete;
+        EmulationScope& operator=(const EmulationScope&) = delete;
 
        private:
         Shell& owner;
+        const DialectOptions& mapping;
         std::string_view emulation;
-        std::shared_ptr<const ZshEmulation> previous;
+        std::shared_ptr<const DialectEmulation> previous;
         std::array<bool, static_cast<size_t>(ShellOption::Count)> values;
         std::array<bool, static_cast<size_t>(ShellOption::Count)> explicit_values;
         bool restore;
@@ -325,7 +206,8 @@ class Shell {
     bool dialect_option(ShellOption option, config::ShellDialect dialect) const {
         const auto index = static_cast<size_t>(option);
         const auto& profile = config::dialect_profile(dialect);
-        if (option == ShellOption::Extglob && profile.policy.extended_glob_option == option) {
+        if (option == ShellOption::Extglob &&
+            profile.policy.expansion.extended_glob_option == option) {
             return extglob_override.value_or(profile.option_default(option));
         }
         return explicit_shell_options[index] ? shell_options[index]

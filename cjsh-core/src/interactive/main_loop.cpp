@@ -63,13 +63,13 @@
 #endif
 
 #include "agent_mode.h"
-#include "bash/interactive/readline_keys.h"
 #include "browser.h"
 #include "cjsh_completions.h"
 #include "cjsh_filesystem.h"
 #include "cjsh_syntax_highlighter.h"
 #include "cjshopt_command.h"
 #include "completion_history.h"
+#include "dialect/interactive/readline_keys.h"
 #include "error_out.h"
 #include "exit_command.h"
 #include "external_sub_completions.h"
@@ -226,9 +226,10 @@ bool ignore_history_command(std::string_view submitted, const std::string& expan
 }
 
 CommandProcessResult process_command_line(const std::string& command) {
-    const bool zsh = config::is_zsh_mode();
-    const int history_status =
-        zsh ? shell->execute_zsh_hooks("zshaddhistory", {command + "\n"}) : 0;
+    const auto& profile = config::active_profile();
+    auto* history = profile.history ? &shell->dialect_history() : nullptr;
+    const auto* event = profile.hooks.add_history;
+    const int history_status = event ? shell->execute_dialect_hooks(event, {command + "\n"}) : 0;
     if (command.empty()) {
         return {cjsh_env::exit_requested(), 0};
     }
@@ -290,8 +291,9 @@ CommandProcessResult process_command_line(const std::string& command) {
         (shell != nullptr && shell->get_interpreter() != nullptr)
             ? shell->get_interpreter()->get_variable_manager().get_prompt_variable_dialect("PS0")
             : nullptr;
-    if ((config::is_bash_mode() ||
-         (!config::is_posix_mode() && ps0_dialect && config::is_bash_mode(ps0_dialect->dialect))) &&
+    if ((config::dialect_policy().startup.pre_execution_prompt ||
+         (!config::is_posix_mode() && ps0_dialect &&
+          config::dialect_policy(ps0_dialect->dialect).startup.pre_execution_prompt)) &&
         config::prompt_vars_enabled && !config::secure_mode) {
         const auto ps0 = cjsh_env::pre_execution_prompt();
         if (!ps0.empty()) {
@@ -309,7 +311,7 @@ CommandProcessResult process_command_line(const std::string& command) {
             }
         }
     }
-    if (zsh && has_command) {
+    if (profile.hooks.preexec_command_forms && has_command) {
         const auto text = parser ? parser->expand_aliases(expanded_command) : expanded_command;
         try {
             const auto tree = syntax::parse_program(text, syntax::current_grammar_rules());
@@ -319,13 +321,13 @@ CommandProcessResult process_command_line(const std::string& command) {
         } catch (const syntax::SyntaxError&) {
             // The interpreter reports the syntax error when it evaluates the command.
         }
-    } else if (!zsh && !config::is_posix_mode()) {
+    } else if (!profile.hooks.preexec_command_forms && !config::is_posix_mode()) {
         shell->execute_hooks(HookType::Preexec, {expanded_command});
     }
 
-    const bool temporary_history = zsh && shell->zsh.history.temporary();
-    if (zsh && !expanded_command.empty() && (history_status == 0 || history_status == 2)) {
-        shell->zsh.history.start_command(expanded_command, history_status == 2);
+    const bool temporary_history = history && history->temporary();
+    if (history && !expanded_command.empty() && (history_status == 0 || history_status == 2)) {
+        history->start_command(expanded_command, history_status == 2);
     }
 
     // time the command after preexec and DEBUG handling, before terminal recovery.
@@ -348,7 +350,7 @@ CommandProcessResult process_command_line(const std::string& command) {
 
     // history is added explicitly after execution so its metadata includes status,
     // elapsed time, and the directory from which this command was invoked.
-    if (config::history_enabled && !temporary_history && !(zsh && shell->zsh.history.temporary())) {
+    if (config::history_enabled && !temporary_history && !(history && history->temporary())) {
         completion_history::apply_environment_history_limits();
     }
     if (config::history_enabled && !temporary_history &&
@@ -364,7 +366,7 @@ CommandProcessResult process_command_line(const std::string& command) {
             {"cwd", command_directory.c_str()},
         };
         history_command_record_entry(expanded_command);
-        if (history_status == 2 || (zsh && shell->zsh.history.writes_editor_file())) {
+        if (history_status == 2 || (history && history->writes_editor_file())) {
             (void)ic_history_add_session(expanded_command.c_str(), command_directory.c_str());
         } else {
             ic_history_add_with_metadata(expanded_command.c_str(), metadata,
@@ -426,7 +428,8 @@ ReadlinePromptState prepare_readline_prompt() {
         recover_prompt_terminal();
         prompt::apply_terminal_window_title();
     }
-    if (!config::is_bash_mode() || shell->get_shell_option(ShellOption::Checkwinsize)) {
+    if (!config::dialect_policy().startup.check_window_option ||
+        shell->get_shell_option(ShellOption::Checkwinsize)) {
         (void)cjsh_env::update_terminal_dimensions();
     }
 
@@ -461,8 +464,8 @@ std::optional<std::string> get_next_command() {
 
     // precmd runs once per new prompt, not each time an idle callback resumes
     // the same buffer. hooks can run external commands and disturb terminal state.
-    if (config::is_zsh_mode()) {
-        shell->zsh.history.finish_command();
+    if (config::active_profile().history) {
+        shell->dialect_history().finish_command();
     }
     if (!config::is_posix_mode()) {
         shell->execute_hooks(HookType::Precmd);
@@ -500,8 +503,8 @@ std::optional<std::string> get_next_command() {
         cjsh_filesystem::reset_interactive_path_cache();
         const auto directory = history_working_directory();
         (void)ic_set_history_directory(directory.c_str());
-        if (config::is_zsh_mode() && config::history_enabled) {
-            shell->zsh.history.update_editor(directory);
+        if (config::active_profile().history && config::history_enabled) {
+            shell->dialect_history().update_editor(directory);
         }
         prompt::set_prompt_refresh_allowed(true);
         ic_readline_result_t readline_result =
@@ -857,7 +860,7 @@ bool handle_runoff_bind(ic_keycode_t key, void*) {
         return execute_custom_keybinding_command(key);
     }
 
-    if (bash_handle_readline_key(key, shell.get())) {
+    if (handle_readline_key(key, shell.get())) {
         return true;
     }
 
@@ -948,16 +951,16 @@ void initialize_isocline() {
     (void)ic_enable_multiline_continuation_retention(true);
     ic_set_prompt_marker("", nullptr);
     ic_set_unhandled_key_handler(handle_runoff_bind, nullptr);
-    if (config::is_zsh_mode()) {
+    if (config::active_profile().editor) {
         (void)ic_enable_brace_insertion(false);
         (void)ic_enable_line_numbers_with_continuation_prompt(false);
         ic_set_editor_callback(
             [](ic_editor_event_t event, ic_keycode_t key, void*) {
-                if (!shell || !config::is_zsh_mode() ||
+                if (!shell || !config::active_profile().editor ||
                     !shell->get_shell_option(ShellOption::Zle)) {
                     return false;
                 }
-                auto& editor = shell->zsh.editor;
+                auto& editor = shell->dialect_editor();
                 switch (event) {
                     case IC_EDITOR_BEGIN:
                         editor.begin(*shell);
@@ -1065,7 +1068,8 @@ void start_interactive_process() {
     const bool first_boot = cjsh_filesystem::is_first_boot();
     const char* term = std::getenv("TERM");
     const bool show_first_boot_banner = first_boot && !config::is_posix_mode() &&
-                                        !config::no_config && !config::is_bash_mode() &&
+                                        !config::no_config &&
+                                        !config::dialect_policy().startup.suppress_first_boot &&
                                         (term == nullptr || std::strcmp(term, "dumb") != 0);
 
     // stop timing before printing banners so their output is not part of the duration.

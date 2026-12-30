@@ -69,14 +69,14 @@
 namespace {
 
 size_t first_job_operand(const std::vector<std::string>& args) {
-    return config::is_zsh_mode() && args.size() > 1 && args[1] == "--" ? 2 : 1;
+    return config::active_profile().jobs && args.size() > 1 && args[1] == "--" ? 2 : 1;
 }
 
 bool require_monitor_mode(const char* command) {
     if (shell && shell->is_job_control_enabled()) {
         return true;
     }
-    if (config::is_zsh_mode()) {
+    if (config::active_profile().jobs) {
         print_error({ErrorType::UNKNOWN_ERROR, command, "no job control in this shell.", {}});
     } else {
         print_error({ErrorType::RUNTIME_ERROR, command, "no job control", {"Use 'set -m' first"}});
@@ -122,8 +122,8 @@ bool resume_in_background(JobManager& job_manager, const std::shared_ptr<JobCont
     if (job->output_relay) {
         job->output_relay->forward.store(false);
     }
-    if (config::is_zsh_mode()) {
-        job_manager.resume_zsh_job(*job);
+    if (config::active_profile().jobs) {
+        job_manager.resume_job_slot(*job);
     }
     if (!signal_job_processes(job, SIGCONT)) {
         print_error_errno({ErrorType::RUNTIME_ERROR, command, "SIGCONT", {}});
@@ -133,7 +133,7 @@ bool resume_in_background(JobManager& job_manager, const std::shared_ptr<JobCont
     job->mark_running();
     job->background.store(true, std::memory_order_relaxed);
     job->notified = false;
-    if (config::is_zsh_mode()) {
+    if (config::active_profile().jobs) {
         job_manager.set_last_background_pid(job->last_pid);
     }
     return true;
@@ -191,7 +191,7 @@ int bg_command(const std::vector<std::string>& args) {
     job_manager.update_job_statuses();
 
     if (!shell || !shell->is_job_control_enabled()) {
-        if (!config::is_zsh_mode() && job_manager.get_all_jobs().empty()) {
+        if (!config::active_profile().jobs && job_manager.get_all_jobs().empty()) {
             (void)job_control_helpers::resolve_control_job_target({"bg"}, job_manager);
             return 1;
         }
@@ -208,7 +208,7 @@ int bg_command(const std::vector<std::string>& args) {
         }
         auto resolved_job = job_control_helpers::resolve_control_job_target(lookup, job_manager);
         if (!resolved_job) {
-            if (config::is_zsh_mode()) {
+            if (config::active_profile().jobs) {
                 return i < args.size() ? 127 : 1;
             }
             had_error = true;
@@ -234,7 +234,7 @@ int bg_command(const std::vector<std::string>& args) {
                 print_posix_job();
                 continue;
             }
-            if (config::is_zsh_mode()) {
+            if (config::active_profile().jobs) {
                 print_error({ErrorType::UNKNOWN_ERROR, "bg", "job already in background", {}});
                 return 1;
             }
@@ -250,7 +250,7 @@ int bg_command(const std::vector<std::string>& args) {
             had_error = true;
             continue;
         }
-        if (config::is_zsh_mode()) {
+        if (config::active_profile().jobs) {
             continue;
         }
         job_manager.set_current_job(job_id);
@@ -338,9 +338,9 @@ static int foreground_job(JobManager& job_manager, const job_control_helpers::Re
     }
 
     // Write the line before the job continues, so the output of the job follows it.
-    std::optional<ZshJobScope> foreground;
-    if (config::is_zsh_mode()) {
-        job_manager.resume_zsh_job(*job);
+    std::optional<JobSlotScope> foreground;
+    if (config::active_profile().jobs) {
+        job_manager.resume_job_slot(*job);
         // Keep the builtin's slot while the foreground job changes the job marks.
         foreground.emplace(false);
     } else {
@@ -363,7 +363,7 @@ static int foreground_job(JobManager& job_manager, const job_control_helpers::Re
     job->mark_running();
     job->background.store(false, std::memory_order_relaxed);
     job->notified = false;
-    if (!config::is_zsh_mode()) {
+    if (!config::active_profile().jobs) {
         job_manager.set_current_job(job_id);
     }
 
@@ -398,7 +398,7 @@ static int foreground_job(JobManager& job_manager, const job_control_helpers::Re
 }
 
 int fg_command(const std::vector<std::string>& args) {
-    const bool zsh = config::is_zsh_mode();
+    const bool zsh = (config::active_profile().jobs != nullptr);
     if (builtin_handle_help(args, {"Usage: fg [JOB_SPEC|PID]", "Bring a job to the foreground."})) {
         return 0;
     }
@@ -434,7 +434,7 @@ int fg_command(const std::vector<std::string>& args) {
 }
 
 int jobs_command(const std::vector<std::string>& args) {
-    const bool zsh = config::is_zsh_mode();
+    const bool zsh = (config::active_profile().jobs != nullptr);
     if (zsh &&
         builtin_handle_help(
             args, {"Usage: jobs [-dlprs] [JOB_SPEC ...]", "       jobs -Z TITLE", "List jobs.",
@@ -453,8 +453,8 @@ int jobs_command(const std::vector<std::string>& args) {
 
     auto& job_manager = JobManager::instance();
     job_manager.update_job_statuses();
-    if (config::is_zsh_mode()) {
-        job_manager.refresh_zsh_jobs();
+    if (config::active_profile().jobs) {
+        job_manager.refresh_job_slots();
     }
 
     bool long_format = false;
@@ -513,11 +513,11 @@ int jobs_command(const std::vector<std::string>& args) {
             print_error({ErrorType::UNKNOWN_ERROR, "jobs", "-Z requires one argument", {}});
             return 1;
         }
-        shell->zsh.set_job_title(args[start_index]);
+        shell->dialect_state.set_job_title(args[start_index]);
         return 0;
     }
     if (zsh) {
-        shell->zsh.jobs_checked_at = cjsh_env::command_sequence();
+        shell->dialect_state.jobs_checked_at = cjsh_env::command_sequence();
     }
     auto jobs = job_manager.get_all_jobs(zsh);
     bool had_error = false;
@@ -590,15 +590,15 @@ int wait_command(const std::vector<std::string>& args) {
 
     auto& job_manager = JobManager::instance();
     job_manager.update_job_statuses();
-    if (config::is_zsh_mode()) {
-        job_manager.refresh_zsh_jobs();
+    if (config::active_profile().jobs) {
+        job_manager.refresh_job_slots();
     }
 
     bool wait_next = false;
     bool force_completion = false;
     std::string result_variable;
 
-    const bool zsh = config::is_zsh_mode();
+    const bool zsh = (config::active_profile().jobs != nullptr);
     size_t operand_index = first_job_operand(args);
     std::vector<BuiltinParsedShortOption> options;
     if (!zsh && !builtin_parse_short_options_ex(
@@ -643,7 +643,9 @@ int wait_command(const std::vector<std::string>& args) {
     };
     std::vector<WaitTarget> targets;
     // Bash returns 1 for an operand that is not a process ID or a job.
-    const int invalid_status = config::is_bash_mode() ? 1 : zsh ? 127 : 2;
+    const int invalid_status = config::dialect_policy().builtin.job_error_status_one ? 1
+                               : zsh                                                 ? 127
+                                                                                     : 2;
     // POSIX reads an unknown process as one that ended with status 127, without a message.
     const auto unknown_child = [zsh](const std::string& operand) {
         if (zsh) {
@@ -892,7 +894,7 @@ int wait_command(const std::vector<std::string>& args) {
                 target.job->resumed_by_wait = true;
             }
             if (zsh && had_operands && target.pid < 0) {
-                job_manager.resume_zsh_job(*target.job, true);
+                job_manager.resume_job_slot(*target.job, true);
             }
             pid_t status_pid = -1;
             int trapped_signal = 0;
@@ -990,15 +992,15 @@ int disown_command(const std::vector<std::string>& args) {
 
     auto& job_manager = JobManager::instance();
     job_manager.update_job_statuses();
-    if (config::is_zsh_mode()) {
-        job_manager.refresh_zsh_jobs();
+    if (config::active_profile().jobs) {
+        job_manager.refresh_job_slots();
     }
 
     bool disown_all = false;
     bool running_only = false;
     bool mark_hup_only = false;
     std::vector<std::string> operands;
-    const bool zsh = config::is_zsh_mode();
+    const bool zsh = (config::active_profile().jobs != nullptr);
     bool parse_options = !zsh;
 
     for (size_t i = 1; i < args.size(); ++i) {
@@ -1257,7 +1259,7 @@ int kill_command(const std::vector<std::string>& args) {
         int signal = SIGTERM;
         size_t start_index = 1;
 
-        const bool zsh = config::is_zsh_mode();
+        const bool zsh = (config::active_profile().jobs != nullptr);
 
         if (!args[1].empty() && args[1][0] == '-') {
             const bool table = args[1] == "-L" && !config::is_posix_mode() && !zsh;
@@ -1268,8 +1270,9 @@ int kill_command(const std::vector<std::string>& args) {
                     ++first_operand;
                 }
                 if (first_operand == args.size()) {
-                    std::cout << (table || config::is_bash_mode() ? kill_signal_table_text()
-                                                                  : kill_signal_list_text() + '\n');
+                    std::cout << (table || config::dialect_policy().builtin.signal_table
+                                      ? kill_signal_table_text()
+                                      : kill_signal_list_text() + '\n');
                     return 0;
                 }
                 // POSIX: kill -l N names the signal for a number or an exit status
@@ -1322,7 +1325,7 @@ int kill_command(const std::vector<std::string>& args) {
                     if (args.size() < 3) {
                         print_error({ErrorType::INVALID_ARGUMENT, "kill",
                                      args[1] + " requires a signal", usage_lines});
-                        return config::is_bash_mode() ? 1 : 2;
+                        return config::dialect_policy().builtin.job_error_status_one ? 1 : 2;
                     }
                     signal_str = args[2];
                     start_index = 3;

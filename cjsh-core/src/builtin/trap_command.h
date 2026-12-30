@@ -39,12 +39,12 @@
 
 class Shell;
 
-class ZshTrapScope {
+class LocalTrapScope {
    public:
-    ZshTrapScope();
-    ~ZshTrapScope();
-    ZshTrapScope(const ZshTrapScope&) = delete;
-    ZshTrapScope& operator=(const ZshTrapScope&) = delete;
+    LocalTrapScope();
+    ~LocalTrapScope();
+    LocalTrapScope(const LocalTrapScope&) = delete;
+    LocalTrapScope& operator=(const LocalTrapScope&) = delete;
     void remember(int signal);
     void execute_exit(int status);
 
@@ -55,7 +55,7 @@ class ZshTrapScope {
         std::optional<std::string> action;
         config::StickyDialectPtr dialect;
     };
-    ZshTrapScope* previous;
+    LocalTrapScope* previous;
     std::vector<Change> changes;
     bool zerr_name;
 };

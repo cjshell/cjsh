@@ -90,7 +90,7 @@ long long parse_required_integer(const std::string& text) {
 
     size_t begin = text.find_first_not_of(" \t\n\v\f\r");
     const size_t end = text.find_last_not_of(" \t\n\v\f\r");
-    if (config::is_zsh_mode()) {
+    if (config::dialect_policy().builtin.strict_test_operands) {
         if (begin == std::string::npos || text.substr(begin) == "+" || text.substr(begin) == "-") {
             return 0;
         }
@@ -127,7 +127,7 @@ bool evaluate_binary(TestContext& ctx);
 
 bool evaluate_unary_op(const std::string& op, const std::string& arg) {
     if (op == "-t") {
-        if (config::is_zsh_mode()) {
+        if (config::dialect_policy().builtin.strict_test_operands) {
             return test_expression_utils::evaluate_unary_operator(op, arg);
         }
         const long long fd = parse_required_integer(arg);
@@ -226,7 +226,8 @@ bool is_binary_op(const std::string& s) {
 }
 
 bool is_unary_op(const std::string& s) {
-    if (config::is_zsh_mode() && (s == "-a" || s == "-o" || s == "-R")) {
+    if (config::dialect_policy().builtin.strict_test_operands &&
+        (s == "-a" || s == "-o" || s == "-R")) {
         return false;
     }
     if (!config::is_posix_mode() && (s == "-v" || s == "-o" || s == "-R")) {
@@ -265,7 +266,8 @@ bool evaluate_term(TestContext& ctx) {
         result = evaluate_binary(ctx);
     }
 
-    else if (is_unary_op(ctx.current()) && (ctx.remaining() > 1 || !config::is_zsh_mode())) {
+    else if (is_unary_op(ctx.current()) &&
+             (ctx.remaining() > 1 || !config::dialect_policy().builtin.strict_test_operands)) {
         result = evaluate_unary(ctx);
     }
 
@@ -317,7 +319,7 @@ bool evaluate_args(const std::vector<std::string>& a, size_t begin, size_t end) 
         case 0:
             return false;
         case 1:
-            if (at(0) == "-t" && config::is_zsh_mode()) {
+            if (at(0) == "-t" && config::dialect_policy().builtin.strict_test_operands) {
                 return isatty(STDOUT_FILENO) != 0;
             }
             return !at(0).empty();

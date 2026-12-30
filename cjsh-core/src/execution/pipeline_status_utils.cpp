@@ -83,16 +83,17 @@ void set_last_status_env(int status_code) {
 }
 
 ScopedStatus::ScopedStatus() {
-    const auto policy = config::dialect_policy();
-    if (policy.supplies_pipestatus && !cjsh_env::shell_variable_is_set("PIPESTATUS")) {
+    const auto& policy = config::dialect_policy();
+    if (policy.variables.supplies_pipestatus && !cjsh_env::shell_variable_is_set("PIPESTATUS")) {
         return;
     }
     if (shell && shell->executor) {
         pipeline = shell->executor->get_last_pipeline_statuses();
     }
-    if (policy.supplies_pipestatus) {
-        scalar = policy.pipestatus_array ? build_status_string(pipeline)
-                                         : cjsh_env::get_shell_variable_value("PIPESTATUS");
+    if (policy.variables.supplies_pipestatus) {
+        scalar = policy.variables.pipestatus_array
+                     ? build_status_string(pipeline)
+                     : cjsh_env::get_shell_variable_value("PIPESTATUS");
     }
 }
 
@@ -111,11 +112,11 @@ void ScopedStatus::restore() const {
     if (shell && shell->executor && !pipeline.empty()) {
         shell->executor->set_last_pipeline_statuses(pipeline);
     }
-    const auto policy = config::dialect_policy();
-    if (!policy.supplies_pipestatus) {
+    const auto& policy = config::dialect_policy();
+    if (!policy.variables.supplies_pipestatus) {
         return;
     }
-    if (policy.pipestatus_array && shell && shell->get_interpreter()) {
+    if (policy.variables.pipestatus_array && shell && shell->get_interpreter()) {
         shell->get_interpreter()->get_variable_manager().set_pipeline_status_array(pipeline);
     } else if (scalar) {
         (void)cjsh_env::set_shell_variable_value("PIPESTATUS", *scalar);
@@ -132,8 +133,8 @@ void ScopedStatus::restore() const {
 
 void apply_execution_status_env(int status_code, Exec* executor) {
     set_last_status_env(status_code);
-    const auto policy = config::dialect_policy();
-    if (!policy.supplies_pipestatus) {
+    const auto& policy = config::dialect_policy();
+    if (!policy.variables.supplies_pipestatus) {
         return;
     }
     static const std::string pipestatus_name = "PIPESTATUS";
@@ -142,7 +143,7 @@ void apply_execution_status_env(int status_code, Exec* executor) {
     static std::uint64_t cached_epoch = 0;
     static std::string* cached_slot = nullptr;
 
-    if (policy.pipestatus_array && shell && shell->get_interpreter()) {
+    if (policy.variables.pipestatus_array && shell && shell->get_interpreter()) {
         cached_slot = nullptr;
         auto& variables = shell->get_interpreter()->get_variable_manager();
         if (executor) {

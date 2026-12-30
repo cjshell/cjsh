@@ -122,6 +122,26 @@ class LintTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "tests/forgotten.cpp"):
             lint.verify_source_coverage(self.root, lint.discover_files(self.root), self.load())
 
+    def test_dialect_selection_excludes_only_declared_analysis_inputs(self):
+        module = "cjsh-core/src/dialect/modules/example/"
+        disabled = {self.make_file(module + "example.cpp", ""),
+                    self.make_file(module + "example.h", ""),
+                    self.make_file("tests/core/test_mixed.cpp", "")}
+        files = lint.discover_files(self.root)
+        self.assertEqual(lint.analysis_files(self.build, files), files)
+        manifest = self.build / "dialect_exclusions.txt"
+        manifest.write_text("\n".join(map(str, disabled)), encoding="utf-8")
+        selected = lint.analysis_files(self.build, files)
+        self.assertEqual(set(files) - set(selected), disabled)
+        lint.verify_source_coverage(self.root, selected, self.load())
+        forgotten = self.make_file("cjsh-core/src/dialect/modules/other/forgotten.cpp", "")
+        with self.assertRaisesRegex(ValueError, forgotten.name):
+            lint.verify_source_coverage(
+                self.root, lint.analysis_files(self.build, lint.discover_files(self.root)), self.load()
+            )
+        manifest.write_text("", encoding="utf-8")
+        self.assertEqual(lint.analysis_files(self.build, files), files)
+
     def test_included_fragment_requires_compiled_owner_and_include(self):
         fragment = self.make_file("cjsh-isocline/src/edit/editline_menu.c", "")
         owner = self.make_file("cjsh-isocline/src/edit/editline.c", '#include "editline_menu.c"\n')

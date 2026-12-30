@@ -72,7 +72,7 @@ std::string resolve_script_path(const std::string& command, const char* cached_p
         return std::string(cached_path);
     }
     const bool explicit_path = command.find('/') != std::string::npos;
-    if (explicit_path && !config::is_zsh_mode()) {
+    if (explicit_path && !config::dialect_policy().execution.explicit_path_errors) {
         return command;
     }
     auto resolved = cjsh_filesystem::resolve_executable_for_execution(command);
@@ -120,7 +120,8 @@ void exec_command_file(const std::vector<std::string>& args, const char* cached_
     std::string name_buffer;
     std::vector<char*> environment;
     // Zsh consumes ARGV0. Keep the caller's environment intact if exec fails.
-    if (const auto* override_name = config::is_zsh_mode() ? std::getenv("ARGV0") : nullptr) {
+    if (const auto* override_name =
+            config::dialect_policy().execution.argv0 ? std::getenv("ARGV0") : nullptr) {
         name_buffer = override_name;
         c_args.front() = name_buffer.data();
         for (char** entry = environ; *entry; ++entry) {

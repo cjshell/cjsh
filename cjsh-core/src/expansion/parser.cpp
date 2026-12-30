@@ -244,7 +244,7 @@ class AliasExpander {
     // With substitutions set, the expander also replaces the aliases in each command
     // substitution of the text.
     AliasExpander(const std::unordered_map<std::string, std::string>& aliases,
-                  const syntax::GrammarRules& rules, bool substitutions, const ZshState* zsh,
+                  const syntax::GrammarRules& rules, bool substitutions, const DialectState* zsh,
                   bool posix_aliases)
         : aliases_(aliases),
           zsh_(zsh),
@@ -317,7 +317,7 @@ class AliasExpander {
     static constexpr size_t kWholeBody = static_cast<size_t>(-1) / 2;
 
     const std::unordered_map<std::string, std::string>& aliases_;
-    const ZshState* zsh_;
+    const DialectState* zsh_;
     bool posix_aliases_;
     std::string suffix_value_;
     std::string function_alias_;
@@ -940,9 +940,9 @@ std::string AliasExpander::run(const std::string& source, std::string* error) {
 }  // namespace
 
 bool Parser::has_aliases() const {
-    return !aliases.empty() ||
-           (shell && config::is_zsh_mode() &&
-            (!shell->zsh.global_aliases.empty() || !shell->zsh.suffix_aliases.empty()));
+    return !aliases.empty() || (shell && config::dialect_policy().builtin.extended_aliases &&
+                                (!shell->dialect_state.global_aliases.empty() ||
+                                 !shell->dialect_state.suffix_aliases.empty()));
 }
 
 std::string Parser::expand_aliases(const std::string& source, bool require_option,
@@ -952,14 +952,17 @@ std::string Parser::expand_aliases(const std::string& source, bool require_optio
         return source;
     }
     // The compatibility dialects read aliases in substitutions when the body runs.
-    return AliasExpander(
-               aliases, syntax::current_grammar_rules(), config::is_native_mode(),
-               shell && config::is_zsh_mode() ? &shell->zsh : nullptr,
-               shell && config::is_zsh_mode() && shell->get_shell_option(ShellOption::PosixAliases))
-        .run(source,
-             shell && config::is_zsh_mode() && !shell->get_shell_option(ShellOption::AliasFuncDef)
-                 ? error
-                 : nullptr);
+    return AliasExpander(aliases, syntax::current_grammar_rules(),
+                         config::dialect_policy().expansion.expand_command_aliases,
+                         shell && config::dialect_policy().builtin.extended_aliases
+                             ? &shell->dialect_state
+                             : nullptr,
+                         shell && config::dialect_policy().builtin.extended_aliases &&
+                             shell->get_shell_option(ShellOption::PosixAliases))
+        .run(source, shell && config::dialect_policy().builtin.extended_aliases &&
+                             !shell->get_shell_option(ShellOption::AliasFuncDef)
+                         ? error
+                         : nullptr);
 }
 
 void Parser::expand_env_vars(std::string& arg, const PromptLiterals* literals) {

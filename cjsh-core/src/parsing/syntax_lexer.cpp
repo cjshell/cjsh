@@ -26,6 +26,7 @@
   SOFTWARE.
 */
 
+#include "dialect_syntax.h"
 #include "syntax_parser.h"
 
 #include <algorithm>
@@ -40,7 +41,6 @@
 
 #include "grammar_rules.h"
 #include "parser_utils.h"
-#include "shell_dialect.h"
 #include "syntax_parser_internal.h"
 #include "syntax_tree.h"
 
@@ -418,8 +418,8 @@ Parser::Token Parser::lex() {
     }
     // A tolerant POSIX scan reads <( as two operators, as the POSIX grammar does.
     const bool zsh_glob_group = ch == '(' && at_zsh_glob_group();
-    const bool zsh_number =
-        ch == '<' && rules_.zsh_globs && zsh_number_pattern_size(source_.substr(pos_)) != 0;
+    const bool zsh_number = ch == '<' && rules_.pattern_syntax &&
+                            rules_.pattern_syntax->number_size(source_.substr(pos_)) != 0;
     if (is_metachar(ch) && !zsh_number &&
         ((!process_substitution || !rules_.process_substitution) && !zsh_glob_group)) {
         size_t end = 0;
@@ -688,8 +688,8 @@ Word Parser::scan_word() {
             break;
         }
         if (subscript_close == std::string_view::npos && is_metachar(ch)) {
-            if (ch == '<' && rules_.zsh_globs) {
-                if (const auto size = zsh_number_pattern_size(source_.substr(pos_))) {
+            if (ch == '<' && rules_.pattern_syntax) {
+                if (const auto size = rules_.pattern_syntax->number_size(source_.substr(pos_))) {
                     append_literal(word, pos_, pos_ + size);
                     pos_ += size;
                     continue;
@@ -820,7 +820,7 @@ Word Parser::scan_word() {
 }
 
 bool Parser::at_zsh_glob_group() const {
-    if (!rules_.zsh_globs) {
+    if (!rules_.pattern_syntax) {
         return false;
     }
     if (in_double_bracket_ && expect_test_pattern_) {
@@ -835,7 +835,7 @@ bool Parser::at_zsh_glob_group() const {
 }
 
 bool Parser::at_zsh_qualifier(size_t begin) const {
-    if (!rules_.zsh_globs || in_double_bracket_ || begin == pos_) {
+    if (!rules_.pattern_syntax || in_double_bracket_ || begin == pos_) {
         return false;
     }
     const auto prefix = source_.substr(begin, pos_ - begin);
@@ -844,7 +844,7 @@ bool Parser::at_zsh_qualifier(size_t begin) const {
     }
     const auto close = source_.find(')', pos_ + 1);
     return close != std::string_view::npos &&
-           is_zsh_glob_qualifier(source_.substr(pos_, close + 1 - pos_));
+           rules_.pattern_syntax->qualifiers(source_.substr(pos_, close + 1 - pos_));
 }
 
 void Parser::scan_word_discard_ast(Token& token) {
@@ -886,8 +886,8 @@ void Parser::scan_word_discard_ast(Token& token) {
             break;
         }
         if (is_metachar(ch)) {
-            if (ch == '<' && rules_.zsh_globs) {
-                if (const auto length = zsh_number_pattern_size(source_.substr(pos_))) {
+            if (ch == '<' && rules_.pattern_syntax) {
+                if (const auto length = rules_.pattern_syntax->number_size(source_.substr(pos_))) {
                     note_literal(pos_, pos_ + length);
                     pos_ += length;
                     continue;
@@ -1143,7 +1143,7 @@ std::optional<WordPart> Parser::scan_dollar(bool in_double_quotes) {
     }
     if (ch == '{') {
         const size_t body_start = skip_continuations(after + 1);
-        if (!config::uses_posix_grammar(rules_.dialect) && body_start < source_.size()) {
+        if (!rules_.posix && body_start < source_.size()) {
             const char lead = source_[body_start];
             if (lead == ' ' || lead == '\t' || lead == '\n' || lead == '|') {
                 return scan_nofork_substitution(begin, body_start + 1, lead == '|');
@@ -1152,7 +1152,7 @@ std::optional<WordPart> Parser::scan_dollar(bool in_double_quotes) {
         const DepthGuard guard = enter(begin);
         return scan_braced_parameter(begin, after + 1, in_double_quotes);
     }
-    if (ch == '"' && !in_double_quotes && !config::uses_posix_grammar(rules_.dialect)) {
+    if (ch == '"' && !in_double_quotes && !rules_.posix) {
         pos_ = after;
         return scan_double_quoted();
     }
@@ -1161,8 +1161,8 @@ std::optional<WordPart> Parser::scan_dollar(bool in_double_quotes) {
         return scan_single_quoted(begin, WordPartKind::DollarSingleQuoted);
     }
     size_t name = after;
-    if (rules_.zsh_parameters) {
-        name += zsh_parameter_prefix(source_.substr(after)).size;
+    if (rules_.parameter_syntax) {
+        name += rules_.parameter_syntax->prefix(source_.substr(after)).size;
         if (name + 1 < source_.size() && (source_[name] == '#' || source_[name] == '+') &&
             (is_valid_identifier_char(source_[name + 1]) ||
              (source_[name] == '#' &&
@@ -1185,7 +1185,7 @@ std::optional<WordPart> Parser::scan_dollar(bool in_double_quotes) {
             ++pos_;
         }
     }
-    if (rules_.zsh_parameters) {
+    if (rules_.parameter_syntax) {
         // A bare positional number includes every digit. Its subscript needs braces.
         if (digit) {
             while (pos_ < source_.size() && is_digit(source_[pos_])) {
@@ -1202,7 +1202,7 @@ std::optional<WordPart> Parser::scan_dollar(bool in_double_quotes) {
             }
         }
         while (pos_ + 1 < source_.size() && source_[pos_] == ':') {
-            const auto modifier = zsh_modifier(source_.substr(pos_));
+            const auto modifier = rules_.parameter_syntax->modifier(source_.substr(pos_));
             if (!modifier.length) {
                 break;
             }
@@ -1272,12 +1272,12 @@ WordPart Parser::scan_braced_parameter(size_t begin, size_t body, bool in_double
     part.kind = WordPartKind::Parameter;
     pos_ = body;
     size_t op = skip_continuations(body);
-    if (rules_.zsh_parameters) {
+    if (rules_.parameter_syntax) {
         auto rest = source_.substr(op);
-        if (!zsh_parameter_flags(rest).empty()) {
+        if (!rules_.parameter_syntax->flags(rest, nullptr).empty()) {
             pos_ = op = source_.size() - rest.size();
         }
-        op += zsh_parameter_prefix(rest).size;
+        op += rules_.parameter_syntax->prefix(rest).size;
         if (op + 1 < source_.size() && source_[op] == '#' &&
             (is_valid_identifier_char(source_[op + 1]) ||
              std::string_view("@*?-").find(source_[op + 1]) != std::string_view::npos)) {

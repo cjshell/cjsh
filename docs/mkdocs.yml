@@ -33,10 +33,7 @@ docs_dir: src
 site_dir: site
 watch:
   - ../CHANGELOG.md
-  - ../cjsh-core/src/builtin
-  - ../cjsh-core/src/dialect
-  - ../cjsh-core/src/bash/builtin
-  - ../cjsh-core/src/zsh/builtin
+  - ../cjsh-core/src
   - crt-playground
 
 hooks:

@@ -4,12 +4,11 @@ from pathlib import Path
 import re
 
 REGISTRY = Path("cjsh-core/src/builtin/cjshopt/cjshopt_registry.cpp")
-DIALECTS = Path("cjsh-core/src/dialect/dialect_registry.h")
+DIALECTS = Path("cjsh-core/src/dialect/modules")
 
 # These defaults live outside the help strings.
 DEFAULTS = {
     "style_def": "Built-in token styles. Use `preview` to inspect them or `--reset` to restore them.",
-    "dialect": "`cjsh`. See [language compatibility](language-compatibility.md) for details.",
     "hint-delay": "0 milliseconds. Values above 5000 use 5000.",
     "line-wrap-marker": "`↵`. Use `''` to hide the marker.",
     "status-line-callback": "`off`",
@@ -21,13 +20,20 @@ DEFAULTS = {
 
 
 def dialect_choices(root):
-    source = (root / DIALECTS).read_text()
-    body = source.split("std::array dialects = {", 1)[1].split("};", 1)[0]
-    entries = re.findall(
-        r'\{\s*ShellDialect::\w+,\s*"([^"]+)",\s*"[^"]+",\s*"([^"]+)"(?:,\s*"([^"]+)")?\s*\}', body
-    )
-    if not entries or len(entries) != body.count("ShellDialect::"):
-        raise ValueError("Check the dialect registry format.")
+    modules = {p.parent.name: p for p in (root / DIALECTS).glob("*/*_dialect.h")
+               if p.stem == p.parent.name + "_dialect"}
+    entries = []
+    for name in sorted(modules, key=lambda key: (key != "cjsh", key != "posix", key)):
+        declaration = re.search(
+            rf'\b{name}_dialect\b\s*(?:=\s*(?:\w+\s*\()?)?\s*'
+            r'\{\s*ShellDialect::\w+,\s*"([^"]+)",\s*"[^"]+",\s*"([^"]+)"(?:,\s*"([^"]+)")?\s*\}',
+            modules[name].read_text(),
+        )
+        if not declaration or declaration[1] != name:
+            raise ValueError(f"Check the dialect declaration in {modules[name]}.")
+        entries.append(declaration.groups())
+    if not entries:
+        raise ValueError("Add a dialect module.")
     return [(key, text) for name, text, alias in entries for key in (name, alias) if key]
 
 
@@ -56,6 +62,8 @@ def render(root):
         if match:
             default = f"`{match[1] or match[2]}`"
             description = description.replace(match[0], "").strip().replace(" .", ".")
+        elif name == "dialect":
+            default = f"`{selectors[0][0]}`. See [language compatibility](language-compatibility.md) for details."
         elif name.startswith("generate-"):
             default = "Use the home directory. Keep existing files unless you specify `--force`."
         else:

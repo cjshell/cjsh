@@ -72,7 +72,7 @@ extern "C" char** environ;
 
 #include "builtin.h"
 #include "cjsh_filesystem.h"
-#include "command_command.h"
+#include "dialect_prefixes.h"
 #include "error_out.h"
 #include "grammar_rules.h"
 #include "interpreter.h"
@@ -89,7 +89,6 @@ extern "C" char** environ;
 #include "syntax_parser.h"
 #include "version_command.h"
 #include "word_scanner.h"
-#include "zsh_text.h"
 
 // bridge shell-visible variables, the inherited process environment, and parser
 // state. startup bootstraps through getenv/setenv before importing variables;
@@ -114,7 +113,7 @@ bool completions_enabled = true;
 bool completion_learning_enabled = true;
 std::optional<bool> smart_cd_override;
 bool smart_cd_enabled() {
-    return !is_posix_mode() && smart_cd_override.value_or(is_native_mode());
+    return !is_posix_mode() && smart_cd_override.value_or(dialect_policy().builtin.smart_cd);
 }
 bool extglob_enabled = false;
 bool syntax_highlighting_enabled = true;
@@ -399,7 +398,7 @@ void setup_environment_variables(const char* argv0) {
     }
 
     (void)cjsh_env::set_process_env("SHELL", shell_value.c_str(), 1);
-    if (config::is_zsh_mode()) {
+    if (config::dialect_policy().execution.try_blocks) {
         env_vars().insert_or_assign("_", "");
         env_vars().insert_or_assign("TRY_BLOCK_ERROR", "-1");
         env_vars().insert_or_assign("TRY_BLOCK_INTERRUPT", "-1");
@@ -416,7 +415,7 @@ void setup_environment_variables(const char* argv0) {
     if (!config::is_posix_mode()) {
         env_vars().insert_or_assign("UID", std::to_string(getuid()));
         env_vars().insert_or_assign("EUID", std::to_string(geteuid()));
-        if (config::is_zsh_mode()) {
+        if (config::dialect_policy().variables.group_parameters) {
             env_vars().insert_or_assign("GID", std::to_string(getgid()));
             env_vars().insert_or_assign("EGID", std::to_string(getegid()));
         }
@@ -438,16 +437,20 @@ void setup_environment_variables(const char* argv0) {
             machtype = hosttype + "-unknown-" + ostype;
 #endif
         }
-        if (!config::is_zsh_mode() && getenv("HOSTTYPE") == nullptr) {
+        if (!config::dialect_policy().variables.short_machine_names &&
+            getenv("HOSTTYPE") == nullptr) {
             env_vars().insert_or_assign("HOSTTYPE", hosttype);
         }
-        if (config::is_zsh_mode() || getenv("OSTYPE") == nullptr) {
+        if (config::dialect_policy().variables.short_machine_names || getenv("OSTYPE") == nullptr) {
             env_vars().insert_or_assign("OSTYPE", ostype);
         }
-        if (config::is_zsh_mode() || getenv("MACHTYPE") == nullptr) {
-            env_vars().insert_or_assign("MACHTYPE", config::is_zsh_mode() ? hosttype : machtype);
+        if (config::dialect_policy().variables.short_machine_names ||
+            getenv("MACHTYPE") == nullptr) {
+            env_vars().insert_or_assign(
+                "MACHTYPE",
+                config::dialect_policy().variables.short_machine_names ? hosttype : machtype);
         }
-        if (config::dialect_policy().dynamic_comp_wordbreaks &&
+        if (config::dialect_policy().variables.dynamic_comp_wordbreaks &&
             getenv("COMP_WORDBREAKS") == nullptr) {
             env_vars().insert_or_assign("COMP_WORDBREAKS", " \t\n\"'><=;|&(:");
         }
@@ -457,7 +460,7 @@ void setup_environment_variables(const char* argv0) {
     if (getenv("PATH") == nullptr) {
         env_vars().insert_or_assign("PATH", cjsh_filesystem::default_utility_path());
     }
-    if (config::is_zsh_mode() && getenv("OPTARG") == nullptr) {
+    if (config::dialect_policy().builtin.local_getopts && getenv("OPTARG") == nullptr) {
         env_vars().insert_or_assign("OPTARG", "");
     }
     // POSIX: OPTIND is 1 when the shell starts, whatever the environment held.
@@ -469,10 +472,11 @@ void setup_environment_variables(const char* argv0) {
 
     // A shell can inherit an empty HOME. Check the dialect before requesting account defaults.
     const char* inherited_home = getenv("HOME");
-    const bool synthesize_home = config::dialect_policy().home_from_passwd &&
+    const bool synthesize_home = config::dialect_policy().startup.home_from_passwd &&
                                  (inherited_home == nullptr || inherited_home[0] == '\0');
-    const bool needs_account = config::is_zsh_mode() || getenv("USER") == nullptr ||
-                               getenv("LOGNAME") == nullptr || synthesize_home;
+    const bool needs_account = (config::active_profile().initialize_environment != nullptr) ||
+                               getenv("USER") == nullptr || getenv("LOGNAME") == nullptr ||
+                               synthesize_home;
     const struct passwd* pw = needs_account ? getpwuid(getuid()) : nullptr;
 
     // Only account defaults require a passwd entry. A container UID can lack one.
@@ -709,7 +713,7 @@ size_t printable_length(std::string_view value, size_t offset) {
 
 // Bash treats these characters as special in a word that it prints for reuse.
 bool has_shell_meta(std::string_view value) {
-    if (config::is_zsh_mode()) {
+    if (config::active_profile().character_width) {
         return value.find_first_of(" \t\n'\"\\|&;()<>{}*[?]^$`#=~") != std::string_view::npos;
     }
     for (size_t i = 0; i < value.size(); ++i) {
@@ -741,26 +745,23 @@ bool value_needs_ansi_quote(std::string_view value) {
 }
 
 std::string quote_ansi_value(std::string_view value, AnsiQuoteStyle style) {
-    if (style == AnsiQuoteStyle::ZshReadable) {
-        return "$'" + zsh_text::visible(value, true) + "'";
-    }
     std::string result = "$'";
     for (size_t i = 0; i < value.size();) {
         const auto byte = static_cast<unsigned char>(value[i]);
         const char* escape = nullptr;
         switch (byte) {
             case 0:
-                if (style == AnsiQuoteStyle::Zsh) {
+                if (style == AnsiQuoteStyle::Octal) {
                     escape = "\\0";
                 }
                 break;
             case '!':
-                if (style == AnsiQuoteStyle::Zsh) {
+                if (style == AnsiQuoteStyle::Octal) {
                     escape = "\\!";
                 }
                 break;
             case 0x1b:
-                escape = style == AnsiQuoteStyle::Zsh ? "\\033" : "\\E";
+                escape = style == AnsiQuoteStyle::Octal ? "\\033" : "\\E";
                 break;
             case '\a':
                 escape = "\\a";
@@ -798,9 +799,8 @@ std::string quote_ansi_value(std::string_view value, AnsiQuoteStyle style) {
             continue;
         }
         size_t length = 0;
-        if (style == AnsiQuoteStyle::Zsh) {
-            const auto ch =
-                zsh_text::next(value.substr(i), shell->get_shell_option(ShellOption::Multibyte));
+        if (style == AnsiQuoteStyle::Octal && config::active_profile().character_width) {
+            const auto ch = config::active_profile().character_width(value.substr(i));
             if (ch.printable) {
                 length = ch.length;
             }
@@ -868,7 +868,8 @@ std::string quote_reusable_value(std::string_view value) {
         return "''";
     }
     if (value_needs_ansi_quote(value) || has_shell_meta(value) ||
-        (config::is_zsh_mode() && value.find_first_of("=#~") != std::string_view::npos)) {
+        (config::active_profile().character_width &&
+         value.find_first_of("=#~") != std::string_view::npos)) {
         return quote_single_value(value);
     }
     return std::string(value);
@@ -891,7 +892,7 @@ std::string quote_backslash_value(std::string_view value) {
     if (value.empty()) {
         return "''";
     }
-    const bool zsh = config::is_zsh_mode();
+    const bool zsh = config::active_profile().character_width != nullptr;
     if (!zsh && value_needs_ansi_quote(value)) {
         return quote_ansi_value(value);
     }
@@ -899,14 +900,13 @@ std::string quote_backslash_value(std::string_view value) {
     for (size_t i = 0; i < value.size(); ++i) {
         const char c = value[i];
         if (zsh) {
-            const auto ch =
-                zsh_text::next(value.substr(i), shell->get_shell_option(ShellOption::Multibyte));
+            const auto ch = config::active_profile().character_width(value.substr(i));
             if (!ch.printable || ch.length > 1) {
                 const auto part = value.substr(i, ch.length);
                 if (ch.printable) {
                     result.append(part);
                 } else {
-                    result += quote_ansi_value(part, AnsiQuoteStyle::Zsh);
+                    result += quote_ansi_value(part, AnsiQuoteStyle::Octal);
                 }
                 i += ch.length - 1;
                 continue;
@@ -1088,7 +1088,7 @@ void setup_path_variables(const std::string& paths_file, const std::string& path
 namespace {
 
 std::string_view default_ifs() {
-    return config::is_zsh_mode() ? std::string_view(" \t\n\0", 4) : " \t\n";
+    return config::dialect_policy().expansion.nul_ifs ? std::string_view(" \t\n\0", 4) : " \t\n";
 }
 
 // Return the shell defaults. Set PWD, SHLVL, and the prompts in the process environment.
@@ -1106,7 +1106,7 @@ std::vector<std::pair<std::string, std::string>> setup_user_system_vars(
     }
 
     // Read the process environment before the shell creates its variables.
-    const bool home_from_passwd = config::dialect_policy().home_from_passwd;
+    const bool home_from_passwd = config::dialect_policy().startup.home_from_passwd;
     if (const char* current_home = getenv("HOME");
         current_home != nullptr && (current_home[0] != '\0' || !home_from_passwd)) {
         (void)env_vars.emplace_back("HOME", std::string(current_home));
@@ -1118,7 +1118,8 @@ std::vector<std::pair<std::string, std::string>> setup_user_system_vars(
 
     // a truncated name need not end in a zero byte, so keep one in reserve.
     char hostname[256] = {0};
-    const char* host_name = config::is_zsh_mode() ? "HOST" : "HOSTNAME";
+    const char* host_name =
+        config::dialect_policy().variables.short_machine_names ? "HOST" : "HOSTNAME";
     if (getenv(host_name) == nullptr && gethostname(hostname, sizeof(hostname) - 1) == 0) {
         cjsh_env::env_vars().insert_or_assign(host_name, hostname);
     }
@@ -1136,7 +1137,7 @@ std::vector<std::pair<std::string, std::string>> setup_user_system_vars(
     (void)cjsh_env::set_process_env("PWD", current_path.c_str(), 1);
     // Like Bash, OLDPWD has the export attribute before its first value.
     cjsh_env::mark_exported("OLDPWD");
-    if (config::is_zsh_mode()) {
+    if (config::dialect_policy().variables.terminal_parameters) {
         for (const auto* name : {"LINES", "COLUMNS"}) {
             if (getenv(name) == nullptr) {
                 cjsh_env::env_vars().try_emplace(name, "0");
@@ -1180,28 +1181,8 @@ std::vector<std::pair<std::string, std::string>> setup_user_system_vars(
         }
     }
 
-    if (config::is_zsh_mode()) {
-        auto& variables = cjsh_env::env_vars();
-        variables.try_emplace("HISTSIZE", "30");
-        variables.try_emplace("SAVEHIST", "0");
-        variables.try_emplace("KEYTIMEOUT", "40");
-        variables.try_emplace("WORDCHARS", "*?_-.[]~=/&;!#$%^(){}<>");
-        if (pw != nullptr) {
-            variables.insert_or_assign("USERNAME", pw->pw_name);
-        }
-        const auto define = [&](const char* name, const char* alias, const char* fallback) {
-            const char* value = getenv(name);
-            if (value == nullptr) {
-                value = getenv(alias);
-            }
-            variables.insert_or_assign(name, value != nullptr ? value : fallback);
-            variables.insert_or_assign(alias, value != nullptr ? value : fallback);
-        };
-        define("PS1", "PROMPT", config::interactive_mode ? "%m%# " : "");
-        define("PS2", "PROMPT2", config::interactive_mode ? "%_> " : "");
-        define("PS3", "PROMPT3", "?# ");
-        define("PS4", "PROMPT4", "+%N:%i> ");
-        variables.try_emplace("SPROMPT", "zsh: correct '%R' to '%r' [nyae]? ");
+    if (const auto startup = config::active_profile().initialize_environment) {
+        startup(pw ? pw->pw_name : nullptr);
         return env_vars;
     }
 
@@ -1305,7 +1286,7 @@ bool remove_readonly_assignments(std::vector<std::pair<std::string, std::string>
         });
     const bool found = first_removed != env_assignments.end();
     env_assignments.erase(first_removed, env_assignments.end());
-    return !found || (has_command && config::is_bash_mode());
+    return !found || (has_command && config::dialect_policy().execution.skip_readonly_prefix);
 }
 
 // publish command-prefix values to the process environment only. parent-shell
@@ -1358,7 +1339,7 @@ static bool update_zsh_dimensions(std::string_view last_import = {}) {
          (tcgetpgrp(STDERR_FILENO) < 0 || ioctl(STDERR_FILENO, TIOCGWINSZ, &ws) != 0))) {
         return false;
     }
-    auto& terminal = shell->zsh.terminal;
+    auto& terminal = shell->dialect_state.terminal;
     if (terminal.rows == ws.ws_row && terminal.columns == ws.ws_col) {
         return true;
     }
@@ -1394,7 +1375,7 @@ static bool update_zsh_dimensions(std::string_view last_import = {}) {
 }
 
 bool update_terminal_dimensions() {
-    if (config::is_zsh_mode()) {
+    if (config::dialect_policy().variables.terminal_parameters) {
         return update_zsh_dimensions();
     }
 
@@ -1446,13 +1427,13 @@ void sync_env_vars_from_system(Shell& shell) {
         if (eq_pos != std::string::npos) {
             const auto name = env_str.substr(0, eq_pos);
             env_map.insert_or_assign(std::string(name), std::string(env_str.substr(eq_pos + 1)));
-            if (config::is_zsh_dimension(name)) {
+            if (config::is_terminal_dimension(name)) {
                 last_dimension = name;
             }
         }
     }
     invalidate_special_var_cache();
-    if (config::is_zsh_mode()) {
+    if (config::dialect_policy().variables.terminal_parameters) {
         (void)update_zsh_dimensions(last_dimension);
     }
 }
@@ -1490,7 +1471,7 @@ TemporaryEnvAssignmentScope::TemporaryEnvAssignmentScope(
                 continue;
             }
             if (variables != nullptr) {
-                const auto tie = variables->zsh_tie(name);
+                const auto tie = variables->parameter_tie(name);
                 if (tie && !tie->global_special()) {
                     continue;
                 }
@@ -1512,7 +1493,7 @@ TemporaryEnvAssignmentScope::TemporaryEnvAssignmentScope(
     }
     for (const auto& [name, value] : assignments) {
         if (variables != nullptr) {
-            const auto tie = variables->zsh_tie(name);
+            const auto tie = variables->parameter_tie(name);
             if (tie && !tie->global_special()) {
                 if (persist) {
                     (void)variables->assign_variable(name, value);
@@ -1703,10 +1684,11 @@ int script_error_exit(int status) {
 
 // POSIX has no exception for an interactive shell. Bash ends that shell too.
 int errexit_exit(int status) {
-    if (status != 0 && (config::is_posix_mode() || config::is_bash_mode())) {
+    if (status != 0 &&
+        (config::is_posix_mode() || config::dialect_policy().execution.fatal_assignment_errors)) {
         if (config::interactive_mode && !SignalHandler::is_forked_child() &&
             config::in_scoped_dialect() && !config::uses_posix_grammar(config::session_dialect()) &&
-            !config::is_bash_mode(config::session_dialect())) {
+            !config::dialect_policy(config::session_dialect()).execution.fatal_assignment_errors) {
             return status;
         }
         set_exit_code(status);
@@ -1718,8 +1700,8 @@ int errexit_exit(int status) {
 
 int parameter_error_exit() {
     int status = config::is_posix_mode() ? 2 : 1;
-    if (config::uses_bash_variables() && !config::interactive_mode && config::execute_command &&
-        !SignalHandler::is_forked_child()) {
+    if (config::dialect_policy().errors.parameter_error_127 && !config::interactive_mode &&
+        config::execute_command && !SignalHandler::is_forked_child()) {
         status = 127;
     }
     return script_error_exit(status);
@@ -1743,14 +1725,14 @@ int posix_line_error_exit(int status) {
 }
 
 int readonly_assignment_exit(const std::vector<std::string>& args, size_t first) {
-    if (!config::is_zsh_mode()) {
+    if (!config::dialect_policy().execution.stop_readonly_assignment) {
         return config::is_posix_mode() ? posix_line_error_exit(2) : 1;
     }
     auto* interpreter = shell ? shell->get_interpreter() : nullptr;
     if (!interpreter) {
         return script_error_exit(1);
     }
-    if (zsh_prefix_failure_is_local(zsh_prefix_scope(*shell, args, first))) {
+    if (prefix_failure_is_local(*shell, args, first)) {
         return 1;
     }
     return interpreter->stop_failed_expansion();

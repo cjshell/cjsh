@@ -28,7 +28,7 @@
 
 #include "parameter_expansion_evaluator.h"
 #include "arithmetic_evaluator.h"
-#include "grammar_rules.h"
+#include "dialect_syntax.h"
 #include "interpreter.h"
 #include "interpreter_error.h"
 #include "parser_utils.h"
@@ -69,7 +69,7 @@ constexpr auto kPatternMetaFlags = [] {
 
 bool is_literal_pattern(std::string_view pattern) {
     // Quoted, escaped and glob patterns still need the shell pattern matcher.
-    if (syntax::may_have_zsh_pattern(pattern)) {
+    if (syntax::may_have_extended_pattern(pattern)) {
         return false;
     }
     return std::all_of(pattern.begin(), pattern.end(), [](char ch) {
@@ -457,7 +457,7 @@ std::string ParameterExpansionEvaluator::expand(const std::string& param_expr, s
                         op_len = 2;
                         break;
                     }
-                    if (next == ':' && config::is_zsh_mode() &&
+                    if (next == ':' && config::active_profile().expansion &&
                         param_expr.compare(op_pos, 3, "::=") == 0) {
                         op = ParamOp::AlwaysAssign;
                         op_len = 3;
@@ -858,7 +858,7 @@ std::string ParameterExpansionEvaluator::pattern_substitute(const std::string& v
     char quote = '\0';  // The quote character, or $ for $'...'.
     size_t parentheses = 0;
     size_t braces = 0;
-    const bool zsh = config::is_zsh_mode();
+    const bool zsh = (config::active_profile().expansion != nullptr);
 
     // A slash after // separates an empty pattern from its replacement in Zsh.
     const size_t scan_start = global && replacement_expr[0] == '/' && !zsh ? 1 : 0;
@@ -1268,7 +1268,7 @@ bool ParameterExpansionEvaluator::try_evaluate_substring(const std::string& para
     const auto offsets = string_utils::character_offsets(var_value);
     const auto value_len = static_cast<long>(offsets.size() - 1);
     long start = offset_value < 0 ? value_len + offset_value : offset_value;
-    if (config::is_zsh_mode()) {
+    if (config::active_profile().expansion) {
         start = std::max(0L, start);
         if (length_specified && length_value < 0 && value_len + length_value < start) {
             throw ArithmeticError(

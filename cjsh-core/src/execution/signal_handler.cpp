@@ -108,7 +108,7 @@ namespace {
 volatile sig_atomic_t substitution_owner = 0;
 
 bool uses_posix_signal_defaults() {
-    return config::dialect_policy(config::session_dialect()).posix_signal_defaults;
+    return config::dialect_policy(config::session_dialect()).execution.posix_signal_defaults;
 }
 }  // namespace
 

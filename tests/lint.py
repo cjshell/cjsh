@@ -51,7 +51,7 @@ HEADER_SUFFIXES = {".h", ".hh", ".hpp", ".hxx"}
 CORE_LINE_LIMIT = 2000
 # Lower each cap as the file shrinks. Remove the entry when the file meets the limit.
 CORE_LINE_EXCEPTIONS = {
-    "cjsh-core/src/interactive/completion/cjsh_completions.cpp": 2495,
+    "cjsh-core/src/interactive/completion/cjsh_completions.cpp": 2476,
     "cjsh-core/src/shell/cjsh_filesystem.cpp": 2181,
 }
 # These implementation fragments require their owner's private types and macros.
@@ -107,6 +107,14 @@ def discover_files(root: Path) -> list[Path]:
         for path in (root / directory).rglob("*")
         if path.is_file() and path.suffix in SOURCE_SUFFIXES | HEADER_SUFFIXES
     )
+
+
+def analysis_files(build_dir: Path, files: list[Path]) -> list[Path]:
+    manifest = build_dir / "dialect_exclusions.txt"
+    if not manifest.is_file():
+        return files
+    excluded = {Path(line).resolve() for line in manifest.read_text(encoding="utf-8").splitlines()}
+    return [path for path in files if path not in excluded]
 
 
 def load_database(build_dir: Path, files: list[Path]) -> dict[Path, dict]:
@@ -603,11 +611,12 @@ def main(argv: list[str] | None = None) -> int:
                     raise ValueError(f"Cannot find {executable}; install LLVM or use --clang-{name}.")
         commands = {}
         if "tidy" in tools:
-            commands = load_database(build_dir, files)
-            verify_source_coverage(ROOT, files, commands)
+            selected = analysis_files(build_dir, files)
+            commands = load_database(build_dir, selected)
+            verify_source_coverage(ROOT, selected, commands)
             headers = {
                 header: header_command(header, commands, ROOT)
-                for header in files if header.suffix in HEADER_SUFFIXES
+                for header in selected if header.suffix in HEADER_SUFFIXES
             }
             commands.update(headers)
             add_macos_sdk(commands)

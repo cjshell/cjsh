@@ -499,7 +499,7 @@ std::string resolve_explicit_command(const std::string& name,
         return name;
     }
     if (!name.empty() && name.front() != '/' && name.rfind("./", 0) != 0 &&
-        name.rfind("../", 0) != 0 && config::is_zsh_mode() && shell &&
+        name.rfind("../", 0) != 0 && config::dialect_policy().execution.hash_paths && shell &&
         shell->get_shell_option(ShellOption::PathDirs)) {
         return scan_path_for_command(name, path ? *path : current_path_env_value());
     }
@@ -528,9 +528,10 @@ class PathHashCache {
 
         const bool hashall_enabled = !shell || shell->get_shell_option(ShellOption::Hashall);
         const bool execution = usage == CacheUsage::Execution || usage == CacheUsage::ReadOnly;
+        const bool check_hash = config::dialect_policy().execution.check_hash_option;
         auto it = entries_.find(name);
-        if (it != entries_.end() && (hashall_enabled || !execution ||
-                                     (it->second.manually_added && !config::is_bash_mode()))) {
+        if (it != entries_.end() &&
+            (hashall_enabled || !execution || (it->second.manually_added && !check_hash))) {
             // a valid hash keeps its selected path until invalidated or reset;
             // a missing or no-longer-executable target falls through to a fresh scan.
             if (entry_is_valid(it->second)) {
@@ -545,9 +546,8 @@ class PathHashCache {
                 }
                 return it->second.path;
             }
-            // Like Bash without checkhash, a command runs from its remembered path, so the
-            // command fails when its file is gone.
-            if (execution && config::is_bash_mode() && shell &&
+            // Without checkhash, an unavailable cached path causes the command to fail.
+            if (execution && check_hash && shell &&
                 !shell->get_shell_option(ShellOption::Checkhash)) {
                 // Let the child report the stale path when the parent probes for a spawn.
                 return usage == CacheUsage::Execution ? it->second.path : std::string{};
@@ -1264,13 +1264,13 @@ void safe_close(int fd) {
     close_fd_if_valid(fd);
 }
 
-// install a file on the target descriptor, closing only the temporary open fd.
-// restoration of an earlier target belongs to the caller's redirection scope.
 static bool protected_by_noclobber(const struct stat& file) {
-    return S_ISREG(file.st_mode) && !(file.st_size == 0 && config::is_zsh_mode() && shell &&
-                                      shell->get_shell_option(ShellOption::ClobberEmpty));
+    return S_ISREG(file.st_mode) &&
+           !(file.st_size == 0 && config::dialect_policy().execution.allow_clobber_empty && shell &&
+             shell->get_shell_option(ShellOption::ClobberEmpty));
 }
 
+// The caller restores the previous target after the command.
 Result<void> redirect_fd(const std::string& file, int target_fd, int flags, bool force_overwrite) {
     const bool noclobber = !force_overwrite && (flags & O_TRUNC) && shell &&
                            shell->get_shell_option(ShellOption::Noclobber);

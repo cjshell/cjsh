@@ -61,6 +61,7 @@
 
 #include "builtin.h"
 #include "cjsh_filesystem.h"
+#include "dialect_redirections.h"
 #include "error_out.h"
 #include "exec_internal.h"
 #include "interpreter.h"
@@ -70,7 +71,6 @@
 #include "shell_dialect.h"
 #include "shell_env.h"
 #include "signal_handler.h"
-#include "zsh_multios.h"
 
 using namespace exec_internal;
 
@@ -321,7 +321,7 @@ int first_backup_fd(const Command& cmd) {
 
 void trace_redirected_command(const Command& cmd) {
     // Prefix assignments and declarations build their trace inside the action.
-    if (cmd.zsh_trace && !cmd.redirection_order.empty() && !cmd.tree_action && !cmd.traced &&
+    if (cmd.command_trace && !cmd.redirection_order.empty() && !cmd.tree_action && !cmd.traced &&
         !cmd.args.empty()) {
         shell->trace_command(cmd);
     }
@@ -331,7 +331,8 @@ void trace_redirected_command(const Command& cmd) {
 // descriptor duplication observes the source as it exists at that point, so summary
 // fields cannot replace this sequence. callers decide how to report or unwind errors.
 template <typename ErrorHandler>
-bool apply_ordered_redirections(const Command& cmd, ZshMultios& multios, ErrorHandler&& on_error) {
+bool apply_ordered_redirections(const Command& cmd, DialectRedirections* multios,
+                                ErrorHandler&& on_error) {
     auto fail = [&](ErrorType type, const std::string& message, bool abort_input = false) {
         on_error(type, message, abort_input);
         return false;
@@ -354,7 +355,7 @@ bool apply_ordered_redirections(const Command& cmd, ZshMultios& multios, ErrorHa
     };
 
     for (const auto& redirection : cmd.redirection_order) {
-        if (auto conflict = multios.before(redirection)) {
+        if (auto conflict = multios ? multios->before(redirection) : std::nullopt) {
             return fail(ErrorType::UNKNOWN_ERROR,
                         "file mode mismatch on fd " + std::to_string(*conflict), true);
         }
@@ -398,13 +399,14 @@ bool apply_ordered_redirections(const Command& cmd, ZshMultios& multios, ErrorHa
                 break;
             case CommandRedirectionType::Duplicate: {
                 // Zsh checks the source even when both descriptor numbers match.
-                if (redirection.target_fd == redirection.fd && !config::is_zsh_mode()) {
+                if (redirection.target_fd == redirection.fd &&
+                    !config::dialect_policy().execution.validate_descriptors) {
                     break;
                 }
                 auto dup_result = cjsh_filesystem::safe_dup2(redirection.target_fd, redirection.fd);
                 if (dup_result.is_error()) {
-                    if (config::is_zsh_mode() && fcntl(redirection.target_fd, F_GETFD) == -1 &&
-                        errno == EBADF) {
+                    if (config::dialect_policy().execution.validate_descriptors &&
+                        fcntl(redirection.target_fd, F_GETFD) == -1 && errno == EBADF) {
                         return fail(
                             ErrorType::UNKNOWN_ERROR,
                             std::to_string(redirection.target_fd) + ": bad file descriptor");
@@ -460,7 +462,9 @@ bool apply_ordered_redirections(const Command& cmd, ZshMultios& multios, ErrorHa
         }
     }
 
-    multios.connect();
+    if (multios) {
+        multios->connect();
+    }
     return true;
 }
 
@@ -616,7 +620,7 @@ ProcessSubstitutionResources setup_process_substitutions(
                                         "cannot restore the caller's stream");
                     }
                 }
-                if (running.is_input && config::is_zsh_mode() &&
+                if (running.is_input && config::active_profile().redirections &&
                     (substitution.destination == ProcessSubstitutionDestination::Redirection ||
                      !shell->is_job_control_enabled())) {
                     exec_utils::disconnect_terminal_input();
@@ -666,7 +670,7 @@ ProcessSubstitutionResources setup_process_substitutions(
         }
         // The trace shows the path that the command gets, as in Bash.
         if (!cmd.args.empty() && !cmd.tree_action && !cmd.traced &&
-            (!cmd.zsh_trace || cmd.redirection_order.empty())) {
+            (!cmd.command_trace || cmd.redirection_order.empty())) {
             shell->trace_command(cmd);
         }
     } catch (...) {
@@ -770,32 +774,37 @@ void cleanup_process_substitutions(ProcessSubstitutionResources& resources,
 }
 
 int append_flags(CommandRedirectionType type) {
-    const bool require_file = config::is_zsh_mode() && type == CommandRedirectionType::Append &&
-                              shell && shell->get_shell_option(ShellOption::Noclobber) &&
+    const bool require_file = config::dialect_policy().execution.require_append_target &&
+                              type == CommandRedirectionType::Append && shell &&
+                              shell->get_shell_option(ShellOption::Noclobber) &&
                               !shell->get_shell_option(ShellOption::AppendCreate);
     return O_WRONLY | O_APPEND | (require_file ? 0 : O_CREAT);
 }
 
 void apply_child_redirections(const Command& command) {
     // The child keeps the caller's trace descriptor until it exits or executes a program.
-    if (command.zsh_simple_command && shell && shell->get_shell_option(ShellOption::Xtrace) &&
-        shell->zsh.trace.output == STDERR_FILENO && command.redirects_fd(STDERR_FILENO)) {
+    if (command.trace_simple_command && shell && shell->get_shell_option(ShellOption::Xtrace) &&
+        shell->dialect_state.trace.output == STDERR_FILENO && command.redirects_fd(STDERR_FILENO)) {
         const int minimum = first_backup_fd(command);
         const int copy = minimum < 0 ? -1 : cjsh_filesystem::dup_cloexec(STDERR_FILENO, minimum);
         if (minimum < 0 || (copy < 0 && errno != EBADF)) {
             child_exit_with_error(ErrorType::RUNTIME_ERROR, "", "cannot save the trace descriptor",
                                   EXIT_FAILURE);
         }
-        shell->zsh.trace.output = copy;
+        shell->dialect_state.trace.output = copy;
     }
-    ZshMultios multios(command);
+    auto multios = prepare_redirections(command);
     const auto fail = [&](ErrorType type, const std::string& message, bool = false) {
-        multios.wait(true);
+        if (multios) {
+            multios->wait(true);
+        }
         child_exit_with_error(type, "", message, EXIT_FAILURE);
     };
     try {
-        (void)apply_ordered_redirections(command, multios, fail);
-        multios.supervise_child();
+        (void)apply_ordered_redirections(command, multios.get(), fail);
+        if (multios) {
+            multios->supervise_child();
+        }
     } catch (const std::runtime_error& error) {
         fail(ErrorType::RUNTIME_ERROR, error.what());
     }
@@ -941,7 +950,7 @@ int Exec::run_with_command_redirections(Command& cmd, const std::function<int()>
     }
 
     ProcessSubstitutionResources proc_resources;
-    ZshMultios multios(cmd);
+    auto multios = prepare_redirections(cmd);
     // The descriptors close before the wait, so a >( ) reader sees the end of its input.
     auto restore_descriptors = [&](bool terminate_process_subs) {
         read_command_flush_buffer();
@@ -964,8 +973,8 @@ int Exec::run_with_command_redirections(Command& cmd, const std::function<int()>
             }
         }
         close_backups();
-        if (!persist_fd_changes || terminate_process_subs) {
-            multios.wait(terminate_process_subs);
+        if (multios && (!persist_fd_changes || terminate_process_subs)) {
+            multios->wait(terminate_process_subs);
         }
         if (persist_fd_changes && !terminate_process_subs) {
             detach_redirected_substitutions(proc_resources);
@@ -982,7 +991,7 @@ int Exec::run_with_command_redirections(Command& cmd, const std::function<int()>
         ErrorInfo redirection_error;
         bool abort_input = false;
         if (!apply_ordered_redirections(
-                cmd, multios, [&](ErrorType type, const std::string& message, bool fatal) {
+                cmd, multios.get(), [&](ErrorType type, const std::string& message, bool fatal) {
                     abort_input = fatal;
                     redirection_error = {type, "", message, {}};
                 })) {
@@ -1003,11 +1012,12 @@ int Exec::run_with_command_redirections(Command& cmd, const std::function<int()>
         proc_resources.close_descriptors(true);
         proc_resources.pass_argument_descriptors();
 
-        std::optional<ZshState::TraceScope> trace;
-        if (cmd.zsh_simple_command && shell && shell->zsh.trace.output == STDERR_FILENO) {
+        std::optional<DialectState::TraceScope> trace;
+        if (cmd.trace_simple_command && shell &&
+            shell->dialect_state.trace.output == STDERR_FILENO) {
             for (const auto& saved : saved_descriptors) {
                 if (saved.fd == STDERR_FILENO) {
-                    trace.emplace(shell->zsh.trace, ZshState::Trace{saved.backup});
+                    trace.emplace(shell->dialect_state.trace, DialectState::Trace{saved.backup});
                     break;
                 }
             }

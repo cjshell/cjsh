@@ -51,7 +51,9 @@ class Printer {
     // An inline printer writes a command substitution: it starts at the left margin and
     // separates commands with "; ".
     Printer(std::string_view source, bool inline_text)
-        : source_(source), inline_(inline_text), zsh_(!inline_text && config::is_zsh_mode()) {
+        : source_(source),
+          inline_(inline_text),
+          zsh_(!inline_text && config::dialect_policy().execution.multiline_functions) {
     }
 
     void function(const std::string& name, const Command& body, bool traced = false) {

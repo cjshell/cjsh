@@ -98,7 +98,7 @@ bool AssociativeArray::erase(const std::string& key) {
 std::vector<std::pair<std::string, std::string>> AssociativeArray::entries() const {
     std::vector<std::pair<std::string, std::string>> result;
     result.reserve(items_.size());
-    if (!config::is_bash_mode() || items_.size() < 2) {
+    if (!config::dialect_policy().variables.hash_order || items_.size() < 2) {
         for (const auto& [key, item] : items_) {
             result.emplace_back(key, item.value);
         }

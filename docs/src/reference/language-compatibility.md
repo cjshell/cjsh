@@ -28,7 +28,9 @@
 
 # Language Compatibility Inventory
 
-cjsh runs four dialects with its own parser, executor, and builtins. It does not start another shell to implement a dialect.
+The default build includes four dialects. Each uses the cjsh parser, executor, and builtins.
+A custom build can select a subset with the CMake setting `CJSH_DIALECTS`.
+Run `cjsh --help` to see the available dialects. The shell rejects a name that the build omits.
 
 | Dialect | Run a script | When to use it |
 | --- | --- | --- |

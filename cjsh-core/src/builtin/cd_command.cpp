@@ -62,7 +62,8 @@ bool operand_names_directory(const std::string& operand) {
     if (operand == "~" || operand.rfind("~/", 0) == 0) {
         return true;
     }
-    return operand.rfind("-/", 0) == 0 && (config::is_posix_mode() || config::is_bash_mode());
+    return operand.rfind("-/", 0) == 0 &&
+           (config::is_posix_mode() || config::dialect_policy().builtin.reject_dash_paths);
 }
 
 std::filesystem::path find_cdpath_target(const std::string& directory,
@@ -108,7 +109,7 @@ int cd_command(const std::vector<std::string>& args, std::string& current_direct
 
     bool logical_mode = shell == nullptr || !shell->get_shell_option(ShellOption::Physical);
     bool quiet = false;
-    const bool zsh = config::is_zsh_mode();
+    const bool zsh = config::dialect_policy().builtin.directory_stack_options;
     bool check_physical_path = false;
     size_t operand_index = 1;
 
@@ -445,7 +446,7 @@ int change_directory(const std::string& dir, std::string& current_directory,
         previous_directory = old_directory;
 
         if (!quiet && shell != nullptr &&
-            (config::is_zsh_mode() ||
+            (config::dialect_policy().builtin.directory_stack_options ||
              (!config::is_session_posix_mode() && old_directory != current_directory))) {
             shell->execute_hooks(HookType::Chpwd);
             const auto* interpreter = shell->get_interpreter();

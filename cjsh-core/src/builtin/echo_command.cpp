@@ -29,25 +29,16 @@
 #include "echo_command.h"
 #include "shell_env.h"
 
-#include <unistd.h>
-
 #include <cctype>
 #include <cstddef>
 #include <cstdint>
 #include <cstdio>
 #include <string>
 #include <string_view>
-#include <utility>
 #include <vector>
 
-#include "builtin_help.h"
-#include "builtin_option_parser.h"
-#include "cjsh_filesystem.h"
-#include "error_out.h"
 #include "interpreter.h"
-#include "numeric_utils.h"
 #include "parser_utils.h"
-#include "prompt.h"
 #include "shell.h"
 #include "shell_dialect.h"
 
@@ -126,8 +117,6 @@ bool parse_hex_byte(std::string_view text, size_t& i, unsigned int& value) {
 }  // namespace
 
 bool append_echo_escapes(std::string& out, std::string_view input, bool print) {
-    const bool zsh_print = print && config::is_zsh_mode();
-
     size_t i = 0;
     while (i < input.length()) {
         if (input[i] != '\\') {
@@ -157,8 +146,10 @@ bool append_echo_escapes(std::string& out, std::string_view input, bool print) {
                 out += '\x1B';
                 break;
             case 'E':
-                out +=
-                    config::is_posix_mode() || (!print && config::is_zsh_mode()) ? "\\E" : "\x1B";
+                out += config::is_posix_mode() ||
+                               (!print && config::dialect_policy().builtin.echo_escapes)
+                           ? "\\E"
+                           : "\x1B";
                 break;
             case 'f':
                 out += '\f';
@@ -179,7 +170,7 @@ bool append_echo_escapes(std::string& out, std::string_view input, bool print) {
                 unsigned int value = 0;
                 if (parse_hex_byte(input, i, value)) {
                     out += static_cast<char>(static_cast<unsigned char>(value));
-                } else if (config::is_zsh_mode()) {
+                } else if (config::dialect_policy().builtin.echo_escapes) {
                     out += '\0';
                 } else {
                     out += "\\x";
@@ -197,7 +188,7 @@ bool append_echo_escapes(std::string& out, std::string_view input, bool print) {
                     codepoint = codepoint * 16U + static_cast<uint32_t>(from_hex_digit(input[i]));
                     ++digits;
                 }
-                if (digits == 0 && !config::is_zsh_mode()) {
+                if (digits == 0 && !config::dialect_policy().builtin.echo_escapes) {
                     out += '\\';
                     out += static_cast<char>(c);
                 } else {
@@ -207,7 +198,7 @@ bool append_echo_escapes(std::string& out, std::string_view input, bool print) {
             }
             case '0': {
                 unsigned int value = 0;
-                if (!print && config::is_zsh_mode()) {
+                if (!print && config::dialect_policy().builtin.echo_escapes) {
                     // Zsh accepts a sign or an x prefix in the three bytes after \0.
                     const size_t begin = i;
                     if (i + 1 < input.size() && input[i + 1] == 'x') {
@@ -229,7 +220,7 @@ bool append_echo_escapes(std::string& out, std::string_view input, bool print) {
                         }
                     }
                 } else {
-                    value = consume_octal_digits(input, i, 0U, zsh_print ? 2 : 3);
+                    value = consume_octal_digits(input, i, 0U, print ? 2 : 3);
                 }
                 out += static_cast<char>(static_cast<unsigned char>(value));
                 break;
@@ -241,7 +232,7 @@ bool append_echo_escapes(std::string& out, std::string_view input, bool print) {
             case '5':
             case '6':
             case '7': {
-                if (!config::is_posix_mode() && !zsh_print) {
+                if (!config::is_posix_mode() && !print) {
                     // Bash and zsh accept an octal value only after a zero.
                     out += '\\';
                     out += static_cast<char>(c);
@@ -256,7 +247,7 @@ bool append_echo_escapes(std::string& out, std::string_view input, bool print) {
                 out += '\\';
                 break;
             default:
-                if (!zsh_print) {
+                if (!print) {
                     out += '\\';
                 }
                 out += static_cast<char>(c);
@@ -279,7 +270,7 @@ std::string format_echo(const std::vector<std::string>& args) {
     }
     static const std::string kPosixlyCorrect = "POSIXLY_CORRECT";
     bool append_newline = true;
-    bool interpret_escapes = config::is_zsh_mode();
+    bool interpret_escapes = config::dialect_policy().builtin.echo_escapes;
     bool posixly_correct = cjsh_env::shell_variable_is_set(kPosixlyCorrect);
     if (shell && shell->get_shell_option(ShellOption::XpgEcho)) {
         interpret_escapes = true;
@@ -319,125 +310,12 @@ std::string format_echo(const std::vector<std::string>& args) {
     return out;
 }
 
-static int write_output(const std::string& out) {
+int write_echo_output(const std::string& out) {
     const size_t written = std::fwrite(out.data(), 1, out.size(), stdout);
     // A pipe reader can wait for these bytes before it sends the shell more input.
     return std::fflush(stdout) == 0 && written == out.size() ? 0 : 1;
 }
 
 int echo_command(const std::vector<std::string>& args) {
-    return write_output(format_echo(args));
-}
-
-int print_command(const std::vector<std::string>& args) {
-    if (builtin_handle_help(args, {"Usage: print [-lnNPr] [-u FD] [-s|-S|-z] [--] [STRING ...]",
-                                   "Write the strings with spaces between them.",
-                                   "Use -r for literal text. Use -n to omit the final newline.",
-                                   "Use -l to separate strings with newlines.",
-                                   "Use -P to expand Zsh prompt escapes.",
-                                   "Use -N to separate and terminate records with a null byte.",
-                                   "Use -s to add a history event. Use -S to split its words.",
-                                   "Use -z to put the text in the Zsh editor."})) {
-        return 0;
-    }
-    bool expand_prompt = false;
-    char destination = 0;
-    bool null_terminated = false;
-    bool raw = false;
-    bool newline = true;
-    char separator = ' ';
-    size_t first = 1;
-    int fd = STDOUT_FILENO;
-    std::vector<BuiltinParsedShortOption> options;
-    if (!builtin_parse_short_options_ex(
-            args, first, "print",
-            [](char flag) {
-                return std::string_view("lnNPruSsz").find(flag) != std::string_view::npos;
-            },
-            [](char flag) { return flag == 'u'; }, options, true, false, {},
-            BuiltinOptionEnd::DashOrNumber)) {
-        return 1;
-    }
-    for (const auto& option : options) {
-        if (option.option == 'n') {
-            newline = false;
-        } else if (option.option == 'r') {
-            raw = true;
-        } else if (option.option == 'N') {
-            null_terminated = true;
-        } else if (option.option == 's' || option.option == 'S' || option.option == 'z' ||
-                   option.option == 'u') {
-            if (destination != 0 && destination != option.option) {
-                print_error(
-                    {ErrorType::INVALID_ARGUMENT, "print", "select one output destination", {}});
-                return 1;
-            }
-            destination = option.option;
-            if (destination == 'u' &&
-                (!option.value || !numeric_utils::parse_int_strict(*option.value, fd) || fd < 0)) {
-                print_error({ErrorType::INVALID_ARGUMENT, "print", "invalid file descriptor", {}});
-                return 1;
-            }
-        } else if (option.option == 'P') {
-            expand_prompt = true;
-        } else if (option.option == 'l') {
-            separator = '\n';
-        }
-    }
-    if (destination == 'S' && args.size() - first > 1) {
-        print_error({ErrorType::INVALID_ARGUMENT, "print", "-S takes one argument", {}});
-        return 1;
-    }
-    std::vector<std::string> words;
-    if (destination != 0 && destination != 'u') {
-        newline = false;
-        separator = ' ';
-    } else if (null_terminated && separator == ' ') {
-        separator = '\0';
-    }
-    const auto output = [&](const std::string& text) {
-        if (destination == 'z') {
-            shell->zsh.editor.push(text, text.size());
-            return 0;
-        }
-        if (destination == 's') {
-            shell->zsh.history.add(text, std::move(words));
-            return 0;
-        }
-        if (destination == 'S') {
-            shell->zsh.history.add(text);
-            return 0;
-        }
-        if (fd == STDOUT_FILENO) {
-            return write_output(text);
-        }
-        const auto result = cjsh_filesystem::write_all(fd, text);
-        if (result.is_error()) {
-            print_error({ErrorType::RUNTIME_ERROR, "print", result.error(), {}});
-            return 1;
-        }
-        return 0;
-    };
-    std::string out;
-    for (size_t i = first; i < args.size(); ++i) {
-        if (i != first) {
-            out += separator;
-        }
-        const auto begin = out.size();
-        if (raw) {
-            out += args[i];
-        } else if (!append_echo_escapes(out, args[i], true)) {
-            return output(out);
-        }
-        if (expand_prompt) {
-            out.replace(begin, std::string::npos, prompt::decode_zsh_prompt(out.substr(begin)));
-        }
-        if (destination == 's') {
-            words.push_back(out.substr(begin));
-        }
-    }
-    if (newline) {
-        out += null_terminated ? '\0' : '\n';
-    }
-    return output(out);
+    return write_echo_output(format_echo(args));
 }

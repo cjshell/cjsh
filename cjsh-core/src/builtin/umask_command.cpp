@@ -48,10 +48,11 @@ namespace {
 
 std::string format_octal_mode(mode_t mode) {
     std::ostringstream oss;
-    if (config::is_zsh_mode() && (mode & 0700) != 0) {
+    if (config::dialect_policy().builtin.compact_umask && (mode & 0700) != 0) {
         oss << '0';
     }
-    oss << std::setfill('0') << std::setw(config::is_zsh_mode() ? 3 : 4) << std::oct << mode;
+    oss << std::setfill('0') << std::setw(config::dialect_policy().builtin.compact_umask ? 3 : 4)
+        << std::oct << mode;
     return oss.str();
 }
 
@@ -101,7 +102,7 @@ bool parse_octal_mode(const std::string& str, mode_t& result) {
     }
 
     unsigned mode = 0;
-    const bool truncate = config::is_zsh_mode();
+    const bool truncate = config::dialect_policy().builtin.compact_umask;
     for (char c : str) {
         if (c < '0' || c > '7') {
             return false;
@@ -231,7 +232,7 @@ int umask_command(const std::vector<std::string>& args) {
                     symbolic_output = true;
                     return true;
                 case 'p':
-                    posix_output = !config::is_zsh_mode();
+                    posix_output = !config::dialect_policy().builtin.compact_umask;
                     return posix_output;
                 default:
                     return false;
@@ -239,9 +240,9 @@ int umask_command(const std::vector<std::string>& args) {
         },
         false);
     if (!options_ok) {
-        return config::is_zsh_mode() ? 1 : 2;
+        return config::dialect_policy().builtin.compact_umask ? 1 : 2;
     }
-    if (config::is_zsh_mode() && args.size() > mode_index + 1) {
+    if (config::dialect_policy().builtin.compact_umask && args.size() > mode_index + 1) {
         print_error({ErrorType::INVALID_ARGUMENT, "umask", "too many arguments", {}});
         return 1;
     }
@@ -281,7 +282,7 @@ int umask_command(const std::vector<std::string>& args) {
 
     (void)umask(new_mask);
     // Bash prints the new mask when -S comes with a mode.
-    if (symbolic_output && config::is_bash_mode()) {
+    if (symbolic_output && config::dialect_policy().builtin.reusable_symbolic_mask) {
         std::cout << format_symbolic_mode(new_mask) << '\n';
     }
 

@@ -1533,6 +1533,8 @@ def exercise(binary, home, config, keys_to_send, expected, locale='C', reference
     recursive = config.startswith(RECURSIVE_INPUT)
     (home / "config").write_text(config)
     env = {"PATH": "/usr/bin:/bin", "HOME": str(home), "LC_ALL": locale, "PS1": "INIT> "}
+    if "LOCPATH" in os.environ:
+        env["LOCPATH"] = os.environ["LOCPATH"]
     with patch.dict(os.environ, env, clear=True):
         session = Session(binary, str(home), cwd=str(home), shell_args=("--dialect=zsh",),
                           controlling_terminal=recursive,

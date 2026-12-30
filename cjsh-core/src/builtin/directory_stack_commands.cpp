@@ -67,7 +67,7 @@ int dirs_command(const std::vector<std::string>& args, const std::string& curren
     bool from_right = false;
     size_t requested_index = 0;
 
-    const bool zsh = config::is_zsh_mode();
+    const bool zsh = config::dialect_policy().builtin.directory_stack_options;
     size_t replacement = args.size();
     bool parsing_options = true;
     for (size_t i = 1; i < args.size(); ++i) {
@@ -245,7 +245,7 @@ StackOperands read_stack_operands(const std::vector<std::string>& args, bool dir
         operands.status = 2;
     };
     size_t i = 1;
-    if (config::is_zsh_mode()) {
+    if (config::dialect_policy().builtin.directory_stack_options) {
         const auto* options = directory_allowed ? "qLP" : "q";
         while (i < args.size() && args[i].size() > 1 && args[i][0] == '-' &&
                args[i].find_first_not_of(options, 1) == std::string::npos) {
@@ -328,7 +328,7 @@ int pushd_command(const std::vector<std::string>& args, std::string& current_dir
     }
 
     auto& stack = shell->get_directory_stack();
-    const bool zsh = config::is_zsh_mode();
+    const bool zsh = config::dialect_policy().builtin.directory_stack_options;
     const auto print_stack = [&] {
         return zsh && (!shell->get_interactive_mode() ||
                        shell->get_shell_option(ShellOption::PushdSilent))
@@ -434,7 +434,7 @@ int popd_command(const std::vector<std::string>& args, std::string& current_dire
     if (operands.status != 0) {
         return operands.status;
     }
-    const bool zsh = config::is_zsh_mode();
+    const bool zsh = config::dialect_policy().builtin.directory_stack_options;
     if (zsh && !operands.has_number && operands.next < args.size()) {
         return change_directory(current_directory, current_directory, previous_directory, shell);
     }

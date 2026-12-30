@@ -33,19 +33,22 @@
 #include <cstddef>
 #include <string_view>
 
-#include "bash_dialect.h"
 #include "dialect.h"
+#include "dialect_headers.inc"
 #include "dialect_profile.h"
-#include "zsh_dialect.h"
 
 namespace config {
 
+constexpr const DialectProfile& module_profile(const DialectProfile& profile,
+                                               std::string_view name) {
+    if (!profile.name || name != profile.name) {
+        throw "Use the dialect directory name as the primary selector.";
+    }
+    return profile;
+}
+
 inline constexpr std::array dialects = {
-    cjsh_profile({ShellDialect::Cjsh, "cjsh", "cjsh", "Use native cjsh semantics"}),
-    posix_profile({ShellDialect::Posix, "posix", "POSIX", "Use strict POSIX semantics", "sh"}),
-    bash_profile(
-        {ShellDialect::Bash, "bash", "Bash", "Use experimental Bash 5.3 script semantics"}),
-    zsh_profile({ShellDialect::Zsh, "zsh", "Zsh", "Use Zsh script semantics"}),
+#include "dialect_profiles.inc"
 };
 
 static_assert(dialects.size() == static_cast<size_t>(ShellDialect::Count));

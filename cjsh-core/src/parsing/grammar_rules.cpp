@@ -29,18 +29,28 @@
 #include "grammar_rules.h"
 
 #include <algorithm>
-#include <charconv>
-#include <cstddef>
+#include <cstring>
 #include <iterator>
-#include <optional>
 #include <string_view>
-#include <system_error>
+#include <type_traits>
+
+#include "dialect_syntax.h"
 
 #include "shell.h"
 #include "shell_dialect.h"
 #include "shell_env.h"
 
 namespace syntax {
+
+bool same_grammar(const GrammarRules& left, const GrammarRules& right) {
+    // Compare only the flags as bytes. Padding before the provider pointers can differ.
+    static_assert(std::has_unique_object_representations_v<GrammarFlags>);
+    const GrammarFlags& a = left;
+    const GrammarFlags& b = right;
+    return left.dialect == right.dialect && left.parameter_syntax == right.parameter_syntax &&
+           left.pattern_syntax == right.pattern_syntax && left.validation == right.validation &&
+           std::memcmp(&a, &b, sizeof(GrammarFlags)) == 0;
+}
 
 GrammarRules grammar_rules(config::ShellDialect dialect, bool extended_glob) {
     auto rules = config::dialect_profile(dialect).grammar;
@@ -61,235 +71,12 @@ GrammarRules with_runtime_extensions(GrammarRules rules) {
     }
     // Execution reads extglob groups in both dialects. Expansion checks the option.
     rules.extended_glob = true;
-    if (config::uses_posix_grammar(rules.dialect)) {
-        // The POSIX validator needs to recognize extensions before it can report them.
-        rules.enable_extensions();
-        rules.auto_background = true;
-        rules.redirect_output_and_error = false;
-        rules.ampersand_ends_command = true;
-        rules.repeated_bang = false;
-        rules.any_function_name = false;
-        rules.coprocess = false;
+    if (rules.validation) {
+        rules.validation->prepare_execution(rules);
     }
     // Bash requires an assignment builtin before an array operand.
     rules.array_literal_operand = rules.array_assignment && !rules.require_assignment_builtin;
     return rules;
-}
-
-ZshModifier zsh_modifier(std::string_view text) {
-    ZshModifier result;
-    if (text.empty() || text.front() != ':') {
-        return {};
-    }
-    size_t pos = 1;
-    while (pos < text.size()) {
-        const auto ch = text[pos++];
-        if (ch == 'w') {
-            result.words = true;
-        } else if (ch == 'g') {
-            result.global = true;
-        } else if (ch == 'f') {
-            result.repeat = true;
-        } else if ((ch == 'W' || ch == 'F') && pos < text.size()) {
-            const auto end = text.find(text[pos], pos + 1);
-            if (end == std::string_view::npos) {
-                return {};
-            }
-            const auto argument = text.substr(pos + 1, end - pos - 1);
-            if (ch == 'W') {
-                result.words = true;
-                result.separator = argument;
-            } else {
-                result.count = argument;
-            }
-            pos = end + 1;
-        } else if (std::string_view("aAPchtreulqQs&").find(ch) != std::string_view::npos) {
-            result.length = pos;
-            result.operation = ch;
-            return result;
-        } else {
-            return {};
-        }
-    }
-    return {};
-}
-
-std::string_view zsh_parameter_flags(std::string_view& expr, bool* indirect) {
-    if (expr.size() < 3 || expr.front() != '(') {
-        return {};
-    }
-    size_t end = 1;
-    bool found_indirect = false;
-    while (end < expr.size() && expr[end] != ')') {
-        const char ch = expr[end++];
-        if (ch == 'P') {
-            found_indirect = true;
-        } else if (ch == 'j' || ch == 's' || ch == 'Z' || ch == 'I') {
-            if (end == expr.size()) {
-                return {};
-            }
-            const auto close = expr.find(expr[end], end + 1);
-            if (close == std::string_view::npos) {
-                return {};
-            }
-            end = close + 1;
-        } else if (ch == 'q' && end < expr.size() && (expr[end] == '-' || expr[end] == '+')) {
-            ++end;
-        } else if (std::string_view("t@kvuULCoOqfzQVpMRSBENbniawW%").find(ch) ==
-                   std::string_view::npos) {
-            return {};
-        }
-    }
-    if (end == expr.size() || end == 1) {
-        return {};
-    }
-    if (indirect) {
-        *indirect = found_indirect;
-    }
-    const auto flag = expr.substr(1, end - 1);
-    expr.remove_prefix(end + 1);
-    return flag;
-}
-
-// A Zsh numeric range is part of a word, even where '<' can start a redirection.
-size_t zsh_number_pattern_size(std::string_view text) {
-    if (text.empty() || text.front() != '<') {
-        return 0;
-    }
-    const auto dash = text.find_first_not_of("0123456789", 1);
-    if (dash == std::string_view::npos || text[dash] != '-') {
-        return 0;
-    }
-    const auto end = text.find_first_not_of("0123456789", dash + 1);
-    return end != std::string_view::npos && text[end] == '>' ? end + 1 : 0;
-}
-
-std::optional<ZshGlobQualifiers> zsh_glob_qualifiers(std::string_view suffix) {
-    if (suffix.size() <= 2 || suffix.front() != '(' || suffix.back() != ')') {
-        return std::nullopt;
-    }
-    suffix.remove_prefix(1);
-    suffix.remove_suffix(1);
-    ZshGlobQualifiers result;
-    bool invert = false;
-    bool follow = false;
-    while (!suffix.empty()) {
-        const char flag = suffix.front();
-        if (flag == ':') {
-            result.modifiers = suffix;
-            break;
-        }
-        suffix.remove_prefix(1);
-        switch (flag) {
-            case '^':
-                invert = !invert;
-                break;
-            case '-':
-                follow = !follow;
-                break;
-            case 'D':
-                result.dots = !invert;
-                break;
-            case 'N':
-                result.nullglob = !invert;
-                break;
-            case 'n':
-                result.numeric = !invert;
-                break;
-            case 'o':
-            case 'O':
-                if (suffix.empty() ||
-                    std::string_view("nNm").find(suffix.front()) == std::string_view::npos) {
-                    return std::nullopt;
-                }
-                result.order = suffix.front();
-                result.reverse = result.order != 'N' && ((flag == 'O') != invert);
-                suffix.remove_prefix(1);
-                break;
-            case '[': {
-                const auto close = suffix.find(']');
-                if (close == std::string_view::npos) {
-                    return std::nullopt;
-                }
-                const auto range = suffix.substr(0, close);
-                const auto comma = range.find(',');
-                const auto index = [](std::string_view text, long long& value) {
-                    if (text.empty()) {
-                        return true;
-                    }
-                    const auto* end = text.data() + text.size();
-                    const auto parsed = std::from_chars(text.data(), end, value);
-                    return parsed.ec == std::errc{} && parsed.ptr == end;
-                };
-                if (range.empty() || !index(range.substr(0, comma), result.first)) {
-                    return std::nullopt;
-                }
-                if (comma == std::string_view::npos) {
-                    result.last = result.first;
-                } else if (!index(range.substr(comma + 1), result.last)) {
-                    return std::nullopt;
-                }
-                suffix.remove_prefix(close + 1);
-                break;
-            }
-            default:
-                if (std::string_view("./@*xF").find(flag) == std::string_view::npos) {
-                    return std::nullopt;
-                }
-                result.filters.push_back({flag, invert, follow});
-        }
-    }
-    return result;
-}
-
-bool may_have_zsh_pattern(std::string_view text) {
-    return config::dialect_policy().zsh_globbing &&
-           text.find_first_of("<#^~") != std::string_view::npos;
-}
-
-bool has_zsh_ksh_glob_operator(std::string_view text) {
-    bool escaped = false;
-    for (size_t i = 0; i < text.size(); ++i) {
-        if (escaped) {
-            escaped = false;
-        } else if (text[i] == '\\') {
-            escaped = true;
-        } else if (i + 1 < text.size() && text[i + 1] == '(' &&
-                   std::string_view("?*+@!").find(text[i]) != std::string_view::npos &&
-                   !is_zsh_glob_qualifier(text.substr(i + 1))) {
-            return true;
-        }
-    }
-    return false;
-}
-
-bool has_zsh_unclosed_glob_bracket(std::string_view text) {
-    for (size_t i = 0; i < text.size(); ++i) {
-        if (text[i] == '\\') {
-            ++i;
-        } else if (text[i] == '[') {
-            size_t close = i + 1;
-            if (close < text.size() && (text[close] == '!' || text[close] == '^')) {
-                ++close;
-            }
-            if (close < text.size() && text[close] == ']') {
-                ++close;
-            }
-            while (close < text.size()) {
-                if (text[close] == '\\' && close + 1 < text.size()) {
-                    ++close;
-                } else if (text[close] == ']') {
-                    break;
-                }
-                ++close;
-            }
-            if (close == text.size()) {
-                return true;
-            }
-            i = close;
-        }
-    }
-    return false;
 }
 
 GrammarRules current_grammar_rules() {
@@ -325,7 +112,7 @@ bool is_reserved_word(std::string_view word, const GrammarRules& rules) {
     return (rules.zsh_loops && (word == "repeat" || word == "foreach" || word == "end")) ||
            (rules.double_bracket_test && (word == "[[" || word == "]]")) ||
            (rules.function_keyword && word == "function") ||
-           (rules.select_loop && !config::uses_posix_grammar(rules.dialect) && word == "select");
+           (rules.select_loop && !rules.posix && word == "select");
 }
 
 bool is_keyword(std::string_view word, const GrammarRules& rules) {

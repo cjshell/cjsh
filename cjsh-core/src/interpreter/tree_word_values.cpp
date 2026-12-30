@@ -49,6 +49,7 @@
 
 #include "builtin.h"
 #include "cjsh_filesystem.h"
+#include "dialect_syntax.h"
 #include "error_out.h"
 #include "exec.h"
 #include "flags.h"
@@ -308,7 +309,8 @@ std::string join_array(const std::vector<std::string>& values, const ArrayFields
 
     // Bash puts a space between the values of an @ form, or the first IFS character. Its
     // choice depends on the operation. Other shells use the IFS character for $@.
-    if (!space && !array.star && !array.prefix_names && (!positional || config::is_bash_mode())) {
+    if (!space && !array.star && !array.prefix_names &&
+        (!positional || config::dialect_policy().expansion.split_positional_empty_ifs)) {
         const bool plain = !array.keys && !is_array_transform(array.operation);
         const bool by_quotes =
             array.keys || (!plain && std::string_view("^,~/:").find(array.operation.front()) !=
@@ -327,7 +329,7 @@ std::vector<std::string> array_values(const VariableManager& variables, const Ar
         return {};  // A Zsh subscript reads only the selected range.
     }
     if (array.parameter_type) {
-        auto type = variables.zsh_parameter_type(array.name.substr(0, array.name.find('[')));
+        auto type = variables.parameter_type(array.name.substr(0, array.name.find('[')));
         return type.empty() ? std::vector<std::string>{}
                             : std::vector<std::string>{std::move(type)};
     }
@@ -447,7 +449,8 @@ CommandRedirectionType tree_redirection_type(const syntax::Redirection& redirect
 
 std::optional<TildePrefix> tilde_prefix(const syntax::Word& word, std::string_view source) {
     // In Bash, a colon ends the prefix in each word. POSIX has this rule only for assignments.
-    const std::string_view prefix_end = config::is_bash_mode() ? "/:" : "/";
+    const std::string_view prefix_end =
+        config::dialect_policy().expansion.assignment_tilde ? "/:" : "/";
     if (word.parts.empty() || word.parts.front().kind != syntax::WordPartKind::Literal) {
         return std::nullopt;
     }
@@ -503,7 +506,8 @@ std::optional<TildePrefix> tilde_prefix(const syntax::Word& word, std::string_vi
         }
         // Only the native dialect ends the prefix at an escaped slash. Bash keeps ~\/.
         if (part.kind == syntax::WordPartKind::Escape && text == "\\/" &&
-            !config::is_posix_mode() && !config::is_bash_mode()) {
+            !config::is_posix_mode() &&
+            !config::dialect_policy().expansion.literal_tilde_separator) {
             prefix.suffix_part = i;
             prefix.suffix_offset = part.span.begin;
             return prefix;
@@ -696,7 +700,8 @@ std::string ShellScriptInterpreter::expand_parameter_operand(
                                  shell != nullptr &&
                                  shell->get_shell_option(ShellOption::PatsubReplacement);
     const bool command = !quoted && !pattern && !unescape_all_backslashes && begin < end &&
-                         source[begin] == '=' && config::is_zsh_mode() &&
+                         source[begin] == '=' &&
+                         config::dialect_policy().expansion.equals_expansion &&
                          shell->get_shell_option(ShellOption::Equals);
     if (!emit_default && !mark_patsub_amp && !command &&
         (child == children.end() || child->span.begin >= end)) {
@@ -709,8 +714,8 @@ std::string ShellScriptInterpreter::expand_parameter_operand(
     word.span = {begin, end};
     size_t pos = begin;
     // Zsh can split a quoted word at the slash between a pattern and its replacement.
-    if (config::is_zsh_mode() && unescape_all_backslashes && child != children.begin() &&
-        begin != 0 && source[begin - 1] == '/') {
+    if (config::active_profile().expansion && unescape_all_backslashes &&
+        child != children.begin() && begin != 0 && source[begin - 1] == '/') {
         const auto& quote = *std::prev(child);
         if (quote.span.end > begin && (quote.kind == syntax::WordPartKind::DoubleQuoted ||
                                        quote.kind == syntax::WordPartKind::SingleQuoted)) {
@@ -731,7 +736,8 @@ std::string ShellScriptInterpreter::expand_parameter_operand(
     while (pos < end) {
         if (child != children.end() && child->span.begin == pos) {
             if (child->span.end > end) {
-                if (pattern && config::is_zsh_mode() && end < source.size() && source[end] == '/' &&
+                if (pattern && config::active_profile().expansion && end < source.size() &&
+                    source[end] == '/' &&
                     (child->kind == syntax::WordPartKind::SingleQuoted ||
                      child->kind == syntax::WordPartKind::DoubleQuoted)) {
                     word.parts.emplace_back().span = {pos, end};
@@ -740,7 +746,7 @@ std::string ShellScriptInterpreter::expand_parameter_operand(
                 throw InterpreterError("invalid parameter operand");
             }
             word.parts.push_back(*child);
-            if (quoted && (!unescape_all_backslashes || config::is_zsh_mode()) &&
+            if (quoted && (!unescape_all_backslashes || config::active_profile().expansion) &&
                 child->kind == syntax::WordPartKind::SingleQuoted) {
                 word.parts.back().kind = syntax::WordPartKind::Literal;
             }
@@ -780,7 +786,8 @@ std::string ShellScriptInterpreter::expand_parameter_operand(
         }
     }
     if (pattern) {
-        const bool escape_slash = config::is_zsh_mode() && begin && source[begin - 1] == '/';
+        const bool escape_slash =
+            (config::active_profile().expansion != nullptr) && begin && source[begin - 1] == '/';
         return home.value_or("") + expand_match_word(word, source, true, false, escape_slash);
     }
     if (emit_default) {
@@ -843,7 +850,8 @@ bool ShellScriptInterpreter::expand_parameter_value(
                        : join_array(values, *array, quoted);
         return !parameter_expansion_failed();
     }
-    if ((parameter_open_brace(logical_text) != std::string_view::npos || config::is_zsh_mode()) &&
+    if ((parameter_open_brace(logical_text) != std::string_view::npos ||
+         config::active_profile().expansion) &&
         (!is_plain_parameter(name) || !part.parts().empty())) {
         out += expand_tree_parameter(part, source, quoted, emit_default, nullptr, parameter);
         return !parameter_expansion_failed();
@@ -971,7 +979,7 @@ bool ShellScriptInterpreter::expand_value_part(const syntax::WordPart& part,
                 }
             };
             const bool backquote = part.kind == syntax::WordPartKind::Backquote;
-            const ZshEvaluation evaluation("cmdsubst");
+            const DialectEvaluation evaluation("cmdsubst");
             const std::string_view body_source = backquote ? substitution->text : source;
             const ExpandedAliasCopy copy(expanded_alias_source, source,
                                          backquote ? body_source : std::string_view());
@@ -998,7 +1006,8 @@ bool ShellScriptInterpreter::expand_value_part(const syntax::WordPart& part,
                                                              captured.output, captured.exit_code)) {
                 captured.success = true;
             } else if (parsed && !backquote &&
-                       !(config::is_zsh_mode() && trap_manager_has_active_debug_trap()) &&
+                       !(config::dialect_policy().execution.scoped_traps &&
+                         trap_manager_has_active_debug_trap()) &&
                        (try_inline_substitution(*substitution->body, body_source, captured.output,
                                                 captured.exit_code) ||
                         try_spawn_substitution(*substitution->body, body_source, captured.output,
@@ -1008,7 +1017,7 @@ bool ShellScriptInterpreter::expand_value_part(const syntax::WordPart& part,
                 captured = exec_utils::execute_with_stdout_capture(
                     [&] {
                         shell->set_shell_option(ShellOption::Verbose, false);
-                        if (config::is_bash_mode() &&
+                        if (config::dialect_policy().execution.clear_substitution_errexit &&
                             !shell->get_shell_option(ShellOption::InheritErrexit)) {
                             shell->set_shell_option(ShellOption::Errexit, false);
                         }
@@ -1051,9 +1060,9 @@ std::string ShellScriptInterpreter::expand_redirection_target(const syntax::Word
     const bool duplicate = op == ">&" || op == "<&";
     std::vector<std::string> fields;
     expand_word_fields(target, source, fields, nullptr,
-                       config::is_bash_mode() ? Pathnames::All
-                       : duplicate            ? Pathnames::Off
-                                              : Pathnames::OneMatch);
+                       config::dialect_policy().expansion.expand_redirect_globs ? Pathnames::All
+                       : duplicate ? Pathnames::Off
+                                   : Pathnames::OneMatch);
     if (fields.size() == 1) {
         return std::move(fields.front());
     }
@@ -1069,7 +1078,8 @@ std::string ShellScriptInterpreter::expand_redirection_target(const syntax::Word
 namespace cjsh::tree_detail {
 std::optional<std::string> zsh_equals_expansion(std::string_view value, bool delimited) {
     if (value.empty() || (value.size() == 1 && !delimited) || value.front() != '=' ||
-        !config::is_zsh_mode() || !shell->get_shell_option(ShellOption::Equals)) {
+        !config::dialect_policy().expansion.equals_expansion ||
+        !shell->get_shell_option(ShellOption::Equals)) {
         return std::nullopt;
     }
     const std::string command(value.substr(1));
@@ -1100,7 +1110,8 @@ std::string ShellScriptInterpreter::expand_match_word(const syntax::Word& word,
     std::string result;
     bool in_bracket = false;
     // Zsh groups and operators do not depend on extglob.
-    const std::string_view active = config::is_zsh_mode() ? kZshPatternCharacters : "*?[]\\";
+    const std::string_view active =
+        config::dialect_policy().expansion.extended_patterns ? kZshPatternCharacters : "*?[]\\";
     const auto append = [&](const std::string& value, bool quoted) {
         bool escaped = false;
         for (const char ch : value) {
@@ -1154,14 +1165,14 @@ std::string ShellScriptInterpreter::expand_match_word(const syntax::Word& word,
         } else {
             (void)expand_value_part(part, source, false, value, escape_slash);
         }
-        const bool quoted =
-            part.kind == syntax::WordPartKind::SingleQuoted ||
-            part.kind == syntax::WordPartKind::DoubleQuoted ||
-            part.kind == syntax::WordPartKind::DollarSingleQuoted ||
-            part.kind == syntax::WordPartKind::Escape ||
-            (config::is_zsh_mode() && pattern && part.kind == syntax::WordPartKind::Parameter &&
-             !zsh_expansion_prefix(parameter_name(text))
-                  .glob.value_or(shell->get_shell_option(ShellOption::GlobSubst)));
+        const bool quoted = part.kind == syntax::WordPartKind::SingleQuoted ||
+                            part.kind == syntax::WordPartKind::DoubleQuoted ||
+                            part.kind == syntax::WordPartKind::DollarSingleQuoted ||
+                            part.kind == syntax::WordPartKind::Escape ||
+                            (config::active_profile().expansion && pattern &&
+                             part.kind == syntax::WordPartKind::Parameter &&
+                             !expansion_prefix(parameter_name(text))
+                                  .glob.value_or(shell->get_shell_option(ShellOption::GlobSubst)));
         append(value, quoted);
     };
     for (const auto& part : word.parts) {
@@ -1199,14 +1210,16 @@ bool ShellScriptInterpreter::expand_word_value(const syntax::Word& word, std::st
     bool literal_before = true;
     const auto append_literal = [&](std::string_view text, bool last_part) {
         for (size_t i = 0; i < text.size();) {
-            const bool after_colon = i > 0 ? text[i - 1] == ':'
-                                           : (literal_before || config::is_zsh_mode()) &&
-                                                 out.size() > value_start && out.back() == ':';
+            const bool after_colon = i > 0
+                                         ? text[i - 1] == ':'
+                                         : (literal_before || config::active_profile().expansion) &&
+                                               out.size() > value_start && out.back() == ':';
             const bool leading =
                 literal_before && out.size() == value_start && skipped_part_ == nullptr;
             if (text[i] == ':' && command_start) {
                 finish_command(out.size(), true);
-            } else if (text[i] == '=' && (leading || after_colon) && config::is_zsh_mode()) {
+            } else if (text[i] == '=' && (leading || after_colon) &&
+                       config::dialect_policy().expansion.equals_expansion) {
                 command_start = out.size();
             }
             if (text[i] == '~' && (leading || after_colon)) {

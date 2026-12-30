@@ -66,12 +66,12 @@ extern "C" int LLVMFuzzerTestOneInput(const std::uint8_t* data, std::size_t size
     }
 
     // Run the syntax tree parser behind `cjsh -n` and the legacy validation that
-    // execution uses, for both dialects.
+    // execution uses for each enabled dialect.
     const std::string input =
         size == 0 ? std::string{} : std::string(reinterpret_cast<const char*>(data), size);
     auto* interpreter = shell->get_interpreter();
-    for (const auto dialect : {config::ShellDialect::Cjsh, config::ShellDialect::Posix}) {
-        config::set_shell_dialect(dialect);
+    for (const auto& dialect : config::dialects) {
+        config::set_shell_dialect(dialect.id);
         std::istringstream source(input);
         std::vector<std::string> lines;
         for (std::string line; std::getline(source, line);) {

@@ -37,6 +37,7 @@
 #include <string_view>
 #include <utility>
 
+#include "dialect_options.h"
 #include "flags.h"
 #include "job_control.h"
 #include "pipeline_status_utils.h"
@@ -44,7 +45,6 @@
 #include "shell_dialect.h"
 #include "shell_env.h"
 #include "string_utils.h"
-#include "zsh_options.h"
 
 namespace parameter_utils {
 
@@ -109,7 +109,7 @@ std::string get_last_background_pid_string() {
     if (last_pid > 0) {
         return std::to_string(last_pid);
     }
-    return config::is_zsh_mode() ? "0" : "";
+    return config::dialect_policy().builtin.unset_status_zero ? "0" : "";
 }
 
 }  // namespace
@@ -119,8 +119,8 @@ std::string get_special_parameter_value(const std::string& var_name, const Shell
         owner = shell.get();
     }
     if (var_name == "-") {
-        if (config::is_zsh_mode() && owner) {
-            return zsh_option_flags(*owner);
+        if (const auto* mapping = config::active_profile().options; mapping && owner) {
+            return mapping->flags(*owner);
         }
         std::string flags;
         auto append_flag = [&](char flag, bool enabled) {

@@ -75,35 +75,6 @@ std::string expand_log_path(const char* raw_path) {
     return home + path.substr(1);
 }
 
-void append_zsh_message(std::ostream& out, const ErrorInfo& error, std::string_view source,
-                        size_t line) {
-    const auto* frame = shell ? shell->zsh.active_frame() : nullptr;
-    if (frame) {
-        source = frame->name;
-        if (frame->context == "shfunc" && line) {
-            --line;
-        }
-    } else if (source.empty() && config::execute_command) {
-        source = "zsh";
-    }
-    if (source.empty()) {
-        line = 0;
-        if (error.command_used.empty()) {
-            source = "zsh";
-        }
-    }
-    if (!source.empty()) {
-        out << prompt::caret_notation(source, false) << ':';
-    }
-    if (!error.command_used.empty()) {
-        out << prompt::caret_notation(error.command_used, false) << ':';
-    }
-    if (line) {
-        out << line << ':';
-    }
-    out << ' ' << prompt::caret_notation(error.message, true);
-}
-
 void append_error_header(std::ostream& out, const ErrorInfo& error) {
     const size_t line = ActiveLineScope::current_line();
     ShellScriptInterpreter* interpreter = line > 0 && error.type != ErrorType::SYNTAX_ERROR && shell
@@ -112,8 +83,9 @@ void append_error_header(std::ostream& out, const ErrorInfo& error) {
     const std::string source = error.type != ErrorType::SYNTAX_ERROR && line > 0 && interpreter
                                    ? interpreter->get_error_source()
                                    : std::string{};
-    if (config::is_zsh_mode() && error.type == ErrorType::UNKNOWN_ERROR) {
-        append_zsh_message(out, error, source, line);
+    if (const auto format = config::active_profile().format_error;
+        format && error.type == ErrorType::UNKNOWN_ERROR) {
+        format(out, error, source, line);
         return;
     }
     const bool add_line = error.type != ErrorType::SYNTAX_ERROR && line > 0 &&

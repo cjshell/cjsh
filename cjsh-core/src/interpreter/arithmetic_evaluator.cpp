@@ -45,9 +45,12 @@
 #include <system_error>
 #include <utility>
 
+#include <vector>
+#include "dialect_services.h"
 #include "error_out.h"
 #include "interpreter_error.h"
 #include "parser_utils.h"
+#include "string_utils.h"
 
 namespace {
 
@@ -972,7 +975,7 @@ ArithmeticEvaluator::Value ArithmeticEvaluator::primary(unsigned depth, Op prefi
     if (floating_ && pos_ < text_.size() && text_[pos_] == '(') {
         const auto name = text_.substr(start, pos_ - start);
         ++pos_;
-        return zsh_function(depth, name);
+        return call_function(depth, name);
     }
     // a[expr] names an element. Resolve non-associative subscripts once so compound
     // assignments and increments do not re-evaluate subscript side effects.
@@ -1017,6 +1020,39 @@ ArithmeticEvaluator::Value ArithmeticEvaluator::primary(unsigned depth, Op prefi
     }
     const long long value = peek_op().op == Op::Assign ? 0 : read(name);
     return {value, name};
+}
+
+ArithmeticEvaluator::Value ArithmeticEvaluator::call_function(unsigned depth,
+                                                              std::string_view name) {
+    auto* modules = floating_->modules;
+    std::vector<Value> args;
+    std::string argument;
+    if (modules && modules->takes_parameter_name(name)) {
+        const auto close = text_.find(')', pos_);
+        if (close == std::string_view::npos) {
+            fail("missing ')'");
+        }
+        argument =
+            string_utils::trim_ascii_whitespace_copy(std::string(text_.substr(pos_, close - pos_)));
+        pos_ = close + 1;
+    } else {
+        while (!accept(Op::RParen)) {
+            args.push_back(assignment(depth + 1));
+            if (accept(Op::RParen)) {
+                break;
+            }
+            if (!accept(Op::Comma)) {
+                fail("expected ',' or ')'");
+            }
+        }
+    }
+    if (skip_ != 0) {
+        return {};
+    }
+    if (!modules) {
+        throw ArithmeticError("unknown function: " + std::string(name));
+    }
+    return modules->call_function(name, args, std::move(argument), floating_->variables);
 }
 
 std::optional<unsigned long long> ArithmeticEvaluator::zsh_literal(std::string_view digits,

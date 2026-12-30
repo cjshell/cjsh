@@ -98,7 +98,8 @@ int main() {
             check(!config::uses_one_based_arrays() && !syntax::current_grammar_rules().short_loops,
                   "Explicit options override Zsh defaults");
         }
-        check(config::is_bash_mode() && !shell->get_shell_option(ShellOption::Progcomp) &&
+        check(config::shell_dialect() == config::ShellDialect::Bash &&
+                  !shell->get_shell_option(ShellOption::Progcomp) &&
                   !shell->get_shell_option(ShellOption::KshArrays),
               "A nested dialect preserves its caller's explicit options");
     }

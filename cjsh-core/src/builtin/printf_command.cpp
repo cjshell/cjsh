@@ -109,7 +109,8 @@ static void print_text(std::string_view text, char conversion, std::string_view 
     const bool left = width < 0 || flags.find('-') != std::string_view::npos;
     const size_t size = conversion == 'c' ? 1 : text.size();
     const size_t field = static_cast<size_t>(std::abs(width));
-    const bool zero = !left && flags.find('0') != std::string_view::npos && config::is_zsh_mode() &&
+    const bool zero = !left && flags.find('0') != std::string_view::npos &&
+                      config::dialect_policy().builtin.multibyte_printf &&
                       (conversion == 'c' || conversion == 'q');
     const std::string_view fill =
         zero ? "00000000000000000000000000000000" : "                                ";
@@ -195,7 +196,7 @@ Numeric parse_printf_numeric(const char* s, Parser parse) {
             }
         }
 
-    } else if (shell && config::is_zsh_mode()) {
+    } else if (shell && config::dialect_policy().builtin.multibyte_printf) {
         if constexpr (std::is_integral_v<Numeric>) {
         }
         try {
@@ -238,7 +239,7 @@ static intmax_t vstrtoimax(const char* s) {
 }
 
 static uintmax_t vstrtoumax(const char* s) {
-    if (config::is_zsh_mode()) {
+    if (config::dialect_policy().builtin.multibyte_printf) {
         std::string_view digits(s);
         if (!digits.empty() && digits.front() == '+') {
             digits.remove_prefix(1);
@@ -305,7 +306,7 @@ static int print_esc(const char* escstart, bool octal_0) {
     int esc_value = 0;
     int esc_length;
 
-    const bool zsh = config::is_zsh_mode();
+    const bool zsh = config::dialect_policy().builtin.multibyte_printf;
 
     if (zsh && (*p == '"' || *p == 'E')) {
         printf_putchar('\\');
@@ -370,7 +371,7 @@ static int print_esc(const char* escstart, bool octal_0) {
 }
 
 static void print_esc_string(const std::string& value) {
-    if (config::is_zsh_mode()) {
+    if (config::dialect_policy().builtin.multibyte_printf) {
         std::string decoded;
         output_stopped = !append_echo_escapes(decoded, value);
         printf_write(decoded);
@@ -386,7 +387,7 @@ static void print_esc_string(const std::string& value) {
 }
 
 static std::string shell_escape(const std::string& str) {
-    if (config::is_bash_mode() || config::is_zsh_mode()) {
+    if (config::dialect_policy().builtin.extended_printf_formats) {
         return cjsh_env::quote_backslash_value(str);
     }
 
@@ -706,7 +707,8 @@ static int print_formatted(const std::string& format, int argc, const std::strin
                 ac.f++;
             }
 
-            if (!config::is_posix_mode() && !config::is_zsh_mode() && *ac.f == '(') {
+            if (!config::is_posix_mode() && !config::dialect_policy().builtin.multibyte_printf &&
+                *ac.f == '(') {
                 const char* fmt_start = ac.f + 1;
                 const char* close_paren = std::strchr(fmt_start, ')');
                 if (close_paren == nullptr || close_paren[1] != 'T') {
@@ -879,7 +881,8 @@ int printf_command(const std::vector<std::string>& args) {
                                      open_bracket > 0 && open_bracket + 1 < variable.size() - 1;
         const std::string base_name = is_array_target ? variable.substr(0, open_bracket) : variable;
         if (!is_valid_identifier(base_name)) {
-            if (config::is_zsh_mode() && shell && shell->get_interpreter()) {
+            if (config::dialect_policy().builtin.multibyte_printf && shell &&
+                shell->get_interpreter()) {
                 auto* interpreter = shell->get_interpreter();
                 if (!config::execute_command || interpreter->trace_indirection_depth()) {
                     throw InterpreterError("invalid variable name: " + variable,
@@ -894,7 +897,7 @@ int printf_command(const std::vector<std::string>& args) {
             }
             print_error(
                 {ErrorType::INVALID_ARGUMENT, "printf", "invalid or missing variable name", {}});
-            return config::is_zsh_mode() ? 1 : 2;
+            return config::dialect_policy().builtin.multibyte_printf ? 1 : 2;
         }
         if (!readonly_manager_can_assign(base_name, "printf")) {
             return 1;
@@ -908,7 +911,7 @@ int printf_command(const std::vector<std::string>& args) {
     }
     if (args.size() <= format_index) {
         print_error({ErrorType::INVALID_ARGUMENT, "printf", "missing operand", {}});
-        return config::is_zsh_mode() ? 1 : 2;
+        return config::dialect_policy().builtin.multibyte_printf ? 1 : 2;
     }
 
     const auto format_output = [&] {
@@ -952,7 +955,7 @@ int printf_command(const std::vector<std::string>& args) {
         print_error({ErrorType::RUNTIME_ERROR, "printf", "cannot capture formatted output", {}});
         return 1;
     }
-    if (config::is_bash_mode()) {
+    if (config::dialect_policy().builtin.truncate_printf_nul) {
         value.resize(std::min(value.find('\0'), value.size()));
     }
     if (!cjsh_env::set_shell_or_local_variable_value(shell.get(), variable, value)) {
