@@ -40,7 +40,6 @@
 #include <string>
 #include <string_view>
 #include <system_error>
-#include <unordered_set>
 #include <utility>
 #include <vector>
 
@@ -1750,72 +1749,6 @@ std::optional<std::string> VariableManager::get_variable_if_set(const std::strin
 
 bool VariableManager::variable_is_set(const std::string& var_name) const {
     return lookup_variable(var_name, false).is_set;
-}
-
-std::vector<std::string> VariableManager::get_variable_names() const {
-    std::unordered_set<std::string> name_set;
-    if (const auto* params = config::active_profile().parameters) {
-        for (const auto* name : params->listed) {
-            if (variable_is_set(name)) {
-                (void)name_set.insert(name);
-            }
-        }
-    }
-
-    for (const auto& scope : local_variable_stack) {
-        for (const auto& entry : scope) {
-            (void)name_set.insert(entry.first);
-        }
-    }
-    for (const auto& scope : local_array_stack) {
-        for (const auto& entry : scope) {
-            (void)name_set.insert(entry.first);
-        }
-    }
-    for (const auto& scope : local_associative_array_stack) {
-        for (const auto& entry : scope) {
-            (void)name_set.insert(entry.first);
-        }
-    }
-    for (const auto& scope : local_nameref_stack) {
-        for (const auto& entry : scope) {
-            (void)name_set.insert(entry.first);
-        }
-    }
-
-    for (const auto& entry : global_array_variables) {
-        (void)name_set.insert(entry.first);
-    }
-    for (const auto& entry : global_associative_array_variables) {
-        (void)name_set.insert(entry.first);
-    }
-    for (const auto& entry : global_nameref_variables) {
-        (void)name_set.insert(entry.first);
-    }
-    for (const auto& entry : global_declared_unset) {
-        (void)name_set.insert(entry);
-    }
-    if (config::dialect_policy().execution.try_blocks) {
-        for (const auto* flag : {"TRY_BLOCK_ERROR", "TRY_BLOCK_INTERRUPT"}) {
-            if (unset_dynamic_scalars_.count(flag) == 0) {
-                (void)name_set.insert(flag);
-            }
-        }
-    }
-
-    if (shell) {
-        const auto& env_vars = cjsh_env::env_vars();
-        for (const auto& entry : env_vars) {
-            (void)name_set.insert(entry.first);
-        }
-    }
-
-    std::vector<std::string> names;
-    names.reserve(name_set.size());
-    for (const auto& name : name_set) {
-        names.push_back(name);
-    }
-    return names;
 }
 
 size_t VariableManager::find_local_frame(const std::string& name) const {
