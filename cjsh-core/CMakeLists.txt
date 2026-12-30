@@ -36,11 +36,26 @@ file(
     "${CMAKE_CURRENT_SOURCE_DIR}/src/*.h"
 )
 
+set(CJSH_DIALECTS "all" CACHE STRING "Build all dialects or a semicolon-separated list of dialect names")
+include("${PROJECT_SOURCE_DIR}/cmake/CJSHDialects.cmake")
+set(dialect_inputs ${CJSH_ALL_CPP} ${CJSH_ALL_HEADERS})
+cjsh_select_dialects()
+list(REMOVE_ITEM dialect_inputs ${CJSH_ALL_CPP} ${CJSH_ALL_HEADERS})
+set_property(GLOBAL PROPERTY CJSH_DIALECT_EXCLUSIONS "${dialect_inputs}")
+set(CJSH_ENABLED_DIALECTS "${CJSH_ENABLED_DIALECTS}" PARENT_SCOPE)
+
 set(CJSH_MAIN_SOURCE "${CMAKE_CURRENT_SOURCE_DIR}/src/cjsh.cpp")
 set(CJSH_CORE_SOURCES ${CJSH_ALL_CPP})
 list(REMOVE_ITEM CJSH_CORE_SOURCES "${CJSH_MAIN_SOURCE}")
 
-cjsh_collect_include_dirs(ROOT_DIR "${CMAKE_CURRENT_SOURCE_DIR}/src" OUT_VAR CJSH_INCLUDE_DIRS)
+set(CJSH_INCLUDE_DIRS "${CMAKE_CURRENT_SOURCE_DIR}/src" "${CMAKE_CURRENT_BINARY_DIR}/include")
+foreach(header IN LISTS CJSH_ALL_HEADERS)
+    get_filename_component(directory "${header}" DIRECTORY)
+    list(APPEND CJSH_INCLUDE_DIRS "${directory}")
+endforeach()
+# Keep module headers private. A module can use the same file names as another module.
+list(FILTER CJSH_INCLUDE_DIRS EXCLUDE REGEX "/src/dialect/modules(/|$)")
+list(REMOVE_DUPLICATES CJSH_INCLUDE_DIRS)
 
 add_library(cjsh_core STATIC)
 target_sources(cjsh_core PRIVATE ${CJSH_CORE_SOURCES} ${CJSH_ALL_HEADERS})

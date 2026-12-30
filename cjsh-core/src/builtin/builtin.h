@@ -66,6 +66,9 @@ class Built_ins {
     ~Built_ins();
 
     void set_shell(Shell* shell);
+    Shell* owner_shell() const {
+        return shell;
+    }
     std::string get_current_directory() const;
     std::string get_previous_directory() const;
     void set_current_directory();

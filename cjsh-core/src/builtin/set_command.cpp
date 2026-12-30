@@ -43,6 +43,7 @@
 #include <vector>
 
 #include "declare_command.h"
+#include "dialect_options.h"
 #include "error_out.h"
 #include "flags.h"
 #include "interpreter.h"
@@ -54,7 +55,6 @@
 #include "shell_dialect.h"
 #include "shell_env.h"
 #include "string_utils.h"
-#include "zsh_options.h"
 
 namespace {
 
@@ -73,11 +73,14 @@ std::string pad_option_name(const std::string& name) {
 }
 
 void print_option_status(Shell* shell, bool reusable = false) {
-    if (config::is_zsh_mode()) {
-        print_zsh_options(*shell, reusable);
+    if (const auto* mapping = config::active_profile().options) {
+        mapping->print(*shell, reusable);
         return;
     }
-    std::map<std::string_view, bool> options{{"posix", config::is_posix_mode()}};
+    std::map<std::string_view, bool> options;
+    if (config::posix_selector) {
+        options.emplace("posix", config::is_posix_mode());
+    }
     for (const auto& opt : get_shell_option_descriptors()) {
         if (opt.shopt || (config::is_posix_mode() && (opt.option == ShellOption::BraceExpand ||
                                                       opt.option == ShellOption::HistExpand ||
@@ -95,7 +98,7 @@ void print_option_status(Shell* shell, bool reusable = false) {
                       << '\n';
         }
     }
-    if (config::is_native_mode()) {
+    if (config::dialect_policy().builtin.show_errexit_severity) {
         if (reusable) {
             std::cout << "set -o errexit_severity=" << shell->get_errexit_severity() << '\n';
         } else {
@@ -106,8 +109,8 @@ void print_option_status(Shell* shell, bool reusable = false) {
 }
 
 bool add_short_flag(char flag, bool enable, Shell* shell, OptionChanges& changes) {
-    if (config::is_zsh_mode()) {
-        if (const auto entry = zsh_option(flag)) {
+    if (const auto* mapping = config::active_profile().options) {
+        if (const auto entry = mapping->by_flag(flag)) {
             changes.emplace_back([shell, entry, enable] {
                 shell->set_shell_option(entry->option, enable != entry->inverted);
             });
@@ -169,13 +172,13 @@ bool handle_named_option(const std::string& raw_option, bool enable, Shell* shel
         return false;
     }
 
-    if (normalized_key == "posix") {
+    if (config::posix_selector && normalized_key == "posix") {
         changes.emplace_back([enable] { config::set_posix_mode(enable); });
         return true;
     }
 
-    if (config::is_zsh_mode()) {
-        const auto entry = zsh_option(normalized_key);
+    if (const auto* mapping = config::active_profile().options) {
+        const auto entry = mapping->by_name(normalized_key);
         if (!entry) {
             return false;
         }
@@ -226,13 +229,14 @@ bool handle_long_errexit_severity(const std::vector<std::string>& args, size_t& 
 
 int report_invalid_option(const std::string& context) {
     const auto message = "option '" + context + "' not supported";
-    if (config::is_zsh_mode() && special_builtin_error_is_fatal()) {
+    if (config::dialect_policy().builtin.fatal_option_errors && special_builtin_error_is_fatal()) {
         throw InterpreterError(message, InterpreterError::Kind::InputAbort);
     }
     print_error({ErrorType::INVALID_ARGUMENT, "set", message, {}});
 
     // An invalid option is a usage error in Bash. Native mode keeps status 1.
-    return config::is_bash_mode() || config::is_posix_mode() ? 2 : 1;
+    return config::dialect_policy().builtin.option_error_status_two || config::is_posix_mode() ? 2
+                                                                                               : 1;
 }
 
 bool option_is_non_posix(ShellOption option) {
@@ -279,7 +283,7 @@ int set_command(const std::vector<std::string>& args, Shell* shell) {
         return 0;
     }
 
-    const bool zsh = config::is_zsh_mode();
+    const bool zsh = (config::active_profile().options != nullptr);
     const bool names_only = zsh && args.size() == 2 && args[1] == "+";
     if (args.size() == 1 || names_only) {
         if (names_only) {
@@ -327,7 +331,7 @@ int set_command(const std::vector<std::string>& args, Shell* shell) {
             }
             std::cout << '\n';
         }
-        if (config::is_bash_mode()) {
+        if (config::dialect_policy().builtin.list_functions_with_set) {
             auto functions = shell->get_interpreter()->get_function_names();
             std::sort(functions.begin(), functions.end());
             for (const auto& name : functions) {
@@ -363,7 +367,8 @@ int set_command(const std::vector<std::string>& args, Shell* shell) {
         std::string normalized_key = normalize_option_key(option_name);
         bool inline_value = option_name.find('=') != std::string::npos;
 
-        if (config::is_bash_mode() && normalized_key.rfind("errexit_severity", 0) == 0) {
+        if (config::dialect_policy().builtin.reject_errexit_severity &&
+            normalized_key.rfind("errexit_severity", 0) == 0) {
             return report_invalid_option(option_name);
         }
         if (config::is_posix_mode()) {
@@ -409,8 +414,8 @@ int set_command(const std::vector<std::string>& args, Shell* shell) {
                 positional_specified = true;
                 continue;
             }
-            if (arg == "-" || (arg == "+" && config::is_zsh_mode())) {
-                if (arg == "-" && !config::is_zsh_mode()) {
+            if (arg == "-" || (arg == "+" && config::active_profile().options)) {
+                if (arg == "-" && !config::active_profile().options) {
                     (void)add_short_flag('x', false, shell, changes);
                     (void)add_short_flag('v', false, shell, changes);
                 }
@@ -431,8 +436,8 @@ int set_command(const std::vector<std::string>& args, Shell* shell) {
                              {}});
                 return 2;
             }
-            if (!config::is_bash_mode() && !arg.empty() && arg[0] == '-' &&
-                handle_long_errexit_severity(args, i, shell, changes)) {
+            if (!config::dialect_policy().builtin.reject_errexit_severity && !arg.empty() &&
+                arg[0] == '-' && handle_long_errexit_severity(args, i, shell, changes)) {
                 continue;
             }
 
@@ -527,9 +532,10 @@ int shift_command(const std::vector<std::string>& args, Shell* shell) {
         return 0;
     }
 
-    const bool zsh = config::is_zsh_mode();
+    const bool zsh = config::dialect_policy().builtin.arithmetic_shift;
     const auto reject = [&](const std::string& message, int status) {
-        if (!config::is_bash_mode() || shell->get_shell_option(ShellOption::ShiftVerbose)) {
+        if (!config::dialect_policy().builtin.quiet_shift ||
+            shell->get_shell_option(ShellOption::ShiftVerbose)) {
             print_error({ErrorType::INVALID_ARGUMENT, "shift", message, {}});
         }
         return status;

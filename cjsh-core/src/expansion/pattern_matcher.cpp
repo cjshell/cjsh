@@ -27,6 +27,7 @@
 */
 
 #include "pattern_matcher.h"
+#include "dialect_syntax.h"
 
 #include <fnmatch.h>
 
@@ -44,7 +45,6 @@
 #include <utility>
 #include <vector>
 
-#include "grammar_rules.h"
 #include "shell.h"
 #include "shell_dialect.h"
 #include "shell_env.h"
@@ -53,7 +53,8 @@
 namespace {
 
 bool zsh_groups_enabled() {
-    return config::is_zsh_mode() && (!shell || !shell->get_shell_option(ShellOption::ShGlob));
+    return config::dialect_policy().expansion.extended_patterns &&
+           (!shell || !shell->get_shell_option(ShellOption::ShGlob));
 }
 
 enum class PatternNodeKind : std::uint8_t {
@@ -86,7 +87,8 @@ struct PatternNode {
 };
 
 bool zsh_extended_glob() {
-    return config::is_zsh_mode() && shell && shell->get_shell_option(ShellOption::Extglob);
+    return config::dialect_policy().expansion.extended_patterns && shell &&
+           shell->get_shell_option(ShellOption::Extglob);
 }
 
 // The offset of the character after the one at POS.
@@ -381,7 +383,7 @@ class GlobPatternParser {
             }
             const auto range =
                 ch == '<' && zsh_groups_enabled()
-                    ? syntax::zsh_number_pattern_size(std::string_view(pattern_).substr(position_))
+                    ? syntax::number_pattern_size(std::string_view(pattern_).substr(position_))
                     : 0;
             if (range) {
                 node.kind = PatternNodeKind::ExtendedGroup;

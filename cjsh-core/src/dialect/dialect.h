@@ -34,26 +34,17 @@
 namespace config {
 
 enum class ShellDialect : std::uint8_t {
-    Cjsh,
-    Posix,
-    Bash,
-    Zsh,
+#include "dialect_ids.inc"
     Count
 };
 
-enum class DialectRuntime : std::uint8_t {
-    Common,
-    Native,
-    Bash,
-    Zsh
-};
+inline constexpr ShellDialect default_dialect{};
 
 enum class DialectFeature : std::uint8_t {
     Shared,
-    BashBuiltins,
-    ZshBuiltins,
-    BashOptions,
-    ZshOptions,
+    ExtensionBuiltins,
+    ShoptOptions,
+    EmulationOptions,
     CdableVars,
     Count
 };

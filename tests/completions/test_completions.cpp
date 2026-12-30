@@ -59,7 +59,6 @@
 #include <sys/wait.h>
 #include <unistd.h>
 
-#include "bash/interactive/programmable_completion.h"
 #include "builtins_completions_handler.h"
 #include "cjsh_completions.h"
 #include "cjsh_filesystem.h"
@@ -71,6 +70,7 @@
 #include "completion_spell.h"
 #include "completion_tracker.h"
 #include "completion_utils.h"
+#include "dialect/interactive/programmable_completion.h"
 #include "dialect_registry.h"
 #include "external_sub_completions.h"
 #include "isocline/isocline.h"

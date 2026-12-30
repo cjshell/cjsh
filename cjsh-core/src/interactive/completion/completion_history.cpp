@@ -144,7 +144,7 @@ void apply_environment_history_limits() {
         // The editor has its own maximum, but the file keeps the full number of entries.
         const long limit = parse_history_limit(cjsh_env::get_shell_variable_value("HISTSIZE"));
         // Zsh uses HISTSIZE for session events. It must not truncate the shared history file.
-        if (!config::is_zsh_mode()) {
+        if (!config::active_profile().history) {
             g_default_file_limit = limit;
         }
         environment_limit_active = true;
@@ -165,7 +165,8 @@ void apply_environment_history_limits() {
 
 void apply_file_limit_at_exit() {
     if (!g_loaded_editor_history_path.empty() && !SignalHandler::is_forked_child() &&
-        !(config::is_zsh_mode() && shell && shell->zsh.history.writes_editor_file())) {
+        !(config::active_profile().history && shell &&
+          shell->dialect_history().writes_editor_file())) {
         ic_history_apply_file_limit();
     }
 }

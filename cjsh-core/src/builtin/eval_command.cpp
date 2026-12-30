@@ -68,7 +68,7 @@ int eval_strings_in_dialect(config::ShellDialect dialect, const std::vector<std:
 }
 
 int eval_command(const std::vector<std::string>& args, Shell* shell) {
-    if (!config::is_zsh_mode() &&
+    if (!config::dialect_policy().builtin.literal_eval_operands &&
         builtin_handle_help(
             args,
             {"Usage: eval [--dialect NAME] [--] STRING [STRING ...]",
@@ -77,7 +77,7 @@ int eval_command(const std::vector<std::string>& args, Shell* shell) {
         return 0;
     }
 
-    if (config::dialect_policy().scoped_eval_and_source && args.size() > 1) {
+    if (config::dialect_policy().builtin.scoped_eval_and_source && args.size() > 1) {
         std::optional<std::string> dialect_arg;
         size_t next_index = 1;
         if (args[1] == "--dialect") {
@@ -112,7 +112,8 @@ int eval_command(const std::vector<std::string>& args, Shell* shell) {
         return 0;
     }
     // Bash takes a first operand that starts with a dash as an option. It has none.
-    if (first == 1 && !config::is_posix_mode() && !config::is_zsh_mode() && args[1].size() > 1 &&
+    if (first == 1 && !config::is_posix_mode() &&
+        !config::dialect_policy().builtin.literal_eval_operands && args[1].size() > 1 &&
         args[1][0] == '-') {
         print_error({ErrorType::INVALID_ARGUMENT, "eval", args[1] + ": invalid option", {}});
         return 2;

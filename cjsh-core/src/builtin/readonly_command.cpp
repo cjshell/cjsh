@@ -38,7 +38,6 @@
 #include <iostream>
 #include <optional>
 #include <string>
-#include <string_view>
 #include <unordered_set>
 #include <utility>
 #include <vector>
@@ -62,16 +61,17 @@ struct ReadonlyFunctionState {
 bool is_builtin_readonly_var(const std::string& name) {
     if (name.size() == 1) {
         const unsigned char c = static_cast<unsigned char>(name[0]);
-        return (c >= '0' && c <= '9' && !config::is_zsh_mode()) ||
+        return (c >= '0' && c <= '9' && !config::dialect_policy().variables.typeset_attributes) ||
                parameter_utils::is_special_parameter_char(name[0]);
     }
     if (config::is_posix_mode()) {
         return false;
     }
-    return (name == "PIPESTATUS" && config::uses_bash_variables()) || name == "CJSH_VERSION" ||
+    return (name == "PIPESTATUS" && config::dialect_policy().variables.readonly_pipestatus) ||
+           name == "CJSH_VERSION" ||
            (config::is_readonly_dialect_variable(name) &&
             !(shell && shell->get_interpreter() &&
-              shell->get_interpreter()->get_variable_manager().zsh_hides_special(name)));
+              shell->get_interpreter()->get_variable_manager().hides_special_parameter(name)));
 }
 
 ReadonlyState& readonly_state() {
@@ -128,53 +128,6 @@ bool readonly_function_manager_is(const std::string& name) {
 }
 
 namespace {
-std::unordered_set<std::string>& exported_functions_set() {
-    static std::unordered_set<std::string> funcs;
-    return funcs;
-}
-
-std::string exported_function_env_name(const std::string& name) {
-    return "BASH_FUNC_" + name + "%%";
-}
-
-std::string format_exported_function_value(const std::string& definition_text) {
-    const size_t parens = definition_text.find("()");
-    const std::string_view tail = parens != std::string::npos
-                                      ? std::string_view(definition_text).substr(parens + 2)
-                                      : std::string_view(definition_text);
-    const size_t body_start = tail.find_first_not_of(" \t\r\n");
-    if (body_start == std::string_view::npos) {
-        return "() { :; }";
-    }
-    const std::string_view body = tail.substr(body_start);
-    if (body.front() == '{') {
-        return "() " + std::string(body);
-    }
-    return "() { " + std::string(body) + "\n}";
-}
-}  // namespace
-
-void exported_function_manager_set(const std::string& name, const std::string& definition_text) {
-    (void)exported_functions_set().insert(name);
-    const std::string env_value = format_exported_function_value(definition_text);
-    const std::string env_name = exported_function_env_name(name);
-    (void)cjsh_env::set_process_env(env_name.c_str(), env_value.c_str(), 1);
-}
-
-void exported_function_manager_clear(const std::string& name) {
-    auto& funcs = exported_functions_set();
-    if (!funcs.empty() && funcs.erase(name) > 0) {
-        const std::string env_name = exported_function_env_name(name);
-        (void)cjsh_env::unset_process_env(env_name);
-    }
-}
-
-bool exported_function_manager_is(const std::string& name) {
-    const auto& funcs = exported_functions_set();
-    return !funcs.empty() && funcs.find(name) != funcs.end();
-}
-
-namespace {
 std::vector<std::string> readonly_manager_list() {
     const auto& vars = readonly_state().readonly_vars;
     std::vector<std::string> result(vars.begin(), vars.end());
@@ -217,14 +170,14 @@ int readonly_command(const std::vector<std::string>& args) {
                                    "-f operates on shell functions instead of variables."})) {
         return 0;
     }
-    if (config::is_zsh_mode()) {
+    if (config::dialect_policy().variables.typeset_attributes) {
         return declare_command(args, shell.get());
     }
     const auto list_as_declare = [](const char* options) {
         return declare_command({"declare", options}, shell.get());
     };
     if (args.size() == 1) {
-        if (config::is_bash_mode()) {
+        if (config::dialect_policy().builtin.print_export_declarations) {
             return list_as_declare("-r");
         }
         print_readonly_variables(false);
@@ -269,7 +222,8 @@ int readonly_command(const std::vector<std::string>& args) {
     }
 
     if (function_mode) {
-        if (config::is_bash_mode() && start_index >= args.size()) {
+        if (config::dialect_policy().builtin.print_export_declarations &&
+            start_index >= args.size()) {
             return list_as_declare("-fr");
         }
         if (print_mode || start_index >= args.size()) {
@@ -301,7 +255,7 @@ int readonly_command(const std::vector<std::string>& args) {
         return 0;
     }
 
-    if (config::is_bash_mode() && start_index >= args.size()) {
+    if (config::dialect_policy().builtin.print_export_declarations && start_index >= args.size()) {
         return list_as_declare(indexed_array_mode ? "-ar" : associative_array_mode ? "-Ar" : "-r");
     }
     if (print_mode && start_index >= args.size()) {

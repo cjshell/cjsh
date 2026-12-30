@@ -41,6 +41,7 @@ date where available and the tag date otherwise, in the tag's local time zone.
 
 ### Added
 
+- Select which dialects to build with `CJSH_DIALECTS`. The default build includes cjsh, POSIX, Bash, and Zsh.
 - Keep a dialect across later definitions with `cjshopt dialect NAME --sticky`. Use `cjshopt dialect NAME { ... }` to change the dialect for one block.
 - Run Zsh line editor widgets in the `zsh` dialect. Use `zle` and `bindkey` to register widgets and manage Emacs and Vi keymaps.
   Widgets support recursive editing, interrupts, and file descriptor handlers through `zle -F`.

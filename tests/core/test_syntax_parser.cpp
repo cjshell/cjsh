@@ -34,9 +34,13 @@
 #include <string_view>
 #include <vector>
 
-#include "bash_dialect.h"
 #include "dialect.h"
+#include "dialect/modules/bash/bash_dialect.h"
+#include "dialect/modules/cjsh/cjsh_dialect.h"
+#include "dialect/modules/posix/posix_dialect.h"
+#include "dialect/modules/zsh/zsh_dialect.h"
 #include "dialect_profile.h"
+#include "dialect_syntax.h"
 #include "grammar_rules.h"
 #include "shell.h"
 #include "shell_dialect.h"
@@ -46,7 +50,6 @@
 #include "syntax_tree.h"
 #include "test_support.h"
 #include "word_scanner.h"
-#include "zsh_dialect.h"
 
 std::unique_ptr<Shell> shell;
 
@@ -512,8 +515,7 @@ void test_derived_profiles() {
 
     bash.grammar.here_string = false;
     bash.enable({ShellOption::Autocd});
-    expect(bash.policy.runtime == config::DialectRuntime::Bash &&
-               bash.option_default(ShellOption::Progcomp) &&
+    expect(bash.policy.expansion.assignment_tilde && bash.option_default(ShellOption::Progcomp) &&
                bash.option_default(ShellOption::Autocd),
            "A Bash derivative can add an option to the inherited defaults");
     expect(!error_of("cat <<< x", bash.grammar).empty() &&
@@ -522,20 +524,47 @@ void test_derived_profiles() {
            "A grammar override affects only the selected feature and profile");
 
     constexpr std::string_view loop = "repeat 2 do print x; done";
-    expect(zsh.policy.one_based_arrays && zsh.option_default(ShellOption::ShortLoops) &&
+    expect(zsh.policy.variables.one_based_arrays && zsh.option_default(ShellOption::ShortLoops) &&
                error_of(loop, zsh.grammar).empty() && !error_of(loop, bash.grammar).empty(),
            "A Zsh derivative inherits its array policy and repeat syntax");
+    auto independent = zsh.grammar;
+    expect(syntax::same_grammar(independent, zsh.grammar) && independent.pattern_syntax &&
+               independent.parameter_syntax &&
+               independent.pattern_syntax->number_size("<1-3>") == 5 &&
+               independent.parameter_syntax->prefix("^^words").expand == false,
+           "The lexer uses the syntax providers of the requested profile");
+    independent.pattern_syntax = nullptr;
+    expect(!syntax::same_grammar(independent, zsh.grammar) &&
+               error_of("echo <1-3>", zsh.grammar).empty() &&
+               !error_of("echo <1-3>", independent).empty(),
+           "A profile can disable numeric glob syntax without editing the lexer");
+    independent = zsh.grammar;
+    independent.parameter_syntax = nullptr;
+    expect(!syntax::same_grammar(independent, zsh.grammar),
+           "A different parameter provider invalidates the saved grammar");
+    expect(zsh.builtins && zsh.editor && zsh.history && zsh.modules && zsh.jobs &&
+               zsh.redirections && zsh.expansion && zsh.options && zsh.parameters &&
+               zsh.subscript && !bash.subscript && zsh.prefixes && !bash.prefixes &&
+               zsh.regex.store_match && !zsh.regex.literal_quotes && bash.regex.literal_quotes &&
+               bash.complete_word && bash.parameters && !bash.builtins,
+           "Each derivative inherits the selected providers and matching rules");
     zsh.grammar.zsh_loops = false;
     expect(!error_of(loop, syntax::with_runtime_extensions(zsh.grammar)).empty(),
            "Execution respects a disabled Zsh loop rule");
 
     const auto cjsh = config::cjsh_profile(base);
     const auto sh = config::posix_profile(base);
-    expect(cjsh.policy.scoped_eval_and_source && cjsh.option_default(ShellOption::Autocd) &&
-               error_of("cat <<< x", cjsh.grammar).empty() && sh.policy.posix_grammar &&
+    expect(cjsh.policy.builtin.scoped_eval_and_source && cjsh.option_default(ShellOption::Autocd) &&
+               error_of("cat <<< x", cjsh.grammar).empty() && sh.grammar.posix &&
                !sh.option_default(ShellOption::Autocd) &&
                !error_of("cat <<< x", sh.grammar).empty(),
            "Native and POSIX derivatives select different defaults and redirections");
+    const auto strict = syntax::with_runtime_extensions(sh.grammar);
+    expect(sh.grammar.validation && !base.grammar.validation && strict.double_bracket_test &&
+               strict.ampersand_ends_command && !strict.coprocess &&
+               !error_of("local -x", sh.grammar).empty() &&
+               error_of("local -x", cjsh.grammar).empty(),
+           "The selected validator prepares execution independently of the session dialect");
     expect(!base.option_default(ShellOption::Autocd) && !base.grammar.here_string &&
                config::parse_shell_dialect(base.name) == registered,
            "Building a derivative leaves its input and the registry unchanged");

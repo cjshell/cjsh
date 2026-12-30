@@ -39,7 +39,7 @@
 
 #include "interpreter_error.h"
 
-class ZshModules;
+class DialectModules;
 class VariableManager;
 
 // An invalid arithmetic expression. It ends the command that expands the expression, but
@@ -60,6 +60,16 @@ class SubscriptError : public InterpreterError {
     }
 };
 
+// A result and, for a plain variable reference, the name that can take an assignment.
+struct ArithmeticValue {
+    long long number = 0;
+    std::string_view name;
+    std::optional<double> real = std::nullopt;
+    bool truth() const {
+        return real ? *real != 0.0 : number != 0;
+    }
+};
+
 // Evaluate shell arithmetic with the operators, precedence, and integer forms of bash.
 // &&, ||, and ?: skip side effects of the unused operand. Errors throw ArithmeticError.
 class ArithmeticEvaluator {
@@ -76,7 +86,7 @@ class ArithmeticEvaluator {
     ArithmeticEvaluator(void* context, FastVariableReader var_reader, FastVariableWriter var_writer,
                         FastTargetResolver target_resolver = nullptr);
     struct FloatingPoint {
-        ZshModules* modules = nullptr;
+        DialectModules* modules = nullptr;
         VariableManager* variables = nullptr;
         std::function<long long(std::string_view, std::optional<double>&)> read;
         std::function<void(std::string_view, double)> write;
@@ -139,15 +149,7 @@ class ArithmeticEvaluator {
         int precedence() const;
     };
 
-    // A result and, for a plain variable reference, the name that can take an assignment.
-    struct Value {
-        long long number = 0;
-        std::string_view name;
-        std::optional<double> real = std::nullopt;
-        bool truth() const {
-            return real ? *real != 0.0 : number != 0;
-        }
-    };
+    using Value = ArithmeticValue;
 
     FloatingPoint* floating_ = nullptr;
     bool active_ = false;
@@ -190,7 +192,7 @@ class ArithmeticEvaluator {
     Value unary(unsigned depth);
     Value postfix(unsigned depth);
     Value primary(unsigned depth, Op prefix = Op::None);
-    Value zsh_function(unsigned depth, std::string_view name);
+    Value call_function(unsigned depth, std::string_view name);
     long long number_literal();
 };
 

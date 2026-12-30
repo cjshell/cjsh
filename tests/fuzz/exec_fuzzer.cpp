@@ -163,8 +163,8 @@ extern "C" int LLVMFuzzerTestOneInput(const std::uint8_t* data, std::size_t size
     }
 
     const auto& variables = shell->get_interpreter()->get_variable_manager();
-    for (const auto dialect : {config::ShellDialect::Cjsh, config::ShellDialect::Posix}) {
-        config::set_shell_dialect(dialect);
+    for (const auto& dialect : config::dialects) {
+        config::set_shell_dialect(dialect.id);
         if (shell->execute(script) != expected_status ||
             variables.get_variable_value("_cjsh_fuzz_total") != std::to_string(expected)) {
             std::abort();

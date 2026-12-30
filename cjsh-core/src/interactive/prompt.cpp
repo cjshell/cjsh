@@ -64,7 +64,6 @@
 #include "keycodes.h"
 #include "numeric_utils.h"
 #include "parser.h"
-#include "parser_utils.h"
 #include "pipeline_status_utils.h"
 #include "shell.h"
 #include "shell_dialect.h"
@@ -1317,23 +1316,13 @@ std::string decode_bash_prompt(const std::string& text) {
     return expand_prompt_string(text, PromptContext::Primary);
 }
 
-static std::optional<std::string> bash_prompt_callback(const std::string& text) {
-    // Only accept a complete function call. Never parse a rendered path as shell code.
-    if (config::is_bash_mode() && !config::secure_mode && shell &&
-        shell->get_shell_option(ShellOption::Promptvars) && text.size() > 3 &&
-        text.compare(0, 2, "$(") == 0 && text.back() == ')') {
-        const auto name = text.substr(2, text.size() - 3);
-        auto* interpreter = shell->get_interpreter();
-        if (is_valid_identifier(name) && interpreter && interpreter->has_function(name)) {
-            const pipeline_status_utils::ScopedStatus saved_status;
-            return interpreter->expand_substitutions(text);
-        }
-    }
-    return std::nullopt;
+static std::optional<std::string> prompt_callback(const std::string& text) {
+    const auto callback = config::active_profile().prompt_callback;
+    return callback ? callback(text) : std::nullopt;
 }
 
-static std::string zsh_editor_prompt(const std::string& text) {
-    const auto expanded = decode_zsh_prompt(text);
+static std::string dialect_editor_prompt(const std::string& text) {
+    const auto expanded = config::active_profile().decode_prompt(text, true);
     std::string result;
     result.reserve(expanded.size());
     for (size_t i = 0; i < expanded.size(); ++i) {
@@ -1363,13 +1352,13 @@ std::string render_primary_prompt() {
         }
     }
     g_primary_template = primary_prompt_template();
-    if (config::is_zsh_mode()) {
-        g_primary_callback = zsh_editor_prompt(g_primary_template);
+    if (config::active_profile().decode_prompt) {
+        g_primary_callback = dialect_editor_prompt(g_primary_template);
         return *g_primary_callback;
     }
-    g_primary_callback = bash_prompt_callback(g_primary_template);
+    g_primary_callback = prompt_callback(g_primary_template);
     g_primary_expansions.clear();
-    if (!config::is_bash_mode() && !config::secure_mode &&
+    if (!(config::active_profile().prompt_callback != nullptr) && !config::secure_mode &&
         g_primary_template.find('$') != std::string::npos && shell && shell->get_interpreter()) {
         g_primary_expansions = shell->get_interpreter()->expand_prompt(g_primary_template);
     }
@@ -1428,13 +1417,14 @@ std::string render_prompt_eol_mark() {
 }
 
 std::string render_trace_prompt() {
-    if (config::is_zsh_mode()) {
-        return decode_zsh_prompt(get_ps("PS4", ""), false);
+    if (config::active_profile().decode_prompt) {
+        return config::active_profile().decode_prompt(get_ps("PS4", ""), false);
     }
     std::string text = expand_prompt_string(get_ps("PS4", ""), PromptContext::Trace);
-    const size_t depth = config::is_bash_mode() && shell && shell->get_interpreter()
-                             ? shell->get_interpreter()->trace_indirection_depth()
-                             : 0;
+    const size_t depth =
+        (config::active_profile().prompt_callback != nullptr) && shell && shell->get_interpreter()
+            ? shell->get_interpreter()->trace_indirection_depth()
+            : 0;
     if (depth == 0 || text.empty()) {
         return text;
     }
@@ -1454,8 +1444,8 @@ void write_trace_line(std::string_view text) {
     // One write keeps each trace line whole when other processes write to the same file.
     std::string line = render_trace_prompt();
     int output = STDERR_FILENO;
-    if (config::is_zsh_mode() && shell) {
-        auto& trace = shell->zsh.trace;
+    if (config::dialect_policy().execution.trace_redirections && shell) {
+        auto& trace = shell->dialect_state.trace;
         output = trace.output;
         // The first command of a substitution inherits the partial assignment.
         if (const auto* partial = std::exchange(trace.assignment, nullptr)) {
@@ -1485,8 +1475,8 @@ std::string render_right_prompt() {
     if (text.empty()) {
         return {};
     }
-    if (config::is_zsh_mode()) {
-        return g_live_render ? g_live_right_slots[g_live_right_slot] : zsh_editor_prompt(text);
+    if (config::active_profile().decode_prompt) {
+        return g_live_render ? g_live_right_slots[g_live_right_slot] : dialect_editor_prompt(text);
     }
     return expand_prompt_string(text, PromptContext::Right);
 }
@@ -1510,17 +1500,18 @@ std::string render_secondary_prompt() {
     if (ps2.empty()) {
         return {};
     }
-    if (config::is_zsh_mode()) {
-        return zsh_editor_prompt(ps2);
+    if (config::active_profile().decode_prompt) {
+        return dialect_editor_prompt(ps2);
     }
-    if (auto callback = bash_prompt_callback(ps2)) {
+    if (auto callback = prompt_callback(ps2)) {
         return *callback;
     }
     std::vector<ShellScriptInterpreter::PromptExpansion> expansions;
-    const bool expand_ps2 =
-        !config::secure_mode &&
-        (!config::is_bash_mode() || (shell && shell->get_shell_option(ShellOption::Promptvars))) &&
-        ps2.find_first_of("$`") != std::string::npos && shell && shell->get_interpreter();
+    const bool expand_ps2 = !config::secure_mode &&
+                            (!(config::active_profile().prompt_callback != nullptr) ||
+                             (shell && shell->get_shell_option(ShellOption::Promptvars))) &&
+                            ps2.find_first_of("$`") != std::string::npos && shell &&
+                            shell->get_interpreter();
     if (expand_ps2) {
         expansions = shell->get_interpreter()->expand_prompt(ps2);
     }

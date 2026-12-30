@@ -100,7 +100,7 @@ struct Command {
     // Word expansion and redirection expansion can use different input streams.
     using ConnectPipes = cjsh::FunctionRef<void(Command&)>;
     std::function<int(Command&, ConnectPipes)> prepare_in_child;
-    bool zsh_simple_command = false;
+    bool trace_simple_command = false;
     bool subshell_job = false;
     // The stage is a ( ... ) subshell: a forked stage child can run it without another fork.
     bool subshell_stage = false;
@@ -120,7 +120,7 @@ struct Command {
         std::string declaration;
         size_t program = 0;
     };
-    std::shared_ptr<ZshTrace> zsh_trace;
+    std::shared_ptr<ZshTrace> command_trace;
     bool login_name = false;
     bool pipeline_input = false;
     bool pipeline_output = false;

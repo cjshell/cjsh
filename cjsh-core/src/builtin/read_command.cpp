@@ -186,7 +186,7 @@ void clear_input_stream_state() {
 // Return 0, or the exit status of `read` for the first error.
 int parse_read_options(const std::vector<std::string>& args, size_t& start_index,
                        ReadOptions& options) {
-    const bool zsh = config::is_zsh_mode();
+    const bool zsh = config::dialect_policy().builtin.extended_read;
     std::vector<BuiltinParsedShortOption> parsed_options;
     const bool options_ok = builtin_parse_short_options_ex(
         args, start_index, kReadCommandName,
@@ -501,7 +501,7 @@ ReadInputStatus collect_input(const ReadOptions& options, std::string& input) {
             input.append(chunk, avail);
             g_read_cache.pos = g_read_cache.len;
         }
-        if (delim_char != '\0' && !config::is_zsh_mode()) {
+        if (delim_char != '\0' && !config::dialect_policy().builtin.extended_read) {
             (void)input.erase(std::remove(input.begin(), input.end(), '\0'), input.end());
         }
     } else {
@@ -549,7 +549,7 @@ ReadInputStatus collect_input(const ReadOptions& options, std::string& input) {
             if (!options.exact_nchars && !escaped && options.delim.find(c) != std::string::npos) {
                 break;
             }
-            if (c == '\0' && !config::is_zsh_mode()) {
+            if (c == '\0' && !config::dialect_policy().builtin.extended_read) {
                 continue;
             }
             const bool mid_char = count_chars && std::mbsinit(&state) == 0;
@@ -610,8 +610,8 @@ ReadInputStatus collect_input(const ReadOptions& options, std::string& input) {
 
 int zsh_position(const std::string& name) {
     int position = 0;
-    if (!config::is_zsh_mode() || name.empty() || name.front() < '0' || name.front() > '9' ||
-        !numeric_utils::parse_int_strict(name, position) || position <= 0 ||
+    if (!config::dialect_policy().builtin.extended_read || name.empty() || name.front() < '0' ||
+        name.front() > '9' || !numeric_utils::parse_int_strict(name, position) || position <= 0 ||
         static_cast<size_t>(position) >= ExpansionEngine::MAX_EXPANSION_SIZE) {
         return 0;
     }
@@ -654,7 +654,7 @@ bool assign_single_variable(const std::string& var_name, const std::string& valu
 
 bool assign_read_fields(const std::vector<std::string>& args, size_t var_begin, size_t var_count,
                         const std::string& raw, const ReadOptions& options, Shell* shell) {
-    const bool zsh = config::is_zsh_mode();
+    const bool zsh = config::dialect_policy().builtin.extended_read;
     std::string ifs_storage;
     std::string_view ifs = cjsh_env::get_ifs_delimiters_view(ifs_storage);
 
@@ -689,7 +689,8 @@ bool assign_read_fields(const std::vector<std::string>& args, size_t var_begin, 
         static const std::string kReplyVar(kDefaultReplyVariable);
         return assign_single_variable(kReplyVar, input, options, shell);
     }
-    if (options.nchars >= 0 && config::is_zsh_mode() && !options.array_name) {
+    if (options.nchars >= 0 && config::dialect_policy().builtin.extended_read &&
+        !options.array_name) {
         return assign_single_variable(args[var_begin], input, options, shell);
     }
     if (options.exact_nchars && !options.array_name) {
@@ -871,9 +872,9 @@ bool assign_read_fields(const std::vector<std::string>& args, size_t var_begin, 
             const auto [begin, field_end] = get_field(i);
             values.emplace_back(input_data + begin, field_end - begin);
         }
-        if (field_count == 0
-                ? config::is_zsh_mode()
-                : config::is_zsh_mode() && get_field(field_count - 1).second < input_size) {
+        if (field_count == 0 ? config::dialect_policy().builtin.extended_read
+                             : config::dialect_policy().builtin.extended_read &&
+                                   get_field(field_count - 1).second < input_size) {
             values.emplace_back();
         }
         if (options.echo) {
@@ -884,7 +885,8 @@ bool assign_read_fields(const std::vector<std::string>& args, size_t var_begin, 
                 return complete;
             }
         }
-        if (config::uses_bash_variables() && variables.is_associative_array(name)) {
+        if (config::dialect_policy().builtin.require_indexed_read &&
+            variables.is_associative_array(name)) {
             print_error({ErrorType::INVALID_ARGUMENT,
                          kReadCommandName,
                          name + ": not an indexed array",
@@ -893,7 +895,8 @@ bool assign_read_fields(const std::vector<std::string>& args, size_t var_begin, 
         }
         // Zsh keeps the read status when a special parameter rejects the array.
         const bool assigned = variables.set_indexed_array_elements(name, values, false);
-        return complete && (assigned || (config::is_zsh_mode() && interpreter->line_stopped()));
+        return complete && (assigned || (config::dialect_policy().builtin.extended_read &&
+                                         interpreter->line_stopped()));
     }
     if (stop != std::string::npos && var_count > 1 &&
         (field_count < var_count - 1 || get_field(var_count - 2).second >= stop)) {
@@ -981,7 +984,7 @@ int read_command(const std::vector<std::string>& args, Shell* shell) {
     clear_input_stream_state();
 
     ReadOptions options;
-    if (config::is_zsh_mode() && !args.empty() && args.front() == "getln") {
+    if (config::active_profile().editor && !args.empty() && args.front() == "getln") {
         options.from_stack = true;
         options.raw_mode = true;
     }
@@ -996,7 +999,7 @@ int read_command(const std::vector<std::string>& args, Shell* shell) {
             return option_status;
         }
     }
-    const bool zsh = config::is_zsh_mode();
+    const bool zsh = config::dialect_policy().builtin.extended_read;
 
     std::vector<std::string> operands;
     std::unique_ptr<FILE, decltype(&std::fclose)> terminal(nullptr, &std::fclose);
@@ -1064,7 +1067,8 @@ int read_command(const std::vector<std::string>& args, Shell* shell) {
     }
 
     if (options.from_stack) {
-        auto line = shell->zsh.editor.pop_line();
+        auto line =
+            config::active_profile().editor ? shell->dialect_editor().pop_line() : std::nullopt;
         const bool nonempty = line && !line->empty();
         const bool assigned = assign_read_fields(names, start_index, var_count,
                                                  std::move(line).value_or(""), options, shell);

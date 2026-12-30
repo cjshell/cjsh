@@ -172,3 +172,8 @@ add_subdirectory(cjsh-core "${CMAKE_BINARY_DIR}/modules/cjsh-core")
 if(CJSH_BUILD_TESTS)
     add_subdirectory(tests "${CMAKE_BINARY_DIR}/modules/tests")
 endif()
+
+# Let static analysis distinguish disabled dialects from missing build rules.
+get_property(exclusions GLOBAL PROPERTY CJSH_DIALECT_EXCLUSIONS)
+list(JOIN exclusions "\n" exclusions)
+file(GENERATE OUTPUT "${CMAKE_BINARY_DIR}/dialect_exclusions.txt" CONTENT "${exclusions}")

@@ -105,8 +105,8 @@ void cleanup_resources() {
                                                : numeric_utils::parse_exit_status_or(
                                                      cjsh_env::get_shell_variable_value("?"), 0);
 
-    if (config::is_zsh_mode() && !SignalHandler::is_forked_child()) {
-        shell->zsh.history.save_at_exit();
+    if (config::active_profile().history && !SignalHandler::is_forked_child()) {
+        shell->dialect_history().save_at_exit();
     }
     shell->run_exit_handlers(status);
     cleanup_exit_status = read_exit_code_or(status);
@@ -158,7 +158,7 @@ void initialize_shell(int argc, char* argv[], const flags::ParseResult& parse_re
 
     cjsh_env::setup_environment_variables(argv[0]);
     flags::save_startup_arguments(argc, argv);
-    shell->zsh.process_argv = argv;
+    shell->dialect_state.process_argv = argv;
     cjsh_env::sync_env_vars_from_system(*shell);
     // Preserve the initial home for tilde expansion after unset HOME.
     (void)cjsh_filesystem::g_user_home_path();
@@ -249,7 +249,7 @@ int run_interactive_session(const std::string& script_file) {
     (void)cjsh_filesystem::initialize_cjsh_directories();
 
     prompt::initialize_colors();
-    if (!config::is_zsh_mode()) {
+    if (!config::dialect_policy().variables.terminal_parameters) {
         (void)cjsh_env::update_terminal_dimensions();
     }
 

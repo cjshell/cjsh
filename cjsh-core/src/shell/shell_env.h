@@ -128,8 +128,7 @@ std::string quote_shell_value(const std::string& value);
 bool value_needs_ansi_quote(std::string_view value);
 enum class AnsiQuoteStyle : std::uint8_t {
     Default,
-    Zsh,
-    ZshReadable
+    Octal
 };
 std::string quote_ansi_value(std::string_view value,
                              AnsiQuoteStyle style = AnsiQuoteStyle::Default);

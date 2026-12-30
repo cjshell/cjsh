@@ -128,7 +128,7 @@ int getopts_parse(const std::vector<std::string>& args, Shell* shell) {
         return explicit_args ? args[index + 3] : flags::get_positional_parameter(index);
     };
 
-    const bool zsh = config::is_zsh_mode();
+    const bool zsh = config::dialect_policy().builtin.local_getopts;
 
     int optind = 1;
     int char_index = 1;

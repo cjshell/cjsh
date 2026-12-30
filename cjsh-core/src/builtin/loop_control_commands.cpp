@@ -61,7 +61,7 @@ int set_loop_control_level(const std::vector<std::string>& args, const std::stri
     };
     const bool outside_loop = !interpreter || interpreter->enclosing_loop_count() == 0;
 
-    const bool zsh = config::is_zsh_mode();
+    const bool zsh = config::dialect_policy().builtin.arithmetic_exit;
     if (zsh && !interpreter) {
         print_error({ErrorType::FATAL_ERROR, command, "shell not initialized properly", {}});
         return 1;
@@ -154,7 +154,7 @@ int return_command(const std::vector<std::string>& args) {
         exit_code = *trap_status;
     }
     const bool can_return = interpreter.in_function_call() || interpreter.in_source_scope();
-    if (!can_return && config::uses_bash_variables()) {
+    if (!can_return && config::dialect_policy().builtin.strict_return) {
         print_error({ErrorType::UNKNOWN_ERROR,
                      "return",
                      "can only `return' from a function or sourced script",
@@ -164,7 +164,7 @@ int return_command(const std::vector<std::string>& args) {
     const std::size_t first = (args.size() > 1 && args[1] == "--") ? 2 : 1;
     if (args.size() > first) {
         const auto& value = args[first];
-        if (config::is_zsh_mode() && args.size() > first + 1) {
+        if (config::dialect_policy().builtin.arithmetic_exit && args.size() > first + 1) {
             print_error({ErrorType::INVALID_ARGUMENT, "return", "too many arguments", {}});
             return 1;
         }
@@ -177,7 +177,7 @@ int return_command(const std::vector<std::string>& args) {
             }
             return posix_special_builtin_error(2);
         }
-        if (args.size() > first + 1 && config::uses_bash_variables()) {
+        if (args.size() > first + 1 && config::dialect_policy().builtin.strict_return) {
             print_error({ErrorType::INVALID_ARGUMENT, "return", "too many arguments", {}});
             interpreter.drop_line();
             return 1;
@@ -193,7 +193,7 @@ int return_command(const std::vector<std::string>& args) {
         return exit_code;
     }
     interpreter.control_flow_state().request_return(exit_code);
-    if (config::is_zsh_mode() && exit_code != 0) {
+    if (config::dialect_policy().builtin.arithmetic_exit && exit_code != 0) {
         (void)interpreter.failure_stops_shell(exit_code);
     }
     return exit_code;

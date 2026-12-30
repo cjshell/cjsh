@@ -86,6 +86,246 @@ foreach(fuzzer IN ITEMS parser validation exec pattern)
     endif()
 endforeach()
 
+# Exercise the selected modules before registering fixtures that require the full distribution.
+if(Python3_Interpreter_FOUND)
+    cjsh_add_test(NAME scoped_dialect.core
+        COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/core/test_scoped_dialects.py"
+                $<TARGET_FILE:cjsh> ${CJSH_ENABLED_DIALECTS})
+    if("cjsh" IN_LIST CJSH_ENABLED_DIALECTS)
+        cjsh_add_test(NAME native.recorded
+            COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/core/test_recorded_cases.py"
+                    $<TARGET_FILE:cjsh> "${CMAKE_CURRENT_SOURCE_DIR}/bash/cjsh_cases.txt")
+    endif()
+    if("posix" IN_LIST CJSH_ENABLED_DIALECTS)
+        foreach(category core expansion errors restrictions builtins invocation)
+            cjsh_add_test(NAME posix.${category}
+                COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/posix/test_posix_mode.py"
+                        $<TARGET_FILE:cjsh> "${category}")
+            set_tests_properties(posix.${category} PROPERTIES LABELS "posix")
+        endforeach()
+        cjsh_add_test(NAME posix.interactive
+            COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/posix/test_posix_interactive.py"
+                    "$<TARGET_FILE:cjsh>")
+        set_tests_properties(posix.interactive PROPERTIES LABELS "posix")
+    endif()
+    if("bash" IN_LIST CJSH_ENABLED_DIALECTS AND "posix" IN_LIST CJSH_ENABLED_DIALECTS)
+        cjsh_add_test(NAME bash.differential
+            COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/bash/test_bash_mode.py"
+                    $<TARGET_FILE:cjsh>)
+        set_tests_properties(bash.differential PROPERTIES SKIP_RETURN_CODE 77 LABELS "bash")
+        cjsh_add_test(NAME bash.recorded
+            COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/core/test_recorded_cases.py"
+                    $<TARGET_FILE:cjsh> "${CMAKE_CURRENT_SOURCE_DIR}/bash/bash_cases.txt" --dialect bash)
+        set_tests_properties(bash.recorded PROPERTIES LABELS "bash")
+        foreach(plugin hooks starship oh-my-posh zoxide starship+zoxide oh-my-posh+zoxide)
+            cjsh_add_test(NAME bash.${plugin}
+                COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/bash/test_bash_plugins.py"
+                        $<TARGET_FILE:cjsh> "${plugin}")
+            set_tests_properties(bash.${plugin} PROPERTIES SKIP_RETURN_CODE 77 LABELS "bash")
+        endforeach()
+    endif()
+    if(UNIX AND "bash" IN_LIST CJSH_ENABLED_DIALECTS)
+        cjsh_add_test(NAME bash.readline_interactive
+            COMMAND "${Python3_EXECUTABLE}"
+                    "${CMAKE_CURRENT_SOURCE_DIR}/bash/test_bash_readline_interactive.py"
+                    $<TARGET_FILE:cjsh>)
+        set_tests_properties(bash.readline_interactive PROPERTIES
+            LABELS "bash"
+            ENVIRONMENT "TERM=xterm-256color")
+    endif()
+
+    if(UNIX AND "zsh" IN_LIST CJSH_ENABLED_DIALECTS)
+        foreach(plugin atuin starship zoxide fzf oh-my-posh direnv
+                       atuin.picker fzf.picker zoxide.picker)
+            cjsh_add_test(NAME zsh.${plugin}
+                COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/zsh/test_zsh_plugins.py"
+                        $<TARGET_FILE:cjsh> "${plugin}")
+            set_tests_properties(zsh.${plugin} PROPERTIES SKIP_RETURN_CODE 77 LABELS "zsh"
+                ENVIRONMENT "TERM=xterm-256color")
+        endforeach()
+        cjsh_add_test(NAME zsh.completion
+            COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/zsh/test_zsh_completion.py"
+                    $<TARGET_FILE:cjsh>)
+        set_tests_properties(zsh.completion PROPERTIES LABELS "zsh" ENVIRONMENT "TERM=xterm-256color")
+        cjsh_add_test(NAME zsh.history
+            COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/zsh/test_zsh_history.py"
+                    $<TARGET_FILE:cjsh>)
+        set_tests_properties(zsh.history PROPERTIES LABELS "zsh" ENVIRONMENT "TERM=xterm-256color")
+        cjsh_add_test(NAME zsh.widgets
+            COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/zsh/test_zsh_widgets.py"
+                    $<TARGET_FILE:cjsh>)
+        set_tests_properties(zsh.widgets PROPERTIES LABELS "zsh" ENVIRONMENT "TERM=xterm-256color")
+        cjsh_add_test(NAME zsh.prompts
+            COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/zsh/test_zsh_prompts.py"
+                    $<TARGET_FILE:cjsh>)
+        set_tests_properties(zsh.prompts PROPERTIES LABELS "zsh" ENVIRONMENT "TERM=xterm-256color")
+        cjsh_add_test(NAME zsh.hooks
+            COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/zsh/test_zsh_hooks.py"
+                    $<TARGET_FILE:cjsh>)
+        set_tests_properties(zsh.hooks PROPERTIES LABELS "zsh" ENVIRONMENT "TERM=xterm-256color")
+    endif()
+endif()
+
+# These tests use the editor or the build system independently of the selected dialects.
+add_executable(isocline_behavior_tests "${CMAKE_CURRENT_SOURCE_DIR}/isocline/test_isocline_behavior.c")
+target_link_libraries(isocline_behavior_tests PRIVATE cjsh_isocline)
+
+add_executable(isocline_optimization_tests "${CMAKE_CURRENT_SOURCE_DIR}/isocline/test_isocline_optimizations.c")
+target_link_libraries(isocline_optimization_tests PRIVATE cjsh_isocline)
+
+add_executable(isocline_allocation_tests "${CMAKE_CURRENT_SOURCE_DIR}/isocline/test_allocation_failures.c")
+target_link_libraries(isocline_allocation_tests PRIVATE cjsh_isocline Threads::Threads)
+
+add_executable(isocline_pty_driver "${CMAKE_CURRENT_SOURCE_DIR}/isocline/isocline_pty_driver.c")
+target_link_libraries(isocline_pty_driver PRIVATE cjsh_isocline Threads::Threads)
+
+if(UNIX)
+    add_executable(history_concurrency_driver "${CMAKE_CURRENT_SOURCE_DIR}/isocline/history_concurrency_driver.c")
+    target_link_libraries(history_concurrency_driver PRIVATE cjsh_isocline)
+    add_executable(terminal_contract_driver "${CMAKE_CURRENT_SOURCE_DIR}/isocline/terminal_contract_driver.c")
+    target_link_libraries(terminal_contract_driver PRIVATE cjsh_isocline)
+endif()
+
+foreach(suite IN ITEMS
+        isocline_behavior_tests
+        isocline_optimization_tests
+        isocline_allocation_tests)
+    cjsh_add_test(NAME "${suite}" COMMAND "${suite}")
+    set_tests_properties("${suite}" PROPERTIES LABELS "unit")
+endforeach()
+
+# The allocation suite drives the editor through a PTY, even on a host with TERM=dumb.
+set_property(TEST isocline_allocation_tests APPEND PROPERTY ENVIRONMENT "TERM=xterm-256color")
+
+if(Python3_Interpreter_FOUND)
+    if(UNIX)
+        cjsh_add_test(NAME history_concurrency_tests
+            COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/isocline/test_history_concurrency.py"
+                    $<TARGET_FILE:history_concurrency_driver>)
+        cjsh_add_test(
+            NAME isocline_terminal_contract_tests
+            COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/isocline/test_terminal_contract.py"
+                    $<TARGET_FILE:terminal_contract_driver>
+        )
+    endif()
+    # The PTY cases mostly wait for output, so six parts run in parallel.
+    # Keep the count equal to len(PARTS) in test_isocline_pty.py. The script rejects another count.
+    set(_pty_parts 6)
+    set(_pty_tests)
+    foreach(_part RANGE 1 ${_pty_parts})
+        cjsh_add_test(
+            NAME isocline_pty_integration_tests.${_part}
+            COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/isocline/test_isocline_pty.py"
+                    $<TARGET_FILE:isocline_pty_driver> ${_part}/${_pty_parts}
+        )
+        set_tests_properties(isocline_pty_integration_tests.${_part} PROPERTIES COST 40)
+        list(APPEND _pty_tests isocline_pty_integration_tests.${_part})
+    endforeach()
+
+    cjsh_add_test(
+        NAME isocline_optimization_pty_tests
+        COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/isocline/test_isocline_optimizations.py"
+                $<TARGET_FILE:isocline_pty_driver>
+    )
+
+    cjsh_add_test(
+        NAME isocline_menu_scrollbar_tests
+        COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/isocline/test_menu_scrollbars.py"
+                $<TARGET_FILE:isocline_pty_driver>
+    )
+
+    cjsh_add_test(
+        NAME isocline_input_scrollbar_tests
+        COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/isocline/test_input_scrollbars.py"
+                $<TARGET_FILE:isocline_pty_driver>
+    )
+
+    cjsh_add_test(
+        NAME build_system_configuration_tests
+        COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/build_system/test_build_system.py"
+                "${CMAKE_SOURCE_DIR}"
+    )
+    set_tests_properties(build_system_configuration_tests PROPERTIES PROCESSORS 4)
+
+    # These suites require the control sequences that TERM=dumb disables.
+    set_tests_properties(
+        ${_pty_tests} isocline_optimization_pty_tests
+        isocline_menu_scrollbar_tests isocline_input_scrollbar_tests
+        PROPERTIES ENVIRONMENT "TERM=xterm-256color"
+    )
+endif()
+
+if(UNIX)
+    add_library(startup_policy_injector SHARED "${CMAKE_CURRENT_SOURCE_DIR}/core/startup_policy_injector.c")
+    target_link_libraries(startup_policy_injector PRIVATE ${CMAKE_DL_LIBS})
+    set_target_properties(startup_policy_injector PROPERTIES PREFIX "")
+    add_executable(lifecycle_probe "${CMAKE_CURRENT_SOURCE_DIR}/core/lifecycle_probe.c")
+    add_library(
+        fg_terminal_race_injector
+        SHARED
+        "${CMAKE_CURRENT_SOURCE_DIR}/core/fg_terminal_race_injector.c"
+    )
+    set_target_properties(fg_terminal_race_injector PROPERTIES PREFIX "")
+    # Only the macOS test uses this injector. The libraries of Linux use other names for some of the
+    # functions that it replaces. Linux builds it for the linter.
+    add_library(syscall_fault_injector SHARED "${CMAKE_CURRENT_SOURCE_DIR}/core/syscall_fault_injector.c")
+    set_target_properties(syscall_fault_injector PROPERTIES PREFIX "")
+endif()
+
+# These fixtures switch among the four built-in profiles.
+set(mixed_dialects TRUE)
+foreach(required IN ITEMS cjsh posix bash zsh)
+    if(NOT required IN_LIST CJSH_ENABLED_DIALECTS)
+        set(mixed_dialects FALSE)
+    endif()
+endforeach()
+
+function(cjsh_add_mixed_fixture name)
+    cmake_parse_arguments(PARSE_ARGV 1 fixture "PROBE" "" "")
+    if(NOT mixed_dialects)
+        foreach(source IN LISTS fixture_UNPARSED_ARGUMENTS)
+            set_property(GLOBAL APPEND PROPERTY CJSH_DIALECT_EXCLUSIONS "${CMAKE_CURRENT_SOURCE_DIR}/${source}")
+        endforeach()
+        return()
+    endif()
+    add_executable(${name} ${fixture_UNPARSED_ARGUMENTS})
+    target_link_libraries(${name} PRIVATE cjsh_core)
+    if(NOT fixture_PROBE)
+        cjsh_add_test(NAME "${name}" COMMAND "${name}")
+        set_tests_properties("${name}" PROPERTIES LABELS "unit")
+    endif()
+endfunction()
+
+cjsh_add_mixed_fixture(
+    completion_tests
+    completions/test_completions.cpp
+    completions/test_completion_globals.cpp
+)
+cjsh_add_mixed_fixture(syntax_highlighting_tests highlighter/test_syntax_highlighting.cpp)
+cjsh_add_mixed_fixture(history_expansion_tests test_history_expansion.cpp)
+cjsh_add_mixed_fixture(agent_mode_tests core/test_agent_mode.cpp)
+cjsh_add_mixed_fixture(function_syntax_tests core/test_function_syntax.cpp)
+cjsh_add_mixed_fixture(loop_syntax_tests core/test_loop_syntax.cpp)
+cjsh_add_mixed_fixture(system_paths_tests core/test_system_paths.cpp)
+cjsh_add_mixed_fixture(file_snapshot_tests core/test_file_snapshot.cpp)
+cjsh_add_mixed_fixture(command_lookup_tests core/test_command_lookup.cpp)
+cjsh_add_mixed_fixture(variable_lookup_tests core/test_variable_lookup.cpp)
+cjsh_add_mixed_fixture(validation_token_tests core/test_validation_tokens.cpp)
+cjsh_add_mixed_fixture(pattern_endpoint_tests core/test_pattern_endpoints.cpp)
+cjsh_add_mixed_fixture(syntax_parser_tests core/test_syntax_parser.cpp)
+cjsh_add_mixed_fixture(arithmetic_expansion_tests core/test_arithmetic_expansion.cpp)
+cjsh_add_mixed_fixture(builtin_option_tests core/test_builtin_options.cpp)
+cjsh_add_mixed_fixture(executor_tests core/test_executor.cpp)
+cjsh_add_mixed_fixture(parameter_expansion_tests core/test_parameter_expansion.cpp)
+cjsh_add_mixed_fixture(utility_function_tests core/test_utility_functions.cpp)
+cjsh_add_mixed_fixture(syntax_validation_probe PROBE core/syntax_validation_probe.cpp)
+if(Python3_Interpreter_FOUND)
+    cjsh_add_mixed_fixture(parser_shadow_probe PROBE rebuild/parser_shadow_probe.cpp)
+endif()
+if(NOT mixed_dialects)
+    return()
+endif()
+
 # Register shell files individually so CTest can schedule them with --parallel.
 file(GLOB CJSH_SHELL_TEST_SCRIPTS CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/shell/test_*.sh")
 foreach(test_script IN LISTS CJSH_SHELL_TEST_SCRIPTS)
@@ -132,135 +372,6 @@ if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
     )
 endif()
 
-add_executable(isocline_behavior_tests "${CMAKE_CURRENT_SOURCE_DIR}/isocline/test_isocline_behavior.c")
-target_link_libraries(isocline_behavior_tests PRIVATE cjsh_isocline)
-
-add_executable(isocline_optimization_tests "${CMAKE_CURRENT_SOURCE_DIR}/isocline/test_isocline_optimizations.c")
-target_link_libraries(isocline_optimization_tests PRIVATE cjsh_isocline)
-
-add_executable(isocline_allocation_tests "${CMAKE_CURRENT_SOURCE_DIR}/isocline/test_allocation_failures.c")
-target_link_libraries(isocline_allocation_tests PRIVATE cjsh_isocline Threads::Threads)
-
-add_executable(isocline_pty_driver "${CMAKE_CURRENT_SOURCE_DIR}/isocline/isocline_pty_driver.c")
-target_link_libraries(isocline_pty_driver PRIVATE cjsh_isocline Threads::Threads)
-
-if(UNIX)
-    add_executable(history_concurrency_driver "${CMAKE_CURRENT_SOURCE_DIR}/isocline/history_concurrency_driver.c")
-    target_link_libraries(history_concurrency_driver PRIVATE cjsh_isocline)
-    add_library(startup_policy_injector SHARED "${CMAKE_CURRENT_SOURCE_DIR}/core/startup_policy_injector.c")
-    target_link_libraries(startup_policy_injector PRIVATE ${CMAKE_DL_LIBS})
-    set_target_properties(startup_policy_injector PROPERTIES PREFIX "")
-    add_executable(lifecycle_probe "${CMAKE_CURRENT_SOURCE_DIR}/core/lifecycle_probe.c")
-    add_executable(terminal_contract_driver "${CMAKE_CURRENT_SOURCE_DIR}/isocline/terminal_contract_driver.c")
-    target_link_libraries(terminal_contract_driver PRIVATE cjsh_isocline)
-    add_library(
-        fg_terminal_race_injector
-        SHARED
-        "${CMAKE_CURRENT_SOURCE_DIR}/core/fg_terminal_race_injector.c"
-    )
-    set_target_properties(fg_terminal_race_injector PROPERTIES PREFIX "")
-    # Only the macOS test uses this injector. The libraries of Linux use other names for some of the
-    # functions that it replaces. Linux builds it for the linter.
-    add_library(syscall_fault_injector SHARED "${CMAKE_CURRENT_SOURCE_DIR}/core/syscall_fault_injector.c")
-    set_target_properties(syscall_fault_injector PROPERTIES PREFIX "")
-endif()
-
-add_executable(
-    completion_tests
-    "${CMAKE_CURRENT_SOURCE_DIR}/completions/test_completions.cpp"
-    "${CMAKE_CURRENT_SOURCE_DIR}/completions/test_completion_globals.cpp"
-)
-target_link_libraries(completion_tests PRIVATE cjsh_core cjsh_isocline)
-
-add_executable(
-    syntax_highlighting_tests
-    "${CMAKE_CURRENT_SOURCE_DIR}/highlighter/test_syntax_highlighting.cpp"
-)
-target_link_libraries(syntax_highlighting_tests PRIVATE cjsh_core cjsh_isocline)
-
-add_executable(
-    history_expansion_tests
-    "${CMAKE_CURRENT_SOURCE_DIR}/test_history_expansion.cpp"
-)
-target_link_libraries(history_expansion_tests PRIVATE cjsh_core cjsh_isocline)
-
-add_executable(agent_mode_tests "${CMAKE_CURRENT_SOURCE_DIR}/core/test_agent_mode.cpp")
-target_link_libraries(agent_mode_tests PRIVATE cjsh_core cjsh_isocline)
-
-add_executable(function_syntax_tests "${CMAKE_CURRENT_SOURCE_DIR}/core/test_function_syntax.cpp")
-target_link_libraries(function_syntax_tests PRIVATE cjsh_core cjsh_isocline)
-
-add_executable(loop_syntax_tests "${CMAKE_CURRENT_SOURCE_DIR}/core/test_loop_syntax.cpp")
-target_link_libraries(loop_syntax_tests PRIVATE cjsh_core cjsh_isocline)
-
-add_executable(system_paths_tests "${CMAKE_CURRENT_SOURCE_DIR}/core/test_system_paths.cpp")
-target_link_libraries(system_paths_tests PRIVATE cjsh_core cjsh_isocline)
-
-add_executable(file_snapshot_tests "${CMAKE_CURRENT_SOURCE_DIR}/core/test_file_snapshot.cpp")
-target_link_libraries(file_snapshot_tests PRIVATE cjsh_core cjsh_isocline)
-
-add_executable(command_lookup_tests "${CMAKE_CURRENT_SOURCE_DIR}/core/test_command_lookup.cpp")
-target_link_libraries(command_lookup_tests PRIVATE cjsh_core cjsh_isocline)
-
-add_executable(variable_lookup_tests "${CMAKE_CURRENT_SOURCE_DIR}/core/test_variable_lookup.cpp")
-target_link_libraries(variable_lookup_tests PRIVATE cjsh_core cjsh_isocline)
-
-add_executable(validation_token_tests "${CMAKE_CURRENT_SOURCE_DIR}/core/test_validation_tokens.cpp")
-target_link_libraries(validation_token_tests PRIVATE cjsh_core cjsh_isocline)
-
-add_executable(pattern_endpoint_tests "${CMAKE_CURRENT_SOURCE_DIR}/core/test_pattern_endpoints.cpp")
-target_link_libraries(pattern_endpoint_tests PRIVATE cjsh_core cjsh_isocline)
-
-add_executable(syntax_parser_tests "${CMAKE_CURRENT_SOURCE_DIR}/core/test_syntax_parser.cpp")
-target_link_libraries(syntax_parser_tests PRIVATE cjsh_core)
-
-add_executable(arithmetic_expansion_tests core/test_arithmetic_expansion.cpp)
-target_link_libraries(arithmetic_expansion_tests PRIVATE cjsh_core)
-
-add_executable(builtin_option_tests core/test_builtin_options.cpp)
-target_link_libraries(builtin_option_tests PRIVATE cjsh_core)
-
-add_executable(executor_tests core/test_executor.cpp)
-target_link_libraries(executor_tests PRIVATE cjsh_core)
-
-add_executable(parameter_expansion_tests core/test_parameter_expansion.cpp)
-target_link_libraries(parameter_expansion_tests PRIVATE cjsh_core)
-
-add_executable(utility_function_tests core/test_utility_functions.cpp)
-target_link_libraries(utility_function_tests PRIVATE cjsh_core)
-
-add_executable(syntax_validation_probe "${CMAKE_CURRENT_SOURCE_DIR}/core/syntax_validation_probe.cpp")
-target_link_libraries(syntax_validation_probe PRIVATE cjsh_core cjsh_isocline)
-
-foreach(suite IN ITEMS
-        isocline_behavior_tests
-        isocline_optimization_tests
-        isocline_allocation_tests
-        completion_tests
-        syntax_highlighting_tests
-        history_expansion_tests
-        agent_mode_tests
-        function_syntax_tests
-        loop_syntax_tests
-        system_paths_tests
-        file_snapshot_tests
-        command_lookup_tests
-        variable_lookup_tests
-        validation_token_tests
-        syntax_parser_tests
-        pattern_endpoint_tests
-        arithmetic_expansion_tests
-        builtin_option_tests
-        executor_tests
-        parameter_expansion_tests
-        utility_function_tests)
-    cjsh_add_test(NAME "${suite}" COMMAND "${suite}")
-    set_tests_properties("${suite}" PROPERTIES LABELS "unit")
-endforeach()
-
-# The allocation suite drives the editor through a PTY, even on a host with TERM=dumb.
-set_property(TEST isocline_allocation_tests APPEND PROPERTY ENVIRONMENT "TERM=xterm-256color")
-
 if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
     set_property(
         TEST executor_tests shell.test_printf_comprehensive APPEND PROPERTY ENVIRONMENT
@@ -296,8 +407,6 @@ cjsh_add_test(
 set_tests_properties(parser_multiline_parse_tests PROPERTIES TIMEOUT 30)
 
 if(Python3_Interpreter_FOUND)
-    add_executable(parser_shadow_probe "${CMAKE_CURRENT_SOURCE_DIR}/rebuild/parser_shadow_probe.cpp")
-    target_link_libraries(parser_shadow_probe PRIVATE cjsh_core)
     target_include_directories(parser_shadow_probe PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/core")
     cjsh_add_test(
         NAME syntax_tree_input_tests
@@ -342,66 +451,11 @@ if(Python3_Interpreter_FOUND)
                          shell_isolation_tests oils_runner_tests
                          PROPERTIES LABELS "tooling")
 
-    cjsh_add_test(NAME bash.differential
-        COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/bash/test_bash_mode.py"
-                $<TARGET_FILE:cjsh>)
-    set_tests_properties(bash.differential PROPERTIES SKIP_RETURN_CODE 77 LABELS "bash")
-    cjsh_add_test(NAME bash.recorded
-        COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/bash/test_recorded_cases.py"
-                $<TARGET_FILE:cjsh> "${CMAKE_CURRENT_SOURCE_DIR}/bash/bash_cases.txt" --dialect bash)
-    cjsh_add_test(NAME native.recorded
-        COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/bash/test_recorded_cases.py"
-                $<TARGET_FILE:cjsh> "${CMAKE_CURRENT_SOURCE_DIR}/bash/cjsh_cases.txt")
-    set_tests_properties(bash.recorded PROPERTIES LABELS "bash")
-    foreach(plugin hooks starship oh-my-posh zoxide starship+zoxide oh-my-posh+zoxide)
-        cjsh_add_test(NAME bash.${plugin}
-            COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/bash/test_bash_plugins.py"
-                    $<TARGET_FILE:cjsh> "${plugin}")
-        set_tests_properties(bash.${plugin} PROPERTIES SKIP_RETURN_CODE 77 LABELS "bash")
-    endforeach()
-    if(UNIX)
-        foreach(plugin atuin starship zoxide fzf oh-my-posh direnv
-                       atuin.picker fzf.picker zoxide.picker)
-            cjsh_add_test(NAME zsh.${plugin}
-                COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/zsh/test_zsh_plugins.py"
-                        $<TARGET_FILE:cjsh> "${plugin}")
-            set_tests_properties(zsh.${plugin} PROPERTIES SKIP_RETURN_CODE 77 LABELS "zsh"
-                ENVIRONMENT "TERM=xterm-256color")
-        endforeach()
-        cjsh_add_test(NAME zsh.completion
-            COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/zsh/test_zsh_completion.py"
-                    $<TARGET_FILE:cjsh>)
-        set_tests_properties(zsh.completion PROPERTIES LABELS "zsh" ENVIRONMENT "TERM=xterm-256color")
-        cjsh_add_test(NAME zsh.history
-            COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/zsh/test_zsh_history.py"
-                    $<TARGET_FILE:cjsh>)
-        set_tests_properties(zsh.history PROPERTIES LABELS "zsh" ENVIRONMENT "TERM=xterm-256color")
-        cjsh_add_test(NAME zsh.widgets
-            COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/zsh/test_zsh_widgets.py"
-                    $<TARGET_FILE:cjsh>)
-        set_tests_properties(zsh.widgets PROPERTIES LABELS "zsh" ENVIRONMENT "TERM=xterm-256color")
-        cjsh_add_test(NAME zsh.prompts
-            COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/zsh/test_zsh_prompts.py"
-                    $<TARGET_FILE:cjsh>)
-        set_tests_properties(zsh.prompts PROPERTIES LABELS "zsh" ENVIRONMENT "TERM=xterm-256color")
-        cjsh_add_test(NAME zsh.hooks
-            COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/zsh/test_zsh_hooks.py"
-                    $<TARGET_FILE:cjsh>)
-        set_tests_properties(zsh.hooks PROPERTIES LABELS "zsh" ENVIRONMENT "TERM=xterm-256color")
-        cjsh_add_test(NAME bash.readline_interactive
-            COMMAND "${Python3_EXECUTABLE}"
-                    "${CMAKE_CURRENT_SOURCE_DIR}/bash/test_bash_readline_interactive.py"
-                    $<TARGET_FILE:cjsh>)
-        set_tests_properties(bash.readline_interactive PROPERTIES
-            LABELS "bash"
-            ENVIRONMENT "TERM=xterm-256color")
-    endif()
-
+    cjsh_add_test(NAME dialect.recorded
+        COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/core/test_recorded_cases.py"
+                $<TARGET_FILE:cjsh> "${CMAKE_CURRENT_SOURCE_DIR}/bash/mixed_cases.txt")
     cjsh_add_test(NAME shell_dialect_tests
         COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/core/test_shell_dialect.py"
-                $<TARGET_FILE:cjsh>)
-    cjsh_add_test(NAME scoped_dialect.core
-        COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/core/test_scoped_dialects.py"
                 $<TARGET_FILE:cjsh>)
     if(UNIX)
         foreach(scoped_group hooks starship+zoxide_bash oh-my-posh+zoxide_bash zoxide_posix fzf)
@@ -417,16 +471,6 @@ if(Python3_Interpreter_FOUND)
     cjsh_add_test(NAME time_test_dialect_tests
         COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/core/test_time_test_binaries.py"
                 $<TARGET_FILE:cjsh>)
-    foreach(category core expansion errors restrictions builtins invocation)
-        cjsh_add_test(NAME posix.${category}
-            COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/posix/test_posix_mode.py"
-                    $<TARGET_FILE:cjsh> "${category}")
-        set_tests_properties(posix.${category} PROPERTIES LABELS "posix")
-    endforeach()
-    cjsh_add_test(NAME posix.interactive
-        COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/posix/test_posix_interactive.py"
-                "$<TARGET_FILE:cjsh>")
-    set_tests_properties(posix.interactive PROPERTIES LABELS "posix")
     cjsh_add_test(NAME syntax_regression_tests
         COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/core/test_syntax_regressions.py"
                 $<TARGET_FILE:cjsh> $<TARGET_FILE:syntax_validation_probe>)
@@ -437,9 +481,6 @@ if(Python3_Interpreter_FOUND)
         cjsh_add_test(NAME history_expansion_interactive_tests
             COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/core/test_history_expansion_interactive.py"
                     $<TARGET_FILE:cjsh>)
-        cjsh_add_test(NAME history_concurrency_tests
-            COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/isocline/test_history_concurrency.py"
-                    $<TARGET_FILE:history_concurrency_driver>)
         cjsh_add_test(NAME batch2_interactive_tests
             COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/core/test_batch2_interactive.py"
                     $<TARGET_FILE:cjsh>)
@@ -470,13 +511,6 @@ if(Python3_Interpreter_FOUND)
                     $<TARGET_FILE:cjsh>
         )
     endif()
-    if(UNIX)
-        cjsh_add_test(
-            NAME isocline_terminal_contract_tests
-            COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/isocline/test_terminal_contract.py"
-                    $<TARGET_FILE:terminal_contract_driver>
-        )
-    endif()
     cjsh_add_test(
         NAME read_file_position_tests
         COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/core/test_read_file_position.py"
@@ -493,58 +527,13 @@ if(Python3_Interpreter_FOUND)
                 $<TARGET_FILE:cjsh>
     )
 
-    # The PTY cases mostly wait for output, so six parts run in parallel.
-    # Keep the count equal to len(PARTS) in test_isocline_pty.py. The script rejects another count.
-    set(_pty_parts 6)
-    set(_pty_tests)
-    foreach(_part RANGE 1 ${_pty_parts})
-        cjsh_add_test(
-            NAME isocline_pty_integration_tests.${_part}
-            COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/isocline/test_isocline_pty.py"
-                    $<TARGET_FILE:isocline_pty_driver> ${_part}/${_pty_parts}
-        )
-        set_tests_properties(isocline_pty_integration_tests.${_part} PROPERTIES COST 40)
-        list(APPEND _pty_tests isocline_pty_integration_tests.${_part})
-    endforeach()
-
-    cjsh_add_test(
-        NAME isocline_optimization_pty_tests
-        COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/isocline/test_isocline_optimizations.py"
-                $<TARGET_FILE:isocline_pty_driver>
-    )
-
-    cjsh_add_test(
-        NAME isocline_menu_scrollbar_tests
-        COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/isocline/test_menu_scrollbars.py"
-                $<TARGET_FILE:isocline_pty_driver>
-    )
-
-    cjsh_add_test(
-        NAME isocline_input_scrollbar_tests
-        COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/isocline/test_input_scrollbars.py"
-                $<TARGET_FILE:isocline_pty_driver>
-    )
-
-    cjsh_add_test(
-        NAME build_system_configuration_tests
-        COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/build_system/test_build_system.py"
-                "${CMAKE_SOURCE_DIR}"
-    )
-    set_tests_properties(build_system_configuration_tests PROPERTIES PROCESSORS 4)
-
     cjsh_add_test(
         NAME interactive_shutdown_hangup_tests
         COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/core/test_interactive_shutdown.py"
                 $<TARGET_FILE:cjsh>
     )
 
-    # These suites require the control sequences that TERM=dumb disables.
-    set_tests_properties(
-        ${_pty_tests} isocline_optimization_pty_tests
-        isocline_menu_scrollbar_tests isocline_input_scrollbar_tests
-        interactive_shutdown_hangup_tests
-        PROPERTIES ENVIRONMENT "TERM=xterm-256color"
-    )
+    set_tests_properties(interactive_shutdown_hangup_tests PROPERTIES ENVIRONMENT "TERM=xterm-256color")
 
     cjsh_add_test(
         NAME agent_mode_interactive_tests

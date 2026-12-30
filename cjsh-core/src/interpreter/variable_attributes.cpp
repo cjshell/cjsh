@@ -113,14 +113,15 @@ void VariableManager::set_variable_attribute(const std::string& name, std::uint1
     if (bits == AttrNone) {
         attrs_map->erase(name);
     }
-    if (enable && config::is_zsh_mode() && (mask & AttrUnique) != 0) {
+    if (enable && config::dialect_policy().variables.typeset_attributes &&
+        (mask & AttrUnique) != 0) {
         const size_t frame =
             local_scope && !force_global ? find_local_frame(name) : local_variable_stack.size();
-        if (frame < local_variable_stack.size() && !zsh_parameter_local(name)) {
+        if (frame < local_variable_stack.size() && !parameter_local(name)) {
             return;
         }
         if (name == "argv") {
-            auto arguments = zsh_arguments();
+            auto arguments = positional_array();
             finish_indexed_assignment(name, frame, arguments);
             return;
         }
@@ -128,8 +129,8 @@ void VariableManager::set_variable_attribute(const std::string& name, std::uint1
             frame < local_variable_stack.size() ? get_local_array(name) : get_global_array(name);
         if (array != nullptr) {
             finish_indexed_assignment(name, frame, *array);
-        } else if (const auto tie = zsh_tie(name, frame); tie && name == tie->scalar) {
-            auto& elements = tie->global_special() ? *zsh_special_array(tie->array, true)
+        } else if (const auto tie = parameter_tie(name, frame); tie && name == tie->scalar) {
+            auto& elements = tie->global_special() ? *special_array(tie->array, true)
                                                    : (frame < local_array_stack.size()
                                                           ? local_array_stack[frame]
                                                           : global_array_variables)[tie->array];
@@ -186,8 +187,8 @@ std::uint16_t VariableManager::attributes_for_frame(const std::string& name, siz
                                                                   : global_variable_attributes;
     const auto it = attributes.find(name);
     auto bits = it == attributes.end() ? AttrNone : it->second;
-    if ((config::is_zsh_dimension(name) || config::is_zsh_id(name) ||
-         (config::is_zsh_mode() && (name == "HISTSIZE" || name == "SAVEHIST"))) &&
+    if ((config::is_terminal_dimension(name) || config::is_identity_parameter(name) ||
+         (config::active_profile().history && (name == "HISTSIZE" || name == "SAVEHIST"))) &&
         !(bits & AttrOrdinary)) {
         bits |= AttrInteger;
     }
@@ -200,7 +201,8 @@ std::string VariableManager::transform_scalar(const std::string& name, size_t fr
     std::optional<double> number;
     int base = 0;
     auto text = transform_assigned_value(name, frame, current, value, append, &number, &base);
-    const bool infer_width = config::is_zsh_mode() && !text.empty() &&
+    const bool infer_width = config::dialect_policy().variables.typeset_attributes &&
+                             !text.empty() &&
                              (attributes_for_frame(name, frame) & AttrJustify) != 0;
     if (number || base || infer_width) {
         auto& values =
@@ -280,12 +282,13 @@ std::string VariableManager::transform_assigned_value(const std::string& name, s
             append ? static_cast<long long>(static_cast<unsigned long long>(evaluate(current)) +
                                             static_cast<unsigned long long>(rhs))
                    : rhs;
-        if (result <= 0 && config::is_zsh_dimension(name) && !(attrs & AttrOrdinary)) {
-            if (int size = shell->zsh.terminal.dimension(name); size > 0) {
+        if (result <= 0 && config::is_terminal_dimension(name) && !(attrs & AttrOrdinary)) {
+            if (int size = shell->dialect_state.terminal.dimension(name); size > 0) {
                 result = size;
             }
         }
-        if (result <= 0 && config::is_zsh_mode() && !(attrs & AttrOrdinary)) {
+        if (result <= 0 && config::dialect_policy().variables.typeset_attributes &&
+            !(attrs & AttrOrdinary)) {
             if (name == "HISTSIZE") {
                 result = 1;
             } else if (name == "SAVEHIST") {
@@ -297,7 +300,7 @@ std::string VariableManager::transform_assigned_value(const std::string& name, s
         out = append ? (current + value) : value;
     }
     // Zsh stores the original spelling. Only scalar expansion and export change the case.
-    if (config::is_zsh_mode()) {
+    if (config::dialect_policy().variables.typeset_attributes) {
         return out;
     }
     return apply_case(std::move(out), attrs);

@@ -81,6 +81,19 @@ constexpr std::array<BuiltinEntry, 2> kBuiltins = {{
 """,
                 encoding="utf-8",
             )
+            module = root / "cjsh-core/src/dialect/modules/example/builtin"
+            module.mkdir(parents=True)
+            (module / "example.cpp").write_text(
+                'constexpr std::array<BuiltinEntry, 2> kBuiltins = {{\n'
+                '    {"gamma", [] { return help(\n'
+                '        {"Usage: gamma", "Show gamma."}); }, 0},\n'
+                '    {"delta", nullptr, 0},\n}};\n',
+                encoding="utf-8",
+            )
+            (module / "builtin-examples.yml").write_text(
+                '"gamma": ["gamma", "Returns 0."]\n"epsilon": ["epsilon", "Returns 0."]\n',
+                encoding="utf-8",
+            )
             (root / "docs/hooks").mkdir(parents=True)
             (root / "docs/hooks/builtin-examples.yml").write_text(
                 '"alpha": ["alpha", "Returns 0."]\n"stale": ["stale", "Returns 0."]\n',
@@ -96,8 +109,8 @@ constexpr std::array<BuiltinEntry, 2> kBuiltins = {{
             )
 
             result = audit.audit_docs(root)
-            self.assertEqual(result["missing_builtin_examples"], ["beta"])
-            self.assertEqual(result["extra_builtin_examples"], ["stale"])
+            self.assertEqual(result["missing_builtin_examples"], ["beta", "delta"])
+            self.assertEqual(result["extra_builtin_examples"], ["epsilon", "stale"])
             self.assertEqual(result["broken_links"], ["README.md:1: docs/missing.md"])
             self.assertTrue(result["changelog_has_release_heading"])
 

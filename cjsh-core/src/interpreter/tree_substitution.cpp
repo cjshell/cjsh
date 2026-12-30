@@ -49,10 +49,10 @@
 #include "builtin.h"
 #include "cjsh_filesystem.h"
 #include "control_flow.h"
+#include "dialect_syntax.h"
 #include "error_out.h"
 #include "exec.h"
 #include "function_ref.h"
-#include "grammar_rules.h"
 #include "interpreter.h"
 #include "interpreter_error.h"
 #include "numeric_utils.h"
@@ -155,7 +155,7 @@ std::string arithmetic_text(std::string_view source, size_t begin, size_t end) {
 }
 
 std::string substitution_output(std::string value) {
-    if (!config::is_zsh_mode()) {
+    if (!config::dialect_policy().expansion.retain_nul) {
         const auto nul = std::remove(value.begin(), value.end(), '\0');
         if (nul != value.end()) {
             value.erase(nul, value.end());
@@ -188,7 +188,8 @@ std::string_view ShellScriptInterpreter::substitution_text(const syntax::WordPar
 // A second read can change the body if an alias applies or a newline separates commands.
 ShellScriptInterpreter::SubstitutionRead ShellScriptInterpreter::substitution_read(
     const syntax::List& body, std::string_view text) {
-    if (config::is_native_mode() || !shell->get_shell_option(ShellOption::ExpandAliases)) {
+    if (config::dialect_policy().expansion.expand_command_aliases ||
+        !shell->get_shell_option(ShellOption::ExpandAliases)) {
         return SubstitutionRead::Tree;
     }
     if (parser->has_aliases()) {
@@ -450,7 +451,8 @@ bool ShellScriptInterpreter::try_inline_substitution(const syntax::List& body,
     }
     if (name == "echo") {
         static const std::string kPosixlyCorrect = "POSIXLY_CORRECT";
-        if (!config::is_zsh_mode() && !cjsh_env::shell_variable_is_set(kPosixlyCorrect) &&
+        if (!config::dialect_policy().builtin.echo_escapes &&
+            !cjsh_env::shell_variable_is_set(kPosixlyCorrect) &&
             (args.size() != 2 || (args[1] != "--help" && args[1] != "-h"))) {
             bool append_newline = true;
             bool interpret_escapes = false;
@@ -521,9 +523,9 @@ bool ShellScriptInterpreter::try_spawn_substitution(const syntax::List& body,
         command.words.empty()) {
         return false;
     }
-    if (config::is_posix_mode() && !skip_validation_mode &&
-        (posix_tree_issue(body, source, false).has_value() ||
-         posix_pipeline_issue(*pipeline, source, true, true).has_value())) {
+    const auto* validation = config::active_profile().grammar.validation;
+    if (validation && !skip_validation_mode &&
+        (validation->list(body, source) || validation->pipeline(*pipeline, source, true))) {
         return false;
     }
 
@@ -578,7 +580,7 @@ bool ShellScriptInterpreter::try_spawn_substitution(const syntax::List& body,
                     if (part_idx == 0 && !raw.empty() && raw.front() == '~') {
                         return false;
                     }
-                    if (split_and_glob && (syntax::may_have_zsh_pattern(raw) ||
+                    if (split_and_glob && (syntax::may_have_extended_pattern(raw) ||
                                            raw.find_first_of("*?[{}") != std::string_view::npos)) {
                         return false;
                     }
@@ -750,7 +752,7 @@ bool ShellScriptInterpreter::try_spawn_substitution(const syntax::List& body,
 bool ShellScriptInterpreter::expand_arithmetic_text(const std::vector<syntax::WordPart>& parts,
                                                     std::string_view source, size_t begin,
                                                     size_t end, std::string& out) {
-    const bool native = config::is_native_mode();
+    const bool native = config::dialect_policy().expansion.preserve_substitution_quotes;
     const auto keep_quotes = [&] {
         return !native ||
                std::count(out.begin(), out.end(), '[') > std::count(out.begin(), out.end(), ']');
@@ -865,7 +867,8 @@ int ShellScriptInterpreter::execute_nofork_substitution(
                 shell->set_shell_option(ShellOption::Errexit, errexit);
             }
         } scope{*this, shell->get_shell_option(ShellOption::Errexit)};
-        if (config::is_bash_mode() && !shell->get_shell_option(ShellOption::InheritErrexit)) {
+        if (config::dialect_policy().execution.clear_substitution_errexit &&
+            !shell->get_shell_option(ShellOption::InheritErrexit)) {
             shell->set_shell_option(ShellOption::Errexit, false);
         }
         if (substitution.reply_capture) {

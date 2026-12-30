@@ -121,7 +121,7 @@ bool evaluate_unary_operator(const std::string& op, const std::string& arg) {
         if (stat(arg.c_str(), &st) != 0) {
             return false;
         }
-        if (config::is_zsh_mode()) {
+        if (config::dialect_policy().builtin.strict_test_operands) {
             return st.st_mtime >= st.st_atime;
         }
 #ifdef __APPLE__
@@ -149,10 +149,11 @@ std::optional<bool> evaluate_file_comparison(const std::string& left, const std:
     }
     struct stat left_stat{}, right_stat{};
     if (stat(left.c_str(), &left_stat) != 0) {
-        return !config::is_zsh_mode() && op == "-ot" && stat(right.c_str(), &right_stat) == 0;
+        return !config::dialect_policy().builtin.strict_test_operands && op == "-ot" &&
+               stat(right.c_str(), &right_stat) == 0;
     }
     if (stat(right.c_str(), &right_stat) != 0) {
-        return !config::is_zsh_mode() && op == "-nt";
+        return !config::dialect_policy().builtin.strict_test_operands && op == "-nt";
     }
     if (op == "-ef") {
         return left_stat.st_dev == right_stat.st_dev && left_stat.st_ino == right_stat.st_ino;

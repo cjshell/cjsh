@@ -113,8 +113,10 @@ void Shell::clear_hooks(HookType hook_type) {
     hooks[to_index(hook_type)].clear();
 }
 
-int Shell::execute_zsh_hooks(const std::string& event, const std::vector<std::string>& arguments) {
-    if (!config::is_zsh_mode() || !interpreter) {
+int Shell::execute_dialect_hooks(const std::string& event,
+                                 const std::vector<std::string>& arguments) {
+    const auto* suffix = config::active_profile().hooks.array_suffix;
+    if (!interpreter) {
         return 0;
     }
     const pipeline_status_utils::ScopedStatus saved_status;
@@ -134,7 +136,10 @@ int Shell::execute_zsh_hooks(const std::string& event, const std::vector<std::st
     invoke(event);
     // The direct hook can change the array. Later callbacks use the same snapshot.
     const auto& variables = interpreter->get_variable_manager();
-    const auto array = event + "_functions";
+    if (!suffix) {
+        return result;
+    }
+    const auto array = event + suffix;
     if (variables.is_indexed_array(array)) {
         for (const auto& entry : variables.get_array_entries(array)) {
             invoke(entry.second);
@@ -148,8 +153,8 @@ int Shell::execute_zsh_hooks(const std::string& event, const std::vector<std::st
 void Shell::execute_hooks(HookType hook_type, const std::vector<std::string>& arguments) {
     // a hook may add or remove hooks, so iterate over a copy.
     auto hook_list = hooks[to_index(hook_type)];
-    if (config::is_zsh_mode() && hook_type != HookType::Idle) {
-        (void)execute_zsh_hooks(kHookTypeDescriptors[to_index(hook_type)].name, arguments);
+    if (config::active_profile().hooks.array_suffix && hook_type != HookType::Idle) {
+        (void)execute_dialect_hooks(kHookTypeDescriptors[to_index(hook_type)].name, arguments);
     }
     if (hook_list.empty()) {
         return;

@@ -27,6 +27,8 @@
 */
 
 #include "expansion_engine.h"
+#include "dialect_expansion.h"
+#include "dialect_syntax.h"
 
 #include <dirent.h>
 #include <fnmatch.h>
@@ -54,7 +56,6 @@
 #include <utility>
 #include <vector>
 
-#include "grammar_rules.h"
 #include "interpreter_error.h"
 #include "parser_utils.h"
 #include "pattern_matcher.h"
@@ -78,7 +79,7 @@ bool has_zsh_pattern(std::string_view text) {
             escaped = true;
         } else if (ch == '\x1f') {
             escaped = true;
-        } else if ((ch == '<' && groups && syntax::zsh_number_pattern_size(text.substr(i))) ||
+        } else if ((ch == '<' && groups && syntax::number_pattern_size(text.substr(i))) ||
                    ((ch == '#' || ch == '^' || (ch == '~' && i != 0 && i + 1 < text.size())) &&
                     shell && shell->get_shell_option(ShellOption::Extglob))) {
             return true;
@@ -266,7 +267,7 @@ bool component_has_wildcards(const std::string& text) {
 }
 
 bool component_has_extglob(const std::string& text) {
-    if (config::dialect_policy().zsh_globbing && has_zsh_pattern(text)) {
+    if (config::dialect_policy().expansion.qualified_globs && has_zsh_pattern(text)) {
         return true;
     }
     if (!config::extglob_enabled) {
@@ -347,9 +348,9 @@ ParsedGlobPattern parse_glob_pattern(const std::string& pattern, bool globstar) 
         const size_t end = std::min(pattern.find('/', pos), pattern.size());
         const size_t next = std::min(pattern.find_first_not_of('/', end), pattern.size());
         // Zsh recurses for **/ and treats a final ** as a single *.
-        append_component(
-            parsed, pattern.substr(pos, end - pos), pattern.substr(end, next - end),
-            globstar && (end < pattern.size() || !config::dialect_policy().zsh_globbing));
+        append_component(parsed, pattern.substr(pos, end - pos), pattern.substr(end, next - end),
+                         globstar && (end < pattern.size() ||
+                                      !config::dialect_policy().expansion.qualified_globs));
         pos = next;
     }
     return parsed;
@@ -407,7 +408,7 @@ void append_tree(const std::string& head, const GlobComponent& globstar,
         std::error_code type_ec;
         const bool is_dir = entry.is_directory(type_ec);
         const bool link = is_dir && entry.is_symlink(type_ec);
-        if ((is_dir && (!link || !config::dialect_policy().zsh_globbing)) ||
+        if ((is_dir && (!link || !config::dialect_policy().expansion.qualified_globs)) ||
             globstar.after.empty()) {
             matches.push_back(head + name + globstar.after);
         }
@@ -456,8 +457,8 @@ void walk_pattern(const ParsedGlobPattern& pattern, size_t index, const std::str
             // The walk does not go below a symbolic link to a directory. After a directory
             // prefix, the link itself is a match, as in bash.
             const bool link = entry.is_symlink(type_ec);
-            if (!link ||
-                (!config::dialect_policy().zsh_globbing && (index > 0 || !pattern.root.empty()))) {
+            if (!link || (!config::dialect_policy().expansion.qualified_globs &&
+                          (index > 0 || !pattern.root.empty()))) {
                 walk_pattern(pattern, index + (link ? 1 : 0), head + name + '/', matches, opts);
             }
         });
@@ -600,7 +601,7 @@ std::optional<BraceRange> parse_brace_range(const std::string& text, const Shell
     const auto first = text.substr(0, dots);
     const auto last = text.substr(dots + 2, next - (dots + 2));
     const auto step = next == std::string::npos ? std::string{} : text.substr(next + 2);
-    const bool zsh = config::is_zsh_mode();
+    const bool zsh = config::dialect_policy().expansion.extended_brace_ranges;
 
     const auto number = [zsh](const std::string& value, long long& result) {
         if (value.empty() || std::isspace(static_cast<unsigned char>(value.front())) != 0 ||
@@ -704,7 +705,7 @@ std::optional<size_t> ExpansionEngine::brace_range_size(std::string_view text) c
 }
 
 std::vector<std::string> ExpansionEngine::expand_braces(const std::string& pattern) {
-    if (!config::dialect_policy().brace_expansion ||
+    if (!config::dialect_policy().expansion.brace_expansion ||
         (shell && !shell->get_shell_option(ShellOption::BraceExpand))) {
         return {pattern};
     }
@@ -758,7 +759,8 @@ std::vector<std::string> ExpansionEngine::expand_braces_impl(const std::string& 
                                                   shell);
                         }
                         if (group.comma || candidate ||
-                            (pos > group.open + 1 && config::is_zsh_mode() && shell &&
+                            (pos > group.open + 1 &&
+                             config::dialect_policy().expansion.extended_brace_ranges && shell &&
                              shell->get_shell_option(ShellOption::BraceCcl))) {
                             selected = group;
                             range = candidate;
@@ -917,8 +919,16 @@ std::vector<std::string> ExpansionEngine::expand_braces_impl(const std::string& 
 }
 
 // Compare digit runs by magnitude without converting them to a machine integer.
-bool ExpansionEngine::zsh_sort_less(std::string_view left, std::string_view right, bool numeric,
-                                    bool ignore_case) {
+std::string ExpansionEngine::apply_modifiers(std::string value, std::string_view modifiers,
+                                             ModifierSource source) {
+    if (const auto* expansion = config::active_profile().expansion) {
+        return expansion->modify(std::move(value), modifiers, source);
+    }
+    return value;
+}
+
+bool ExpansionEngine::glob_sort_less(std::string_view left, std::string_view right, bool numeric,
+                                     bool ignore_case) {
     const auto number = [](std::string_view& value) {
         const auto digits = value.substr(0, value.find_first_not_of("0123456789"));
         value.remove_prefix(digits.size());
@@ -963,10 +973,10 @@ std::vector<std::string> ExpansionEngine::expand_wildcards(const std::string& pa
         result.push_back(pattern);
         return result;
     }
-    const auto policy = config::dialect_policy();
-    if (policy.zsh_globbing &&
-        ((!config::extglob_enabled && syntax::has_zsh_ksh_glob_operator(pattern)) ||
-         syntax::has_zsh_unclosed_glob_bracket(pattern))) {
+    const auto& policy = config::dialect_policy();
+    if (policy.expansion.qualified_globs &&
+        ((!config::extglob_enabled && syntax::has_extglob_operator(pattern)) ||
+         syntax::has_unclosed_glob_bracket(pattern))) {
         if (shell != nullptr && !shell->get_shell_option(ShellOption::BadPattern)) {
             return {pattern};
         }
@@ -1028,17 +1038,18 @@ std::vector<std::string> ExpansionEngine::expand_wildcards(const std::string& pa
             break;
         }
     }
-    if (policy.zsh_globbing && has_zsh_pattern(pattern)) {
+    if (policy.expansion.qualified_globs && has_zsh_pattern(pattern)) {
         has_wildcards = true;
     }
 
     std::string unescaped = remove_escape_markers(pattern);
-    syntax::ZshGlobQualifiers qualifiers;
+    syntax::GlobQualifiers qualifiers;
     size_t pattern_size = pattern.size();
-    if (policy.zsh_globbing && (!shell || !shell->get_shell_option(ShellOption::ShGlob))) {
+    if (policy.expansion.qualified_globs &&
+        (!shell || !shell->get_shell_option(ShellOption::ShGlob))) {
         const size_t open = pattern.rfind('(');
         if (open != std::string::npos) {
-            if (auto parsed = syntax::zsh_glob_qualifiers(std::string_view(pattern).substr(open))) {
+            if (auto parsed = syntax::glob_qualifiers(std::string_view(pattern).substr(open))) {
                 qualifiers = std::move(*parsed);
                 pattern_size = open;
             }
@@ -1052,7 +1063,8 @@ std::vector<std::string> ExpansionEngine::expand_wildcards(const std::string& pa
 
     // A top-level Zsh exclusion matches the complete path, including directory separators.
     std::vector<std::string> excluded_paths;
-    if (policy.zsh_globbing && shell && shell->get_shell_option(ShellOption::Extglob) &&
+    if (policy.expansion.qualified_globs && shell &&
+        shell->get_shell_option(ShellOption::Extglob) &&
         matching_pattern.find('~') != std::string::npos) {
         auto parts = split_pattern_list(matching_pattern, '~');
         if (parts.size() > 1 && !parts.front().empty() && !parts.back().empty()) {
@@ -1069,7 +1081,7 @@ std::vector<std::string> ExpansionEngine::expand_wildcards(const std::string& pa
     const bool failglob_enabled =
         non_posix && shell != nullptr && shell->get_shell_option(ShellOption::Failglob);
     const std::string globignore =
-        policy.bash_dynamic_vars ? cjsh_env::active_globignore() : std::string{};
+        policy.expansion.globignore ? cjsh_env::active_globignore() : std::string{};
     const bool has_globignore = !globignore.empty();
     const bool globasciiranges_enabled =
         shell != nullptr && shell->get_shell_option(ShellOption::Globasciiranges);
@@ -1082,7 +1094,7 @@ std::vector<std::string> ExpansionEngine::expand_wildcards(const std::string& pa
         globskipdots_enabled, globasciiranges_enabled, qualifiers.order == 'N'};
 
     auto finish_no_match = [&]() -> std::vector<std::string> {
-        if (failglob_enabled && !(policy.zsh_globbing && nullglob_enabled)) {
+        if (failglob_enabled && !(policy.expansion.qualified_globs && nullglob_enabled)) {
             throw InterpreterError("no match: " + unescaped, InterpreterError::Kind::GlobNoMatch);
         }
         if (nullglob_enabled) {
@@ -1150,14 +1162,14 @@ std::vector<std::string> ExpansionEngine::expand_wildcards(const std::string& pa
                 return finish_no_match();
             }
         }
-        if (policy.zsh_globbing) {
+        if (policy.expansion.qualified_globs) {
             // Zsh applies modifiers before it sorts or selects the results.
             const bool numeric = qualifiers.numeric.value_or(
                 shell && shell->get_shell_option(ShellOption::NumericGlobSort));
             const auto modify = [&](std::string& path) {
                 if (!qualifiers.modifiers.empty()) {
-                    path =
-                        zsh_modifiers(std::move(path), qualifiers.modifiers, ModifierSource::Glob);
+                    path = apply_modifiers(std::move(path), qualifiers.modifiers,
+                                           ModifierSource::Glob);
                 }
             };
             if (qualifiers.order == 'm') {
@@ -1181,7 +1193,7 @@ std::vector<std::string> ExpansionEngine::expand_wildcards(const std::string& pa
                 if (qualifiers.order == 'n' && (numeric || !qualifiers.modifiers.empty())) {
                     std::sort(candidates.begin(), candidates.end(),
                               [&](const auto& a, const auto& b) {
-                                  return numeric ? zsh_sort_less(a, b, true, false)
+                                  return numeric ? glob_sort_less(a, b, true, false)
                                                  : std::strcoll(a.c_str(), b.c_str()) < 0;
                               });
                 }

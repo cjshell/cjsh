@@ -1,0 +1,39 @@
+=== Define and remove global and suffix aliases
+alias -g foo=foo1
+alias -s bar=bar2
+alias plain="hello world"
+alias -L
+alias -Ls
+unalias -m "f*"
+alias +
+alias +s
+--- 0
+alias -g foo=foo1
+alias plain='hello world'
+alias -s bar=bar2
+plain
+bar
+=== Select a word and replace array elements by search and by range
+s="one two three"
+print -r -- "${s[(w)2]}"
+a=(red blue green)
+a[(i)blue]=navy
+print -r -- "${a[2,3]}"
+a[1,2]=(rose lily)
+print -r -- "$a[@]"
+--- 0
+two
+navy green
+rose lily green
+=== Replace, append, and remove the directory stack independently of an ordinary array
+dirstack=(a b)
+dirstack+=(c)
+print -r -- "$dirstack[1]:$dirstack[3]"
+DIRSTACK=(one two)
+print -r -- "$DIRSTACK[1]:$DIRSTACK[2]"
+unset dirstack
+print "$+dirstack"
+--- 0
+a:c
+one:two
+0

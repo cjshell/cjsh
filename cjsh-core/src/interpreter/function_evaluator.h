@@ -40,7 +40,8 @@
 #include "shell_dialect.h"
 #include "syntax_tree.h"
 
-struct ZshEmulation;
+struct DialectEmulation;
+class VariableManager;
 
 namespace function_evaluator {
 
@@ -56,12 +57,24 @@ std::optional<FunctionHeader> parse_function_header(std::string_view source,
                                                     bool allow_missing_body = false);
 size_t find_function_body_end(const std::string& source, const FunctionHeader& header);
 
+struct FunctionSource {
+    std::string text;
+    std::string path;
+    bool expand_aliases = false;
+    bool initialize = false;
+};
+using FunctionLoader = std::optional<FunctionSource> (*)(const VariableManager& variables,
+                                                         const std::string& name,
+                                                         const std::string& path,
+                                                         const std::string& flags);
+
 struct FunctionDefinition {
+    FunctionLoader loader = nullptr;
     // A function that the tree path defined: a list with one command, the body, and
     // the source text that its spans index. tree_line counts the lines before it.
     std::shared_ptr<const std::string> tree_source;
     std::shared_ptr<const syntax::List> tree_list;
-    std::shared_ptr<const ZshEmulation> emulation;
+    std::shared_ptr<const DialectEmulation> emulation;
     size_t tree_line = 0;
     size_t header_lines = 0;
     bool traced = false;

@@ -32,7 +32,6 @@
 #include <array>
 #include <climits>
 #include <cstddef>
-#include <cstring>
 #include <initializer_list>
 #include <iterator>
 #include <memory>
@@ -216,7 +215,7 @@ void Parser::fail(const std::string& message, size_t offset) const {
 
 void Parser::not_available(const std::string& what, size_t offset) const {
     const auto& profile = config::dialect_profile(rules_.dialect);
-    if (profile.policy.posix_grammar) {
+    if (rules_.posix) {
         fail(what + " is not available in " + profile.label + " mode", offset);
     }
     fail(std::string(profile.label) + " mode does not support " + what, offset);
@@ -714,7 +713,7 @@ Command Parser::parse_command() {
                     }
                     const auto name = next();
                     return parse_function(begin, &name, true);
-                } else if (word == "function" && config::uses_posix_grammar(rules_.dialect)) {
+                } else if (word == "function" && rules_.posix) {
                     not_available("'function'", token.span.begin);
                 } else if (word == "fi") {
                     unexpected(token);
@@ -722,7 +721,7 @@ Command Parser::parse_command() {
                 break;
             case 's': {
                 bool is_select_loop = (word == "select");
-                if (is_select_loop && config::uses_posix_grammar(rules_.dialect)) {
+                if (is_select_loop && rules_.posix) {
                     size_t look = token.span.end;
                     while (look < source_.size() &&
                            (source_[look] == ' ' || source_[look] == '\t')) {
@@ -768,7 +767,7 @@ Command Parser::parse_command() {
                 if (word == "[[") {
                     if (rules_.double_bracket_test) {
                         command = parse_test();
-                    } else if (config::uses_posix_grammar(rules_.dialect)) {
+                    } else if (rules_.posix) {
                         not_available("'[['", token.span.begin);
                     }
                 }
@@ -917,7 +916,8 @@ Command Parser::parse_simple_command(std::optional<Word> first) {
     } subscript_guard{allow_assignment_subscript_spaces_, allow_assignment_subscript_spaces_},
         glob_guard{allow_zsh_glob_word_, allow_zsh_glob_word_};
     for (;;) {
-        allow_zsh_glob_word_ = rules_.zsh_globs && !command.words.empty() && !declaration_command;
+        allow_zsh_glob_word_ =
+            rules_.pattern_syntax && !command.words.empty() && !declaration_command;
         allow_assignment_subscript_spaces_ = command.words.empty() && rules_.array_assignment;
         if (at_redirection()) {
             command.redirections.push_back(parse_redirection());
@@ -950,9 +950,8 @@ Command Parser::parse_simple_command(std::optional<Word> first) {
         if (token.kind != TokenKind::Word) {
             break;
         }
-        if (command.words.empty() && config::uses_posix_grammar(rules_.dialect) &&
-            !rules_.array_assignment && !token.word.parts.empty() &&
-            token.word.parts.front().kind == WordPartKind::Literal) {
+        if (command.words.empty() && rules_.posix && !rules_.array_assignment &&
+            !token.word.parts.empty() && token.word.parts.front().kind == WordPartKind::Literal) {
             const Span first = token.word.parts.front().span;
             const std::string_view text = source_.substr(first.begin, first.end - first.begin);
             const auto equals = assignment_equals(text, true);
@@ -976,7 +975,7 @@ Command Parser::parse_simple_command(std::optional<Word> first) {
         if (command.words.empty() || (command.words.size() == 1 && command_prefix())) {
             declaration_command = is_declaration_command(word.word, source_, rules_);
         }
-        allow_zsh_glob_word_ = rules_.zsh_globs && !declaration_command;
+        allow_zsh_glob_word_ = rules_.pattern_syntax && !declaration_command;
         if ((command.words.empty() || rules_.zsh_functions) && command.assignments.empty() &&
             command.redirections.empty() && peek_operator("(")) {
             const auto begin =
@@ -988,9 +987,7 @@ Command Parser::parse_simple_command(std::optional<Word> first) {
             reject_array_literal(word.word);
         }
         if (command.words.size() == 1) {
-            if (rules_.reject_local_options &&
-                config::rejects_local_option(
-                    rules_.dialect,
+            if (rules_.rejects_local_option(
                     source_.substr(word.span.begin, word.span.end - word.span.begin)) &&
                 source_.substr(command.words[0].span.begin,
                                command.words[0].span.end - command.words[0].span.begin) ==
@@ -1550,7 +1547,7 @@ Command Parser::parse_case() {
             fail("'case' statement missing 'esac'", command.span.begin);
         }
         CaseItem item;
-        const bool zsh = rules_.zsh_globs;
+        const bool zsh = rules_.pattern_syntax;
         const bool previous_glob = allow_zsh_glob_word_;
         if (zsh) {
             // The first parenthesis can start a group inside a longer pattern.
@@ -1812,7 +1809,7 @@ bool ends_with_continuation(std::string_view text, bool quoted) {
 }  // namespace
 
 bool CompletenessCheck::complete(std::string_view text, const GrammarRules& rules) {
-    if (rules_ && std::memcmp(&*rules_, &rules, sizeof(GrammarRules)) != 0) {
+    if (rules_ && !same_grammar(*rules_, rules)) {
         reset();
     }
     rules_ = rules;

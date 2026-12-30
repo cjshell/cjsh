@@ -99,12 +99,12 @@ std::vector<CompletionEntry> make_compspec_options(std::vector<CompletionEntry> 
                                                       std::move(value)));
     };
     auto& actions = add_value("-A", "Add matches from an action", ValueType::Enum, "ACTION");
-    for (const auto& action : bash_completion::kActions) {
+    for (const auto& action : programmable_completion::kActions) {
         actions.value.choices.emplace_back(action.first);
     }
     auto& options = add_value("-o", "Set a completion option", ValueType::Enum, "OPTION");
-    options.value.choices.assign(bash_completion::kCompOptNames.begin(),
-                                 bash_completion::kCompOptNames.end());
+    options.value.choices.assign(programmable_completion::kCompOptNames.begin(),
+                                 programmable_completion::kCompOptNames.end());
     (void)add_value("-C", "Add the output of a command", ValueType::Text, "COMMAND");
     (void)add_value("-F", "Call a function to supply matches", ValueType::Text, "FUNCTION");
     (void)add_value("-G", "Add file names that match a pattern", ValueType::Text, "GLOBPAT");
@@ -112,7 +112,7 @@ std::vector<CompletionEntry> make_compspec_options(std::vector<CompletionEntry> 
     (void)add_value("-S", "Add a suffix to each match", ValueType::Text, "SUFFIX");
     (void)add_value("-W", "Add words from a list", ValueType::Text, "WORDLIST");
     (void)add_value("-X", "Remove matches that fit a pattern", ValueType::Text, "FILTERPAT");
-    for (const auto& [name, flag] : bash_completion::kActions) {
+    for (const auto& [name, flag] : programmable_completion::kActions) {
         if (flag != '\0') {
             entries.push_back(
                 make_option(std::string("-") + flag, "Use the " + std::string(name) + " action"));
@@ -246,7 +246,7 @@ CommandDoc make_trap_command_doc() {
 }
 
 const CommandDoc* lookup_dynamic_builtin_doc(const std::string& doc_target) {
-    if (doc_target == "jobs" && config::is_zsh_mode()) {
+    if (doc_target == "jobs" && config::active_profile().jobs) {
         static const CommandDoc zsh_jobs =
             make_doc("List background jobs",
                      {make_option("-d", "Show each job's working directory"),
@@ -268,7 +268,7 @@ const CommandDoc* lookup_dynamic_builtin_doc(const std::string& doc_target) {
         trap_doc = make_trap_command_doc();
         return &trap_doc;
     }
-    if (doc_target == "alias" && config::is_zsh_mode()) {
+    if (doc_target == "alias" && config::dialect_policy().builtin.extended_aliases) {
         static const CommandDoc aliases = make_doc(
             "Create or inspect command aliases",
             {make_option("-g", "Select global aliases"),
@@ -282,7 +282,7 @@ const CommandDoc* lookup_dynamic_builtin_doc(const std::string& doc_target) {
              make_option("+m", "List names that match a pattern")});
         return &aliases;
     }
-    if (doc_target == "unalias" && config::is_zsh_mode()) {
+    if (doc_target == "unalias" && config::dialect_policy().builtin.extended_aliases) {
         static const CommandDoc unalias =
             make_doc("Remove command aliases",
                      {make_option("-a", "Remove all aliases from the selected table"),
@@ -318,68 +318,71 @@ const std::unordered_map<std::string, CommandDoc>& builtin_command_docs() {
                 {make_option("-p", "Print aliases in reusable form")});
         add_doc("unalias", "Remove command aliases", {make_option("-a", "Remove all aliases")});
 
-        add_doc(
-            "cjsh", "POSIX Shell Scripting meets Modern Shell Features",
-            {make_option("-h", "Enable command hashing"),
-             make_option("--help", "Display help message and exit"),
-             make_option("-v", "Print shell input lines"),
-             make_option("--version", "Print version information and exit"),
-             make_option("-l", "Start as a login shell"),
-             make_option("--login", "Start as a login shell (load ~/.cjprofile)"),
-             make_option("-i", "Force interactive mode"),
-             make_option("--interactive", "Force interactive mode"),
-             make_value_option("--command", {"-c"}, "Execute the specified command string and exit",
-                               ValueRequirement::Required, ValueType::Text, "COMMAND",
-                               ValueSeparator::Either),
-             make_option("-n", "Check syntax without executing commands"),
-             make_option("--no-exec", "Check syntax without executing commands"),
-             make_option("--no-config", "Skip automatic startup and logout configuration"),
-             make_value_option("--config-dir", {}, "Override the native configuration root",
-                               ValueRequirement::Required, ValueType::Directory, "DIR"),
-             make_option("--no-system-paths", "Skip PATH setup from /etc/paths and /etc/paths.d"),
-             make_option("--posix", "Enable POSIX mode and reject non-POSIX syntax"),
-             make_value_option("--dialect", {},
-                               "Select " + config::dialect_names(config::DialectList::Summary),
-                               ValueRequirement::Required, ValueType::Text, "DIALECT"),
-             make_option("-m", "Enable job-control monitor mode"),
-             make_option("--minimal", "Disable cjsh enhancements"),
-             make_option("-C", "Enable noclobber"),
-             make_option("--no-colors", "Disable color output"),
-             make_option("-N", "Skip sourcing ~/.cjshrc"),
-             make_option("--no-source", "Skip sourcing ~/.cjshrc"),
-             make_option("-a", "Export modified variables automatically"),
-             make_option("-b", "Report background job status immediately"),
-             make_option("-B", "Enable brace expansion"),
-             make_option("-e", "Exit on error"),
-             make_option("-E", "Inherit the ERR trap in functions and subshells"),
-             make_option("-f", "Disable pathname expansion"),
-             make_option("-P", "Resolve symbolic links in cd and pwd"),
-             make_option("-T", "Inherit DEBUG and RETURN traps in functions"),
-             make_option("-u", "Treat unset variables as errors"),
-             make_option("-x", "Print commands before execution"),
-             make_value_option("-o", {}, "Enable a named shell option", ValueRequirement::Required,
-                               ValueType::Text, "OPTION"),
-             make_value_option("-O", {}, "Enable a shopt option", ValueRequirement::Required,
-                               ValueType::Text, "OPTION"),
-             make_option("--no-completions", "Disable tab completions"),
-             make_option("--no-completion-learning", "Disable on-demand completion learning"),
-             make_option("--no-smart-cd", "Disable interactive cd suggestions"),
-             make_option("-S", "Disable syntax highlighting"),
-             make_option("--no-syntax-highlighting", "Disable syntax highlighting"),
-             make_option("--no-error-suggestions", "Disable error suggestions"),
-             make_option("--no-agent", "Disable agent assistance"),
-             make_option("--no-prompt-vars", "Ignore PS1/PS2 prompt variables"),
-             make_option("--no-history", "Disable history recording and history expansion"),
-             make_option("-H", "Enable history expansion"),
-             make_option("--no-history-expansion", "Disable history expansion (!commands)"),
-             make_option("-W", "Suppress the sh invocation warning"),
-             make_option("--no-sh-warning", "Suppress the sh invocation warning"),
-             make_option("-L", "Disable title line on startup"),
-             make_option("--no-titleline", "Disable title line on startup"),
-             make_option("-U", "Display startup time"),
-             make_option("--show-startup-time", "Display startup time"),
-             make_option("-s", "Read commands from standard input"),
-             make_option("--secure", "Secure mode: disable cjshenv/profile/rc/logout files")});
+        std::vector<CompletionEntry> invocation{
+            make_option("-h", "Enable command hashing"),
+            make_option("--help", "Display help message and exit"),
+            make_option("-v", "Print shell input lines"),
+            make_option("--version", "Print version information and exit"),
+            make_option("-l", "Start as a login shell"),
+            make_option("--login", "Start as a login shell (load ~/.cjprofile)"),
+            make_option("-i", "Force interactive mode"),
+            make_option("--interactive", "Force interactive mode"),
+            make_value_option("--command", {"-c"}, "Execute the specified command string and exit",
+                              ValueRequirement::Required, ValueType::Text, "COMMAND",
+                              ValueSeparator::Either),
+            make_option("-n", "Check syntax without executing commands"),
+            make_option("--no-exec", "Check syntax without executing commands"),
+            make_option("--no-config", "Skip automatic startup and logout configuration"),
+            make_value_option("--config-dir", {}, "Override the native configuration root",
+                              ValueRequirement::Required, ValueType::Directory, "DIR"),
+            make_option("--no-system-paths", "Skip PATH setup from /etc/paths and /etc/paths.d"),
+            make_value_option("--dialect", {},
+                              "Select " + config::dialect_names(config::DialectList::Summary),
+                              ValueRequirement::Required, ValueType::Text, "DIALECT"),
+            make_option("-m", "Enable job-control monitor mode"),
+            make_option("--minimal", "Disable cjsh enhancements"),
+            make_option("-C", "Enable noclobber"),
+            make_option("--no-colors", "Disable color output"),
+            make_option("-N", "Skip sourcing ~/.cjshrc"),
+            make_option("--no-source", "Skip sourcing ~/.cjshrc"),
+            make_option("-a", "Export modified variables automatically"),
+            make_option("-b", "Report background job status immediately"),
+            make_option("-B", "Enable brace expansion"),
+            make_option("-e", "Exit on error"),
+            make_option("-E", "Inherit the ERR trap in functions and subshells"),
+            make_option("-f", "Disable pathname expansion"),
+            make_option("-P", "Resolve symbolic links in cd and pwd"),
+            make_option("-T", "Inherit DEBUG and RETURN traps in functions"),
+            make_option("-u", "Treat unset variables as errors"),
+            make_option("-x", "Print commands before execution"),
+            make_value_option("-o", {}, "Enable a named shell option", ValueRequirement::Required,
+                              ValueType::Text, "OPTION"),
+            make_value_option("-O", {}, "Enable a shopt option", ValueRequirement::Required,
+                              ValueType::Text, "OPTION"),
+            make_option("--no-completions", "Disable tab completions"),
+            make_option("--no-completion-learning", "Disable on-demand completion learning"),
+            make_option("--no-smart-cd", "Disable interactive cd suggestions"),
+            make_option("-S", "Disable syntax highlighting"),
+            make_option("--no-syntax-highlighting", "Disable syntax highlighting"),
+            make_option("--no-error-suggestions", "Disable error suggestions"),
+            make_option("--no-agent", "Disable agent assistance"),
+            make_option("--no-prompt-vars", "Ignore PS1/PS2 prompt variables"),
+            make_option("--no-history", "Disable history recording and history expansion"),
+            make_option("-H", "Enable history expansion"),
+            make_option("--no-history-expansion", "Disable history expansion (!commands)"),
+            make_option("-W", "Suppress the sh invocation warning"),
+            make_option("--no-sh-warning", "Suppress the sh invocation warning"),
+            make_option("-L", "Disable title line on startup"),
+            make_option("--no-titleline", "Disable title line on startup"),
+            make_option("-U", "Display startup time"),
+            make_option("--show-startup-time", "Display startup time"),
+            make_option("-s", "Read commands from standard input"),
+            make_option("--secure", "Secure mode: disable cjshenv/profile/rc/logout files")};
+        if (config::posix_selector) {
+            invocation.push_back(
+                make_option("--posix", "Enable POSIX mode and reject non-POSIX syntax"));
+        }
+        add_doc("cjsh", "POSIX Shell Scripting meets Modern Shell Features", std::move(invocation));
 
         add_doc(
             "shopt", "Inspect or change shell language options",
@@ -812,8 +815,8 @@ const std::unordered_map<std::string, CommandDoc>& builtin_command_docs() {
         auto& compopt_option = compopt_options.emplace_back(
             make_value_option("-o", {}, "Enable a completion option", ValueRequirement::Required,
                               ValueType::Enum, "OPTION"));
-        compopt_option.value.choices.assign(bash_completion::kCompOptNames.begin(),
-                                            bash_completion::kCompOptNames.end());
+        compopt_option.value.choices.assign(programmable_completion::kCompOptNames.begin(),
+                                            programmable_completion::kCompOptNames.end());
         compopt_options.push_back(make_option("+o", "Disable a completion option"));
         add_doc("compopt", "Show or change completion options", std::move(compopt_options));
 

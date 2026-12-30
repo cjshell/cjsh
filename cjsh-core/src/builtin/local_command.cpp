@@ -38,7 +38,7 @@
 #include "shell_dialect.h"
 
 int local_command(const std::vector<std::string>& args, Shell* shell) {
-    if (args.size() > 1 && config::rejects_local_option(config::shell_dialect(), args[1])) {
+    if (args.size() > 1 && config::active_profile().grammar.rejects_local_option(args[1])) {
         print_error({ErrorType::INVALID_ARGUMENT,
                      "local",
                      "'local' options are disabled in POSIX mode",
@@ -59,7 +59,8 @@ int local_command(const std::vector<std::string>& args, Shell* shell) {
     }
 
     auto* interpreter = shell->get_interpreter();
-    if (interpreter == nullptr || (!config::is_zsh_mode() && !interpreter->in_function_scope())) {
+    if (interpreter == nullptr ||
+        (!config::dialect_policy().builtin.top_level_local && !interpreter->in_function_scope())) {
         print_error({ErrorType::RUNTIME_ERROR, "local", "not available outside of functions", {}});
         return 1;
     }

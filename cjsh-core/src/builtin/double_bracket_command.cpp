@@ -33,22 +33,22 @@
 #include "shell.h"
 #include "shell_dialect.h"
 #include "shell_env.h"
-#include "string_utils.h"
 #include "test_expression_utils.h"
 
 #include <regex.h>
 #include <cstddef>
 #include <string>
 #include <vector>
-#include "zsh_options.h"
+#include "dialect_options.h"
 
 bool evaluate_unary_condition(const std::string& op, const std::string& operand) {
     if (op == "-o") {
         if (operand == "history") {
             return config::interactive_mode && config::history_enabled;
         }
-        if (config::is_zsh_mode()) {
-            return zsh_option_enabled(operand, shell.get());
+        if (const auto* mapping = config::active_profile().options) {
+            const auto entry = mapping->by_name(operand);
+            return entry && shell && shell->get_shell_option(entry->option) != entry->inverted;
         }
 
         const auto option = parse_shell_option(operand);
@@ -66,12 +66,12 @@ bool evaluate_unary_condition(const std::string& op, const std::string& operand)
 }
 
 int match_regular_expression(const std::string& text, const std::string& expression) {
-    const bool nocasematch =
-        shell && (config::is_zsh_mode() ? !shell->get_shell_option(ShellOption::CaseMatch)
-                                        : shell->get_shell_option(ShellOption::Nocasematch));
+    const auto& rules = config::active_profile().regex;
+    const bool nocasematch = shell && (shell->get_shell_option(rules.case_option) !=
+                                       (rules.case_option == ShellOption::CaseMatch));
     auto* interpreter = shell ? shell->get_interpreter() : nullptr;
-    if (interpreter && config::uses_bash_variables()) {
-        (void)interpreter->get_variable_manager().unset_variable("BASH_REMATCH");
+    if (interpreter && rules.capture_array) {
+        (void)interpreter->get_variable_manager().unset_variable(rules.capture_array);
     }
     struct RegexGuard {
         regex_t value{};
@@ -84,10 +84,10 @@ int match_regular_expression(const std::string& text, const std::string& express
     } regex;
     const int regex_flags = REG_EXTENDED | (nocasematch ? REG_ICASE : 0);
     if (regcomp(&regex.value, expression.c_str(), regex_flags) != 0) {
-        if (config::is_bash_mode()) {
+        if (rules.report_errors) {
             print_error({ErrorType::INVALID_ARGUMENT, "[[", "invalid regular expression", {}});
         }
-        return config::is_zsh_mode() ? 1 : 2;
+        return rules.error_status;
     }
     regex.compiled = true;
     std::vector<regmatch_t> matches(regex.value.re_nsub + 1);
@@ -102,23 +102,11 @@ int match_regular_expression(const std::string& text, const std::string& express
                                                  static_cast<size_t>(match.rm_eo - match.rm_so)));
         }
         auto& variables = interpreter->get_variable_manager();
-        if (config::is_zsh_mode()) {
-            (void)variables.assign_variable("MATCH", captures.front(), false);
-            (void)variables.set_indexed_array_elements(
-                "match", std::vector<std::string>(captures.begin() + 1, captures.end()), true);
-            (void)variables.assign_variable(
-                "MBEGIN",
-                std::to_string(string_utils::character_count(
-                                   text.substr(0, static_cast<size_t>(matches.front().rm_so))) +
-                               1),
-                false);
-            (void)variables.assign_variable(
-                "MEND",
-                std::to_string(string_utils::character_count(
-                    text.substr(0, static_cast<size_t>(matches.front().rm_eo)))),
-                false);
-        } else {
-            (void)variables.set_indexed_array_elements("BASH_REMATCH", captures, true);
+        if (rules.store_match) {
+            rules.store_match(variables, captures, text, static_cast<size_t>(matches.front().rm_so),
+                              static_cast<size_t>(matches.front().rm_eo));
+        } else if (rules.capture_array) {
+            (void)variables.set_indexed_array_elements(rules.capture_array, captures, true);
         }
     }
     return matched == 0 ? 0 : 1;

@@ -156,7 +156,7 @@ int exec_replacing_shell(const std::vector<std::string>& launch_args, const Exec
             0;
     const int status = bad_interpreter ? 126 : exec_utils::exec_failure_exit_code(saved_errno);
     print_exec_runtime_error(launch_args[0] + ": " + std::strerror(saved_errno));
-    if (!config::interactive_mode && !config::is_native_mode() &&
+    if (!config::interactive_mode && !config::dialect_policy().builtin.recover_failed_exec &&
         !shell->get_shell_option(ShellOption::Execfail)) {
         cjsh_env::request_exit();
         cjsh_env::set_exit_code(status);
@@ -186,8 +186,8 @@ int exec_command(const std::vector<std::string>& args) {
                        (option == 'a' || option == 'c' || (option == 'l'));
             },
             [](char option) { return option == 'a'; }, parsed_options)) {
-        if (config::is_zsh_mode()) {
-            return cjsh_env::script_error_exit(config::is_zsh_mode() ? 1 : 2);
+        if (config::dialect_policy().builtin.login_exec) {
+            return cjsh_env::script_error_exit(config::dialect_policy().builtin.login_exec ? 1 : 2);
         }
         return posix_special_builtin_error(2);
     }
@@ -200,10 +200,10 @@ int exec_command(const std::vector<std::string>& args) {
             options.login_name = true;
         }
     }
-    if (config::is_zsh_mode() && first < args.size() && args[first] == "-") {
+    if (config::dialect_policy().builtin.login_exec && first < args.size() && args[first] == "-") {
         options.login_name = true;
         ++first;
-    } else if (config::is_zsh_mode() && first > 1 && first == args.size()) {
+    } else if (config::dialect_policy().builtin.login_exec && first > 1 && first == args.size()) {
         print_exec_runtime_error("exec requires a command");
         return cjsh_env::script_error_exit(1);
     }

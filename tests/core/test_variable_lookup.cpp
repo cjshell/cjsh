@@ -60,43 +60,49 @@ constexpr auto kPosix = config::dialect_policy(config::ShellDialect::Posix);
 constexpr auto kBash = config::dialect_policy(config::ShellDialect::Bash);
 constexpr auto kZsh = config::dialect_policy(config::ShellDialect::Zsh);
 
-static_assert(!kCjsh.posix_grammar && kPosix.posix_grammar && !kBash.posix_grammar &&
-              !kZsh.posix_grammar);
-static_assert(kCjsh.extended_assignments && !kPosix.extended_assignments &&
-              kBash.extended_assignments && kZsh.extended_assignments);
-static_assert(!kCjsh.assignment_failure_aborts_list && !kPosix.assignment_failure_aborts_list &&
-              kBash.assignment_failure_aborts_list && !kZsh.assignment_failure_aborts_list);
-static_assert(kCjsh.brace_expansion && !kPosix.brace_expansion && kBash.brace_expansion &&
-              kZsh.brace_expansion);
-static_assert(!kCjsh.one_based_arrays && !kPosix.one_based_arrays && !kBash.one_based_arrays &&
-              kZsh.one_based_arrays);
-static_assert(kCjsh.default_word_split && kPosix.default_word_split && kBash.default_word_split &&
-              !kZsh.default_word_split);
-static_assert(!kCjsh.nomatch_errors && !kPosix.nomatch_errors && !kBash.nomatch_errors &&
-              kZsh.nomatch_errors);
-static_assert(!kCjsh.zsh_globbing && !kPosix.zsh_globbing && !kBash.zsh_globbing &&
-              kZsh.zsh_globbing);
-static_assert(kCjsh.supplies_pipestatus && kPosix.supplies_pipestatus &&
-              kBash.supplies_pipestatus && !kZsh.supplies_pipestatus);
-static_assert(!kCjsh.pipestatus_array && !kPosix.pipestatus_array && kBash.pipestatus_array &&
-              !kZsh.pipestatus_array);
-static_assert(kCjsh.extended_dynamic_vars && !kPosix.extended_dynamic_vars &&
-              kBash.extended_dynamic_vars && kZsh.extended_dynamic_vars);
-static_assert(kCjsh.bash_dynamic_vars && !kPosix.bash_dynamic_vars && kBash.bash_dynamic_vars &&
-              !kZsh.bash_dynamic_vars);
-static_assert(!kCjsh.zsh_dynamic_vars && !kPosix.zsh_dynamic_vars && !kBash.zsh_dynamic_vars &&
-              kZsh.zsh_dynamic_vars);
-static_assert(!kCjsh.dynamic_random && !kPosix.dynamic_random && kBash.dynamic_random &&
-              kZsh.dynamic_random);
-static_assert(!kCjsh.dynamic_comp_wordbreaks && !kPosix.dynamic_comp_wordbreaks &&
-              kBash.dynamic_comp_wordbreaks && !kZsh.dynamic_comp_wordbreaks);
-static_assert(kCjsh.namerefs && !kPosix.namerefs && kBash.namerefs && kZsh.namerefs);
-static_assert(kCjsh.reports_bad_subscripts && !kPosix.reports_bad_subscripts &&
-              kBash.reports_bad_subscripts && !kZsh.reports_bad_subscripts);
-static_assert(!kCjsh.posix_job_notices && kPosix.posix_job_notices && kBash.posix_job_notices &&
-              !kZsh.posix_job_notices);
-static_assert(kCjsh.home_from_passwd && !kPosix.home_from_passwd && !kBash.home_from_passwd &&
-              kZsh.home_from_passwd);
+static_assert(!config::uses_posix_grammar(config::ShellDialect::Cjsh) &&
+              config::uses_posix_grammar(config::ShellDialect::Posix) &&
+              !config::uses_posix_grammar(config::ShellDialect::Bash) &&
+              !config::uses_posix_grammar(config::ShellDialect::Zsh));
+static_assert(kCjsh.variables.extended_assignments && !kPosix.variables.extended_assignments &&
+              kBash.variables.extended_assignments && kZsh.variables.extended_assignments);
+static_assert(!kCjsh.execution.assignment_failure_aborts_list &&
+              !kPosix.execution.assignment_failure_aborts_list &&
+              kBash.execution.assignment_failure_aborts_list &&
+              !kZsh.execution.assignment_failure_aborts_list);
+static_assert(kCjsh.expansion.brace_expansion && !kPosix.expansion.brace_expansion &&
+              kBash.expansion.brace_expansion && kZsh.expansion.brace_expansion);
+static_assert(!kCjsh.variables.one_based_arrays && !kPosix.variables.one_based_arrays &&
+              !kBash.variables.one_based_arrays && kZsh.variables.one_based_arrays);
+static_assert(kCjsh.expansion.default_word_split && kPosix.expansion.default_word_split &&
+              kBash.expansion.default_word_split && !kZsh.expansion.default_word_split);
+static_assert(!kCjsh.expansion.nomatch_errors && !kPosix.expansion.nomatch_errors &&
+              !kBash.expansion.nomatch_errors && kZsh.expansion.nomatch_errors);
+static_assert(!kCjsh.expansion.qualified_globs && !kPosix.expansion.qualified_globs &&
+              !kBash.expansion.qualified_globs && kZsh.expansion.qualified_globs);
+static_assert(kCjsh.variables.supplies_pipestatus && kPosix.variables.supplies_pipestatus &&
+              kBash.variables.supplies_pipestatus && !kZsh.variables.supplies_pipestatus);
+static_assert(!kCjsh.variables.pipestatus_array && !kPosix.variables.pipestatus_array &&
+              kBash.variables.pipestatus_array && !kZsh.variables.pipestatus_array);
+static_assert(kCjsh.variables.extended_dynamic_vars && !kPosix.variables.extended_dynamic_vars &&
+              kBash.variables.extended_dynamic_vars && kZsh.variables.extended_dynamic_vars);
+static_assert(kCjsh.variables.shell_option_variables && !kPosix.variables.shell_option_variables &&
+              kBash.variables.shell_option_variables && !kZsh.variables.shell_option_variables);
+static_assert(!kCjsh.variables.positional_parameters && !kPosix.variables.positional_parameters &&
+              !kBash.variables.positional_parameters && kZsh.variables.positional_parameters);
+static_assert(!kCjsh.variables.dynamic_random && !kPosix.variables.dynamic_random &&
+              kBash.variables.dynamic_random && kZsh.variables.dynamic_random);
+static_assert(!kCjsh.variables.dynamic_comp_wordbreaks &&
+              !kPosix.variables.dynamic_comp_wordbreaks &&
+              kBash.variables.dynamic_comp_wordbreaks && !kZsh.variables.dynamic_comp_wordbreaks);
+static_assert(kCjsh.variables.namerefs && !kPosix.variables.namerefs && kBash.variables.namerefs &&
+              kZsh.variables.namerefs);
+static_assert(kCjsh.variables.reports_bad_subscripts && !kPosix.variables.reports_bad_subscripts &&
+              kBash.variables.reports_bad_subscripts && !kZsh.variables.reports_bad_subscripts);
+static_assert(!kCjsh.execution.posix_job_notices && kPosix.execution.posix_job_notices &&
+              kBash.execution.posix_job_notices && !kZsh.execution.posix_job_notices);
+static_assert(kCjsh.startup.home_from_passwd && !kPosix.startup.home_from_passwd &&
+              !kBash.startup.home_from_passwd && kZsh.startup.home_from_passwd);
 
 bool expect(bool condition, const char* message) {
     if (!condition) {

@@ -33,7 +33,7 @@
 #include <string_view>
 #include <vector>
 
-int print_command(const std::vector<std::string>& args);
+int write_echo_output(const std::string& out);
 int echo_command(const std::vector<std::string>& args);
 
 // Return the text that echo_command writes for args.

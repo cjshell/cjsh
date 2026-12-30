@@ -55,7 +55,7 @@ std::string get_usage() {
         << "      --no-system-paths     Skip PATH setup from /etc/paths and /etc/paths.d\n"
         << "      --dialect NAME        Select "
         << config::dialect_names(config::DialectList::Summary) << '\n'
-        << "      --posix               Select POSIX.1-2024 mode\n"
+        << (config::posix_selector ? "      --posix               Select POSIX.1-2024 mode\n" : "")
         << "      -s stdin, -v verbose, -C noclobber, -m monitor, -h hashall\n"
         << "      -abBCEefhHmnPTuvx / +abBCEefhHmnPTuvx, -o / +o OPTION\n"
         << "      -O / +O OPTION        Enable/disable a shopt option\n"
@@ -80,7 +80,9 @@ std::string get_usage() {
         << "      --no-history-expansion Disable history expansion (!commands)\n"
         << "      --no-history           Disable history recording (also disables history "
            "expansion)\n"
-        << "  -W, --no-sh-warning       Suppress the sh invocation warning\n"
+        << (config::posix_selector
+                ? "  -W, --no-sh-warning       Suppress the sh invocation warning\n"
+                : "")
         << "\n"
         << "Display Options:\n"
         << "  -L, --no-titleline         Disable title line on startup\n"

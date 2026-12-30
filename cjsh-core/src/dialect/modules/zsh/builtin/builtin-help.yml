@@ -1,0 +1,13 @@
+float: |-
+  Usage: float NAME[=VALUE] ...
+  Declare floating-point variables in Zsh mode.
+integer: |-
+  Usage: integer NAME[=VALUE] ...
+  Declare integer variables in Zsh mode.
+whence: |-
+  Usage: whence [-afpv] NAME ...
+  Show how Zsh resolves each name.
+    -a  List all matches.
+    -f  Print function bodies.
+    -p  Search PATH for executables.
+    -v  Describe each match.
