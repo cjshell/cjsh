@@ -65,7 +65,10 @@ for label, command in (
     ("default type", "command -p -V f"),
     ("default check", "command -p -v f"),
     ("first stage", "f hi | sed s/^/pipe:/"),
-    ("last stage", "echo top | f hi"),
+    # Synchronize both stages through a file written by the loaded function.
+    ("last stage",
+     "printf '%s\\n' 'f() { echo \"function:$#:$1:$v\"; : >ready; }' >>p/f; "
+     "(while [ ! -f ready ]; do :; done; echo top) | f hi"),
     ("pipeline assignment", "v=prefix f hi | sed s/^/pipe:/"),
     ("pipeline path", "PATH=/bin f hi | sed s/^/pipe:/"),
     ("quoted pipeline", '"f" hi | sed s/^/pipe:/'),
