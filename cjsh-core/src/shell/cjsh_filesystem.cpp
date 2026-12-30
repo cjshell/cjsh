@@ -814,7 +814,7 @@ class PathHashCache {
         index_.clear();
     }
 
-    void index_interactive_names_locked(const std::string& path_value) {
+    void index_interactive_names_locked(std::string_view path_value) {
         if (!index_.ready()) {
             (void)for_each_path_segment(path_value, [&](std::string_view segment) {
                 index_.add_directory(std::string(segment), remote_);
