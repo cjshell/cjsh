@@ -256,6 +256,8 @@ if(Python3_Interpreter_FOUND)
 endif()
 
 if(UNIX)
+    add_library(slow_path_injector SHARED core/slow_path_injector.c)
+    target_link_libraries(slow_path_injector PRIVATE ${CMAKE_DL_LIBS})
     add_library(startup_policy_injector SHARED "${CMAKE_CURRENT_SOURCE_DIR}/core/startup_policy_injector.c")
     target_link_libraries(startup_policy_injector PRIVATE ${CMAKE_DL_LIBS})
     set_target_properties(startup_policy_injector PROPERTIES PREFIX "")
@@ -487,6 +489,18 @@ if(Python3_Interpreter_FOUND)
         cjsh_add_test(NAME editor_session_interactive_tests
             COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/core/test_editor_session_interactive.py"
                     $<TARGET_FILE:cjsh>)
+        if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+            # GCC loads ASan as a shared library. It must precede the test injector.
+            set(prompt_preload "")
+            if(CMAKE_CXX_COMPILER_ID STREQUAL "GNU" AND CMAKE_BUILD_TYPE STREQUAL "Debug")
+                execute_process(COMMAND "${CMAKE_CXX_COMPILER}" -print-file-name=libasan.so
+                    OUTPUT_VARIABLE asan_library OUTPUT_STRIP_TRAILING_WHITESPACE)
+                set(prompt_preload "${asan_library}:")
+            endif()
+            cjsh_add_test(NAME prompt_path_tests
+                COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/core/test_prompt_path.py"
+                        $<TARGET_FILE:cjsh> "${prompt_preload}$<TARGET_FILE:slow_path_injector>")
+        endif()
         cjsh_add_test(NAME batch2_startup_tests
             COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/core/test_batch2_startup.py"
                     $<TARGET_FILE:cjsh> $<TARGET_FILE:startup_policy_injector>)

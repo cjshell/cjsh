@@ -190,10 +190,12 @@ class Session:
     def wait_for(self, needle: bytes, timeout: float = 4.0, start: int = 0) -> None:
         deadline = time.monotonic() + timeout
         while time.monotonic() < deadline:
+            # Check for exit before the read so we collect the last bytes from the PTY.
+            exited = self.process.poll() is not None
             self.pump()
             if self.output.find(needle, start) >= 0:
                 return
-            if self.process.poll() is not None:
+            if exited:
                 break
         raise AssertionError(f"missing {needle!r} in PTY output: {bytes(self.output)!r}")
 
@@ -202,10 +204,11 @@ class Session:
     ) -> None:
         deadline = time.monotonic() + timeout
         while time.monotonic() < deadline:
+            exited = self.process.poll() is not None
             self.pump()
             if needle in normalize_terminal_output(bytes(self.output[start:])):
                 return
-            if self.process.poll() is not None:
+            if exited:
                 break
         raise AssertionError(
             f"missing {needle!r} in normalized PTY output: "
