@@ -43,6 +43,12 @@ import time
 from differential import check_reference, report, summary
 
 
+def buffered_prefix(first):
+    """End the first comment at the host Dash reader's BUFSIZ boundary."""
+    size = 1024 if sys.platform == "darwin" else 8192
+    return first + "#" + "x" * (size - len(first.encode()) - 2) + "\n"
+
+
 def exchange(binary, flags, arguments, root, fifo, profile):
     env = {"PATH": "/usr/bin:/bin", "LC_ALL": "C", "TERM": "dumb", "HOME": str(root)}
     if profile:
@@ -128,8 +134,7 @@ def read_after_external(binary, flags, root, target=None):
     command = (f"cjshopt dialect {target} {{ /usr/bin/true; }}; " if target
                else "/usr/bin/true; ")
     first = command + 'read v; echo "got:$v"\n'
-    script = (first + "#" + "x" * (8192 - len(first) - 2) + "\n"
-              + ": payload\necho end\n")
+    script = buffered_prefix(first) + ": payload\necho end\n"
     with subprocess.Popen(["dash", *flags, "-s"], executable=binary, cwd=root, env=env,
                           stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                           stderr=subprocess.PIPE, start_new_session=True) as proc:
@@ -163,7 +168,7 @@ def read_after_external_refill(binary, flags, root, target=None):
     prefix = (f"cjshopt dialect {target} {{ {utility}; }}; "
               if target else f"{utility}; ")
     first = prefix + 'read v; echo "got:$v"\n'
-    script = first + "#" + "x" * (8192 - len(first) - 2) + "\n"
+    script = buffered_prefix(first)
     with subprocess.Popen(["dash", *flags, "-s"], executable=binary, cwd=root, env=env,
                           stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                           stderr=subprocess.PIPE, start_new_session=True) as proc:

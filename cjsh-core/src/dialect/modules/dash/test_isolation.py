@@ -43,6 +43,7 @@ from pty_support import utf8_locale
 from test_shell_dialect import TRUE, external_utility, run
 from builtin.path_markers import REFERENCE_CRASHES
 from sticky_options import check_sticky
+from stream_input import buffered_prefix
 import differential
 import startup
 
@@ -438,7 +439,7 @@ def check_single_relay(binary, flags):
                               stderr=subprocess.PIPE) as child:
             first = ('cjshopt dialect bash { /usr/bin/printf READY; /usr/bin/sleep 2; }; '
                      'read v; echo "got:$v"\n')
-            prefix = first + "#" + "x" * (8192 - len(first) - 2) + "\n"
+            prefix = buffered_prefix(first)
             try:
                 child.stdin.write(prefix.encode())
                 child.stdin.flush()
@@ -524,9 +525,8 @@ def check_input(check, enabled):
                                        ("/usr/bin/printf ready", "ready")):
                 first = (f"cjshopt dialect bash {{ {external}; }}; read v; "
                          'echo "got:$v"\n')
-                padding = "#" + "x" * (8192 - len(first) - 2) + "\n"
                 check(f"read past a buffered {channel} after {external}",
-                      first + padding + ": payload\necho end\n",
+                      buffered_prefix(first) + ": payload\necho end\n",
                       f"{expected}got:: payload\nend\n", channel=channel)
         for dialect in enabled:
             if dialect not in {"bash", "cjsh", "posix", "zsh"}:

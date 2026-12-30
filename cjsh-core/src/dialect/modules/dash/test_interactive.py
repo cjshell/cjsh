@@ -228,11 +228,13 @@ class DashInteractiveTests(unittest.TestCase):
 
     def test_eof(self):
         shell = self.session()
+        # The Darwin terminal echoes and erases Ctrl-D before the shell receives EOF.
+        echo = b"^D\b\b" if sys.platform == "darwin" else b""
         self.assertEqual(shell.command(b"set -o ignoreeof"), PROMPT)
         with self.subTest(ignoreeof=True):
-            self.assertEqual(shell.exchange(b"\x04"), b'\nUse "exit" to leave shell.\n' + PROMPT)
+            self.assertEqual(shell.exchange(b"\x04"), echo + b'\nUse "exit" to leave shell.\n' + PROMPT)
         self.assertEqual(shell.command(b"set +o ignoreeof"), PROMPT)
-        self.assertEqual(shell.exchange(b"\x04", None), b"\n")
+        self.assertEqual(shell.exchange(b"\x04", None), echo + b"\n")
         self.assertEqual(shell.proc.wait(timeout=TIMEOUT), 0)
 
     def test_background_wait(self):
@@ -260,9 +262,21 @@ class DashInteractiveTests(unittest.TestCase):
         self.assertEqual(shell.command(b"jobs"), PROMPT)
 
     def test_foreground_stop_resume_interrupt(self):
+        # Python retries interrupted reads. Some versions of cat exit after SIGCONT.
+        reader = self.home / "reader"
+        reader.write_text(
+            f"#!{sys.executable}\n"
+            "import os, signal\n"
+            "assert signal.getsignal(signal.SIGINT) != signal.SIG_IGN\n"
+            "signal.signal(signal.SIGINT, signal.SIG_DFL)\n"
+            "while data := os.read(0, 4096):\n"
+            "    assert os.tcgetpgrp(0) == os.getpgrp()\n"
+            "    os.write(1, data)\n"
+        )
+        reader.chmod(0o700)
         shell = self.session()
-        # Wait for both the terminal echo and the copy from cat before each signal.
-        shell.exchange(b"cat\n", b"cat\n")
+        # Wait for the terminal echo and the reader's copy before each signal.
+        shell.exchange(b"./reader\n", b"./reader\n")
         shell.exchange(b"ready\n", b"ready\nready\n")
         stop = shell.exchange(b"\x1a")
         stopped = f"status={128 + signal.SIGTSTP}\n".encode()
@@ -271,7 +285,7 @@ class DashInteractiveTests(unittest.TestCase):
         pid = shell.command(b"jobs -p").removesuffix(PROMPT).strip()
         self.assertTrue(pid.isdigit(), pid)
         details = shell.command(b"jobs -l")
-        self.assertEqual(shell.command(b"fg", b"cat\n"), b"cat\n")
+        self.assertEqual(shell.command(b"fg", b"./reader\n"), b"./reader\n")
         shell.exchange(b"resumed\n", b"resumed\nresumed\n")
         interrupt = shell.exchange(b"\x03")
         self.assertEqual(shell.command(b"echo status=$?"), b"status=130\n" + PROMPT)
@@ -281,9 +295,9 @@ class DashInteractiveTests(unittest.TestCase):
             self.assertEqual(stop.removeprefix(b"^Z").removeprefix(b"\x1a"), listing)
         state = signal.strsignal(signal.SIGTSTP).encode()
         with self.subTest(command="jobs"):
-            self.assertEqual(listing, (b"[1] + " + state).ljust(33) + b"cat\n" + PROMPT)
+            self.assertEqual(listing, (b"[1] + " + state).ljust(33) + b"./reader\n" + PROMPT)
         with self.subTest(command="jobs -l"):
-            self.assertEqual(details, (b"[1] + " + pid + b" " + state).ljust(33) + b"cat\n" + PROMPT)
+            self.assertEqual(details, (b"[1] + " + pid + b" " + state).ljust(33) + b"./reader\n" + PROMPT)
         with self.subTest(command="Ctrl-C"):
             self.assertEqual(interrupt.removeprefix(b"^C").removeprefix(b"\x03"), b"\n" + PROMPT)
 

@@ -333,7 +333,7 @@ for via, invocation in (
             if via in ("query", "type", "hash", "autoload"):
                 text += '; f() { echo "func:$v"; }'
             setup = (f"""mkdir p; txt='{text}'; echo "$txt" >in; cp in p/f; """
-                     "PATH=p%func:/bin; v=outer; u=outer; ")
+                     "PATH=p%func:/bin:/usr/bin; v=outer; u=outer; ")
             after = 'echo "rc=$?:$v:$u:$-"; printenv v || :; printenv u || :'
             command = f"{invocation}; {after}"
             if mode == "function":
