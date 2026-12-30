@@ -814,7 +814,6 @@ std::string ShellScriptInterpreter::expand_tree_parameter(
                 if (part.parts().empty() && !rest.empty() &&
                     (global || (rest[0] != '#' && rest[0] != '%'))) {
                     // Handle plain literal or single escaped slash (e.g. ${s//\//_}).
-                    std::string pat_buf;
                     std::string_view pat_view;
                     std::string_view rep_view;
                     bool handled = false;
@@ -841,54 +840,8 @@ std::string ShellScriptInterpreter::expand_tree_parameter(
                                 }
                                 return {};
                             }
-                            if (lookup.value->empty()) {
-                                return {};
-                            }
-                            const std::string& val = *lookup.value;
-                            if (global && pat_view.size() == 1 && rep_view.size() <= 1) {
-                                const char target = pat_view[0];
-                                const size_t first = val.find(target);
-                                if (first == std::string::npos) {
-                                    return val;
-                                }
-                                if (rep_view.empty()) {
-                                    std::string filtered;
-                                    filtered.reserve(val.size());
-                                    filtered.append(val, 0, first);
-                                    for (size_t i = first + 1; i < val.size(); ++i) {
-                                        if (val[i] != target) {
-                                            filtered.push_back(val[i]);
-                                        }
-                                    }
-                                    return filtered;
-                                }
-                                std::string replaced = val;
-                                const char rep_ch = rep_view[0];
-                                for (size_t i = first; i < replaced.size(); ++i) {
-                                    if (replaced[i] == target) {
-                                        replaced[i] = rep_ch;
-                                    }
-                                }
-                                return replaced;
-                            }
-                            size_t hit = val.find(pat_view);
-                            if (hit == std::string::npos) {
-                                return val;
-                            }
-                            std::string out_val;
-                            out_val.reserve(val.size() + rep_view.size());
-                            size_t cursor = 0;
-                            do {
-                                out_val.append(val, cursor, hit - cursor);
-                                out_val.append(rep_view);
-                                cursor = hit + pat_view.size();
-                                if (!global) {
-                                    break;
-                                }
-                                hit = val.find(pat_view, cursor);
-                            } while (hit != std::string::npos);
-                            out_val.append(val, cursor, std::string::npos);
-                            return out_val;
+                            return ParameterExpansionEvaluator::replace_literal(
+                                *lookup.value, pat_view, rep_view, global);
                         }
                     }
                 } else if (global && part.parts().size() == 1 && rest.size() >= 3 &&
@@ -913,24 +866,8 @@ std::string ShellScriptInterpreter::expand_tree_parameter(
                                     }
                                     return {};
                                 }
-                                if (val_lookup.value->empty()) {
-                                    return {};
-                                }
-                                const std::string& val = *val_lookup.value;
-                                const char target = (*pat_lookup.value)[0];
-                                const size_t first = val.find(target);
-                                if (first == std::string::npos) {
-                                    return val;
-                                }
-                                std::string filtered;
-                                filtered.reserve(val.size());
-                                filtered.append(val, 0, first);
-                                for (size_t i = first + 1; i < val.size(); ++i) {
-                                    if (val[i] != target) {
-                                        filtered.push_back(val[i]);
-                                    }
-                                }
-                                return filtered;
+                                return ParameterExpansionEvaluator::replace_literal(
+                                    *val_lookup.value, *pat_lookup.value, {}, true);
                             }
                         }
                     }

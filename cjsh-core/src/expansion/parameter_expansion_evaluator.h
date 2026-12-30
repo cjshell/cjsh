@@ -34,6 +34,7 @@
 #include <functional>
 #include <optional>
 #include <string>
+#include <string_view>
 #include <vector>
 
 struct ZshMatchOptions {
@@ -69,6 +70,9 @@ class ParameterExpansionEvaluator {
     // NAME_END is the offset after the parameter, or 0 when the caller did not find it.
     std::string expand(const std::string& param_expr, size_t name_end = 0,
                        const ZshMatchOptions* options = nullptr);
+
+    static std::string replace_literal(const std::string& value, std::string_view pattern,
+                                       std::string_view replacement, bool global);
 
    private:
     enum class CaseChange : std::uint8_t {

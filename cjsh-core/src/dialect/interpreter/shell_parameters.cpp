@@ -199,5 +199,6 @@ bool config::readonly_shell_parameter(std::string_view name) {
 }
 
 constexpr config::DialectParameters config::shell_parameters{
-    dynamic,           has_scalar, read_scalar,    has_array,       read_array, assignable,
-    requires_elements, nullptr,    "BASH_COMMAND", "BASH_SUBSHELL", {},         array_writer};
+    dynamic,    has_scalar,        read_scalar, has_array,      read_array,
+    assignable, requires_elements, nullptr,     "BASH_COMMAND", "BASH_SUBSHELL",
+    {},         array_writer,      true};

@@ -175,6 +175,21 @@ int main() {
     check(cjsh_env::get_shell_variable_value("PIPESTATUS") == "7 0" &&
               !cjsh_env::shell_variable_is_set("PIPESTATUS[1]"),
           "native mode restores scalar PIPESTATUS after a hook");
+    {
+        const config::ScopedDialect bash(config::ShellDialect::Bash);
+        auto& variables = shell->get_interpreter()->get_variable_manager();
+        variables.set_pipeline_status_array({5});
+        variables.set_pipeline_status_array({3});
+        check(variables.get_variable_value("PIPESTATUS[0]") == "3" &&
+                  !variables.variable_is_set("PIPESTATUS[1]"),
+              "A single status replaces the previous pipeline");
+        check(variables.assign_variable("PIPESTATUS[3]", "extra"),
+              "A script can change the status array");
+        variables.set_pipeline_status_array({0});
+        check(variables.get_variable_value("PIPESTATUS[0]") == "0" &&
+                  !variables.variable_is_set("PIPESTATUS[3]"),
+              "The next command removes extra status entries");
+    }
     check(executor.execute_pipeline({}) == EX_USAGE, "an empty pipeline reports a usage error");
     check(executor.get_last_pipeline_statuses() == std::vector<int>{EX_USAGE},
           "the empty pipeline records its error status");
@@ -253,7 +268,7 @@ int main() {
 
     const char* sanitizer_env = std::getenv("CJSH_TEST_SANITIZERS");
     if (sanitizer_env != nullptr && std::string_view(sanitizer_env) == "1") {
-        counts.skipped += 6;
+        counts.skipped += 7;
         (void)std::printf(
             "[SKIP] Linux sanitizers need file descriptors during exhaustion checks\n");
     } else {
@@ -277,6 +292,10 @@ int main() {
             check(!result.success && result.exit_code == -1 && result.output.empty(),
                   "capture reports failure when it cannot open both pipes");
             if (limit == 0) {
+                check(shell->execute(R"sh(x=$(echo 'one\ttwo'); y=$(printf '%s-%03d' "$x" 7))sh") ==
+                              0 &&
+                          cjsh_env::get_shell_variable_value("y") == "one\ttwo-007",
+                      "POSIX echo and printf capture output without file descriptors");
                 const auto spawned =
                     exec_utils::capture_spawned_output({"/bin/echo", "captured"}, {});
                 check(!spawned.success && spawned.exit_code == -1 && spawned.output.empty(),

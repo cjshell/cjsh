@@ -36,5 +36,6 @@
 
 std::optional<std::string> format_local_time(std::time_t epoch, const std::string& format);
 int printf_command(const std::vector<std::string>& args);
+bool try_capture_printf(const std::vector<std::string>& args, std::string& output, int& status);
 
 #endif  // CJSH_CORE_SRC_BUILTIN_PRINTF_COMMAND_H

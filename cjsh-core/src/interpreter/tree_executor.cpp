@@ -536,7 +536,11 @@ int ShellScriptInterpreter::execute_tree_list(
                                                     return true;
                                                 }
                                                 if (part.kind == syntax::WordPartKind::Parameter) {
-                                                    if (!default_ifs) {
+                                                    // A decimal operand cannot contain a NUL
+                                                    // separator.
+                                                    if (!default_ifs &&
+                                                        !(is_numeric_op &&
+                                                          ifs == std::string_view(" \t\n\0", 4))) {
                                                         return false;
                                                     }
                                                     std::string_view name_view;

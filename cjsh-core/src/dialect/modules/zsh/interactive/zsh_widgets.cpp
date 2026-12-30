@@ -216,7 +216,7 @@ int action(const std::string& name) {
 
 bool ZshEditor::has_parameter(std::string_view name) const {
     // An unset numeric argument still hides a shell parameter with the same name.
-    return (active && name == "NUMERIC") || !parameter_type(name).empty();
+    return active && (name == "NUMERIC" || !parameter_type(name).empty());
 }
 
 void ZshEditor::unset_numeric() {

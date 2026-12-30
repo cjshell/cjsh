@@ -252,9 +252,6 @@ class VariableManager {
     void clear_prompt_variable_dialect(std::string_view name);
     bool assign_variable(const std::string& target, const std::string& value, bool append = false,
                          bool expand_subscript = true);
-    // Append suffix to the scalar value of target, as assign_variable with append.
-    // A global scalar grows in place, so the time does not depend on its length.
-    bool append_to_variable(const std::string& target, std::string_view suffix);
     // The value that the variable would have after name+=suffix.
     std::string appended_value(const std::string& name, const std::string& suffix) const;
     bool assign_global_variable(const std::string& target, const std::string& value,
@@ -495,7 +492,8 @@ class VariableManager {
                                     bool keep_unique = false);
     std::string format_display_value(const std::string& name, size_t frame, std::string value,
                                      bool padding) const;
-    void store_global_scalar(const std::string& name, const std::string& stored);
+    void store_global_scalar(const std::string& name, const std::string& value,
+                             bool append = false);
     bool is_dynamic_scalar(std::string_view name) const;
     // True for a dynamic scalar that an assignment changes and that unset removes.
     bool is_assignable_dynamic_scalar(std::string_view name) const;

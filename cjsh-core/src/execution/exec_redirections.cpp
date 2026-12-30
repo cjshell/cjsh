@@ -702,6 +702,9 @@ void signal_substitutions(const std::vector<pid_t>& pids, int signum) {
 
 void cleanup_process_substitutions(ProcessSubstitutionResources& resources,
                                    bool terminate_children) {
+    if (resources.children.empty() && resources.directory_path.empty()) {
+        return;
+    }
     // The reader of a >( ) pipe sees the end of its input when the last writer closes it.
     resources.close_descriptors();
     std::vector<pid_t> child_pids;
