@@ -114,6 +114,14 @@ jobs:
             exit 1
           fi
 
+      - name: Restore pinned conformance suites
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ${{ runner.temp }}/oils
+            ${{ runner.temp }}/yash
+          key: conformance-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('tests/conformance/PINS') }}
+
       - name: Prepare pinned conformance suites
         run: sh tools/setup-conformance.sh
 
@@ -127,6 +135,9 @@ jobs:
 
       - name: Build coverage binaries
         run: cmake --build --preset coverage --parallel 4
+
+      - name: Report compiler cache statistics
+        run: ccache -s
 
       - name: Run tests and check coverage and function timings
         env:
@@ -204,14 +215,23 @@ jobs:
         with:
           python-version: "3.13"
 
+      - name: Set up the compiler cache
+        uses: ./.github/actions/ccache
+        with:
+          key: linux-clang-sanitizers
+
       - name: Configure
         run: cmake --preset ci-linux-clang-debug
 
       - name: Build
         run: cmake --build --preset ci-linux-clang-debug --parallel 4
 
+      - name: Report compiler cache statistics
+        run: ccache -s
+
       - name: Run tests with sanitizers
-        run: ctest --preset ci-linux-clang-debug --parallel 4
+        # linux-gnu-x86_64 runs the slow build-system suite for this platform.
+        run: ctest --preset ci-linux-clang-debug --parallel 4 -E '^build_system_configuration_tests$'
 
       - name: Preserve sanitizer test logs
         if: failure()
@@ -235,6 +255,11 @@ jobs:
       - name: Install fuzzing toolchain
         run: sudo apt-get update && sudo apt-get install -y clang libclang-rt-dev ninja-build
 
+      - name: Set up the compiler cache
+        uses: ./.github/actions/ccache
+        with:
+          key: linux-clang-fuzzers
+
       - name: Configure fuzzing
         run: cmake --preset ci-linux-clang-debug -DCJSH_BUILD_FUZZERS=ON
 
@@ -242,6 +267,9 @@ jobs:
         run: |
           cmake --build --preset ci-linux-clang-debug \
             --target parser_fuzzer validation_fuzzer exec_fuzzer pattern_fuzzer --parallel 4
+
+      - name: Report compiler cache statistics
+        run: ccache -s
 
       # libFuzzer uses one core, so the four fuzzers run at the same time on four vCPUs.
       - name: Fuzz the parser, syntax validation, execution, and pattern matching
@@ -320,8 +348,21 @@ jobs:
         if: runner.os == 'Linux'
         run: sudo apt-get update && sudo apt-get install -y libncurses-dev
 
+      - name: Restore pinned conformance suites
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ${{ runner.temp }}/oils
+            ${{ runner.temp }}/yash
+          key: conformance-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('tests/conformance/PINS') }}
+
       - name: Prepare pinned conformance suites
         run: sh tools/setup-conformance.sh
+
+      - name: Set up the compiler cache
+        uses: ./.github/actions/ccache
+        with:
+          key: linux-conformance-${{ matrix.dialect }}
 
       - name: Configure
         env:
@@ -330,6 +371,9 @@ jobs:
 
       - name: Build
         run: cmake --build --preset release --parallel
+
+      - name: Report compiler cache statistics
+        run: ccache -s
 
       - name: Run the conformance, corpus, and crash-matrix tests
         env:
@@ -391,6 +435,9 @@ jobs:
 
       - name: Build
         run: cmake --build --preset release-artifact --parallel
+
+      - name: Report compiler cache statistics
+        run: ccache -s
 
       - name: Run all tests in parallel
         if: env.TARGET != 'macos-universal2'
@@ -457,11 +504,19 @@ jobs:
         with:
           python-version: "3.13"
 
+      - name: Set up the compiler cache
+        uses: ./.github/actions/ccache
+        with:
+          key: linux-gnu-${{ env.EXPECTED_MACHINE }}
+
       - name: Configure
         run: cmake --preset release-artifact
 
       - name: Build
         run: cmake --build --preset release-artifact --parallel
+
+      - name: Report compiler cache statistics
+        run: ccache -s
 
       - name: Run all tests in parallel
         # Only one Linux and one macOS target run the slow build-system suite.
@@ -647,6 +702,11 @@ jobs:
         with:
           python-version: "3.13"
 
+      - name: Set up the compiler cache
+        uses: ./.github/actions/ccache
+        with:
+          key: linux-minimal
+
       - name: Configure without F_DUPFD_CLOEXEC
         run: |
           # Older macOS headers lack this command. Exercise the fallback in this build.
@@ -655,6 +715,9 @@ jobs:
 
       - name: Build
         run: cmake --build --preset minimal --parallel
+
+      - name: Report compiler cache statistics
+        run: ccache -s
 
       - name: Run all tests in parallel
         # linux-gnu-x86_64 runs the slow build-system suite for this platform.

@@ -328,6 +328,11 @@ if(NOT mixed_dialects)
     return()
 endif()
 
+set(_cjsh_sanitizer_build FALSE)
+if(CMAKE_BUILD_TYPE STREQUAL "Debug" OR CJSH_ENABLE_UBSAN)
+    set(_cjsh_sanitizer_build TRUE)
+endif()
+
 # Register shell files individually so CTest can schedule them with --parallel.
 file(GLOB CJSH_SHELL_TEST_SCRIPTS CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/shell/test_*.sh")
 foreach(test_script IN LISTS CJSH_SHELL_TEST_SCRIPTS)
@@ -347,9 +352,11 @@ foreach(test_script IN LISTS CJSH_SHELL_TEST_SCRIPTS)
             ENVIRONMENT "CJSH=$<TARGET_FILE:cjsh>;CJSH_PATH=$<TARGET_FILE:cjsh>;SHELL_TO_TEST=$<TARGET_FILE:cjsh>;TMPDIR=${test_tmp_dir}"
     )
 
-    # Timing checks need an idle runner.
+    # Timing checks need an idle runner in non-sanitizer builds.
     if(test_name MATCHES "performance")
-        set_tests_properties("shell.${test_name}" PROPERTIES RUN_SERIAL TRUE)
+        if(NOT _cjsh_sanitizer_build AND NOT test_name STREQUAL "test_performance_commands")
+            set_tests_properties("shell.${test_name}" PROPERTIES RUN_SERIAL TRUE)
+        endif()
         set_property(TEST "shell.${test_name}" APPEND PROPERTY LABELS "timing")
     endif()
 endforeach()
@@ -381,13 +388,15 @@ if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
     )
 endif()
 
-# Run timing suites in isolation.
-set_tests_properties(
-    shell.test_tree_execution syntax_parser_tests validation_token_tests pattern_endpoint_tests
-    arithmetic_expansion_tests builtin_option_tests executor_tests parameter_expansion_tests utility_function_tests
-    variable_lookup_tests
-    PROPERTIES RUN_SERIAL TRUE
-)
+# Run timing suites in isolation when release or coverage ratchets measure them.
+if(NOT _cjsh_sanitizer_build)
+    set_tests_properties(
+        shell.test_tree_execution syntax_parser_tests validation_token_tests pattern_endpoint_tests
+        arithmetic_expansion_tests builtin_option_tests executor_tests parameter_expansion_tests
+        utility_function_tests variable_lookup_tests
+        PROPERTIES RUN_SERIAL TRUE
+    )
+endif()
 foreach(_timing_suite IN ITEMS
         syntax_parser_tests validation_token_tests pattern_endpoint_tests
         arithmetic_expansion_tests builtin_option_tests executor_tests parameter_expansion_tests
@@ -583,10 +592,12 @@ if(Python3_Interpreter_FOUND)
         )
         # Timing checks need an idle runner. Sanitizer builds check only process counts.
         set_tests_properties(completion_latency_tests PROPERTIES
-            RUN_SERIAL TRUE
             LABELS "timing"
             ENVIRONMENT "CJSH_TEST_SANITIZERS=$<OR:$<CONFIG:Debug>,$<BOOL:${CJSH_ENABLE_UBSAN}>>"
         )
+        if(NOT _cjsh_sanitizer_build)
+            set_tests_properties(completion_latency_tests PROPERTIES RUN_SERIAL TRUE)
+        endif()
         cjsh_add_test(
             NAME history_file_size_tests
             COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/core/test_history_file_size.py"
@@ -694,14 +705,29 @@ if(Python3_Interpreter_FOUND)
     # Values are approximate CI seconds. Local cost data takes priority.
     foreach(_slow_test IN ITEMS
             build_system_configuration_tests:380
+            shell.test_shift_positional:125
+            posix.core:100
+            isocline_allocation_tests:95
+            shell.test_tree_execution:80
+            scoped_dialect.core:72
             completion_tests:70
+            zsh.widgets:68
+            posix.builtins:63
             agent_mode_interactive_tests:60
             completion_round_trip_tests:55
+            posix.expansion:50
+            bash.recorded:48
+            shell.test_brace_expansion:47
+            syntax_regression_tests:46
             isocline_input_scrollbar_tests:45
+            time_test_dialect_tests:43
             completion_latency_tests:42
             execution_jobs_signals_tests:41
             terminal_recovery_tests:40
-            shell.test_script_control_flow:30)
+            shell.test_script_control_flow:30
+            shell.test_expansion_performance:25
+            shell.test_mapfile_performance:25
+            syntax_parser_tests:20)
         string(REPLACE ":" ";" _slow_test "${_slow_test}")
         list(GET _slow_test 0 _slow_name)
         list(GET _slow_test 1 _slow_cost)
