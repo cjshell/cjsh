@@ -6301,7 +6301,7 @@ SCRIPT_CASES = {
         ('set -- old end; 1=x print ok >a >b; print -r -- "$?:$1:$2:${x-unset}"; /bin/cat a b',
          '0:x:end:unset\nok\nok\n'),
         # Wait for the last output to close before reading the files from an external command.
-        ('mkfifo relay; /bin/cat <relay >copy & set -- old end; 1=x /bin/echo ok >a >b >relay; print -r -- "$?:$1:$2:${x-unset}"; wait; /bin/cat a b copy',
+        ('mkfifo relay; /usr/bin/head -n 1 <relay >copy & set -- old end; 1=x /bin/echo ok >a >b >relay; print -r -- "$?:$1:$2:${x-unset}"; wait; /bin/cat a b copy',
          '0:old:end:unset\nok\nok\nok\n'),
         ('set -- old end; 1=x eval \'print -r -- "$1:${x-empty}"\' >a >b; print -r -- "$?:$1:$2:${x-unset}"; /bin/cat a b',
          '0:x:end:unset\nx:empty\nx:empty\n'),
@@ -6309,7 +6309,7 @@ SCRIPT_CASES = {
          '0:x:end:unset\n'),
         ('set -- old end; x=foo print ok >a >b; print -r -- "$?:$1:$2:${x-unset}"; /bin/cat a b',
          '0:old:end:unset\nok\nok\n'),
-        ('mkfifo relay; /bin/cat <relay >copy & set -- old end; x=foo command /bin/echo ok >a >b >relay; print -r -- "$?:$1:$2:${x-unset}"; wait; /bin/cat a b copy',
+        ('mkfifo relay; /usr/bin/head -n 1 <relay >copy & set -- old end; x=foo command /bin/echo ok >a >b >relay; print -r -- "$?:$1:$2:${x-unset}"; wait; /bin/cat a b copy',
          '0:old:end:unset\nok\nok\nok\n'),
         ('set -- old end; x=$(print foo) eval \'print -r -- "$1:${x-empty}"\' >a >b; print -r -- "$?:$1:$2:${x-unset}"; /bin/cat a b',
          '0:old:end:unset\nold:foo\nold:foo\n'),
@@ -6319,7 +6319,7 @@ SCRIPT_CASES = {
          '0:old:endzz:unset\n'),
         ('set -- old end; x=foo 1=$x print ok >a >b; print -r -- "$?:$1:$2:${x-unset}"; /bin/cat a b',
          '0:foo:end:unset\nok\nok\n'),
-        ('mkfifo relay; /bin/cat <relay >copy & set -- old end; x=foo 1=$x command /bin/echo ok >a >b >relay; print -r -- "$?:$1:$2:${x-unset}"; wait; /bin/cat a b copy',
+        ('mkfifo relay; /usr/bin/head -n 1 <relay >copy & set -- old end; x=foo 1=$x command /bin/echo ok >a >b >relay; print -r -- "$?:$1:$2:${x-unset}"; wait; /bin/cat a b copy',
          '0:old:end:unset\nok\nok\nok\n'),
         ('set -- old end; f() { print "$1:${x-empty}"; }; 1=z x=y f foo >a >b; print -r -- "$?:$1:$2:${x-unset}"; /bin/cat a b',
          '0:z:end:unset\nfoo:y\nfoo:y\n'),
@@ -6327,13 +6327,13 @@ SCRIPT_CASES = {
          'ok\n0:old:end:unset\nok\nok\n'),
         ('set -- old end; 1=foo /bin/echo ok >a >b | /bin/cat; print -r -- "$?:$1:$2:${x-unset}"; /bin/cat a b',
          'ok\n0:old:end:unset\nok\nok\n'),
-        ('mkfifo relay; /bin/cat <relay >copy & set -- old end; 1=foo /bin/cat <(print abc) >a >b >relay; print -r -- "$?:$1:$2:${x-unset}"; wait; /bin/cat a b copy',
+        ('mkfifo relay; /usr/bin/head -n 1 <relay >copy & set -- old end; 1=foo /bin/cat <(print abc) >a >b >relay; print -r -- "$?:$1:$2:${x-unset}"; wait; /bin/cat a b copy',
          '0:old:end:unset\nabc\nabc\nabc\n'),
         ('set -- old end; 1=x print -u3 ok 3>a 3>b; print -r -- "$?:$1:$2:${x-unset}"; /bin/cat a b',
          '0:x:end:unset\nok\nok\n'),
         ('set -- old end; x=foo print -u2 ok 2>a 2>b; print -r -- "$?:$1:$2:${x-unset}"; /bin/cat a b',
          '0:old:end:unset\nok\nok\n'),
-        ('mkfifo relay; /bin/cat <relay >copy & set -- old end; 1=x /bin/cat < <(print abc) >a >b >relay; print -r -- "$?:$1:$2:${x-unset}"; wait; /bin/cat a b copy',
+        ('mkfifo relay; /usr/bin/head -n 1 <relay >copy & set -- old end; 1=x /bin/cat < <(print abc) >a >b >relay; print -r -- "$?:$1:$2:${x-unset}"; wait; /bin/cat a b copy',
          '0:old:end:unset\nabc\nabc\nabc\n'),
         ('set -- old end; x=foo print ok >a >b 2>&1; print -r -- "$?:$1:$2:${x-unset}"; /bin/cat a b',
          '0:old:end:unset\nok\nok\n'),
@@ -6352,11 +6352,11 @@ SCRIPT_CASES = {
         ('set -- a b; x=foo 1=tmp print ok >a >b; 1=tmp print more >>a >>b; /bin/cat a b; print "$1:$2"',
          'ok\nmore\nok\nmore\ntmp:b\n'),
         # The FIFO reader sees EOF after the relay writes all three copies.
-        ('mkfifo relay; /bin/cat <relay >copy & set -- a b; 1=x exec 3>a 3>b 3>relay; print -u3 ok; exec 3>&-; wait; /bin/cat a b copy; print "$1:$2"',
+        ('mkfifo relay; /usr/bin/head -n 1 <relay >copy & set -- a b; 1=x exec 3>a 3>b 3>relay; print -u3 ok; exec 3>&-; wait; /bin/cat a b copy; print "$1:$2"',
          'ok\nok\nok\nx:b\n'),
-        ('mkfifo relay; /bin/cat <relay >copy & set -- old end; x=outer; 1=tmp exec 3>a 3>b 3>relay; rc=$?; { print -u3 value; } 2>/dev/null; print -r -- "$rc:$?:$1:$x"; exec 3>&-; wait; [[ ! -f a ]] || cat a; cat b copy',
+        ('mkfifo relay; /usr/bin/head -n 1 <relay >copy & set -- old end; x=outer; 1=tmp exec 3>a 3>b 3>relay; rc=$?; { print -u3 value; } 2>/dev/null; print -r -- "$rc:$?:$1:$x"; exec 3>&-; wait; [[ ! -f a ]] || cat a; cat b copy',
          '0:0:tmp:outer\nvalue\nvalue\nvalue\n'),
-        ('mkfifo relay; /bin/cat <relay >copy & set -- old end; x=outer; x=new exec 3>a 3>b 3>relay; rc=$?; { print -u3 value; } 2>/dev/null; print -r -- "$rc:$?:$1:$x"; exec 3>&-; wait; [[ ! -f a ]] || cat a; cat b copy',
+        ('mkfifo relay; /usr/bin/head -n 1 <relay >copy & set -- old end; x=outer; x=new exec 3>a 3>b 3>relay; rc=$?; { print -u3 value; } 2>/dev/null; print -r -- "$rc:$?:$1:$x"; exec 3>&-; wait; [[ ! -f a ]] || cat a; cat b copy',
          '0:0:old:outer\nvalue\nvalue\nvalue\n'),
         ('print hello | /bin/cat <(print first) - >a | cat; wait; cat a',
          'first\nhello\nfirst\nhello\n'),
@@ -7562,11 +7562,11 @@ SCRIPT_CASES = {
          '0:old:end:unset\nalpha\nbeta\n'),
         # Zsh can return from wait before an external command finishes its output substitution.
         # Wait for the writer to signal that it closed the file.
-        ('mkfifo relay; /bin/cat <relay >signal & set -- old end; 1=x print -r -- "$1" > >(/bin/cat >a; print done >relay); wait; print -r -- "$?:$1:$2:${x-unset}"; /bin/cat a signal',
+        ('mkfifo relay; /usr/bin/head -n 1 <relay >signal & set -- old end; 1=x print -r -- "$1" > >(/bin/cat >a; print done >relay); wait; print -r -- "$?:$1:$2:${x-unset}"; /bin/cat a signal',
          '0:x:end:unset\nold\ndone\n'),
-        ('mkfifo relay; /bin/cat <relay >signal & set -- old end; x=foo print -r -- "${x-empty}" > >(/bin/cat >a; print done >relay); wait; print -r -- "$?:$1:$2:${x-unset}"; /bin/cat a signal',
+        ('mkfifo relay; /usr/bin/head -n 1 <relay >signal & set -- old end; x=foo print -r -- "${x-empty}" > >(/bin/cat >a; print done >relay); wait; print -r -- "$?:$1:$2:${x-unset}"; /bin/cat a signal',
          '0:old:end:unset\nempty\ndone\n'),
-        ('mkfifo relay; /bin/cat <relay >signal & set -- old end; 1=x /bin/echo token > >(/bin/cat >a; print done >relay); wait; print -r -- "$?:$1:$2:${x-unset}"; /bin/cat a signal',
+        ('mkfifo relay; /usr/bin/head -n 1 <relay >signal & set -- old end; 1=x /bin/echo token > >(/bin/cat >a; print done >relay); wait; print -r -- "$?:$1:$2:${x-unset}"; /bin/cat a signal',
          '0:old:end:unset\ntoken\ndone\n'),
         ('set -- old end; x=foo < <(print token) read -r answer >a; print -r -- "$answer"; print -r -- "$?:$1:$2:${x-unset}"; /bin/cat a',
          'token\n0:old:end:unset\n'),
@@ -11304,8 +11304,8 @@ g'''
         prepare = "mkfifo fifo && ln -s fifo link || exit 1; "
         if mode == "zsh":
             prepare += "unsetopt multios; "
-        for pipeline in ("/bin/cat < fifo > result | /bin/echo token > fifo; /bin/cat result",
-                         "/bin/echo token > link | /bin/cat < fifo"):
+        for pipeline in ("/usr/bin/head -n 1 < fifo > result | /bin/echo token > fifo; /bin/cat result",
+                         "/bin/echo token > link | /usr/bin/head -n 1 < fifo"):
             script = prepare + pipeline
             native(f"{mode} starts both FIFO peers in {pipeline}", script, "token\n", flags=("--dialect", mode))
             if mode in ("bash", "zsh") and (reference := os.environ.get(f"CJSH_{mode.upper()}_REFERENCE")):

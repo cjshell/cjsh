@@ -28,6 +28,7 @@
 """Interactive contracts for compound commands and the script error rules."""
 from __future__ import annotations
 
+import faulthandler
 import os
 from pathlib import Path
 import pty
@@ -40,6 +41,7 @@ import tempfile
 import time
 import unittest
 
+from pty_support import open_fifo_writer, release_fifo_reader
 from test_idle_hook_interactive import COMMAND_OUTPUT_END, IdleHookSession
 
 DIALECTS = ((), ("--posix",), ("--dialect", "bash"))
@@ -324,13 +326,13 @@ class ControlFlowInteractiveTests(unittest.TestCase):
         for dialect in DIALECTS:
             with self.subTest(dialect=dialect), tempfile.TemporaryDirectory() as directory:
                 terminal = self.plain_terminal(*dialect)
-                # The job ends when the test opens the FIFO, also on a slow machine.
+                # The job ends when the test writes a line, also on a slow machine.
                 gate = os.path.join(directory, "gate")
                 os.mkfifo(gate)
-                output = terminal.send(f"cat {gate} &\n".encode(), b"\n$ ")
+                output = terminal.send(f"head -n 1 {gate} >/dev/null &\n".encode(), b"\n$ ")
                 job = re.search(rb"\[1\] (\d+)", output).group(1).decode()
                 terminal.send(b"echo par", b"echo par")
-                os.close(os.open(gate, os.O_WRONLY))
+                release_fifo_reader(gate)
                 # The job is a zombie from its end until the shell reads its status.
                 deadline = time.monotonic() + 5.0
                 while time.monotonic() < deadline:
@@ -356,12 +358,12 @@ class ControlFlowInteractiveTests(unittest.TestCase):
                 terminal = self.plain_terminal(*dialect)
                 gate = os.path.join(directory, "gate")
                 os.mkfifo(gate)
-                output = terminal.send(f"cat {gate} &\n".encode(), b"\n$ ")
+                output = terminal.send(f"head -n 1 {gate} >/dev/null &\n".encode(), b"\n$ ")
                 job = re.search(rb"\[1\] (\d+)", output).group(1).decode()
                 # The terminal holds only a part of this prompt, so the shell waits in its output.
                 start = len(terminal.output)
                 terminal.send(b"PS1=$(printf '%0200000d' 0)'end: '\n", b"0" * 100)
-                os.close(os.open(gate, os.O_WRONLY))
+                release_fifo_reader(gate)
                 deadline = time.monotonic() + 5.0
                 while time.monotonic() < deadline:
                     state = subprocess.run(["ps", "-o", "stat=", "-p", job], capture_output=True,
@@ -401,16 +403,24 @@ class ControlFlowInteractiveTests(unittest.TestCase):
             for command, marker in ((b"echo go-$((1+1))\n", b"last-3\r\n"),
                                     (b"echo go-$((1+1)); cat\n", rest)):
                 with self.subTest(dialect=dialect, command=command):
-                    terminal = self.plain_terminal(*dialect)
-                    fifo = Path(tempfile.mkdtemp(dir=self.home)) / "fifo"
-                    os.mkfifo(fifo)
-                    start = len(terminal.output)
-                    os.write(terminal.fd, b"exec <'%s'\n" % os.fsencode(fifo))
-                    with open(fifo, "wb", buffering=0) as writer:
-                        writer.write(command)
-                        terminal.wait(b"go-2\r\n", start)
-                        writer.write(rest)
-                    self.assertEqual(terminal.exit_status(), 0)
+                    # macOS can also lose this end. A shell that misses it fails each time.
+                    for attempts_left in (2, 1, 0) if sys.platform == "darwin" else (0,):
+                        terminal = self.plain_terminal(*dialect)
+                        fifo = Path(tempfile.mkdtemp(dir=self.home)) / "fifo"
+                        os.mkfifo(fifo)
+                        start = len(terminal.output)
+                        os.write(terminal.fd, b"exec <'%s'\n" % os.fsencode(fifo))
+                        with open(open_fifo_writer(fifo), "wb", buffering=0) as writer:
+                            writer.write(command)
+                            terminal.wait(b"go-2\r\n", start)
+                            writer.write(rest)
+                        try:
+                            status = terminal.exit_status()
+                            break
+                        except AssertionError:
+                            if attempts_left == 0:
+                                raise
+                    self.assertEqual(status, 0)
                     self.assertIn(marker, terminal.output[start:])
 
     def test_job_notices_have_the_format_of_the_jobs_utility(self) -> None:
@@ -586,4 +596,6 @@ class ControlFlowInteractiveTests(unittest.TestCase):
 
 if __name__ == "__main__":
     ControlFlowInteractiveTests.binary = os.path.abspath(sys.argv.pop(1))
+    # Show the blocked call if a run hangs. A normal run ends in less than a minute.
+    faulthandler.dump_traceback_later(600, exit=True)
     unittest.main(verbosity=2)

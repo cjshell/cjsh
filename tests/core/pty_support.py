@@ -62,6 +62,33 @@ def normalize_terminal_output(output: bytes) -> bytes:
     return ANSI_CSI_RE.sub(b"", normalized)
 
 
+def open_fifo_writer(path: str | os.PathLike[str], timeout_s: float = 5.0) -> int:
+    """Open PATH for writing when it has a reader. A blocking open has no time limit.
+
+    macOS can lose the end of a FIFO, and its reader then waits forever. Write a line that
+    the reader waits for. Do not use the end of the FIFO to release a reader.
+    """
+    deadline = time.monotonic() + timeout_s
+    while True:
+        try:
+            fd = os.open(path, os.O_WRONLY | os.O_NONBLOCK)
+        except OSError as error:
+            if error.errno != errno.ENXIO:
+                raise
+            if time.monotonic() > deadline:
+                raise AssertionError(f"no process reads {os.fspath(path)}") from error
+            time.sleep(0.01)
+            continue
+        os.set_blocking(fd, True)
+        return fd
+
+
+def release_fifo_reader(path: str | os.PathLike[str]) -> None:
+    """Send one line to the process that reads PATH."""
+    with open(open_fifo_writer(path), "wb", buffering=0) as writer:
+        writer.write(b"\n")
+
+
 def read_pty_chunk(fd: int, size: int = 4096) -> bytes | None:
     try:
         return os.read(fd, size)

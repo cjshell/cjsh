@@ -253,6 +253,8 @@ The summary uses these counts once, even when the suite also prints diagnostics 
    in a per-test directory, and clean up child processes even on failure or timeout.
 5. Interactive tests should allocate their own PTY and wait for observable state rather
    than assuming a fixed delay is sufficient. Never manipulate the developer's terminal.
+   macOS can lose the end of a FIFO, and its reader then waits forever. To release a reader,
+   write a line that it waits for. In Python, use `release_fifo_reader` from `pty_support.py`.
 6. Report unavailable prerequisites as explicit skips with reasons; do not silently
    count an unexecuted case as passing. Record disabled/flaky cases and their re-enable criteria.
 7. If a suite takes more than about 40 seconds on CI, add it to the `COST` list in
@@ -392,6 +394,7 @@ For `background#85` and `background#261`, the harness increases the sleep durati
 The harness also increases the sleep durations of the three `builtin-trap` cases that run a script from `spec/testdata`.
 It checks the original output order and exit statuses.
 A pass-list failure triggers one serial retry of its test file.
+If a case hangs and stops the file, the retry must run all cases of the file.
 The harness prints `FLAKY` for a case it accepts after a retry.
 A failure that remains prints `REGRESSION` and fails the suite.
 A new pass prints `NEW_PASS`.

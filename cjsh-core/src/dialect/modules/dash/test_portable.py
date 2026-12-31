@@ -647,12 +647,12 @@ STARTUP = {
     'inherited zero index': (0, b'1\n', b'', {}),
     'job marks -im newest active': (
         0, b'',
-        b'$ $ [2] - Done(2)                    exit 2\n[1] - Done(1)                    exit 1\n$ [3] + Done                       cat fifo\n$ \n',
+        b'$ $ [2] - Done(2)                    exit 2\n[1] - Done(1)                    exit 1\n$ [3] + Done                       read x 0<fifo\n$ \n',
         {'fifo': (0o10644, None)},
     ),
     'job marks -im oldest active': (
         0, b'',
-        b'$ $ [3] + Done(2)                    exit 2\n[2] + Done(1)                    exit 1\n$ [1] + Done                       cat fifo\n$ \n',
+        b'$ $ [3] + Done(2)                    exit 2\n[2] + Done(1)                    exit 1\n$ [1] + Done                       read x 0<fifo\n$ \n',
         {'fifo': (0o10644, None)},
     ),
     'job marks -m all': (
@@ -664,7 +664,7 @@ STARTUP = {
         0, b'',
         (
             b'[3] + Done(3)                    exit 3\n[1] - Done(1)                    exit 1\n'
-            b'[1] + Done(4)                    exit 4\n[2] + Done                       cat fifo\n'
+            b'[1] + Done(4)                    exit 4\n[2] + Done                       read x 0<fifo\n'
         ),
         {'fifo': (0o10644, None)},
     ),
