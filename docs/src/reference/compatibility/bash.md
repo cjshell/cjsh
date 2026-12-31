@@ -65,6 +65,7 @@ In `bash` mode, `PPID` is read-only and cjsh provides these dynamic and compatib
 ### Builtin, alias, and formatting differences
 
 - For a command name with a slash, `command -v` prints the name as given.
+- For `type`, the last of `-t`, `-p`, and `-P` selects the output format. `-P` still forces a `PATH` search when `-t` comes last.
 - `printf %q` escapes with backslashes (native `cjsh` uses single quotes).
 - `history -d` accepts a negative offset and a range, such as `-d -1` and `-d 2-4`.
 - Pipeline children leave the parent shell's `hash` table and hit counts unchanged.
