@@ -424,8 +424,8 @@ bool ShellScriptInterpreter::try_inline_substitution(const syntax::List& body,
         return false;
     }
     const std::string& name = args.front();
-    if ((name != "echo" && name != "printf") || !builtin_has_flag(name, kFlagFastStandalone) ||
-        has_function(name) || shell->get_aliases().count(name) != 0 ||
+    if ((name != "echo" && name != "printf") || has_function(name) ||
+        shell->get_aliases().count(name) != 0 ||
         (shell->get_builtins() != nullptr && shell->get_builtins()->is_builtin_disabled(name))) {
         return false;
     }
