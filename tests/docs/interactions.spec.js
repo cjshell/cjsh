@@ -276,6 +276,13 @@ test('a change between the 3D and the flat playground keeps the session', async 
   test.skip(browserName === 'firefox', 'Firefox has no WebGL in the test image.')
   test.slow() // The browser draws the 3D view without a graphics processor.
   await setGraphics(page, 'Test GPU', 16)
+  // Hold the emulator binary until the test checks the loading screen.
+  let start
+  const held = new Promise(resolve => { start = resolve })
+  await page.route('**/v86.wasm', async route => {
+    await held
+    await route.continue()
+  })
   await page.goto('how-to/quick-start/')
   await expect(page.locator('.menu a')).toHaveText(['Playground', 'Quick start', 'Install'])
   await page.locator('.menu').getByRole('link', { name: 'Playground' }).click()
@@ -283,7 +290,11 @@ test('a change between the 3D and the flat playground keeps the session', async 
   const monitor = page.frameLocator('.crt iframe')
   const flat = page.locator('.playground .xterm-rows')
   const loading = page.locator('.loading')
-  await expect(loading).toBeVisible()
+  try {
+    await expect(loading).toBeVisible()
+  } finally {
+    start()
+  }
   await expect(monitor.locator('.xterm-rows')).toContainText('help: f1', { timeout: 60_000 })
   await expect(loading).toBeHidden({ timeout: 60_000 })
   await expect(monitor.locator('.webgl-layer canvas')).toBeVisible()
