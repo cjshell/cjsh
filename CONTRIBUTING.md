@@ -269,6 +269,7 @@ When you update an image or package, use its package manager to resolve all depe
 1. Download the packages through the distribution's signed repositories.
 2. Record each SHA-256 digest and full package URL in the corresponding file.
 3. Verify that the packages install without network access.
+4. For Debian packages, set the snapshot date in the Dockerfile to a date that includes every listed package.
 
 If the runtime file list changes, update `runtime-manifest.sh` and its test in `tests/tooling/test_ci.py`.
 The deployment job checks the runtime against the files from the browser test build.

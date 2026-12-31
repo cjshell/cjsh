@@ -3,11 +3,17 @@ FROM --platform=$BUILDPLATFORM $ALPINE AS packages
 ARG BUILDARCH
 COPY debian-${BUILDARCH}.sha256 /deb.sha256
 COPY alpine-x86.sha256 /apk.sha256
-RUN set -eu; for kind in deb apk; do \
+# Debian deletes old packages from its mirrors. Its snapshot archive keeps every version.
+RUN set -eu; \
+    snapshot=https://snapshot.debian.org/archive/\\1/20261230T000000Z/; \
+    for kind in deb apk; do \
         mkdir "/$kind"; cd "/$kind"; \
         while read -r digest url; do \
             file=${url##*/}; \
-            wget -q -O "$file" "$url"; \
+            wget -q -O "$file" "$url" || { \
+                [ "$kind" = deb ] && \
+                wget -q -O "$file" "$(echo "$url" | sed -E "s#https://deb.debian.org/([^/]+)/#$snapshot#")"; \
+            }; \
             printf '%s  %s\n' "$digest" "$file" | sha256sum -c -; \
         done < "/$kind.sha256"; \
     done
