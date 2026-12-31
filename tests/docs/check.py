@@ -126,4 +126,26 @@ for name in ("builtins", "cjshopt"):
         assert location in locations, location
     print(f"Verified {len(headings)} searchable {name} entries.")
 
+dialect_sources = sorted(path.stem for path in Path("docs/src/reference/compatibility").glob("*.md"))
+assert {"cjsh", "posix", "bash", "zsh"}.issubset(dialect_sources), dialect_sources
+overview_hrefs = {
+    urlsplit(urljoin(base + "reference/language-compatibility/index.html", tag["href"])).path
+    for tag in compatibility.select("a[href]")
+}
+overview_subnav = {
+    urlsplit(urljoin(base + "reference/language-compatibility/index.html", tag["href"])).path
+    for tag in compatibility.select(".manual-sub a[href]")
+}
+for dialect in dialect_sources:
+    page_path = root / f"reference/compatibility/{dialect}/index.html"
+    assert page_path in pages, page_path
+    expected_url_path = f"/cjsh/reference/compatibility/{dialect}/"
+    assert expected_url_path in overview_hrefs, (dialect, overview_hrefs)
+    assert expected_url_path in overview_subnav, (dialect, overview_subnav)
+    dialect_page = pages[page_path]
+    active_links = dialect_page.select('.manual-sub a[aria-current="page"]')
+    assert len(active_links) == 1, dialect
+    assert f"reference/compatibility/{dialect}/" in locations, dialect
+print(f"Verified {len(dialect_sources)} dialect compatibility pages.")
+
 print(f"Verified {len(pages)} pages, {len(targets)} local destinations and {len(recordings)} recordings.")
