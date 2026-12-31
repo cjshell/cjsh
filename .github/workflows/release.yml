@@ -356,14 +356,8 @@ jobs:
             -w /work \
             alpine:3.22@sha256:49340b346798875b5592e5d420241f2f9cfba5f47e62ebb1446a1b34734e898f \
             sh -euxc '
-              mkdir /tmp/packages
-              cd /tmp/packages
-              manifest="/work/.github/musl/$EXPECTED_MACHINE.sha256"
-              while read -r _ package; do
-                wget -q -O "$package" "https://dl-cdn.alpinelinux.org/alpine/v3.22/main/$EXPECTED_MACHINE/$package"
-              done < "$manifest"
-              sha256sum -c "$manifest"
-              apk add --no-network ./*.apk
+              # Alpine keeps only the newest package revisions, so do not pin them. apk checks the package signatures.
+              apk add --no-cache bash binutils build-base cmake coreutils file findutils git grep linux-headers ninja perl procps python3 sed su-exec
               cd /work
               adduser -D -u 1000 cjsh-test
               install -d -o cjsh-test -g cjsh-test /tmp/cjsh-tests

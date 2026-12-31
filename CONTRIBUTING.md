@@ -263,12 +263,16 @@ The script builds cjsh from the current checkout and creates the temporary file 
 The output in `docs/src/assets/playground/runtime/` includes source archives for the guest software.
 Run the browser tests after you change an image, the startup files, or the terminal.
 
-The files `debian-{amd64,arm64}.sha256` and `alpine-x86.sha256` list the packages that the base images need.
-When you update an image or package, use its package manager to resolve all dependencies against the new base image.
+The files `debian-{amd64,arm64}.sha256` list the Debian packages that build the kernel.
+When you update the image or a package, use its package manager to resolve all dependencies against the new base image.
 
 1. Download the packages through the distribution's signed repositories.
 2. Record each SHA-256 digest and full package URL in the corresponding file.
 3. Verify that the packages install without network access.
+4. Set the snapshot date in the Dockerfile to a date that includes every listed package.
+
+The playground and the musl release build install current Alpine packages by name, and `apk` checks their signatures.
+Do not pin Alpine package versions. Alpine deletes a package when it publishes a new revision.
 
 If the runtime file list changes, update `runtime-manifest.sh` and its test in `tests/tooling/test_ci.py`.
 The deployment job checks the runtime against the files from the browser test build.

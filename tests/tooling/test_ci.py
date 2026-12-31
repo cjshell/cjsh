@@ -147,20 +147,29 @@ class WorkflowTests(unittest.TestCase):
         self.assertIn("needs.check.outputs.runtime", deploy)
         self.assertLess(deploy.index("sha256sum"), deploy.index("git init"))
 
+    def assert_signed_alpine_packages(self, text):
+        # Alpine deletes old revisions, so an exact version or file stops the build later.
+        self.assertRegex(text, r"alpine:[^ @]+@sha256:[a-f0-9]{64}")
+        self.assertNotIn("--allow-untrusted", text)
+        self.assertNotIn("dl-cdn.alpinelinux.org", text)
+        installs = re.findall(r"apk add (.+)", text)
+        self.assertEqual(len(installs), 1)
+        self.assertRegex(installs[0], r"^--no-cache( [a-z][a-z0-9+-]*)+$")
+
     def test_playground_packages(self):
         source = ROOT / ".github/scripts/playground"
         dockerfile = (source / "Dockerfile").read_text()
         self.assertNotIn("apt-get update", dockerfile)
-        self.assertEqual(dockerfile.count("RUN --network=none"), 2)
-        for install in ("apt-get --no-install-recommends -y install /packages/*.deb",
-                        "apk add --no-network /packages/*.apk"):
-            self.assertLess(dockerfile.index("sha256sum -c"), dockerfile.index(install))
-        for arch in ("debian-amd64", "debian-arm64", "alpine-x86"):
+        self.assertEqual(dockerfile.count("RUN --network=none"), 1)
+        self.assertLess(dockerfile.index("sha256sum -c"),
+                        dockerfile.index("apt-get --no-install-recommends -y install /packages/*.deb"))
+        self.assert_signed_alpine_packages(dockerfile)
+        for arch in ("debian-amd64", "debian-arm64"):
             packages = (source / f"{arch}.sha256").read_text().splitlines()
             self.assertTrue(packages)
             names = set()
             for line in packages:
-                self.assertRegex(line, r"^[0-9a-f]{64}  https://[a-z.-]+/[a-zA-Z0-9_+.~/-]+\.(deb|apk)$")
+                self.assertRegex(line, r"^[0-9a-f]{64}  https://[a-z.-]+/[a-zA-Z0-9_+.~/-]+\.deb$")
                 name = line.rsplit("/", 1)[1]
                 self.assertNotIn(name, names)
                 names.add(name)
@@ -216,15 +225,7 @@ class WorkflowTests(unittest.TestCase):
     def test_musl_build_inputs(self):
         workflow = (ROOT / ".github/workflows/release.yml").read_text()
         musl = workflow.split("\n  build-linux-musl:\n")[1].split("\n  assemble:\n")[0]
-        self.assertRegex(musl, r"alpine:[^ @]+@sha256:[a-f0-9]{64}")
-        self.assertIn("sha256sum -c", musl)
-        self.assertLess(musl.index("sha256sum -c"), musl.index("apk add --no-network"))
-        for arch in ("x86_64", "aarch64"):
-            manifest = ROOT / f".github/musl/{arch}.sha256"
-            packages = manifest.read_text().splitlines()
-            self.assertTrue(packages)
-            for package in packages:
-                self.assertRegex(package, r"^[a-f0-9]{64}  [a-zA-Z0-9_+.~-]+\.apk$")
+        self.assert_signed_alpine_packages(musl)
 
     def test_release_updates_packages(self):
         release = (ROOT / ".github/workflows/release.yml").read_text()
