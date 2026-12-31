@@ -352,10 +352,8 @@ static void edit_refresh_completion_auto_menu(ic_env_t* env, editor_t* eb, bool 
     eb->completion_auto_menu_visible = true;
     const bool delayed = delay_hint && env->hint_delay > 0 &&
                          !edit_completion_is_current_word_spell(env, eb, 0, NULL, NULL);
-    if (delayed) {
-        if (!edit_refresh_impl(env, eb, false)) {
-            return;
-        }
+    if (delayed && !edit_refresh_impl(env, eb, false)) {
+        return;
     }
     if (hint != NULL) {
         sbuf_replace(eb->hint, hint);

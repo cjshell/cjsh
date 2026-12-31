@@ -860,9 +860,8 @@ edit_loop_entry:
                 const bool saved_burst_key = eb->burst_key;
                 eb->main_key_dispatch = false;
                 eb->burst_key = false;
-                const bool handled = env->editor_callback(IC_EDITOR_KEY, tty_editor_key(env->tty, c),
-                                                          env->editor_arg);
-                if (handled) {
+                const code_t editor_key = tty_editor_key(env->tty, c);
+                if (env->editor_callback(IC_EDITOR_KEY, editor_key, env->editor_arg)) {
                     mem_free(eb->mem, pending_hint);
                     continue;
                 }

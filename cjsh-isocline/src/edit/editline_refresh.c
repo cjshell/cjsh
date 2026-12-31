@@ -336,6 +336,18 @@ static ssize_t input_offset_without_hint(ssize_t offset, ssize_t pos, ssize_t hi
     return offset - pos < hint_len ? pos : offset - hint_len;
 }
 
+static bool edit_refresh_match_braces(ic_env_t* env, editor_t* eb, ic_cancel_check_fun_t* cancel,
+                                      void* cancel_arg) {
+    if (env->no_bracematch) {
+        return true;
+    }
+    const attr_t match_attr = bbcode_style(env->bbcode, "ic-bracematch");
+    const attr_t error_attr = bbcode_style(env->bbcode, "ic-error");
+    const char* braces = ic_env_get_match_braces(env);
+    return highlight_match_braces_cancellable(sbuf_string(eb->input), eb->attrs, eb->pos, braces,
+                                              match_attr, error_attr, cancel, cancel_arg);
+}
+
 static bool edit_refresh_impl(ic_env_t* env, editor_t* eb, bool full_input) {
     // Repainting can erase a terminal's native selection during the capture handoff.
     if (eb->mouse_terminal_selection_suspended) {
@@ -490,13 +502,8 @@ static bool edit_refresh_impl(ic_env_t* env, editor_t* eb, bool full_input) {
                                    env->highlighter_arg, begin, end, cancel_fn, &cancel_ctx)) {
             goto abort_before_frame;
         }
-        if (!env->no_bracematch) {
-            if (!highlight_match_braces_cancellable(
-                    sbuf_string(eb->input), eb->attrs, eb->pos, ic_env_get_match_braces(env),
-                    bbcode_style(env->bbcode, "ic-bracematch"),
-                    bbcode_style(env->bbcode, "ic-error"), cancel_fn, &cancel_ctx)) {
-                goto abort_before_frame;
-            }
+        if (!edit_refresh_match_braces(env, eb, cancel_fn, &cancel_ctx)) {
+            goto abort_before_frame;
         }
         if (!full_input && edit_refresh_should_preempt(env, eb)) {
             goto abort_before_frame;
@@ -943,17 +950,15 @@ static void edit_refresh_hint(ic_env_t* env, editor_t* eb) {
         return;
     }
 
-    if (env->hint_delay > 0) {
-        // Refresh without a hint first. Stop early if new input preempted the draw.
-        if (!edit_refresh_impl(env, eb, false)) {
-            return;
-        }
+    // Refresh without a hint first. Stop early if new input preempted the draw.
+    if (env->hint_delay > 0 && !edit_refresh_impl(env, eb, false)) {
+        return;
     }
 
     // Build a hint and stop immediately if another key arrives during completion.
     bool cancelled = false;
-    ssize_t count = edit_generate_hint_completions(env, eb, sbuf_string(eb->input), eb->pos, 2,
-                                                   &cancelled);
+    ssize_t count =
+        edit_generate_hint_completions(env, eb, sbuf_string(eb->input), eb->pos, 2, &cancelled);
     if (cancelled || edit_refresh_should_preempt(env, eb)) {
         edit_mark_refresh_deferred(env, eb);
         return;

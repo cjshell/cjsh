@@ -152,10 +152,9 @@ typedef struct editor_s {
     bool refresh_suppressed;     // batch screen updates during high-volume input
     bool refresh_pending;        // remember to refresh when suppression lifts
     ssize_t paste_known_prefix;  // during a paste, input bytes unchanged since the last undo state
-    bool main_key_dispatch;          // the main loop handles a key and no nested menu has read one
-    bool burst_key;                  // the key only edits text, so its redraw can wait for typeahead
-    bool refresh_deferred;           // typeahead postponed a hint and redraw until the input is idle
-    int64_t refresh_defer_start_ms;  // monotonic time when the current deferral streak started
+    bool main_key_dispatch;      // the main loop handles a key and no nested menu has read one
+    bool burst_key;              // the key only edits text, so its redraw can wait for typeahead
+    bool refresh_deferred;       // typeahead postponed a hint and redraw until the input is idle
     bool completion_auto_menu_visible;         // passive list owned by the main editor
     bool completion_auto_menu_dismissed;       // Escape suppresses passive menus until explicit
                                                // completion
@@ -175,6 +174,7 @@ typedef struct editor_s {
     int64_t idle_deadline_ms;            // shared idle deadline for the editor and nested menus
     int64_t refresh_deadline_ms;         // next prompt refresh tick
     int64_t status_message_deadline_ms;  // next delayed status refresh
+    int64_t refresh_defer_start_ms;      // monotonic time when deferral started
     ssize_t history_idx;                 // current index in the history
     bool last_arg_yank_active;           // whether yank-last-arg is cycling through history
     ssize_t last_arg_yank_history_idx;   // history index currently used for yank-last-arg

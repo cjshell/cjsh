@@ -484,12 +484,18 @@ typedef struct preempt_test_state_s {
     int completer_cancelled;
     int highlighter_calls;
     int highlighter_cancelled;
-    int sleep_steps;
+    long sleep_ms;
     const char* signal_dir;
     bool emit_auto_menu_candidates;
 } preempt_test_state_t;
 
 static preempt_test_state_t g_preempt_state = {0};
+
+static int64_t preempt_monotonic_ms(void) {
+    struct timespec now = {0, 0};
+    (void)clock_gettime(CLOCK_MONOTONIC, &now);
+    return ((int64_t)now.tv_sec * 1000) + ((int64_t)now.tv_nsec / 1000000);
+}
 
 static void preempt_sleep_ms(long ms) {
     struct timespec ts;
@@ -516,7 +522,8 @@ static void preempt_slow_completer(ic_completion_env_t* cenv, const char* prefix
     g_preempt_state.completer_calls++;
     preempt_signal_entry("completer", g_preempt_state.completer_calls);
     if (ic_completion_is_hint(cenv)) {
-        for (int step = 0; step < g_preempt_state.sleep_steps; ++step) {
+        const int64_t deadline = preempt_monotonic_ms() + (int64_t)g_preempt_state.sleep_ms;
+        while (preempt_monotonic_ms() < deadline) {
             if (ic_stop_completing(cenv)) {
                 g_preempt_state.completer_cancelled++;
                 return;
@@ -546,7 +553,8 @@ static void preempt_autotab_completer(ic_completion_env_t* cenv, const char* pre
     g_preempt_state.completer_calls++;
     preempt_signal_entry("completer", g_preempt_state.completer_calls);
     if (ic_completion_is_hint(cenv)) {
-        for (int step = 0; step < g_preempt_state.sleep_steps; ++step) {
+        const int64_t deadline = preempt_monotonic_ms() + (int64_t)g_preempt_state.sleep_ms;
+        while (preempt_monotonic_ms() < deadline) {
             if (ic_stop_completing(cenv)) {
                 g_preempt_state.completer_cancelled++;
                 return;
@@ -583,7 +591,8 @@ static void preempt_slow_highlighter(ic_highlight_env_t* henv, const char* input
     }
     g_preempt_state.highlighter_calls++;
     preempt_signal_entry("highlighter", g_preempt_state.highlighter_calls);
-    for (int step = 0; step < g_preempt_state.sleep_steps; ++step) {
+    const int64_t deadline = preempt_monotonic_ms() + (int64_t)g_preempt_state.sleep_ms;
+    while (preempt_monotonic_ms() < deadline) {
         if (ic_stop_highlighting(henv)) {
             g_preempt_state.highlighter_cancelled++;
             return;
@@ -2005,7 +2014,7 @@ static int run_case(const char* scenario) {
     } else if (strcmp(scenario, "preempt_slow_completer") == 0 ||
                strcmp(scenario, "preempt_hint_right_accept") == 0) {
         memset(&g_preempt_state, 0, sizeof(g_preempt_state));
-        g_preempt_state.sleep_steps = 400;
+        g_preempt_state.sleep_ms = 400;
         g_preempt_state.signal_dir = getenv("IC_PREEMPT_SIGNAL_DIR");
         ic_set_default_completer(preempt_slow_completer, NULL);
         (void)ic_enable_hint(true);
@@ -2013,7 +2022,7 @@ static int run_case(const char* scenario) {
         preempt_report_metrics = true;
     } else if (strcmp(scenario, "preempt_auto_menu_and_tab") == 0) {
         memset(&g_preempt_state, 0, sizeof(g_preempt_state));
-        g_preempt_state.sleep_steps = 400;
+        g_preempt_state.sleep_ms = 400;
         g_preempt_state.signal_dir = getenv("IC_PREEMPT_SIGNAL_DIR");
         g_preempt_state.emit_auto_menu_candidates = true;
         ic_set_default_completer(preempt_slow_completer, NULL);
@@ -2023,7 +2032,7 @@ static int run_case(const char* scenario) {
         preempt_report_metrics = true;
     } else if (strcmp(scenario, "preempt_slow_highlighter") == 0) {
         memset(&g_preempt_state, 0, sizeof(g_preempt_state));
-        g_preempt_state.sleep_steps = 400;
+        g_preempt_state.sleep_ms = 400;
         g_preempt_state.signal_dir = getenv("IC_PREEMPT_SIGNAL_DIR");
         ic_set_default_highlighter(preempt_slow_highlighter, NULL);
         (void)ic_enable_highlight(true);
@@ -2031,7 +2040,7 @@ static int run_case(const char* scenario) {
         preempt_report_metrics = true;
     } else if (strcmp(scenario, "preempt_starvation_guard") == 0) {
         memset(&g_preempt_state, 0, sizeof(g_preempt_state));
-        g_preempt_state.sleep_steps = 40;
+        g_preempt_state.sleep_ms = 90;
         g_preempt_state.signal_dir = getenv("IC_PREEMPT_SIGNAL_DIR");
         ic_set_default_highlighter(preempt_slow_highlighter, NULL);
         (void)ic_enable_highlight(true);
@@ -2047,7 +2056,7 @@ static int run_case(const char* scenario) {
         preempt_report_metrics = true;
     } else if (strcmp(scenario, "preempt_hint_delay") == 0) {
         memset(&g_preempt_state, 0, sizeof(g_preempt_state));
-        g_preempt_state.sleep_steps = 400;
+        g_preempt_state.sleep_ms = 400;
         g_preempt_state.signal_dir = getenv("IC_PREEMPT_SIGNAL_DIR");
         ic_set_default_completer(preempt_slow_completer, NULL);
         (void)ic_enable_hint(true);
@@ -2055,7 +2064,7 @@ static int run_case(const char* scenario) {
         preempt_report_metrics = true;
     } else if (strcmp(scenario, "preempt_complete_autotab") == 0) {
         memset(&g_preempt_state, 0, sizeof(g_preempt_state));
-        g_preempt_state.sleep_steps = 200;
+        g_preempt_state.sleep_ms = 250;
         g_preempt_state.signal_dir = getenv("IC_PREEMPT_SIGNAL_DIR");
         ic_set_default_completer(preempt_autotab_completer, NULL);
         (void)ic_enable_hint(true);
@@ -2064,7 +2073,7 @@ static int run_case(const char* scenario) {
         preempt_report_metrics = true;
     } else if (strcmp(scenario, "preempt_vi_modes") == 0) {
         memset(&g_preempt_state, 0, sizeof(g_preempt_state));
-        g_preempt_state.sleep_steps = 400;
+        g_preempt_state.sleep_ms = 400;
         g_preempt_state.signal_dir = getenv("IC_PREEMPT_SIGNAL_DIR");
         ic_set_default_highlighter(preempt_slow_highlighter, NULL);
         (void)ic_enable_highlight(true);
@@ -2074,7 +2083,7 @@ static int run_case(const char* scenario) {
         preempt_report_metrics = true;
     } else if (strcmp(scenario, "preempt_cursor_delete_burst") == 0) {
         memset(&g_preempt_state, 0, sizeof(g_preempt_state));
-        g_preempt_state.sleep_steps = 400;
+        g_preempt_state.sleep_ms = 400;
         g_preempt_state.signal_dir = getenv("IC_PREEMPT_SIGNAL_DIR");
         ic_set_default_highlighter(preempt_slow_highlighter, NULL);
         (void)ic_enable_highlight(true);
@@ -2083,7 +2092,7 @@ static int run_case(const char* scenario) {
         preempt_report_metrics = true;
     } else if (strcmp(scenario, "preempt_large_frame_inline_right") == 0) {
         memset(&g_preempt_state, 0, sizeof(g_preempt_state));
-        g_preempt_state.sleep_steps = 400;
+        g_preempt_state.sleep_ms = 400;
         g_preempt_state.signal_dir = getenv("IC_PREEMPT_SIGNAL_DIR");
         ic_set_default_highlighter(preempt_slow_highlighter, NULL);
         (void)ic_enable_highlight(true);
