@@ -246,8 +246,8 @@ class JsonCursor {
                 }
                 response->type = key == "text" ? ResponseType::Text : ResponseType::Error;
                 have_message = true;
-            } else if (key == "command" && peek('[')) {
-                // Some models wrap the suggestion array as {"command":[...]}.
+            } else if (key == "commands" || (key == "command" && peek('['))) {
+                // Some models wrap the suggestion array in a "command" or "commands" field.
                 if (have_message || have_command || have_description) {
                     return fail("response must contain exactly one text, error, or command field");
                 }
