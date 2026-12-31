@@ -116,6 +116,61 @@ try {
     throw new Error("Expected Refocus terminal to stay hidden while focused on the screen.")
   }
 
+  // Verify scrolling while focused scrolls the terminal without zooming the camera,
+  // and scrolling while unfocused zooms the camera without scrolling the terminal.
+  await page.keyboard.type('i=1; while [ $i -le 60 ]; do echo "SCROLL-$i"; i=$((i + 1)); done')
+  await page.keyboard.press("Enter")
+  await page.waitForFunction(
+    () => document.querySelector(".screen .xterm-rows")?.textContent?.includes("SCROLL-60"),
+    null,
+    { timeout: 15_000 }
+  )
+  const screenBox = await page.locator(".crt-screen-shell .screen").boundingBox()
+  const screenCenterX = screenBox.x + screenBox.width / 2
+  const screenCenterY = screenBox.y + screenBox.height / 2
+  const focusedDistanceBefore = await page.evaluate(() => window.__crtCameraState().distance)
+  await page.mouse.move(screenCenterX, screenCenterY)
+  for (let i = 0; i < 4; i++) await page.mouse.wheel(0, -240)
+  await page.waitForFunction(
+    () => !document.querySelector(".screen .xterm-rows")?.textContent?.includes("SCROLL-60"),
+    null,
+    { timeout: 5000 }
+  )
+  const focusedDistanceAfter = await page.evaluate(() => window.__crtCameraState().distance)
+  if (Math.abs(focusedDistanceAfter - focusedDistanceBefore) > 0.01) {
+    throw new Error(
+      `Expected camera distance to stay fixed while scrolling focused terminal (${focusedDistanceBefore} -> ${focusedDistanceAfter}).`
+    )
+  }
+  await page.mouse.click(120, 420)
+  await page.mouse.move(screenCenterX, screenCenterY)
+  const rowsBeforeZoom = await page.locator(".screen .xterm-rows").textContent()
+  await page.mouse.wheel(0, 480)
+  await page.waitForFunction(
+    start => window.__crtCameraState().distance > start + 0.1,
+    focusedDistanceBefore,
+    { timeout: 5000 }
+  )
+  const rowsAfterZoom = await page.locator(".screen .xterm-rows").textContent()
+  if (rowsAfterZoom !== rowsBeforeZoom) {
+    throw new Error("Expected unfocused wheel zoom not to scroll the terminal.")
+  }
+  await page.locator(".refocus").click()
+  await page.waitForTimeout(900)
+  for (let i = 0; i < 8; i++) await page.mouse.wheel(0, 240)
+  await page.waitForFunction(
+    () => document.querySelector(".screen .xterm-rows")?.textContent?.includes("SCROLL-60"),
+    null,
+    { timeout: 5000 }
+  )
+  await page.keyboard.type('echo "CRT96-$(uname -s)"')
+  await page.keyboard.press("Enter")
+  await page.waitForFunction(
+    () => document.querySelector(".screen .xterm-rows")?.textContent?.includes("CRT96-Linux"),
+    null,
+    { timeout: 15_000 }
+  )
+
   for (const [view, file] of [
     ["note", "02-note.png"],
     ["rear", "03-rear.png"],

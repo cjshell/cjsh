@@ -454,12 +454,15 @@ function togglePower() {
   if (powerOn) {
     triggerCrtFlash()
     if (!flatMode && activeView === "screen") terminal.focus()
+  } else {
+    blurTerminal()
   }
 }
 
 refocusBtn.addEventListener("click", () => {
   selectView("screen")
   terminal.focus()
+  syncZoomControl()
 })
 
 flatPreviousBtn.addEventListener("click", () => {
@@ -494,11 +497,64 @@ function isTerminalFocused() {
   return Boolean(screenEl.contains(document.activeElement))
 }
 
+function syncZoomControl() {
+  if (!controls) return
+  controls.enableZoom = !flatMode && !isTerminalFocused()
+}
+
 function blurTerminal() {
   if (isTerminalFocused() && document.activeElement instanceof HTMLElement) {
     document.activeElement.blur()
   }
+  syncZoomControl()
 }
+
+function forwardWheelToTerminal(event) {
+  const xtermScreen = screenEl.querySelector(".xterm-screen")
+  const hasMouseWheelProtocol =
+    terminal.modes.mouseTrackingMode !== "none" && terminal.modes.mouseTrackingMode !== "x10"
+  const inAlternateBuffer = terminal.buffer.active.type === "alternate"
+  if (xtermScreen && (hasMouseWheelProtocol || inAlternateBuffer)) {
+    xtermScreen.dispatchEvent(
+      new WheelEvent("wheel", {
+        bubbles: true,
+        cancelable: true,
+        clientX: event.clientX,
+        clientY: event.clientY,
+        deltaX: event.deltaX,
+        deltaY: event.deltaY,
+        deltaZ: event.deltaZ,
+        deltaMode: event.deltaMode,
+        ctrlKey: event.ctrlKey,
+        shiftKey: event.shiftKey,
+        altKey: event.altKey,
+        metaKey: event.metaKey,
+      })
+    )
+    event.preventDefault()
+    return
+  }
+  const scrollable = terminal._core?._viewport?._scrollableElement
+  if (scrollable?.delegateScrollFromMouseWheelEvent) {
+    scrollable.delegateScrollFromMouseWheelEvent(event)
+  } else if (event.deltaY !== 0) {
+    const step =
+      event.deltaMode === WheelEvent.DOM_DELTA_LINE
+        ? event.deltaY
+        : event.deltaMode === WheelEvent.DOM_DELTA_PAGE
+          ? event.deltaY * Math.max(1, terminal.rows - 1)
+          : Math.sign(event.deltaY) * Math.max(1, Math.round(Math.abs(event.deltaY) / 40))
+    terminal.scrollLines(Math.round(step))
+  }
+  if (!event.defaultPrevented) event.preventDefault()
+}
+
+terminal.attachCustomWheelEventHandler(() => flatMode || isTerminalFocused())
+screenEl.addEventListener("focusin", syncZoomControl)
+screenEl.addEventListener("focusout", event => {
+  if (!controls) return
+  controls.enableZoom = !flatMode && !screenEl.contains(event.relatedTarget)
+})
 
 // Prevent text selection or terminal clicks from rotating the 3D camera.
 screenShellEl.addEventListener("pointerdown", event => {
@@ -507,8 +563,19 @@ screenShellEl.addEventListener("pointerdown", event => {
     heldFlyKeys.clear()
     if (activeView !== "screen") selectView("screen")
     terminal.focus()
+    syncZoomControl()
   }
 })
+
+// Block xterm wheel handling while unfocused in 3D mode so the wheel zooms the camera.
+screenShellEl.addEventListener(
+  "wheel",
+  event => {
+    if (flatMode || isTerminalFocused()) return
+    event.preventDefault()
+  },
+  { capture: true, passive: false }
+)
 
 // ---------------------------------------------------------------------------
 // 2. High-resolution CanvasTexture generators for monitor hardware spec labels
@@ -1672,6 +1739,7 @@ function init3DScene() {
   controls.minPolarAngle = 0.25
   controls.maxPolarAngle = Math.PI * 0.54
   controls.target.copy(CAMERA_PRESETS.screen.target)
+  syncZoomControl()
   controls.update()
 
   controls.addEventListener("start", () => {
@@ -2208,6 +2276,46 @@ function init3DScene() {
   // Hardware bezel button click raycasting (and unfocus terminal when clicking dark room/bezel)
   const raycaster = new THREE.Raycaster()
   const pointerDownPos = new THREE.Vector2()
+  stageEl.addEventListener(
+    "pointerdown",
+    event => {
+      if (flatMode) return
+      if (orbitOnlyMode || !screenShellEl.contains(event.target)) {
+        blurTerminal()
+      }
+      syncZoomControl()
+    },
+    { capture: true }
+  )
+  stageEl.addEventListener(
+    "wheel",
+    event => {
+      if (flatMode) return
+      if (idleActive) {
+        markUserActive(true)
+        event.preventDefault()
+        event.stopPropagation()
+        return
+      }
+      syncZoomControl()
+      if (!isTerminalFocused()) return
+      lastActivityAt = performance.now()
+      const xtermScrollEl = screenEl.querySelector(".xterm-scrollable-element")
+      if (!xtermScrollEl?.contains(event.target)) {
+        forwardWheelToTerminal(event)
+      }
+    },
+    { capture: true, passive: false }
+  )
+  stageEl.addEventListener(
+    "wheel",
+    event => {
+      if (!flatMode && isTerminalFocused() && !event.defaultPrevented) {
+        event.preventDefault()
+      }
+    },
+    { passive: false }
+  )
   stageEl.addEventListener("pointerdown", event => {
     pointerDownPos.set(event.clientX, event.clientY)
     blurTerminal()
@@ -2304,6 +2412,7 @@ function init3DScene() {
   window.__crtCameraState = () => ({
     camY: camera.position.y / U,
     targetY: controls.target.y / U,
+    distance: camera.position.distanceTo(controls.target) / U,
     deskY: DESK_Y,
     minCamY: CAMERA_MIN_Y / U,
   })
@@ -2561,9 +2670,11 @@ function setFlatMode(enabled) {
     })
   }
 
+  syncZoomControl()
   requestAnimationFrame(() => {
     fit.fit()
     if (powerOn) terminal.focus()
+    syncZoomControl()
   })
 }
 
