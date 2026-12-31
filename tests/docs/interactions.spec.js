@@ -608,11 +608,16 @@ test.describe('normal motion', () => {
   test('the line below the selected name follows the recording', async ({ page }) => {
     await page.goto('./')
     await expectRecording(page, 'cjsh_recording.svg', 'running')
-    await expect.poll(() => page.locator('.showcase').evaluate(showcase => {
+    const timing = () => page.locator('.showcase').evaluate(showcase => {
       const [recording, line] = [showcase.querySelector('.terminal').contentDocument, showcase.querySelector('.progress')]
-        .map(source => source.getAnimations()[0].currentTime)
-      return Math.abs(recording - line)
-    })).toBeLessThan(100)
+        .map(source => source.getAnimations()[0])
+      return {
+        gap: Math.abs(recording.currentTime - line.currentTime),
+        sameClock: recording.timeline === line.timeline,
+      }
+    })
+    await expect.poll(async () => (await timing()).gap).toBeLessThan(100)
+    expect((await timing()).sameClock).toBe(true)
   })
 
   test('the playground terminal fades with the page', async ({ page }) => {
