@@ -798,7 +798,7 @@ auto_background_on_stop() {
     pid_file="$(mktemp /tmp/cjsh_autobg_pid.XXXXXX)"
     output_file="$(mktemp /tmp/cjsh_autobg_out.XXXXXX)"
 
-    "$CJSH_PATH" -i -c "sh -c 'echo \$\$ > $pid_file; sleep 5' &^; jobs; kill -9 %1 2>/dev/null; wait %1 2>/dev/null || true" >"$output_file" 2>&1 &
+    "$CJSH_PATH" -i -c "sh -c 'echo \$\$ > $pid_file; exec sleep 5' &^; jobs; kill -9 %1 2>/dev/null; wait %1 2>/dev/null || true" >"$output_file" 2>&1 &
     local cjsh_pid=$!
 
     local target_pid
@@ -912,7 +912,7 @@ auto_background_ignores_sigstop() {
     pid_file="$(mktemp /tmp/cjsh_autobg_pid.XXXXXX)"
     output_file="$(mktemp /tmp/cjsh_autobg_out.XXXXXX)"
 
-    "$CJSH_PATH" -i -c "sh -c 'echo \$\$ > $pid_file; sleep 5' &^; jobs; kill -9 %1 2>/dev/null; wait %1 2>/dev/null || true" >"$output_file" 2>&1 &
+    "$CJSH_PATH" -i -c "sh -c 'echo \$\$ > $pid_file; exec sleep 5' &^; jobs; kill -9 %1 2>/dev/null; wait %1 2>/dev/null || true" >"$output_file" 2>&1 &
     local cjsh_pid=$!
 
     local target_pid
@@ -968,7 +968,7 @@ auto_background_pipeline() {
     pid_file="$(mktemp /tmp/cjsh_autobg_pid.XXXXXX)"
     output_file="$(mktemp /tmp/cjsh_autobg_out.XXXXXX)"
 
-    "$CJSH_PATH" -i -c "sh -c 'echo \$\$ > $pid_file; sleep 5' | cat &^; jobs; kill -9 %1 2>/dev/null; wait %1 2>/dev/null || true" >"$output_file" 2>&1 &
+    "$CJSH_PATH" -i -c "sh -c 'echo \$\$ > $pid_file; exec sleep 5' | cat &^; jobs; kill -9 %1 2>/dev/null; wait %1 2>/dev/null || true" >"$output_file" 2>&1 &
     local cjsh_pid=$!
 
     local target_pid
@@ -1025,7 +1025,7 @@ auto_background_with_redirection() {
     output_file="$(mktemp /tmp/cjsh_autobg_out.XXXXXX)"
     redir_file="$(mktemp /tmp/cjsh_autobg_redir.XXXXXX)"
 
-    "$CJSH_PATH" -i -c "sh -c 'echo \$\$ > $pid_file; sleep 5' > $redir_file &^; jobs; kill -9 %1 2>/dev/null; wait %1 2>/dev/null || true" >"$output_file" 2>&1 &
+    "$CJSH_PATH" -i -c "sh -c 'echo \$\$ > $pid_file; exec sleep 5' > $redir_file &^; jobs; kill -9 %1 2>/dev/null; wait %1 2>/dev/null || true" >"$output_file" 2>&1 &
     local cjsh_pid=$!
 
     local target_pid
@@ -1089,6 +1089,8 @@ auto_background_discards_output() (
             kill -KILL "$cjsh_pid" 2>/dev/null || true
             wait "$cjsh_pid" 2>/dev/null || true
         fi
+        # End a writer that still waits for its release.
+        [ ! -p "$sandbox/release" ] || : <>"$sandbox/release"
         rm -rf "$sandbox"
     ' EXIT
     trap 'exit 1' INT TERM
@@ -1097,13 +1099,8 @@ auto_background_discards_output() (
 #!/bin/sh
 [ -t 1 ] && [ -t 2 ] || exit 1
 printf '%s\n' "$$"
-i=0
-while [ "$i" -lt 100 ]; do
-    [ -f "$1/release" ] && break
-    sleep 0.05
-    i=$((i + 1))
-done
-[ -f "$1/release" ] || exit 1
+# Wait without a child process. If a stop arrives while dash waits in vfork, the kernel does not report the stop.
+read -r _ <"$1/release" || exit 1
 echo discarded-stdout
 echo discarded-stderr >&2
 dd if=/dev/zero bs=4096 count=64 2>/dev/null || exit 1
@@ -1112,10 +1109,11 @@ EOF
 
     for pipeline in '' 'true |'; do
         rm -f "$sandbox/release" "$sandbox/completed" "$sandbox/output"
+        mkfifo "$sandbox/release" || exit 1
         "$CJSH_PATH" --no-config --no-titleline -i -c "
             $pipeline /bin/sh '$sandbox/writer' '$sandbox' &^!
             jobs
-            : >'$sandbox/release'
+            echo >'$sandbox/release'
             wait -f %1
         " >"$sandbox/output" 2>&1 &
         cjsh_pid=$!
