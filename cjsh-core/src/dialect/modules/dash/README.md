@@ -79,6 +79,9 @@ printf '<%s>\n' "$v"
 The reference and this module print `<outer>` twice. The POSIX module prints `<>` on the first line.
 If a Bash integer supplies the initial value, the Dash local can still hold literal text such as `1+2`.
 
+Dash stores the command text of a job only when job control is on. In a script, use `%1` or `$!` to select a job.
+With job control on, `%sleep` selects a job whose first pipeline stage starts with `sleep`. `%?text` searches that stage.
+
 The reference version rejects here-strings, process substitution, and `set -o pipefail`.
 It treats `[[` as a command name and `$'text'` as a dollar sign followed by quoted text.
 The [grammar cases](grammar.py) distinguish a parse error from a failed command.
@@ -205,17 +208,17 @@ Each rate describes only its named test set.
 
 | Test set | Matching cases | Rate |
 | --- | ---: | ---: |
-| 3,563 scripts in six input modes | 21,378 / 21,378 | 100.00% |
-| Startup invocations | 1,468 / 1,468 | 100.00% |
+| 3,571 scripts in six input modes | 21,426 / 21,426 | 100.00% |
+| Startup invocations | 1,500 / 1,500 | 100.00% |
 | Streaming input | 12 / 12 | 100.00% |
 | Arithmetic expressions | 1,039 / 1,039 | 100.00% |
 | Field splitting combinations | 261,207 / 261,207 | 100.00% |
 | Read inputs and destinations | 11,715 / 11,715 | 100.00% |
-| **Combined deterministic set** | **296,819 / 296,819** | **100.00%** |
+| **Combined deterministic set** | **296,899 / 296,899** | **100.00%** |
 
 The separate crash set matched 3 of 18 comparisons. Dash terminated with `SIGSEGV` in the other 15.
 One run of the variable inputs matched 7 of 12 comparisons. The five trace executions differed.
-The 415 portable fixtures matched the reference. They overlap the live comparisons and add no cases to the table.
+The 421 portable fixtures matched the reference. They overlap the live comparisons and add no cases to the table.
 All 544 Linux isolation checks and 543 macOS isolation checks passed.
 The Linux suite also inspects input relays through `/proc`.
 These checks test dialect transitions and resource lifetimes, so they do not enter the compatibility rate.
@@ -231,13 +234,26 @@ One script printed file timestamps in a `diff` header. A separate comparison fou
 Of the 59 differences, 51 contained different executable paths, four reported resource usage, three interleaved diagnostics, and one traced `unset PS4`.
 All three fields matched for 2,407 scripts. The Oils expectations for other shells do not define Dash behavior.
 
-An earlier run of the pinned yash suite at `46389f6f` produced 10,786 complete pairs.
-The harness assigned the same verdict to 10,782 pairs. Four interrupt tests produced different output.
-The reference also interrupted three cases. The candidate reached 280 additional cases in the signal scripts.
-The [startup suite](startup.py) checks interrupt handling in fresh sessions.
-The reference returned either 2 or 11 for `wait %echo %exit`, depending on when it reported the first job.
-The synchronized job test uses two named pipes to control when the jobs can finish.
-The harness verdicts and incomplete runs do not enter the compatibility rate.
+On 2026-12-31, the pinned yash suite at `46389f6f` ran with both shells.
+In four files, a case stops the harness before it reaches the later cases. The files are `kill4`, `sigint3`, `sigquit3`, and `sigterm3`.
+Outside those files, the harness assigned the same verdict to all 10,526 cases.
+A separate run gave each of the 545 cases in those files a new terminal.
+
+- 543 cases produced the same status and output.
+- One `kill4` case hangs in both shells. Both shells reject the `--` in `kill -1 -- -PGID`, so the test waits for a signal that never arrives.
+- In another `kill4` case, the reference produced different results in repeated runs. Cjsh produced one of those results each time.
+
+Some `wait` cases with several jobs depend on the order in which the jobs end. Each shell can produce several results.
+The [startup suite](startup.py) checks interrupts in fresh sessions. It uses named pipes to control when the jobs in its synchronized test finish.
+This comparison found that the module matched job names when Dash keeps no command text. The job name cases now cover that rule.
+The harness verdicts do not enter the compatibility rate.
+
+### Terminal differences
+
+Cjsh keeps the following behavior because the reference leaves the terminal or the script in a less useful state.
+
+- After a signal such as `SIGINT` ends `dash -m`, the terminal can stay assigned to a process group that no longer exists. Cjsh returns the terminal to its caller.
+- When the terminal closes, `dash -m` ends with status 2 even if the script handles `HUP`. Cjsh runs the trap and continues the script.
 
 ## Framework findings
 
@@ -279,6 +295,7 @@ The [development guide](../../../../README.md) describes the shared interfaces.
   A repeated `wait` can recover a job status after a temporary profile change until another job reuses its number.
   Zsh can reserve a number for its subshell. A Dash job can use that number while its profile controls the subshell.
   Zsh can wait for the real job before it releases its own reservation.
+- A profile can supply the comparison between a job and a name. The shared lookup still handles job numbers and reports an ambiguous name.
 - CMake discovers module tests beside the profile. No central list needs the module name.
 
 The shell selects separate provider tables for command lookup, options, diagnostics, and jobs.

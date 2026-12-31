@@ -348,6 +348,19 @@ CASES.update({
     "jobs last slot after removal": '(exit 8) & (exit 9) & (exit 7) & wait %2; (exit 5) & wait; jobs %2; jobs',
 })
 
+# A job that starts without job control has no command text. An empty substring still matches it.
+for label, command in {
+    "word": "wait %exit",
+    "substring": "wait '%?11'",
+    "empty substring": "wait '%?'",
+    "kill": "kill -0 %exit",
+    "listed": "jobs %exit",
+    "foreground": "fg %exit",
+    "background": "bg %exit",
+}.items():
+    CASES[f"job name without control {label}"] = f"exit 11 & {command}; echo $?"
+CASES["job name without control ambiguous"] = "exit 11 & exit 12 & wait '%?'; echo $?"
+
 _child_term = '''python3 -c "import signal, os; os.kill(os.getpid(), signal.SIGTERM)"'''
 for label, script in {
     "wait all": f"{_child_term} & wait; echo $?",

@@ -184,6 +184,9 @@ std::string describe_error(const ErrorInfo& error) {
         if (ends(message, ": no such job")) {
             return "No such job: " + std::string(message.substr(0, message.rfind(':')));
         }
+        if (ends(message, ": multiple jobs match command")) {
+            return std::string(message.substr(0, message.rfind(':'))) + ": ambiguous";
+        }
     }
     if (command == "startup") {
         if (starts(message, "invalid shell option: ")) {
