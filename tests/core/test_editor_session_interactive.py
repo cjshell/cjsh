@@ -119,12 +119,15 @@ class EditorSessionTests(unittest.TestCase):
         self.bind(session, "--title 'Write stamp' 'echo named > named'", "palette:stamp")
         self.bind(session, "--title 'Write other' 'echo key > key'")
         for title, name in ((b"write stamp", "named"), (b"write other", "key")):
+            start = len(session.output)
             session.write(PALETTE)
-            session.pump(0.3)
+            session.wait_for(b"command palette:", start)
+            start = len(session.output)
             session.write(title)
-            session.pump(0.3)
+            session.wait_for_normalized(b"command palette: " + title, start)
+            start = len(session.output)
             session.write(b"\r")
-            session.pump(0.5)
+            session.wait_for_prompt(start)
             self.assertEqual(self.result(name), f"{name}\n")
 
     def test_expansion_can_print_without_execution(self):
