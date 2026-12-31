@@ -90,6 +90,16 @@ if(CMAKE_CXX_COMPILER_ID STREQUAL "GNU" AND CMAKE_CXX_COMPILER_VERSION VERSION_L
 endif()
 
 add_executable(cjsh "${CJSH_MAIN_SOURCE}")
+if(CMAKE_BUILD_TYPE STREQUAL "Coverage")
+    # Keep the build directory out of shared coverage flags so other translation units hit
+    # ccache across worktrees. Set the fallback profile path only on cjsh.cpp so tests that
+    # clear their environment still write profiles into this build tree.
+    set_source_files_properties(
+        "${CJSH_MAIN_SOURCE}"
+        PROPERTIES
+            COMPILE_OPTIONS "-fprofile-instr-generate=${PROJECT_BINARY_DIR}/profiles/%m%c.profraw"
+    )
+endif()
 target_link_libraries(cjsh PRIVATE cjsh_core)
 target_include_directories(cjsh PRIVATE ${CJSH_INCLUDE_DIRS})
 set_target_properties(cjsh PROPERTIES OUTPUT_NAME "cjsh")
