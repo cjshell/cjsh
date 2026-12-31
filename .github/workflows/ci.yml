@@ -35,6 +35,9 @@ on:
         required: true
         type: string
   pull_request:
+  # The merge queue tests each pull request on top of master and the entries ahead of it.
+  merge_group:
+    types: [checks_requested]
   workflow_dispatch:
 
 permissions:
@@ -46,7 +49,7 @@ concurrency:
 
 jobs:
   changes:
-    if: github.event_name == 'pull_request'
+    if: contains(fromJSON('["pull_request", "merge_group"]'), github.event_name)
     runs-on: ubuntu-24.04
     outputs:
       docs_only: ${{ steps.diff.outputs.docs_only }}
@@ -57,7 +60,7 @@ jobs:
           persist-credentials: false
       - id: diff
         env:
-          BASE: ${{ github.event.pull_request.base.sha }}
+          BASE: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha }}
         run: sh .github/scripts/ci-changes.sh "$BASE" >> "$GITHUB_OUTPUT"
 
   runtime-coverage:
@@ -87,7 +90,7 @@ jobs:
 
       - name: Check the coverage floor against the base commit
         env:
-          BASE_SHA: ${{ github.event.pull_request.base.sha || 'origin/master' }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha || 'origin/master' }}
         run: |
           file=tests/coverage-floor.txt
           floor=$(cat "$file")
@@ -141,7 +144,7 @@ jobs:
 
       - name: Run tests and check coverage and function timings
         env:
-          BASE_SHA: ${{ github.event.pull_request.base.sha || 'origin/master' }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha || 'origin/master' }}
         run: python3 tests/coverage.py
 
       - name: Save coverage report
@@ -275,7 +278,7 @@ jobs:
       - name: Fuzz the parser, syntax validation, execution, and pattern matching
         shell: bash
         env:
-          FUZZ_SECONDS: ${{ github.event_name == 'pull_request' && '120' || '600' }}
+          FUZZ_SECONDS: ${{ contains(fromJSON('["pull_request", "merge_group"]'), github.event_name) && '120' || '600' }}
         run: |
           set -euo pipefail
           mkdir -p build/fuzz-artifacts build/fuzz-logs
@@ -406,7 +409,7 @@ jobs:
     needs: changes
     name: Test macos-x86_64
     # Release builds already test all seven archive targets.
-    if: &extra ${{ !cancelled() && !inputs.source_ref && github.event_name != 'pull_request' }}
+    if: &extra ${{ !cancelled() && !inputs.source_ref && !contains(fromJSON('["pull_request", "merge_group"]'), github.event_name) }}
     runs-on: macos-15-intel
     timeout-minutes: 60
     env:
@@ -533,7 +536,7 @@ jobs:
       - name: Check release CPU timings
         if: env.EXPECTED_MACHINE == 'x86_64'
         env:
-          BASE_SHA: ${{ github.event.pull_request.base.sha || 'origin/master' }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha || 'origin/master' }}
         run: python3 tests/release_timing_ratchet.py --jobs 4 --output release-timings.csv
 
       - name: Preserve function and release timings
@@ -574,7 +577,7 @@ jobs:
 
   build-windows-wsl:
     name: Test windows-wsl2-ubuntu-24.04-x86_64
-    if: github.event_name != 'pull_request'
+    if: ${{ !contains(fromJSON('["pull_request", "merge_group"]'), github.event_name) }}
     runs-on: windows-2025
     timeout-minutes: 60
     defaults:

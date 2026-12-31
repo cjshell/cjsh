@@ -91,10 +91,15 @@ class WorkflowTests(unittest.TestCase):
         self.assertNotIn("\n  push:", ci)
         self.assertIn("    - cron: '37 6 * * *'", ci)
         self.assertIn("  workflow_dispatch:", ci)
-        self.assertIn("if: github.event_name == 'pull_request'", ci)
+        # The merge queue runs the same checks as a pull request. A missing trigger blocks every merge.
+        self.assertIn("\n  merge_group:\n    types: [checks_requested]\n", ci)
+        review = "contains(fromJSON('[\"pull_request\", \"merge_group\"]'), github.event_name)"
+        self.assertIn(f"\n  changes:\n    if: {review}\n", ci)
+        self.assertIn("BASE: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha }}", ci)
+        self.assertNotRegex(ci, r"github\.event_name [!=]= 'pull_request'")
         self.assertIn("if: &platform ${{ !cancelled() && !inputs.source_ref && needs.changes.outputs.docs_only != 'true' }}", ci)
-        self.assertIn("if: &extra ${{ !cancelled() && !inputs.source_ref && github.event_name != 'pull_request' }}", ci)
-        self.assertIn("github.event_name == 'pull_request' && '120' || '600'", ci)
+        self.assertIn(f"if: &extra ${{{{ !cancelled() && !inputs.source_ref && !{review} }}}}", ci)
+        self.assertIn(f"{review} && '120' || '600'", ci)
         for target, condition in (
             ("macos-x86_64", "&extra"),
             ("macos-arm64", "&platform"),
@@ -103,7 +108,7 @@ class WorkflowTests(unittest.TestCase):
             ("macos-universal2", "*extra"),
             ("linux-gnu-arm64", "*extra"),
             ("linux-musl-arm64", "*extra"),
-            ("windows-wsl2-ubuntu-24.04-x86_64", "github.event_name != 'pull_request'"),
+            ("windows-wsl2-ubuntu-24.04-x86_64", f"${{{{ !{review} }}}}"),
         ):
             job = ci.split(f"    name: Test {target}\n")[1].split("    runs-on:")[0]
             self.assertIn(f"    if: {condition}", job)
@@ -195,7 +200,7 @@ class WorkflowTests(unittest.TestCase):
         self.assertIn("cmake --build --preset release-artifact", build)
         check, artifact = timing.split("      - name: Preserve function and release timings")
         self.assertIn("if: env.EXPECTED_MACHINE == 'x86_64'", check)
-        self.assertIn("BASE_SHA: ${{ github.event.pull_request.base.sha || 'origin/master' }}", check)
+        self.assertIn("BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha || 'origin/master' }}", check)
         self.assertIn("python3 tests/release_timing_ratchet.py --jobs 4 --output release-timings.csv", check)
         self.assertIn("if: always() && env.EXPECTED_MACHINE == 'x86_64'", artifact)
         self.assertIn("name: function-timings-linux-gnu-x86_64", artifact)
