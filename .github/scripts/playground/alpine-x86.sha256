@@ -36,7 +36,8 @@ ef1611c0953f33ab1415e1c0f8f0f4659dcc5bb223ae8cdd78befc9787ccd0cb  https://dl-cdn
 9f6b6b37819483d98cce91209b651dee481c4d2015cc76c85e82a712a7e5edac  https://dl-cdn.alpinelinux.org/alpine/v3.23/main/x86/make-4.4.1-r3.apk
 46968f71604d8da0e8c0a90b0cd616433d878cbdfeda2c2e848d9422e44c6e0d  https://dl-cdn.alpinelinux.org/alpine/v3.23/main/x86/mpc1-1.3.1-r1.apk
 c973e5912a3e1f550b004f0f5cb777f38e95999f44236a3f4975745e848a76b4  https://dl-cdn.alpinelinux.org/alpine/v3.23/main/x86/mpfr4-4.2.2-r0.apk
-b1f9653fdfe88dca7701f43d2c88257038a4224adfae99f2cd745964cf70d81e  https://dl-cdn.alpinelinux.org/alpine/v3.23/main/x86/musl-dev-1.2.5-r24.apk
+0606c5caede180d7475e63fb9cec1b8e639d90e29e1ec21b5b08233ec5ae04dc  https://dl-cdn.alpinelinux.org/alpine/v3.23/main/x86/musl-1.2.5-r25.apk
+00542c041533cb539d81b533649c02e22857f1119d80fc800cf97b0b2345eaf7  https://dl-cdn.alpinelinux.org/alpine/v3.23/main/x86/musl-dev-1.2.5-r25.apk
 55f46b1a5d286eff2579bb77ecd84cabbc61abfa766518490604f867a4ede500  https://dl-cdn.alpinelinux.org/alpine/v3.23/main/x86/ncurses-terminfo-base-6.5_p20251123-r0.apk
 d57e146934f1cf9ccc9eb6cda7a02a740685e89a5589bb645fcb4bf2d2424427  https://dl-cdn.alpinelinux.org/alpine/v3.23/main/x86/nghttp2-libs-1.69.0-r0.apk
 1e3223423dc2956efe1458b22156e57baff1a856e9de48d3bb94d3e0bf1b8a04  https://dl-cdn.alpinelinux.org/alpine/v3.23/main/x86/patch-2.8-r0.apk
