@@ -223,6 +223,65 @@ test_wait_next_and_pipeline_lifetime() {
     return 1
 }
 
+test_wait_background_pipefail() {
+    log "Test: background pipelines retain their launch-time pipefail status"
+    local output result
+    for dialect in cjsh bash posix; do
+        output=$("$CJSH_PATH" --no-config --dialect "$dialect" -c '
+            set -eo pipefail
+            (exit 23) | cat & p=$!
+            wait "$p"
+            echo success
+        ' 2>/dev/null)
+        result=$?
+        if [ "$result" -ne 23 ] || [ -n "$output" ]; then
+            echo "FAIL: $dialect wait should stop at status 23; got $result: $output"
+            return 1
+        fi
+        output=$("$CJSH_PATH" --no-config --dialect "$dialect" -c '
+            set -o pipefail
+            (exit 5) | (exit 7) | true & p=$!
+            printf "launch=%s\n" "$?"
+            set +o pipefail
+            wait "$p"
+            printf "on=%s\n" "$?"
+            (exit 5) | true & p=$!
+            set -o pipefail
+            wait "$p"
+            printf "off=%s\n" "$?"
+        ' 2>/dev/null)
+        if [ "$output" != "$(printf 'launch=0\non=7\noff=0')" ]; then
+            echo "FAIL: $dialect pipefail launch-time status: $output"
+            return 1
+        fi
+    done
+    output=$("$CJSH_PATH" --no-config --dialect bash -c '
+        set -o pipefail
+        (sleep 0.05; exit 23) | true & p=$!
+        wait -n "$p"
+        printf "%s" "$?"
+    ' 2>/dev/null)
+    if [ "$output" != 23 ]; then
+        echo "FAIL: Bash wait -n expected 23, got $output"
+        return 1
+    fi
+    # The job text describes the last stage, as in Bash.
+    output=$("$CJSH_PATH" --no-config --dialect bash -c '
+        set -o pipefail
+        (exit 23) | true &
+        sleep 0.5
+        jobs
+        (exit 23) | (exit 4) &
+        sleep 0.5
+        jobs
+    ' 2>/dev/null | awk '{ print $2, $3 }')
+    if [ "$output" != "$(printf 'Done (exit\nExit 4')" ]; then
+        echo "FAIL: pipefail changed the job text: $output"
+        return 1
+    fi
+    echo "PASS"
+}
+
 test_jobs_options_and_jobspecs() {
     log "Test: jobs option filters and relative/substring job specs"
     local output ids first second
@@ -1111,6 +1170,10 @@ if ! test_disown_pid_and_hup_mark; then
 fi
 
 if ! test_wait_next_and_pipeline_lifetime; then
+    status=1
+fi
+
+if ! test_wait_background_pipefail; then
     status=1
 fi
 

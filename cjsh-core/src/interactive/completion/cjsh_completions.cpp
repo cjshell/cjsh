@@ -2176,7 +2176,7 @@ void cjsh_default_completer(ic_completion_env_t* cenv, const char* prefix) {
     if (!ic_completion_is_hint(cenv)) {
         cjsh_filesystem::reset_interactive_path_cache();
     }
-    const cjsh_filesystem::ScopedInteractivePathLookup path_lookup;
+    const cjsh_filesystem::ScopedInteractivePathLookup path_lookup(ic_completion_is_hint(cenv));
     const ScopedCompletionDocumentationLookup documentation_lookup;
     const TabDocumentationBudget documentation_fetches(ic_completion_is_hint(cenv));
     if (config::active_profile().editor && shell && !ic_completion_is_hint(cenv) &&

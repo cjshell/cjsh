@@ -37,6 +37,7 @@ import sys
 import tempfile
 import termios
 import time
+import unicodedata
 import fcntl
 from unittest.mock import patch
 
@@ -287,7 +288,7 @@ def assert_footer_row_stable(
 def terminal_state(
     output: str, rows: int, cols: int, *, fresh_prompt_line: bool = False
 ) -> tuple[list[str], tuple[int, int]]:
-    """Replay the cursor/erase controls used by these single-column menu fixtures."""
+    """Replay the terminal controls and character widths in these tests."""
     cells = [[" "] * cols for _ in range(rows)]
     row = col = 0
     saved_cursor = (0, 0)
@@ -365,11 +366,15 @@ def terminal_state(
                 f"unhandled terminal escape in menu fixture: {token!r}"
             )
         elif token >= " ":
-            if col == cols:
+            wide = cols > 1 and unicodedata.east_asian_width(token) in ("W", "F")
+            if col + (2 if wide else 1) > cols:
                 col = 0
                 linefeed()
             cells[row][col] = token
             col += 1
+            if wide:
+                cells[row][col] = ""
+                col += 1
     return ["".join(line).rstrip() for line in cells], (row, min(col, cols - 1))
 
 
@@ -2060,6 +2065,129 @@ def assert_menu_dismissal(binary: str) -> None:
                 )
 
 
+def assert_wide_prompt(binary: str) -> None:
+    previous_end = 0
+
+    def expect(cols: int, lines: list[str], cursor: tuple[int, int], previous: str = "",
+               rows: int = 8, *, scrolled: bool = False):
+        def check(output: str) -> None:
+            nonlocal previous_end
+            # Only the last visible rows reflow when the terminal changes width.
+            before = ["keep"] if previous and not scrolled else []
+            replay = ("keep\r\n" if before else "") + previous
+            replay += output[previous_end:] if previous else output
+            expected = before + lines
+            target = (cursor[0] + len(before), cursor[1])
+            screen, position = terminal_state(replay, rows, cols)
+            if screen != expected + [""] * (rows - len(expected)) or position != target:
+                raise AssertionError(
+                    f"At {cols} columns, expected {(expected, target)!r}, got {(screen, position)!r}"
+                )
+            previous_end = len(output)
+        return check
+
+    wrapped = ["0123456789ab", "pty>"]
+    assert_resize_case(
+        binary, "one-column terminal", "wide_prompt",
+        [
+            ("send", b"ab"),
+            ("check", expect(1, list("0123456789abpty>") + ["", "a", "b"], (19, 0), rows=24)),
+            ("send", LEFT + b"X\r"),
+        ],
+        "aXb", initial_rows=24, initial_cols=1,
+    )
+    assert_resize_case(
+        binary, "double-width prompt character", "wide_prompt_unicode",
+        [
+            ("send", b"abc" + LEFT),
+            ("check", expect(32, ["12345678界pty> abc"], (0, 17))),
+            ("resize", 9),
+            ("wait", "abc"),
+            ("check", expect(9, ["12345678", "界pty>", "abc"], (2, 2), "12345678界pty> abc")),
+            ("resize", 17),
+            ("wait", "abc"),
+            ("check", expect(17, ["12345678界pty>", "abc"], (1, 2), "12345678界pty> \r\nabc")),
+            ("send", b"\r"),
+        ],
+        "abc", initial_rows=8, initial_cols=32,
+    )
+    assert_resize_case(
+        binary, "edit below a wide prompt", "wide_prompt",
+        [
+            ("check", expect(12, wrapped, (2, 0))),
+            ("send", b"abcdefghijkl"),
+            ("check", expect(12, wrapped + ["abcdefghijk!", "> l"], (3, 3))),
+            ("send", LEFT + b"\x7f"),
+            ("check", expect(12, wrapped + ["abcdefghijl"], (2, 10))),
+            ("send", b"\x12"),
+            ("wait", "history search:"),
+            ("send", b"\x03"),
+            ("wait", "pty> "),
+            ("check", expect(12, wrapped + ["abcdefghijl"], (2, 10))),
+            ("send", b"X" + CTRL_END + b"\nnext\r"),
+        ],
+        "abcdefghijXl\nnext", initial_rows=8, initial_cols=12,
+    )
+    assert_resize_case(
+        binary, "wide primary and continuation markers", "wide_prompt_marker",
+        [
+            ("send", b"abcdefghijkl"),
+            ("check", expect(12, wrapped + ["abcdefghijkl"], (3, 0))),
+            ("send", b"m"),
+            ("check", expect(12, wrapped + ["abcdefghijkl", "m"], (3, 1))),
+            ("send", b"\r"),
+        ],
+        "abcdefghijklm", initial_rows=8, initial_cols=12,
+    )
+    assert_resize_case(
+        binary, "numbered input below a wide prompt", "wide_prompt_numbers",
+        [
+            ("check", expect(12, ["header"] + wrapped + ["one", "2| two"], (4, 6))),
+            ("send", b"\x0c"),
+            ("wait", "two"),
+            ("check", expect(12, ["header"] + wrapped + ["one", "2| two"], (4, 6))),
+            ("send", LEFT + UP + b"X\r"),
+        ],
+        "onXe\ntwo", initial_rows=8, initial_cols=12,
+    )
+    assert_resize_case(
+        binary, "resize across the prompt width", "wide_prompt",
+        [
+            ("check", expect(32, ["0123456789abpty>"], (0, 17))),
+            ("resize", 17),
+            ("wait", b"\x1b[J"),
+            ("check", expect(17, ["0123456789abpty>"], (1, 0), "0123456789abpty> ")),
+            ("resize", 32),
+            ("wait", "pty> "),
+            ("check", expect(32, ["0123456789abpty>"], (0, 17), "0123456789abpty> \r\n")),
+            ("send", b"abc" + LEFT),
+            ("check", expect(32, ["0123456789abpty> abc"], (0, 19), "0123456789abpty> ")),
+            ("resize", 17),
+            ("wait", "abc"),
+            ("check", expect(17, ["0123456789abpty>", "abc"], (1, 2), "0123456789abpty> abc")),
+            ("resize", 12),
+            ("wait", "abc"),
+            ("check", expect(12, wrapped + ["abc"], (2, 2), "0123456789abpty> \r\nabc")),
+            ("resize", 32),
+            ("wait", "abc"),
+            ("check", expect(32, ["0123456789abpty> abc"], (0, 19), "0123456789abpty> \r\nabc")),
+            ("resize", 7),
+            ("wait", "abc"),
+            # The terminal moved the first seven prompt cells into scrollback.
+            ("check", expect(7, ["789abpt", "y>", "abc"], (2, 2), "789abpty> abc", scrolled=True)),
+            ("resize", 32),
+            ("wait", "abc"),
+            ("check", expect(32, ["0123456789abpty> abc"], (0, 19), "0123456789abpty> \r\nabc")),
+            ("resize", 17),
+            ("wait", "abc"),
+            # The old prompt occupies a full row above the visible input.
+            ("check", expect(17, ["abc"], (0, 2), "abc", scrolled=True)),
+            ("send", b"X\r"),
+        ],
+        "abXc", initial_rows=8, initial_cols=32,
+    )
+
+
 def assert_line_wrap_marker(binary: str) -> None:
     default_marker = "↵" if IS_DARWIN else "←"
     for mode, marker, width in (
@@ -2825,6 +2953,7 @@ def _part_1(binary: str) -> None:
     if pipe_result.stdout != expected or pipe_result.stderr:
         raise AssertionError(f"Unexpected pipe output: {pipe_result!r}")
 
+    assert_wide_prompt(binary)
     assert_line_wrap_marker(binary)
     assert_menu_viewports(binary)
 

@@ -53,6 +53,39 @@ struct ArithmeticCase {
     std::map<std::string, long long> expected_variables;
 };
 
+void test_floating_operands(test_support::Counts& counts) {
+    long long integer = 0;
+    double decimal = 2.5;
+    size_t reads = 0;
+    ArithmeticEvaluator evaluator(nullptr,
+                                  [&](const std::string&, long long value) { integer = value; });
+    ArithmeticEvaluator::FloatingPoint floating;
+    floating.read = [&](std::string_view name, std::optional<double>& number) {
+        ++reads;
+        if (name == "x") {
+            number = decimal;
+        }
+        return integer;
+    };
+    floating.write = [&](std::string_view, double value) { decimal = value; };
+    const auto evaluate = [&](std::string_view expression) {
+        const auto result = evaluator.evaluate(expression, &floating);
+        return floating.result.value_or(static_cast<double>(result));
+    };
+    counts.check(test_support::expect(evaluate("i=2") == 2 && integer == 2 && reads == 0,
+                                      "assignment skips the previous value"));
+    counts.check(test_support::expect(
+        evaluate("x++") == 2.5 && decimal == 3.5 && evaluate("--x") == 2.5 && decimal == 2.5,
+        "increments preserve fractional values"));
+    counts.check(test_support::expect(evaluate("x+=i") == 4.5 && decimal == 4.5 &&
+                                          evaluate("x/i") == 2.25 && evaluate("i<x") == 1 &&
+                                          !floating.result,
+                                      "mixed operands preserve the result type"));
+    reads = 0;
+    counts.check(test_support::expect(evaluate("x+i*2") == 8.5 && reads == 2,
+                                      "a longer expression reads each operand once"));
+}
+
 void test_arithmetic_cases(test_support::Counts& counts) {
     const std::vector<ArithmeticCase> cases = {
         {"1 + 2 * 3", 7, {}, {}},
@@ -627,6 +660,7 @@ void test_arithmetic_errors_and_recovery(test_support::Counts& counts) {
 int main() {
     test_support::Counts counts;
     test_arithmetic_cases(counts);
+    test_floating_operands(counts);
     test_integer_programs(counts);
     test_resolved_targets(counts);
     test_nested_arithmetic(counts);

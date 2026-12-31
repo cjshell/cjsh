@@ -59,7 +59,7 @@ repository root after configuring and building a preset. See
 Run the dialect suites after a change to script evaluation or callbacks.
 
 ```sh
-ctest --preset release -j 2 -R '^(shell_dialect_tests|scoped_dialect\..*)$' --output-on-failure
+ctest --preset release -j 2 -R '^(shell_dialect_tests|scoped_dialect)\.' --output-on-failure
 ```
 
 - `scoped_dialect.core` tests all pairs of session and script dialects. It checks the caller's state after each scope ends.
@@ -439,15 +439,17 @@ They check each tool separately and each prompt with zoxide.
 Install `starship`, `oh-my-posh`, and `zoxide` on `PATH` to run all combinations.
 CTest reports a skip for each missing prerequisite.
 
-The `shell_dialect_tests` suite checks invocation names, runtime switches, and script behavior.
-It checks recorded results from Zsh 5.9 across five input methods.
+The `shell_dialect_tests.runtime` suite checks invocation names, runtime switches, and script behavior.
+Five other suites compare recorded Zsh 5.9 results for each input method.
+Select one method with a filter such as `-R '^shell_dialect_tests\.stdin$'`.
+Use the filter below to run all six suites.
 Use `/bin/zsh` 5.9 on macOS to verify the recordings.
 Upstream Zsh 5.9 on Linux can differ on unmatched redirections, removal of `argv` elements, and function exports.
 Set the reference path to compare the recordings with the installed Zsh during the same run.
 
 ```sh
 CJSH_ZSH_REFERENCE=/bin/zsh \
-ctest --preset release -R '^shell_dialect_tests$' -j 2 --output-on-failure
+ctest --preset release -R '^shell_dialect_tests\.' -j 2 --output-on-failure
 ```
 
 To compare a script dialect directly with an installed shell, run the Oils suite with `--reference`.

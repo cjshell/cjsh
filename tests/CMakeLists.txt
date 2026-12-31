@@ -502,9 +502,13 @@ if(Python3_Interpreter_FOUND)
     cjsh_add_test(NAME dialect.recorded
         COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/core/test_recorded_cases.py"
                 $<TARGET_FILE:cjsh> "${CMAKE_CURRENT_SOURCE_DIR}/bash/mixed_cases.txt")
-    cjsh_add_test(NAME shell_dialect_tests
-        COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/core/test_shell_dialect.py"
-                $<TARGET_FILE:cjsh> ${CJSH_ENABLED_DIALECTS})
+    foreach(group IN ITEMS runtime command file stdin eval dot)
+        cjsh_add_test(NAME shell_dialect_tests.${group}
+            COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/core/test_shell_dialect.py"
+                    $<TARGET_FILE:cjsh> ${group} ${CJSH_ENABLED_DIALECTS})
+        set_tests_properties(shell_dialect_tests.${group} PROPERTIES COST 200)
+    endforeach()
+    set_tests_properties(shell_dialect_tests.runtime PROPERTIES COST 45)
     if(UNIX)
         foreach(scoped_group hooks starship+zoxide_bash oh-my-posh+zoxide_bash zoxide_posix fzf)
             cjsh_add_test(NAME scoped_dialect.${scoped_group}

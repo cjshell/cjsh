@@ -327,10 +327,13 @@ std::string find_executable_in_path_string(const std::string& name, std::string_
 // outside this scope always retain their normal filesystem validation.
 class ScopedInteractivePathLookup {
    public:
-    ScopedInteractivePathLookup();
+    explicit ScopedInteractivePathLookup(bool passive = true);
     ~ScopedInteractivePathLookup();
     ScopedInteractivePathLookup(const ScopedInteractivePathLookup&) = delete;
     ScopedInteractivePathLookup& operator=(const ScopedInteractivePathLookup&) = delete;
+
+   private:
+    bool previous_passive_;
 };
 
 void reset_interactive_path_cache();

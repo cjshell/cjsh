@@ -155,6 +155,7 @@ class ArithmeticEvaluator {
 
     FloatingPoint* floating_ = nullptr;
     bool active_ = false;
+    Value read_floating(std::string_view name, Op op);
     Value combine(Op op, const Value& a, const Value& b);
     void store(std::string_view name, const Value& value);
 
@@ -181,6 +182,7 @@ class ArithmeticEvaluator {
     void skip_spaces();
     // Evaluate simple single-operation forms without entering the general parser.
     // Returns false, leaving pos_ unchanged, for any other form.
+    template <bool floating>
     bool evaluate_simple(long long& result);
     bool evaluate_cached_bytecode(std::string_view expr, long long& result);
     [[noreturn]] void fail(const std::string& message) const;

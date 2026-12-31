@@ -28,13 +28,13 @@
 
 """Shell dialect selection, option behavior, and script dispatch."""
 
+import argparse
 import os
 from pathlib import Path
 import shlex
 import shutil
 import signal
 import subprocess
-import sys
 import tempfile
 
 
@@ -136,6 +136,10 @@ ZSH_CASES = [
     ('echo {a,b}$(echo x >> count; printf t); cat count; echo {a,b}{a,b,}', 'at bt\nx\naa ab a ba bb b\n'),
     ("n=7; printf '%d|' 010 08 2#11 n n+3 1.9 1+2 0x10; printf '%.1f\\n' 2+3.5", '10|8|3|7|10|1|3|16|5.5\n'),
     ('n=3; printf \'%d|\' \'n=7\' \'++n\' \'n++\'; echo "$?:$n"', '7|8|8|0:9\n'),
+    ('s="one:two"; IFS=:; printf "<%s>" ${s}; setopt shwordsplit; printf "<%s>" ${s}; printf "<%s>" "${s}"',
+     '<one:two><one><two><one:two>'),
+    ('n=3; v=$(printf "%s:%d" row "n=7"); echo "$n/$v"; v=$(printf "%d" "++n"); echo "$n/$v"',
+     '3/row:7\n3/4\n'),
     ("printf '%d:%u:%.2f\\n' +077 2#11 1.25+2; printf '%d\\n' undefined_cjsh", '77:3:3.25\n0\n'),
     ('printf -v out \'%d:%s\' \'3+4\' test; echo "$out"', '7:test\n'),
     (r'''printf '\n' | read -A a; echo "$?:${#a[@]}"; read -A a </dev/null; echo "$?:${#a[@]}"''',
@@ -11020,18 +11024,10 @@ SCRIPT_CASES = {
 }
 
 
-def main():
-    cjsh = str(Path(sys.argv[1]).resolve())
+def runtime(cjsh, check, configured):
     modules = Path(__file__).resolve().parents[2] / "cjsh-core/src/dialect/modules"
-    configured = sys.argv[2:] or run(cjsh, ["--no-config"], "cjshopt dialect --list")[1].splitlines()
-    failures = total = 0
-
-    def check(name, actual, expected):
-        nonlocal failures, total
-        total += 1
-        if actual != expected:
-            failures += 1
-            print(f"FAIL {name}: {actual!r}; expected {expected!r}")
+    if not configured:
+        configured = run(cjsh, ["--no-config"], "cjshopt dialect --list")[1].splitlines()
 
     def native(name, script, stdout, status=0, flags=()):
         result = run(cjsh, ["--no-config", *flags], script)
@@ -11284,7 +11280,25 @@ g'''
             native(f"{mode} treats {assignment} as a command",
                    f'set -- old; {assignment} 2>/dev/null; echo "$?:$1"',
                    "127:old\n", flags=("--dialect", mode))
+    numeric = 'n=1; v=$(printf "%d/%d" 1.2.3 "n=5"); echo "$n/$v"'
+    zsh_flags = ["--no-config", "--dialect=zsh"]
+    check("Zsh prints each numeric diagnostic once during command substitution",
+          run(cjsh, zsh_flags, numeric), run(cjsh, zsh_flags, numeric.replace("$(", "$(:; ")))
     native("default dialect", "cjshopt dialect status", "cjsh\n")
+    for mode in ("cjsh", "posix", "bash", "zsh"):
+        flags = ("--dialect", mode)
+        native(f"{mode} preserves scalar fields in assignments and arguments",
+               'v="two words"; blank=; dest=pre-${v}-$blank; '
+               'printf "<%s>\\n" "${v}" "${blank}" $blank "$dest" "x-$v-$blank"',
+               "<two words>\n<>\n<pre-two words->\n<x-two words->\n", flags=flags)
+        native(f"{mode} expands the suffix before it replaces the variable",
+               's=start; s="$s.$s"; n=1; n="$n$((n=7))"; printf "<%s>" "$s" "$n"',
+               "<start.start><17>", flags=flags)
+        if mode != "posix":
+            native(f"{mode} appends to local and global scalars",
+                   's=one; s+=-two; f(){ local s=inner; s+=$s; s+=" $1"; echo "$s"; }; '
+                   'f value; s+=$((2+1)); echo "$s"',
+                   "innerinner value\none-two3\n", flags=flags)
     # Each pipeline needs its second stage to unblock the first open.
     for mode in ("cjsh", "posix", "bash", "zsh"):
         prepare = "mkfifo fifo && ln -s fifo link || exit 1; "
@@ -11687,16 +11701,6 @@ g'''
             result = run(program, flags, script, source)
             allowed = ((0, "stage\n", ""), (0, "sub:stage\n", ""))
             check(f"Zsh shared pipeline input {program} {source} {result!r}", result in allowed, True)
-
-    for dialect, cases in SCRIPT_CASES.items():
-        reference = os.environ.get(f"CJSH_{dialect.upper()}_REFERENCE")
-        for script, output in cases:
-            for source in ("command", "file", "stdin", "eval", "dot"):
-                name = f"{dialect}/{source} {script}"
-                expected = (0, output, "")
-                if reference:
-                    check("reference " + name, run(reference, ["-f"], script, source), expected)
-                check(name, run(cjsh, ["--no-config", "--dialect", dialect], script, source), expected)
 
     native("POSIX wildcard patterns keep dot and dot-dot hidden", "echo hi .*", "hi .*\n",
            flags=("--posix",))
@@ -12539,6 +12543,39 @@ cjshopt dialect status
     native("invalid dialect arguments return status 2 and preserve session",
            'cjshopt dialect eval nope "echo hi" 2>/dev/null; echo $?; cjshopt dialect status',
            "2\ncjsh\n")
+
+
+def main():
+    sources = ("command", "file", "stdin", "eval", "dot")
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("cjsh", type=Path)
+    parser.add_argument("group", nargs="?", choices=("runtime", *sources))
+    parser.add_argument("dialects", nargs="*")
+    args = parser.parse_args()
+    cjsh = str(args.cjsh.resolve())
+    failures = total = 0
+
+    def check(name, actual, expected):
+        nonlocal failures, total
+        total += 1
+        if actual != expected:
+            failures += 1
+            print(f"FAIL {name}: {actual!r}; expected {expected!r}")
+
+    if args.group in (None, "runtime"):
+        runtime(cjsh, check, args.dialects)
+    if args.group is not None:
+        sources = () if args.group == "runtime" else (args.group,)
+
+    for dialect, cases in SCRIPT_CASES.items():
+        reference = os.environ.get(f"CJSH_{dialect.upper()}_REFERENCE")
+        for script, output in cases:
+            for source in sources:
+                name = f"{dialect}/{source} {script}"
+                expected = (0, output, "")
+                if reference:
+                    check("reference " + name, run(reference, ["-f"], script, source), expected)
+                check(name, run(cjsh, ["--no-config", "--dialect", dialect], script, source), expected)
 
     print(f"CJSH_TEST_COUNTS passed={total - failures} failed={failures} skipped=0")
     return bool(failures)

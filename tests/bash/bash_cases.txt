@@ -2273,6 +2273,10 @@ set -- a b; shift 5; echo $? $#; shift -1; echo $? $#; shift 0; echo $? $#; shop
 1
 1
 no
+=== xpg-command-substitution
+shopt -s xpg_echo; x=$(echo 'a\tb'); printf '<%s>\n' "$x"
+--- 0
+<a	b>
 === xpg-pipeline
 shopt -s xpg_echo; echo 'a\tb' '\c' x | cat; echo; echo -n 'x\ty' | cat; echo; echo -E 'a\tb' | cat
 --- 0
