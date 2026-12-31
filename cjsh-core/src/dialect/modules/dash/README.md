@@ -212,7 +212,7 @@ Each rate describes only its named test set.
 The separate crash set matched 3 of 18 comparisons. Dash terminated with `SIGSEGV` in the other 15.
 One run of the variable inputs matched 7 of 12 comparisons. The five trace executions differed.
 The 412 portable fixtures matched the reference. They overlap the live comparisons and add no cases to the table.
-All 531 Linux isolation checks and 530 macOS isolation checks passed.
+All 536 Linux isolation checks and 535 macOS isolation checks passed.
 The Linux suite also inspects input relays through `/proc`.
 These checks test dialect transitions and resource lifetimes, so they do not enter the compatibility rate.
 These results do not measure untested Dash behavior.
@@ -247,6 +247,7 @@ The [development guide](../../../../README.md) describes the shared interfaces.
 - The variable manager saves hidden global exports separately from function locals.
   It restores local values and option snapshots in reverse declaration order.
   A temporary assignment on a session switch must restore the original variable even if the new profile hides it.
+  When the caller supplies `PIPESTATUS`, its last pipeline result must expire before Dash uses the name.
   Check the first child process to detect stale exports.
 - A function can retain a trace setting from its defining dialect.
   Only profiles that support the setting can apply it. The caller keeps its trace option after a return.

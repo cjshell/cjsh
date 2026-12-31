@@ -212,6 +212,22 @@ def check_bindings(check, enabled):
                   f'printenv {name}; echo $?; cjshopt dialect dash; '
                   f'echo "${{{name}-unset}}"; printenv {name}; echo $?', "inner\n1\nunset\n1\n")
     if "posix" in enabled:
+        for action in ("PIPESTATUS=temp cjshopt dialect dash",
+                       "f() { cjshopt dialect dash; }; PIPESTATUS=temp f",
+                       "f() { PIPESTATUS=second cjshopt dialect dash; }; PIPESTATUS=first f"):
+            check(f"discard the POSIX pipeline status after {action}",
+                  f"false | true; {action}; "
+                  'echo "${PIPESTATUS-unset}"; printenv PIPESTATUS; echo $?; '
+                  'cjshopt dialect posix; cjshopt dialect dash; echo "${PIPESTATUS-unset}"',
+                  "unset\n1\nunset\n", session="posix")
+        check("keep a Dash assignment after the POSIX pipeline status expires",
+              "false | true; f() { cjshopt dialect dash; export PIPESTATUS=kept; }; "
+              'PIPESTATUS=temp f; echo "$PIPESTATUS"; printenv PIPESTATUS', "kept\nkept\n",
+              session="posix")
+        check("restore a local without restoring the POSIX pipeline status",
+              "f() { local PIPESTATUS=inner; PIPESTATUS=temp cjshopt dialect dash; "
+              'echo "$PIPESTATUS"; }; f; echo "${PIPESTATUS-unset}"', "inner\nunset\n",
+              session="posix")
         check("preserve both bindings when a temporary assignment selects POSIX",
               "export POSIXLY_CORRECT=outer; POSIXLY_CORRECT=temp cjshopt dialect posix; "
               'echo "$POSIXLY_CORRECT"; printenv POSIXLY_CORRECT; cjshopt dialect dash; '

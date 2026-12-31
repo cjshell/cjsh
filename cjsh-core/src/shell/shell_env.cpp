@@ -1584,7 +1584,11 @@ TemporaryEnvAssignmentScope::~TemporaryEnvAssignmentScope() {
 
 void TemporaryEnvAssignmentScope::restore(Backup& backup) {
     auto* hidden = config::hidden_dialect_binding(backup.name);
-    if ((hidden != nullptr) == backup.masked) {
+    // The executor can supply PIPESTATUS even when no ordinary binding preceded it.
+    const bool expired_status = backup.name == "PIPESTATUS" &&
+                                profile_.policy.variables.supplies_pipestatus &&
+                                !config::dialect_policy().variables.supplies_pipestatus;
+    if (!expired_status && (hidden != nullptr) == backup.masked) {
         restore_visible(backup);
         return;
     }
