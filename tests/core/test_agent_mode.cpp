@@ -228,6 +228,19 @@ bool test_response_types() {
         return false;
     }
     if (!expect(agent_mode::parse_response(
+                    R"({"model":"x","commands":[{"command":" pwd ","description":"Location"},)"
+                    R"({"command":"ls"},{"command":"date"},{"command":"id"}]})",
+                    &response, &error),
+                "a suggestion array wrapped in a commands field should parse") ||
+        !expect(response.type == agent_mode::ResponseType::Suggestions &&
+                    response.suggestions.size() == 3 &&
+                    response.suggestions.front().command == "pwd" &&
+                    response.suggestions.front().description == "Location" &&
+                    response.suggestions.back().command == "date" && response.message.empty(),
+                "a commands field should follow the rules of a bare array")) {
+        return false;
+    }
+    if (!expect(agent_mode::parse_response(
                     R"({"description":"Count files \u001b","command":" find . | wc -l "})",
                     &response, &error),
                 "a single suggestion object without an array should parse") ||
@@ -276,6 +289,25 @@ bool test_rejects_invalid_responses() {
         R"({"command":[{"command":"echo \u001b[2J"}]})",
         R"({"command":[{"command":"pwd"}])",
         R"({"command":[{"command":"pwd"}],"description":"x"})",
+        R"({"commands":[]})",
+        R"({"commands":[{"description":"no command"}]})",
+        R"({"commands":"pwd"})",
+        R"({"commands":"pwd","text":"answer"})",
+        R"({"text":"answer","commands":[{"command":"pwd"}]})",
+        R"({"commands":[{"command":"pwd"}],"text":"answer"})",
+        R"({"error":"failure","commands":[{"command":"pwd"}]})",
+        R"({"commands":[{"command":"pwd"}],"error":"failure"})",
+        R"({"command":"pwd","commands":[{"command":"ls"}]})",
+        R"({"commands":[{"command":"pwd"}],"command":"ls"})",
+        R"({"command":[{"command":"pwd"}],"commands":[{"command":"ls"}]})",
+        R"({"commands":[{"command":"pwd"}],"command":[{"command":"ls"}]})",
+        R"({"description":"x","commands":[{"command":"pwd"}]})",
+        R"({"commands":[{"command":"pwd"}],"description":"x"})",
+        R"({"commands":[{"command":"pwd"}],"commands":[{"command":"ls"}]})",
+        R"({"commands":[{"command":"echo \u001b[2J"}]})",
+        R"({"commands":[{"command":"pwd"}])",
+        R"({"commands":[{"command":"pwd"})",
+        R"({"suggestions":[{"command":"pwd"}]})",
         R"({"description":"no command"})",
         R"({"command":"pwd","text":"answer"})",
         R"({"description":"x","error":"failure"})",
