@@ -41,18 +41,6 @@ import test_isocline_pty as pty_tests
 from test_isocline_pty import DOWN, F3, LEFT, RIGHT, UP, assert_case, assert_timed_case
 
 
-def _wait_signal_lines(signal_file: str, expected_count: int, timeout_s: float = 5.0) -> list[str]:
-    deadline = time.monotonic() + timeout_s
-    while time.monotonic() < deadline:
-        if os.path.exists(signal_file):
-            with open(signal_file, "r", encoding="utf-8") as fh:
-                lines = [line.rstrip("\n") for line in fh.readlines()]
-            if len(lines) >= expected_count:
-                return lines
-        time.sleep(0.002)
-    raise AssertionError(f"Timed out waiting for {expected_count} entries in {signal_file}")
-
-
 def _run_preempt_session(binary: str, scenario: str, steps, rows: int = 30, cols: int = 80):
     with tempfile.TemporaryDirectory(prefix="ic-preempt-") as sigdir:
         master, slave = pty.openpty()
@@ -71,23 +59,39 @@ def _run_preempt_session(binary: str, scenario: str, steps, rows: int = 30, cols
         os.close(slave)
         output = bytearray()
         try:
+            def drain_once(timeout_s: float) -> None:
+                ready, _, _ = select.select([master], [], [], timeout_s)
+                if ready:
+                    try:
+                        chunk = os.read(master, 65536)
+                    except OSError:
+                        chunk = b""
+                    if chunk:
+                        output.extend(chunk)
+
             def drain_until(predicate, timeout_s: float = 5.0) -> None:
                 deadline = time.monotonic() + timeout_s
                 while time.monotonic() < deadline:
-                    ready, _, _ = select.select([master], [], [], 0.005)
-                    if ready:
-                        try:
-                            chunk = os.read(master, 65536)
-                        except OSError:
-                            chunk = b""
-                        if chunk:
-                            output.extend(chunk)
-                            if predicate():
-                                return
-                    elif predicate():
+                    drain_once(0.005)
+                    if predicate():
                         return
                 raise AssertionError(
                     f"{scenario}: timed out waiting for PTY state; output={bytes(output)!r}"
+                )
+
+            def wait_signal_lines(signal_file: str, expected_count: int,
+                                  timeout_s: float = 5.0) -> list[str]:
+                deadline = time.monotonic() + timeout_s
+                while time.monotonic() < deadline:
+                    # Keep draining PTY output so macOS's small PTY buffer never blocks the child.
+                    drain_once(0.002)
+                    if os.path.exists(signal_file):
+                        with open(signal_file, "r", encoding="utf-8") as fh:
+                            lines = [line.rstrip("\n") for line in fh.readlines()]
+                        if len(lines) >= expected_count:
+                            return lines
+                raise AssertionError(
+                    f"{scenario}: timed out waiting for {expected_count} entries in {signal_file}"
                 )
 
             def norm_output() -> str:
@@ -101,20 +105,13 @@ def _run_preempt_session(binary: str, scenario: str, steps, rows: int = 30, cols
                     os.write(master, arg)
                 elif action == "wait_signal":
                     kind, count = arg
-                    _wait_signal_lines(os.path.join(sigdir, f"{kind}.log"), count)
+                    wait_signal_lines(os.path.join(sigdir, f"{kind}.log"), count)
                 elif action == "wait_text":
                     drain_until(lambda text=arg: text in norm_output())
                 elif action == "sleep":
                     deadline = time.monotonic() + arg
                     while time.monotonic() < deadline:
-                        ready, _, _ = select.select([master], [], [], 0.002)
-                        if ready:
-                            try:
-                                chunk = os.read(master, 65536)
-                            except OSError:
-                                chunk = b""
-                            if chunk:
-                                output.extend(chunk)
+                        drain_once(0.002)
 
             drain_until(lambda: b"[IC_RESULT_END]" in output)
             rc = proc.wait(timeout=5.0)
@@ -306,6 +303,7 @@ def run_preemption_pty_tests(binary: str) -> None:
         [
             ("wait_signal", ("highlighter", 1)),
             ("wait_text", "[12:34:56]"),
+            ("wait_text", "r" * 32),
             ("send", b"X"),
             ("wait_signal", ("highlighter", 2)),
             ("send", b"Y"),
