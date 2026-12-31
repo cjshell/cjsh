@@ -193,6 +193,10 @@ They check variable process IDs by role and preserve the surrounding output.
 The foreground reader checks its process group before and after the shell resumes it.
 The input tests place a comment at the end of the host's standard I/O buffer.
 Ubuntu Dash uses 8,192 bytes. The macOS system Dash uses 1,024 bytes.
+The pipe tests queue the first buffer before the shell starts.
+Separate cases queue half a buffer and wait for output before they send the rest.
+With a full buffer, `read` sees the payload. With half a buffer, it sees the remaining comment bytes.
+The two cases check different read boundaries with the same script length.
 
 ### Verified comparisons
 
@@ -201,18 +205,18 @@ Each rate describes only its named test set.
 
 | Test set | Matching cases | Rate |
 | --- | ---: | ---: |
-| 3,562 scripts in six input modes | 21,372 / 21,372 | 100.00% |
+| 3,563 scripts in six input modes | 21,378 / 21,378 | 100.00% |
 | Startup invocations | 1,468 / 1,468 | 100.00% |
 | Streaming input | 12 / 12 | 100.00% |
 | Arithmetic expressions | 1,039 / 1,039 | 100.00% |
 | Field splitting combinations | 261,207 / 261,207 | 100.00% |
 | Read inputs and destinations | 11,715 / 11,715 | 100.00% |
-| **Combined deterministic set** | **296,813 / 296,813** | **100.00%** |
+| **Combined deterministic set** | **296,819 / 296,819** | **100.00%** |
 
 The separate crash set matched 3 of 18 comparisons. Dash terminated with `SIGSEGV` in the other 15.
 One run of the variable inputs matched 7 of 12 comparisons. The five trace executions differed.
-The 412 portable fixtures matched the reference. They overlap the live comparisons and add no cases to the table.
-All 536 Linux isolation checks and 535 macOS isolation checks passed.
+The 415 portable fixtures matched the reference. They overlap the live comparisons and add no cases to the table.
+All 539 Linux isolation checks and 538 macOS isolation checks passed.
 The Linux suite also inspects input relays through `/proc`.
 These checks test dialect transitions and resource lifetimes, so they do not enter the compatibility rate.
 These results do not measure untested Dash behavior.
@@ -243,6 +247,8 @@ The [development guide](../../../../README.md) describes the shared interfaces.
 
 - The existing local declaration code supplied inherited values. A scalar operation now avoids copying Bash arrays and formatting attributes.
 - A builtin table can replace or hide a shared command. External lookup still works for a hidden name.
+- The shared `printf` implementation accepts a numeric conversion policy.
+  Dash selects `double`. A wider `long double` can change both decimal rounding and the leading digit of hexadecimal output.
 - Profiles can fix an option or map a private flag. Scope snapshots preserve explicit settings and private flags.
 - The variable manager saves hidden global exports separately from function locals.
   It restores local values and option snapshots in reverse declaration order.

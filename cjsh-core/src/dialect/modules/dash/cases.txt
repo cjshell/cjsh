@@ -272,3 +272,7 @@ for b in source declare typeset shopt local; do command -v "$b"; echo "$?"; done
 127
 local
 0
+=== Format numbers with dynamic widths and precisions in a command substitution
+a=$(printf '<%0+*.*f>|<% #*.*a>|<%0*.*d>' -9 2 1.25 14 3 1.5 6 -1 23); printf '[%s]\n' "$a"
+--- 0
+[<+1.25    >|<    0x1.800p+0>|<000023>]

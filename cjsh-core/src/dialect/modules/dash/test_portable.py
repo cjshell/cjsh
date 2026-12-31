@@ -451,6 +451,10 @@ COMMANDS = {
     'preserve exit regular eval exec ./missing':
         (127, b'end:127\n', b'dash: 1: exec: ./missing: not found\n', {}),
     'printf dash dash': (0, b'-hello\n0\n', b'', {}),
+    'printf double precision':
+        (0, b'0.10000000000000001|0.20000000000000001|9007199254740992', b'', {}),
+    'printf floating': (0, b'1.2 3.00e+00 1.23\n0\n', b'', {}),
+    'printf hex floating': (0, b'0x1p+0 0X1P+00\n', b'', {}),
     'printf incomplete directive': (2, b'text ', b'dash: 1: printf: missing format character\n', {}),
     'printf integer suffix':
         (0, b'123:5\n1\n', b'dash: 1: printf: 123abc: not completely converted\n', {}),
