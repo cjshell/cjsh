@@ -161,6 +161,10 @@ The POSIX module selects its own validation callbacks. Keep strict validation se
   Dash needs this distinction when a Bash integer variable supplies a local value.
   Use `restore_at_scope_exit` to restore state at the declaration site in reverse order.
   Test a local declaration before and after `local -` with `set -a` active.
+- Test a temporary assignment on the command that changes the session dialect.
+  For example, run `SHELLOPTS=temp cjshopt dialect bash` from a dialect that treats `SHELLOPTS` as a scalar.
+  Check the first child process's environment before using a substitution. A substitution can refresh a computed export.
+  Return to the caller's dialect and check the original variable and export attribute.
 - Keep operand parsing in the module when only the command syntax differs.
   The Dash handlers use shared status, directory, mask, and job operations after they check the operands.
   Each dialect keeps its own set of disabled builtins.
@@ -209,12 +213,16 @@ The POSIX module selects its own validation callbacks. Keep strict validation se
   Test job selection after a job exits. Verify it again after the shell reuses the number.
   If the profile retains a completed job, repeat `wait` after an empty block in another profile.
   Repeat the test with a command that reuses that job number.
+  In a subshell, check the first job number before and after a switch.
+  A profile can reserve a slot for the subshell itself. Other profiles can use that number for a real job.
 - Use `expand_env_path` to expand the interactive startup path.
   Check a shell that has a controlling terminal and receives commands through a pipe.
 - Choose `policy.startup.buffer_script_input` if the parser owns the bytes that it reads beyond a command.
   Test a builtin and a child that read standard input after a dialect switch.
   Test a pipe with an active writer and a regular file. Check the unread suffix after a partial read.
   Let a child inherit a duplicate of standard input. Use a FIFO to delay its read until the parent executes another line.
+  Try both a builtin and an external reader. Test a foreground reader at the exact buffer boundary and at EOF.
+  Redirect the next read to a file. Verify that the parser still receives the next script line.
   Include a line longer than the input buffer. Verify that the child reads each byte once.
   Keep the pipe writer open after an external command. Verify that the next command runs before input reaches EOF.
   Run two external commands before a read. Verify that one relay owns the unread input.

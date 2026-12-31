@@ -72,13 +72,14 @@ bool VariableManager::global_exported(const std::string& name) {
     if (cjsh_env::is_marked_exported(name)) {
         return true;
     }
+    std::optional<bool> hidden_exported;
     if (shell && shell->get_interpreter()) {
         auto& vm = shell->get_interpreter()->get_variable_manager();
         if (const auto* hidden = vm.hidden_export(name, vm.function_scope_depth())) {
-            return hidden->has_value();
+            hidden_exported = hidden->has_value();
         }
     }
-    return std::getenv(name.c_str()) != nullptr;
+    return cjsh_env::TemporaryEnvAssignmentScope::exported_before_prefix(name, hidden_exported);
 }
 
 void VariableManager::sync_computed_export(const std::string& name) {

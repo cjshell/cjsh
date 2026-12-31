@@ -192,6 +192,39 @@ def check_bindings(check, enabled):
         check(f"restore a temporary OPTIND after switching to {other}",
               f"set -- -a -b; OPTIND=2; OPTIND=1 cjshopt dialect {other}; "
               'cjshopt dialect dash; getopts ab x; echo "$x:$OPTIND"', "b:3\n")
+        check(f"restore a temporary PIPESTATUS after switching to {other}",
+              f"export PIPESTATUS=outer; PIPESTATUS=temp cjshopt dialect {other}; "
+              'cjshopt dialect dash; echo "$PIPESTATUS"; printenv PIPESTATUS', "outer\nouter\n")
+        names = ("PIPESTATUS",)
+        if other in {"bash", "cjsh"}:
+            names += ("SHELLOPTS", "BASHOPTS")
+        if other == "posix":
+            names += ("POSIXLY_CORRECT",)
+        for name in names:
+            check(f"keep an unexported local {name} private across a switch to {other}",
+                  f'{name}=outer; f() {{ local {name}=inner; {name}=temp cjshopt dialect {other}; '
+                  f'printenv {name}; echo $?; }}; f; printenv {name}; echo $?; '
+                  f'cjshopt dialect dash; echo "${name}"; printenv {name}; echo $?',
+                  "1\n1\nouter\n1\n")
+            check(f"end a function prefix on {name} after a nested prefix selects {other}",
+                  f'unset {name}; f() {{ local {name}=inner; printenv {name}; '
+                  f'{name}=second cjshopt dialect {other}; }}; {name}=first f; '
+                  f'printenv {name}; echo $?; cjshopt dialect dash; '
+                  f'echo "${{{name}-unset}}"; printenv {name}; echo $?', "inner\n1\nunset\n1\n")
+    if "posix" in enabled:
+        check("preserve both bindings when a temporary assignment selects POSIX",
+              "export POSIXLY_CORRECT=outer; POSIXLY_CORRECT=temp cjshopt dialect posix; "
+              'echo "$POSIXLY_CORRECT"; printenv POSIXLY_CORRECT; cjshopt dialect dash; '
+              'echo "$POSIXLY_CORRECT"; printenv POSIXLY_CORRECT', "1\n1\nouter\nouter\n")
+        check("discard a POSIX command prefix when the ordinary variable returns",
+              "export POSIXLY_CORRECT=outer; cjshopt dialect posix; "
+              "POSIXLY_CORRECT=temp cjshopt dialect dash; "
+              'echo "$POSIXLY_CORRECT"; printenv POSIXLY_CORRECT', "outer\nouter\n")
+        check("keep a temporary POSIX selector out of the exported environment",
+              "unset POSIXLY_CORRECT; POSIXLY_CORRECT=temp cjshopt dialect posix; "
+              'echo "$POSIXLY_CORRECT"; printenv POSIXLY_CORRECT; echo $?; cjshopt dialect dash; '
+              'echo "${POSIXLY_CORRECT-unset}"; printenv POSIXLY_CORRECT; echo $?',
+              "1\n1\nunset\n1\n")
     for other in ("bash", "cjsh"):
         if other not in enabled:
             continue
@@ -212,6 +245,23 @@ def check_bindings(check, enabled):
               f'export SHELLOPTS; cjshopt dialect dash; unset SHELLOPTS; cjshopt dialect {other}; '
               '[ "$SHELLOPTS" = "$(printenv SHELLOPTS)" ]; echo $?', "0\n", session=other)
         for name in ("SHELLOPTS", "BASHOPTS"):
+            check(f"export the computed {name} while a Dash local still exists in {other}",
+                  f'export {name}=outer; f() {{ local {name}=inner; {name}=temp cjshopt dialect {other}; '
+                  f'printenv {name} >got; read -r v <got; [ "${name}" = "$v" ]; echo $?; }}; '
+                  f'f; cjshopt dialect dash; echo "${name}"; printenv {name}', "0\nouter\nouter\n")
+            check(f"restore a temporary {name} after switching to {other}",
+                  f"export {name}=outer; {name}=temp cjshopt dialect {other}; "
+                  f'printenv {name} >got; read -r v <got; [ "${name}" = "$v" ]; echo $?; '
+                  'cjshopt dialect dash; '
+                  f'echo "${name}"; printenv {name}', "0\nouter\nouter\n")
+            check(f"keep a temporary {name} inside a function across a round trip to {other}",
+                  f'{name}=outer; f() {{ cjshopt dialect {other}; cjshopt dialect dash; '
+                  f'echo "${name}"; }}; {name}=temp f; echo "${name}"; printenv {name}; echo $?',
+                  "temp\nouter\n1\n")
+            check(f"restore an unexported {name} when a function selects {other}",
+                  f'{name}=outer; f() {{ cjshopt dialect {other}; }}; {name}=temp f; '
+                  f'printenv {name}; echo $?; cjshopt dialect dash; '
+                  f'echo "${name}"; printenv {name}; echo $?', "1\nouter\n1\n")
             check(f"export {name} to the first program after returning in {other}",
                   f'export {name}=global; f() {{ local {name}=inside; cjshopt dialect {other}; }}; '
                   f'f; printenv {name} >got; read -r v <got; [ "$v" = "${name}" ]; echo $?; '
@@ -344,6 +394,27 @@ def check_options(check, enabled):
         check("hide shell slots from Dash commands in a Zsh subshell",
               "(cjshopt dialect dash { jobs %1 >/dev/null 2>&1; echo $?; "
               "wait %1 2>/dev/null; echo $?; })", "2\n2\n", session="zsh")
+        check("restore a Zsh subshell slot after a Dash job uses its number",
+              "(cjshopt dialect dash { (exit 17) & p=$!; wait %1; echo first=$?; "
+              'wait "$p"; echo again=$?; }; wait %1; echo restored=$?; '
+              "cjshopt dialect dash { wait %1; echo retained=$?; }; "
+              "wait %1 2>/dev/null; echo final=$?)",
+              "first=17\nagain=17\nrestored=0\nretained=17\nfinal=127\n", session="zsh")
+        check("let Zsh wait for a Dash process before its own slot",
+              "(cjshopt dialect dash { (exit 17) & }; wait %1; echo real=$?; "
+              "wait %1; echo reserved=$?; wait %1 2>/dev/null; echo gone=$?)",
+              "real=17\nreserved=0\ngone=127\n", session="zsh")
+        check("trace a sticky Zsh function without tracing the next Dash command",
+              "PS4='trace '; cjshopt dialect zsh { f() { return 7; }; typeset -ft f; }; "
+              "f 2>log; echo $?; cat log; case $- in *x*) echo leaked;; esac",
+              "7\ntrace return 7\n")
+        for other in enabled:
+            if other == "zsh":
+                continue
+            check(f"ignore the Zsh trace mark in {other} and retain it on return",
+                  "f() { return 7; }; typeset -ft f; "
+                  f"cjshopt dialect {other} {{ f; echo $?; case $- in *x*) echo leaked;; esac; }}; "
+                  "PS4='trace '; f 2>log; cat log", "7\ntrace return 7\n", session="zsh")
     check("restore private options after a nested block",
           'set -p; cjshopt dialect dash { set +p; set -o debug; echo "$-"; }; '
           'echo "$-"; set -o | grep debug', "\np\ndebug           off\n")
@@ -403,7 +474,7 @@ def check_live_input(binary, flags, script):
 
 
 
-def check_delayed_refill(binary, flags):
+def check_delayed_refill(binary, flags, consumer):
     """Let the parent refill after it starts a child that will read later."""
     with tempfile.TemporaryDirectory() as home:
         env = {"HOME": home, "PATH": "/usr/bin:/bin", "LC_ALL": "C", "TERM": "dumb"}
@@ -411,7 +482,7 @@ def check_delayed_refill(binary, flags):
                               stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                               stderr=subprocess.PIPE) as child:
             first = ("mkfifo gate\nexec 7<&0; { read token <gate; cjshopt dialect bash; "
-                     "read -r -u 7 v; echo \"got:$v\"; } & echo READY\n")
+                     f"{consumer}; }} & echo READY\n")
             try:
                 child.stdin.write(first.encode())
                 child.stdin.flush()
@@ -528,6 +599,22 @@ def check_input(check, enabled):
                 check(f"read past a buffered {channel} after {external}",
                       buffered_prefix(first) + ": payload\necho end\n",
                       f"{expected}got:: payload\nend\n", channel=channel)
+            for redirect, expected in (("<data", "0:redirected\nend\n"),
+                                       ("</dev/null", "1:\nend\n"), ("<&-", "1:\nend\n"),
+                                       ("<&7", "0:echo end\n")):
+                first = ("echo redirected >data; exec 7<&0; cjshopt dialect bash { /usr/bin/true; }; "
+                         f'read a; read b {redirect}; echo "$a|$?:$b"\n')
+                check(f"use {redirect} after a buffered read from a {channel}",
+                      buffered_prefix(first) + ": one\necho end\n",
+                      ": one|" + expected, channel=channel)
+            # The foreground reader cannot wait for the parent to refill its buffer.
+            command = '(cjshopt dialect bash; read -r -t 1 v; echo "rc=$? v=$v")\n'
+            check(f"see EOF in a foreground reader on a {channel}", command,
+                  "rc=1 v=\n", channel=channel)
+            padding = buffered_prefix(command).removeprefix(command)
+            check(f"read after a buffer boundary in a foreground reader on a {channel}",
+                  padding + command + ": payload\necho end\n",
+                  "rc=0 v=: payload\nend\n", channel=channel)
         for dialect in enabled:
             if dialect not in {"bash", "cjsh", "posix", "zsh"}:
                 continue
@@ -740,7 +827,7 @@ def main(binary):
         total += 1
         prefix = [*flags, "--dialect", session]
         if channel == "staged":
-            rc, out, err = check_delayed_refill(binary, prefix)
+            rc, out, err = check_delayed_refill(binary, prefix, script)
             actual = rc, out, err
         elif channel == "live":
             rc, out, err, ready = check_live_input(binary, prefix, script)
@@ -776,8 +863,12 @@ def main(binary):
     check_resources(check)
     check_input(check, enabled)
     if "bash" in enabled:
-        check("read after the parent refills a pipe", "",
+        check("read after the parent refills a pipe", 'read -r -u 7 v; echo "got:$v"',
               "READY\ngot:: payload\nend\n", channel="staged")
+        for consumer in ("dd", "exec dd"):
+            check(f"run {consumer} after the parent refills a pipe",
+                  f"{consumer} bs=1 count=10 <&7 2>/dev/null",
+                  "READY\n: payload\nend\n", channel="staged")
         if sys.platform.startswith("linux") and Path("/proc").is_dir():
             check("keep one input relay across external commands", "",
                   "READYgot:: payload\nend\n", channel="relay")

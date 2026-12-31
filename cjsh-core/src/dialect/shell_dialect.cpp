@@ -310,6 +310,15 @@ StickyDialectPtr sticky_dialect_for_definitions() {
     return selection.stamp_definitions ? selection.context : nullptr;
 }
 
+VariableManager::DialectBinding* hidden_dialect_binding(std::string_view name) {
+    for (const auto* variable : {&posixly_correct, &shellopts, &bashopts, &pipestatus}) {
+        if (variable->hidden && variable->name == name) {
+            return variable->hidden.get();
+        }
+    }
+    return nullptr;
+}
+
 void initialize_dialect_bindings() {
     transition_variables(shell_dialect(), nullptr);
     shell->sync_exported_options();

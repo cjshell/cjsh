@@ -45,6 +45,8 @@ class Shell;
 
 namespace config {
 struct DialectProfile;
+// Return the ordinary global binding while the selected dialect supplies its own value.
+VariableManager::DialectBinding* hidden_dialect_binding(std::string_view name);
 enum class ExitConfirmationMode : std::uint8_t {
     Smart,
     Always,
@@ -253,6 +255,8 @@ class TemporaryEnvAssignmentScope {
                      bool make_readonly);
     // The value that a new local variable gets from the prefix of the function call or builtin.
     static std::optional<std::string> value_for_local(const std::string& name);
+    // Return the export state before the first temporary assignment to the global binding.
+    static bool exported_before_prefix(const std::string& name, std::optional<bool> hidden_export);
     // Remove the innermost prefix assignment of NAME, which shows the previous variable again.
     static bool remove(const std::string& name);
 
@@ -266,9 +270,11 @@ class TemporaryEnvAssignmentScope {
         bool make_readonly = false;
         bool exported = false;
         bool readonly = false;
+        bool masked = false;
     };
     Backup* find(const std::string& name);
     void restore(Backup& backup);
+    void restore_visible(Backup& backup);
     void keep_after_restore(const Backup& backup) const;
     static size_t function_depth();
 

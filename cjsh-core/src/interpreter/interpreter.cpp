@@ -500,9 +500,9 @@ int ShellScriptInterpreter::execute_function_call(
     }
     if (profile.options && profile.options->apply) {
         emulation.emplace(*shell, function_definition->emulation);
-    }
-    if (function_definition->traced) {
-        shell->set_shell_option(ShellOption::Xtrace, true);
+        if (profile.policy.variables.typeset_attributes && function_definition->traced) {
+            shell->set_shell_option(ShellOption::Xtrace, true);
+        }
     }
     if (profile.policy.execution.scoped_traps) {
         traps.emplace();

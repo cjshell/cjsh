@@ -1519,6 +1519,7 @@ TemporaryEnvAssignmentScope::TemporaryEnvAssignmentScope(
                 }
             }
             Backup backup{name, std::nullopt, std::nullopt};
+            backup.masked = config::hidden_dialect_binding(name) != nullptr;
             if (profile_.policy.variables.scope_prefix_attributes) {
                 backup.exported = is_marked_exported(name);
                 backup.readonly = readonly_manager_is_declared(name);
@@ -1582,6 +1583,24 @@ TemporaryEnvAssignmentScope::~TemporaryEnvAssignmentScope() {
 }
 
 void TemporaryEnvAssignmentScope::restore(Backup& backup) {
+    auto* hidden = config::hidden_dialect_binding(backup.name);
+    if ((hidden != nullptr) == backup.masked) {
+        restore_visible(backup);
+        return;
+    }
+    // A session switch can replace a variable while the command prefix is active.
+    // Restore the original binding without changing the new dialect's value.
+    // If the prefix belonged to a computed variable, its old binding has expired.
+    VariableManager::DialectBinding expired;
+    auto& original = hidden ? *hidden : expired;
+    VariableManager::swap_dialect_binding(backup.name, original, true);
+    restore_visible(backup);
+    VariableManager::swap_dialect_binding(backup.name, original, true);
+    // An exported local can contain the previous dialect's ordinary value.
+    shell_->sync_exported_options();
+}
+
+void TemporaryEnvAssignmentScope::restore_visible(Backup& backup) {
     if (mirror_process_env_) {
         if (backup.process_value) {
             (void)cjsh_env::set_process_env(backup.name.c_str(), backup.process_value->c_str(), 1);
@@ -1679,6 +1698,24 @@ bool TemporaryEnvAssignmentScope::remove(const std::string& name) {
         }
     }
     return false;
+}
+
+bool TemporaryEnvAssignmentScope::exported_before_prefix(const std::string& name,
+                                                         std::optional<bool> hidden_export) {
+    bool exported = hidden_export.value_or(std::getenv(name.c_str()) != nullptr);
+    for (auto* scope = active_; scope != nullptr; scope = scope->outer_) {
+        const auto* backup = scope->find(name);
+        if (!backup || backup->masked || !scope->mirror_process_env_) {
+            continue;
+        }
+        // An exported local keeps the global export in a separate slot.
+        // Only a prefix outside that local can replace the saved global value.
+        if (!hidden_export || backup->hiding.empty() ||
+            backup->hiding.front().frame >= scope->depth_) {
+            exported = backup->process_value.has_value();
+        }
+    }
+    return exported;
 }
 
 std::optional<std::string> TemporaryEnvAssignmentScope::value_for_local(const std::string& name) {

@@ -212,7 +212,9 @@ Each rate describes only its named test set.
 The separate crash set matched 3 of 18 comparisons. Dash terminated with `SIGSEGV` in the other 15.
 One run of the variable inputs matched 7 of 12 comparisons. The five trace executions differed.
 The 412 portable fixtures matched the reference. They overlap the live comparisons and add no cases to the table.
-The 466 Linux isolation checks passed. They test dialect transitions and resource lifetimes, so they do not enter the compatibility rate.
+All 531 Linux isolation checks and 530 macOS isolation checks passed.
+The Linux suite also inspects input relays through `/proc`.
+These checks test dialect transitions and resource lifetimes, so they do not enter the compatibility rate.
 These results do not measure untested Dash behavior.
 
 ### Independent checks
@@ -244,6 +246,10 @@ The [development guide](../../../../README.md) describes the shared interfaces.
 - Profiles can fix an option or map a private flag. Scope snapshots preserve explicit settings and private flags.
 - The variable manager saves hidden global exports separately from function locals.
   It restores local values and option snapshots in reverse declaration order.
+  A temporary assignment on a session switch must restore the original variable even if the new profile hides it.
+  Check the first child process to detect stale exports.
+- A function can retain a trace setting from its defining dialect.
+  Only profiles that support the setting can apply it. The caller keeps its trace option after a return.
 - A word can defer splitting until its final assignment to `IFS`.
   A quoted positional list can affect the next expansion even when a literal separates them.
 - The pattern hook receives the parsed parameter and its expanded pattern.
@@ -256,12 +262,16 @@ The [development guide](../../../../README.md) describes the shared interfaces.
   It consumes a newline in the operator position of a parameter expansion without advancing the line number.
   This changes later diagnostics even if the shell skips the expansion.
 - The script reader can reserve unread bytes across refills. A delayed child can then read through a duplicate descriptor.
+  A foreground reader can use the original descriptor when the shared buffer has no bytes.
+  A redirection can change the input for one command without consuming the next script line.
 - The input channel uses four private descriptors while buffered and unbuffered profiles share a stream.
   A relay reports ownership through a separate pipe. The parser can then recover its buffered prefix after a read.
 - A profile can protect the descriptors that it saves for redirections. Bash still exposes its backups to descriptor duplication.
 - Profiles can select the interpreter for executable text files and supply diagnostics for failed launches.
 - Job rules separate number reuse, chronological order, and visibility of parent jobs.
   A repeated `wait` can recover a job status after a temporary profile change until another job reuses its number.
+  Zsh can reserve a number for its subshell. A Dash job can use that number while its profile controls the subshell.
+  Zsh can wait for the real job before it releases its own reservation.
 - CMake discovers module tests beside the profile. No central list needs the module name.
 
 The shell selects separate provider tables for command lookup, options, diagnostics, and jobs.

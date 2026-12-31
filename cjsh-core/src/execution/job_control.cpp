@@ -412,14 +412,6 @@ std::optional<ResolvedJob> resolve_control_job_target(const std::vector<std::str
     }
     int job_id = job_manager.get_current_job();
     auto job = resolve_job_argument(args, job_manager, job_id);
-    // A reserved slot identifies a shell structure. It has no processes to control.
-    if (job && job->shell_slot && !config::uses_job_slots()) {
-        print_error({ErrorType::INVALID_ARGUMENT,
-                     args.front(),
-                     args.size() > 1 ? args[1] + ": no such job" : "no current job",
-                     {}});
-        return std::nullopt;
-    }
     if (!job) {
         return std::nullopt;
     }
@@ -784,7 +776,7 @@ void JobManager::prepare_job_slot() {
         return;
     }
     // A foreground command also needs one slot. Preserve the other results for jobs and wait.
-    int id = 1;
+    int id = has_subshell_slot() ? 2 : 1;
     while (jobs.count(id) && !waited_jobs.count(id)) {
         ++id;
     }
@@ -834,7 +826,7 @@ int JobManager::add_job(pid_t pgid, const std::vector<pid_t>& pids, const std::s
 }
 
 int JobManager::next_job_id() const {
-    int job_id = 1;
+    int job_id = has_subshell_slot() ? 2 : 1;
     const auto* profile = config::active_profile().jobs;
     if (profile && (profile->use_slots || profile->reuse_numbers)) {
         while (jobs.count(job_id) != 0 || (profile->use_slots && shell &&
@@ -878,10 +870,17 @@ int JobManager::add_job(const std::shared_ptr<JobControlJob>& job, const std::st
 }
 
 void JobManager::remove_job(int job_id) {
-    (void)waited_jobs.erase(job_id);
+    const bool reserved = job_id == 1 && has_subshell_slot();
+    if (!reserved) {
+        (void)waited_jobs.erase(job_id);
+    }
     auto it = jobs.find(job_id);
-    if (it != jobs.end()) {
-        (void)jobs.erase(it);
+    if (reserved || it != jobs.end()) {
+        if (reserved) {
+            subshell_slot.reset();
+        } else {
+            (void)jobs.erase(it);
+        }
         if (config::uses_job_slots()) {
             if (current_job == job_id) {
                 current_job = previous_job > 0 ? previous_job : highest_job_slot(-1);
@@ -925,6 +924,9 @@ void JobManager::fill_job_marks() {
 }
 
 std::shared_ptr<JobControlJob> JobManager::get_job(int job_id) {
+    if (job_id == 1 && has_subshell_slot()) {
+        return subshell_slot;
+    }
     auto it = jobs.find(job_id);
     return it != jobs.end() ? it->second : nullptr;
 }
@@ -954,10 +956,11 @@ std::shared_ptr<JobControlJob> JobManager::get_job_by_pid_or_pgid(pid_t id) {
 std::vector<std::shared_ptr<JobControlJob>> JobManager::get_all_jobs(bool include_shell) {
     std::vector<std::shared_ptr<JobControlJob>> result;
     result.reserve(jobs.size());
+    if (include_shell && has_subshell_slot()) {
+        result.push_back(subshell_slot);
+    }
     for (const auto& pair : jobs) {
-        if (include_shell || !pair.second->shell_slot) {
-            result.push_back(pair.second);
-        }
+        result.push_back(pair.second);
     }
 
     const auto* profile = config::active_profile().jobs;
@@ -1293,6 +1296,7 @@ void JobManager::cleanup_finished_jobs(bool at_prompt) {
 }
 
 void JobManager::discard_wait_statuses() {
+    subshell_slot.reset();
     if (const auto* profile = config::active_profile().jobs;
         profile && !profile->inherit_parent_jobs) {
         const pid_t last = last_background_pid;
@@ -1315,6 +1319,7 @@ void JobManager::discard_wait_statuses() {
 // eligibility alone is insufficient; retain a short grace period after a signal
 // so the editor does not immediately consume input intended for that job.
 void JobManager::clear_all_jobs() {
+    subshell_slot.reset();
     if (shell) {
         shell->dialect_state.background_reports.clear();
     }

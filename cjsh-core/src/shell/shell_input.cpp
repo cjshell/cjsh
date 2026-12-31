@@ -168,9 +168,15 @@ struct ScriptRemainder {
     ScriptRemainder(const ScriptRemainder&) = delete;
     ScriptRemainder& operator=(const ScriptRemainder&) = delete;
 
+    bool has_pending_input() const {
+        // A parent can refill the shared channel after it starts a background reader.
+        // A foreground child must read the original descriptor if the channel is empty.
+        return !pending.empty() || (reader.get() >= 0 && owner != getpid() &&
+                                    (probe(reader.get()) > 0 || relay_announced()));
+    }
+
     bool matches(int fd) const {
-        if (!valid || (pending.empty() && (owner == getpid() || reader.get() < 0)) ||
-            !same_input(identity, fd)) {
+        if (!valid || !has_pending_input() || !same_input(identity, fd)) {
             return false;
         }
         // A read past the buffered text can advance the shared offset. A separate
@@ -263,7 +269,7 @@ struct ScriptRemainder {
         if (!reserve(STDERR_FILENO + 1)) {
             return -1;
         }
-        // A child can wait on the shared channel before the parent reads another chunk.
+        // The parent queued these bytes after the fork.
         if (!external && owner != getpid() && pending.empty()) {
             return reader.get();
         }
@@ -355,11 +361,14 @@ struct ScriptRemainder {
     // Return the relay's unread suffix to a buffered shell read. Keep the parser's
     // prefix in pending so the next command still sees its own source bytes.
     int relay_input(int fd) {
+        if (!matches(fd)) {
+            return fd;
+        }
         if (relay_read) {
             return reader.get();
         }
         char control = 0;
-        if (!matches(fd) || queued != pending.size() || queued > BUFSIZ || !relay_announced()) {
+        if (queued != pending.size() || queued > BUFSIZ || !relay_announced()) {
             return -1;
         }
         char prefix[BUFSIZ];
@@ -641,8 +650,8 @@ void reserve_script_input() {
 
 bool script_input_needs_binding() {
     const auto* input = ScriptRemainder::active;
-    return input && !input->pending.empty() &&
-           !config::dialect_policy().startup.buffer_script_input;
+    return input && !config::dialect_policy().startup.buffer_script_input &&
+           input->has_pending_input();
 }
 
 bool share_script_input() {

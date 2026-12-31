@@ -113,6 +113,9 @@ class JobManager {
     int next_job_id() const;
     int highest_job_slot(int except, int resuming = -1) const;
     std::unordered_map<int, std::shared_ptr<JobControlJob>> jobs;
+    // A real job in another dialect can use the number that the shell reserves.
+    std::shared_ptr<JobControlJob> subshell_slot;
+    bool has_subshell_slot() const;
     std::uint64_t next_sequence = 0;
     int current_job = -1;
     int previous_job = -1;
