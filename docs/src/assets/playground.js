@@ -39,23 +39,11 @@ function setColors(input) {
 }
 setColors(palette.querySelector(`[data-md-color-scheme="${document.body.dataset.mdColorScheme}"]`))
 
-// Update the terminal colors inside the view transition, or fade text with the fallback body fade.
-palette.addEventListener("change", event => {
+// Change the terminal before the page starts its fade, as a new style sheet stops the fade in Safari. Then fade the text with the page.
+palette.addEventListener("change", ({ target }) => {
   const spans = () => [...screen.querySelectorAll(".xterm-rows span")]
   const before = spans().map(span => getComputedStyle(span).color)
-  setColors(event.target)
-  if (event.waitUntil) {
-    event.waitUntil(new Promise(resolve => {
-      const done = () => {
-        rendered.dispose()
-        resolve()
-      }
-      const rendered = terminal.onRender(done)
-      // Resolve after two frames if the terminal has no dirty rows to repaint.
-      requestAnimationFrame(() => requestAnimationFrame(done))
-    }))
-    return
-  }
+  setColors(target)
   const rendered = terminal.onRender(() => {
     rendered.dispose()
     const [fade] = document.body.getAnimations()

@@ -66,19 +66,15 @@ backToTop.addEventListener("click", () => {
 
   function applyPalette(index) {
     const input = paletteInputs[index]
-    if (!input) return []
-    const ready = []
-    const change = new Event("change", { bubbles: true })
-    change.waitUntil = promise => ready.push(promise)
+    if (!input) return
     applyingTheme = true
     try {
       input.checked = true
-      input.dispatchEvent(change)
+      input.dispatchEvent(new Event("change", { bubbles: true }))
     } finally {
       applyingTheme = false
     }
     updateThemeColor()
-    return ready
   }
 
   function transitionTheme(index, button) {
@@ -89,10 +85,9 @@ backToTop.addEventListener("click", () => {
     pendingPaletteIndex = index
     // Material updates this element on change. The style sheet already sets the color scheme.
     document.querySelector('meta[name="color-scheme"]')?.remove()
-    const transition = document.startViewTransition(async () => {
-      const ready = applyPalette(index)
+    const transition = document.startViewTransition(() => {
+      applyPalette(index)
       if (pendingPaletteIndex === index) pendingPaletteIndex = null
-      if (ready.length) await Promise.all(ready)
     })
     activeThemeTransition = transition
     const clearPending = () => {
