@@ -609,7 +609,10 @@ cjshopt dialect bash {
 }
 ```
 
+Start the block with the literal words `cjshopt dialect`.
 Write a literal dialect name so the parser can use its grammar for the body.
+Place redirections after the closing brace. A leading assignment or redirection prevents the parser from recognizing the block.
+For a temporary assignment, use `tag=temporary cjshopt dialect eval posix 'echo "$tag"'`.
 The block runs in the current shell. Its variables and definitions remain available.
 The block returns the status of the last command, or zero for an empty block.
 Each nested block restores the enclosing dialect and sticky selection, including on `return`, `break`, or `continue`.

@@ -165,6 +165,8 @@ The POSIX module selects its own validation callbacks. Keep strict validation se
   For example, run `SHELLOPTS=temp cjshopt dialect bash` from a dialect that treats `SHELLOPTS` as a scalar.
   Check the first child process's environment before using a substitution. A substitution can refresh a computed export.
   Return to the caller's dialect and check the original variable and export attribute.
+  Test the same assignment with `cjshopt dialect eval` or a function that contains a block.
+  The parser recognizes a dialect block only if no assignment or redirection precedes `cjshopt`.
 - Keep operand parsing in the module when only the command syntax differs.
   The Dash handlers use shared status, directory, mask, and job operations after they check the operands.
   Each dialect keeps its own set of disabled builtins.
