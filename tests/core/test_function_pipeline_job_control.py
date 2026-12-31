@@ -553,7 +553,7 @@ def check_zsh_terminal_jobs(binary: str) -> None:
                 "    pid.unlink()\n"
                 "    sys.exit(7)\n"
                 "if len(sys.argv) == 3:\n"
-                "    with open(sys.argv[2]) as gate: assert gate.read() == 'ok\\n'\n"
+                "    with open(sys.argv[2]) as gate: assert gate.readline() == 'ok\\n'\n"
                 "pid.unlink()\n"
                 "print('resumed', 'foreground' if os.tcgetpgrp(0) == os.getpgrp() else 'background')\n"
                 "sys.exit(7)\n"

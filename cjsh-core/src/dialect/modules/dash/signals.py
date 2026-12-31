@@ -28,9 +28,10 @@
 """Compare noninteractive traps, self-directed signals, and jobs with Dash."""
 
 CASES = {
-    "kill group current without monitor": 'mkfifo a; cat a & kill -0 %%; echo "$?"; : >a; wait %%; echo "$?"',
-    "kill group previous without monitor": 'mkfifo a b; cat a & cat b & kill -0 %-; echo "$?"; : >a; : >b; wait',
-    "kill group multiple targets": 'mkfifo a; cat a & kill -0 %1 "$$"; echo "$?"; : >a; wait',
+    # macOS can lose the end of a FIFO. A job therefore waits for a line.
+    "kill group current without monitor": 'mkfifo a; read x <a & kill -0 %%; echo "$?"; echo >a; wait %%; echo "$?"',
+    "kill group previous without monitor": 'mkfifo a b; read x <a & read x <b & kill -0 %-; echo "$?"; echo >a; echo >b; wait',
+    "kill group multiple targets": 'mkfifo a; read x <a & kill -0 %1 "$$"; echo "$?"; echo >a; wait',
     # Exit actions
     "EXIT status at EOF": "trap 'echo at-exit:$?' EXIT; false",
     "EXIT explicitly": "trap 'echo explicit:$?' 0; exit 27",

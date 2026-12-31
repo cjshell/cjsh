@@ -206,13 +206,18 @@ class CTestSummaryTests(unittest.TestCase):
         baseline = self.build / "baseline"
         baseline.write_text(
             "fixed-p.tst:1: signal case\nrepeat-p.tst:1: signal case\nshort-p.tst:1: signal case\n"
+            "stopped-p.tst:1: signal case\nstopped-p.tst:2: later case\n"
+            "stuck-p.tst:1: signal case\nstuck-p.tst:2: later case\nlong-p.tst:1: signal case\n"
         )
         (self.build / "base").mkdir()
         results = self.build / "cjsh"
         results.mkdir()
-        for name in ("fixed", "repeat", "short", "untracked"):
+        for name in ("fixed", "long", "repeat", "short", "stopped", "stuck", "untracked"):
             case = f"{name}-p.tst:1: signal case\n"
-            report = f"%%% START: {case}%%% ERROR[FAILED]: {case}"
+            report = f"%%% START: {case}"
+            # The harness stops during a case that hangs. It then reports no later case.
+            if name not in ("stopped", "stuck"):
+                report += f"%%% ERROR[FAILED]: {case}"
             if name == "short":
                 report += "%%% OK[PASSED]: short-p.tst:2: another case\n"
             (results / f"{name}-p.trs").write_text(report)
@@ -221,7 +226,12 @@ class CTestSummaryTests(unittest.TestCase):
             test = Path(command[-1])
             case = f"{test.name}:1: signal case\n"
             result = "ERROR[FAILED]" if test.name == "repeat-p.tst" else "OK[PASSED]"
-            (Path(cwd) / test.with_suffix(".trs")).write_text(f"%%% START: {case}%%% {result}: {case}")
+            report = f"%%% START: {case}"
+            if test.name != "stuck-p.tst":
+                report += f"%%% {result}: {case}"
+            if test.name in ("long-p.tst", "stopped-p.tst"):
+                report += f"%%% START: {test.name}:2: later case\n%%% OK[PASSED]: {test.name}:2: later case\n"
+            (Path(cwd) / test.with_suffix(".trs")).write_text(report)
             return subprocess.CompletedProcess(command, 0)
 
         runner = mock.Mock()
@@ -233,11 +243,14 @@ class CTestSummaryTests(unittest.TestCase):
             retry({"WORK": str(self.build), "CJSH_YASH_RUN_ID": "probe"}, "cjsh", "/cjsh", baseline)
         self.assertEqual(
             [call.args[0][-1] for call in runner.run.call_args_list],
-            ["fixed-p.tst", "repeat-p.tst", "short-p.tst"],
+            ["fixed-p.tst", "long-p.tst", "repeat-p.tst", "short-p.tst", "stopped-p.tst", "stuck-p.tst"],
         )
         self.assertIn("%%% OK[PASSED]", (results / "fixed-p.trs").read_text())
         self.assertIn("%%% ERROR[FAILED]", (results / "repeat-p.trs").read_text())
         self.assertIn("%%% ERROR[FAILED]", (results / "short-p.trs").read_text())
+        self.assertIn("%%% ERROR[FAILED]", (results / "long-p.trs").read_text())
+        self.assertEqual((results / "stopped-p.trs").read_text().count("%%% OK[PASSED]"), 2)
+        self.assertNotIn("%%% OK[PASSED]", (results / "stuck-p.trs").read_text())
 
     def test_oils_reports_and_protects_each_passing_rule(self):
         baseline = self.build / "pass.txt"

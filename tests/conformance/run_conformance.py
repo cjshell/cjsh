@@ -211,7 +211,7 @@ def rerun_yash_regressions(env, label, wrapper, baseline):
     retry_dir = work / 'retry'
     for report in sorted((work / label).glob('*-p.trs')):
         test = report.with_suffix('.tst').name
-        before, passed, failed, skipped, _ = yash_results([report])
+        before, passed, failed, skipped, stopped = yash_results([report])
         expected = required.get(test, set())
         missing = expected - before
         if not missing:
@@ -227,8 +227,11 @@ def rerun_yash_regressions(env, label, wrapper, baseline):
         if result.returncode != 0 or not retried.is_file():
             continue
         after, retry_passed, retry_failed, retry_skipped, interrupted = yash_results([retried])
-        if (interrupted or expected - after or
-                passed + failed + skipped != retry_passed + retry_failed + retry_skipped):
+        total = passed + failed + skipped
+        retry_total = retry_passed + retry_failed + retry_skipped
+        # A case that stops the harness hides the later cases of its file from the first run.
+        if (interrupted or expected - after or retry_total < total or
+                (retry_total > total and not stopped)):
             continue
         shutil.copyfile(retried, report)
         for case in sorted(missing):

@@ -571,20 +571,20 @@ for options in (("-m",), ("-im",), ("-i", "+m"), ("+m",)):
 
 # Keep both named jobs available until wait can inspect them.
 CASES["wait for two named jobs after separate prompts"] = Invocation(
-    ("-m",), b"mkfifo first second\ncat first&\necho 1 >second&\n"
-    b"exit 11& cat second; wait %echo %exit; r=$?; : >first; wait; exit $r\n", terminal=True)
+    ("-m",), b"mkfifo first second\nread x <first&\necho 1 >second&\n"
+    b"exit 11& read x <second; echo $x; wait %echo %exit; r=$?; echo >first; wait; exit $r\n", terminal=True)
 
 
 for options in (("-m",), ("-im",)):
-    # Use wait and a FIFO to control which jobs can finish before each prompt.
+    # Use wait and a FIFO line to control which jobs can finish before each prompt.
     for name, script in (
         ("all", "exit 1& exit 2& exit 3& wait"),
         ("named", "true& echo 1& exit 11& wait %echo %exit %true"),
         ("redirected", "echo a >a& echo b >b& echo c >c& exit 1& wait\ncat a b c"),
         ("listed", "exit 1& exit 2& exit 3& wait; jobs"),
-        ("oldest active", "mkfifo fifo\ncat fifo& exit 1& exit 2& wait %3 %2\n: >fifo; wait"),
-        ("newest active", "mkfifo fifo\nexit 1& exit 2& cat fifo& wait %2 %1\n: >fifo; wait"),
-        ("reuse", "mkfifo fifo\nexit 1& cat fifo& exit 3& wait %1 %3\nexit 4& wait %1\n: >fifo; wait"),
+        ("oldest active", "mkfifo fifo\nread x <fifo& exit 1& exit 2& wait %3 %2\necho >fifo; wait"),
+        ("newest active", "mkfifo fifo\nexit 1& exit 2& read x <fifo& wait %2 %1\necho >fifo; wait"),
+        ("reuse", "mkfifo fifo\nexit 1& read x <fifo& exit 3& wait %1 %3\nexit 4& wait %1\necho >fifo; wait"),
         ("many", "".join(f"exit {i}& " for i in range(1, 17)) + "wait"),
     ):
         CASES[f"job marks {options[0]} {name}"] = Invocation(

@@ -64,6 +64,8 @@ function(cjsh_add_test)
         NAME "${test_NAME}"
         COMMAND cjsh_test_runner "${executable}" ${test_COMMAND}
     )
+    # Without a limit, one test that hangs uses the time of the whole CI job and prints nothing.
+    set_tests_properties("${test_NAME}" PROPERTIES TIMEOUT 1200)
 endfunction()
 
 if(CJSH_HAVE_ADHOC_CODESIGN)
