@@ -36,6 +36,7 @@
 
 #include <algorithm>
 #include <cerrno>
+#include <chrono>
 #include <cstdio>
 #include <cstdlib>
 #include <filesystem>
@@ -44,10 +45,12 @@
 #include <memory>
 #include <stdexcept>
 #include <string>
+#include <thread>
 #include <utility>
 #include <vector>
 
 #include "cjsh_filesystem.h"
+#include "remote_executable_checks.h"
 #include "shell.h"
 #include "shell_dialect.h"
 #include "shell_env.h"
@@ -99,6 +102,41 @@ bool test_interactive_path_cache(const std::filesystem::path& root, test_support
         const ScopedInteractivePathLookup scope;
         return find_executable_in_path(name);
     };
+
+    {
+        RemoteExecutableChecks checks;
+        auto lookup = [&](const char* name) { return checks.lookup((first / name).string()); };
+        auto result = [&](const char* name) {
+            const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(5);
+            auto value = lookup(name);
+            while (!value.has_value() && std::chrono::steady_clock::now() < deadline) {
+                std::this_thread::yield();
+                value = lookup(name);
+            }
+            return value;
+        };
+        for (const char* name : {"plain", "directory", "tool", "linked", "broken", "tool"}) {
+            expect(!lookup(name).has_value(),
+                   "a queued check must wait for the editor pass to end");
+        }
+        expect(!checks.changed(), "pending checks must not invalidate cached suggestions");
+        checks.start();
+        expect(result("tool") == true && result("linked") == true,
+               "the worker must recognize executables and follow symlinks");
+        expect(
+            result("plain") == false && result("directory") == false && result("broken") == false,
+            "the worker must reject nonexecutables, directories and broken links");
+        expect(checks.changed() && !checks.changed(), "the editor must consume each update once");
+
+        executable(first / "absent");
+        expect(lookup("broken") == false, "redraws must reuse a negative result within one prompt");
+        checks.clear();
+        expect(!lookup("broken").has_value(), "the next prompt must request a new check");
+        checks.start();
+        expect(result("broken") == true && checks.changed(),
+               "the next prompt must detect a new symlink target");
+        fs::remove(first / "absent");
+    }
 
     const std::string indexed_path = ":" + path + ":" + (root / "missing").string();
     (void)setenv("PATH", indexed_path.c_str(), 1);
