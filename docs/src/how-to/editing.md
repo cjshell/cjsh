@@ -170,6 +170,10 @@ your input. `Tab` refreshes lookups and fetches missing documentation. Pressing 
 the buffer, scrolling, or clicking activates the menu. `Space` or moving to the next argument hides
 it, and `Esc` dismisses it until you press `Tab` again.
 
+On Linux, cjsh checks matching commands on `9p` and `drvfs` mounts in the background.
+These mounts include Windows drives in WSL. As you type, the menu can show more commands
+when the checks finish. Press `Tab` to check the current matches directly.
+
 ### Completion behaviour
 
 ```bash
