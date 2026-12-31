@@ -528,6 +528,16 @@ else
     fail_test "printf \\E decode (got '$HEX')"
 fi
 
+check_printf 'printf normalizes numeric flags and ignores inapplicable ones' \
+    "LC_ALL=C; printf '[%#d][%+u][% u][%'\\''x][%+-05d][% +5d][%0#6x][%#o][%#06.0f]' 42 42 42 255 7 7 10 8 3" \
+    '[42][42][42][ff][+7   ][   +7][0x000a][010][00003.]'
+check_printf 'printf handles repeated numeric flags and negative dynamic widths' \
+    "LC_ALL=C; printf '[%----0000++++    ####5d][%0*d][%*.*d][%*.*d][%0*.*f]' 7 -5 42 5 0 0 5 -1 42 7 2 1.5" \
+    '[+7   ][42   ][     ][   42][0001.50]'
+check_printf 'printf numeric flags work in command substitution and -v capture' \
+    'LC_ALL=C; a=$(printf "[%#x][%+06.2f][%-*d]" 26 1.5 4 9); printf -v b "[%#X][% 5.0d][%05o]" 26 0 9; printf "%s|%s" "$a" "$b"' \
+    '[0x1a][+01.50][9   ]|[0X1A][     ][00011]'
+
 echo ""
 echo "Printf Comprehensive Tests Summary:"
 echo "Passed: $TESTS_PASSED"
