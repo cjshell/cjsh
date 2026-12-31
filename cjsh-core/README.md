@@ -47,6 +47,7 @@ and the [test guide](../tests/README.md) for regression-test placement.
 | `dialect/interactive/` | Readline key bindings and programmable completion |
 | `dialect/interpreter/` | Dynamic parameters, tied variables, and shared parameter attributes |
 | `shell/` | Shell lifecycle, invocation flags, environment, startup files, hooks, and error reporting |
+| `filesystem/` | File descriptors, file snapshots, persistent storage, and executable searches in `PATH` |
 | `parsing/` | Converts shell source into a syntax tree. Contains the lexer, dialect grammar rules, and helpers for quotes and redirections. |
 | `expansion/` | Prepared commands, alias and word expansion, history expansion, and pattern matching |
 | `interpreter/` | Syntax tree execution, control flow, functions, variable scopes, arithmetic, and substitutions |
@@ -65,7 +66,7 @@ and the [test guide](../tests/README.md) for regression-test placement.
 | `interactive/` | Input loop, prompt, status line, browser integration, and agent mode |
 | `interactive/completion/` | Completion context, providers, ranking, history, and suggestions |
 | `interactive/highlighting/` | Token classification and interactive syntax highlighting |
-| `utils/` | Shared command lookup, history files, file snapshots, and generic C++ helpers |
+| `utils/` | Shared command lookup, history files, and generic C++ helpers |
 
 ### Command processing
 
