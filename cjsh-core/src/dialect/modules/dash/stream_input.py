@@ -42,11 +42,12 @@ import time
 
 from differential import check_reference, report, summary
 
+BUFFER_SIZE = 1024 if sys.platform == "darwin" else 8192
+
 
 def buffered_prefix(first):
     """End the first comment at the host Dash reader's BUFSIZ boundary."""
-    size = 1024 if sys.platform == "darwin" else 8192
-    return first + "#" + "x" * (size - len(first.encode()) - 2) + "\n"
+    return first + "#" + "x" * (BUFFER_SIZE - len(first.encode()) - 2) + "\n"
 
 
 def exchange(binary, flags, arguments, root, fifo, profile):

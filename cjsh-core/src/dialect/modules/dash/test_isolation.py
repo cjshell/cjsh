@@ -43,7 +43,7 @@ from pty_support import utf8_locale
 from test_shell_dialect import TRUE, external_utility, run
 from builtin.path_markers import REFERENCE_CRASHES
 from sticky_options import check_sticky
-from stream_input import buffered_prefix
+from stream_input import BUFFER_SIZE, buffered_prefix
 import differential
 import startup
 
@@ -470,24 +470,39 @@ def check_options(check, enabled):
               "unset\n1\nchosen\n1\nchosen\n")
 
 
-def check_live_input(binary, flags, script):
-    """Send a second chunk after the child consumes the first chunk."""
+def check_pipe_input(binary, flags, script, channel):
+    """Control how many bytes the parser can read before the first command."""
+    data = script.encode()
+    if channel == "live":
+        first, rest = data, b"echo second\n"
+    else:
+        size = BUFFER_SIZE if channel == "buffered" else BUFFER_SIZE // 2
+        first, rest = data[:size], data[size:]
     with tempfile.TemporaryDirectory() as home:
         env = {"HOME": home, "PATH": "/usr/bin:/bin", "LC_ALL": "C", "TERM": "dumb"}
-        with subprocess.Popen([binary, *flags], cwd=home, env=env, start_new_session=True,
-                              stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE) as child:
-            try:
-                child.stdin.write(script.encode())
-                child.stdin.flush()
-                ready = bool(select.select([child.stdout], [], [], 5)[0])
-                out, err = child.communicate(b"echo second\n", timeout=10)
-            except (BrokenPipeError, subprocess.TimeoutExpired):
-                if child.poll() is None:
-                    os.killpg(child.pid, signal.SIGKILL)
-                child.wait(timeout=5)
-                raise
-            return child.returncode, out.decode(), err.decode(), ready
-
+        # communicate() writes at most PIPE_BUF bytes at once. Dash can read
+        # between those writes. Queue the required prefix before the shell starts.
+        r, w = os.pipe()
+        with os.fdopen(r, "rb", buffering=0) as reader, os.fdopen(w, "wb", buffering=0) as writer:
+            os.set_blocking(w, False)
+            if writer.write(first) != len(first):
+                raise AssertionError("The input pipe cannot hold the first chunk.")
+            with subprocess.Popen([binary, *flags], cwd=home, env=env, start_new_session=True,
+                                  stdin=reader, stdout=subprocess.PIPE, stderr=subprocess.PIPE) as child:
+                reader.close()
+                try:
+                    if channel != "buffered" and not select.select([child.stdout], [], [], 5)[0]:
+                        raise AssertionError("The shell did not respond before the second chunk.")
+                    if not select.select([], [writer], [], 5)[1] or writer.write(rest) != len(rest):
+                        raise AssertionError("The shell did not accept the second chunk.")
+                    writer.close()
+                    out, err = child.communicate(timeout=10)
+                except (OSError, subprocess.TimeoutExpired, AssertionError):
+                    if child.poll() is None:
+                        os.killpg(child.pid, signal.SIGKILL)
+                    child.wait(timeout=5)
+                    raise
+                return child.returncode, out.decode(), err.decode()
 
 
 def check_delayed_refill(binary, flags, consumer):
@@ -607,6 +622,7 @@ def check_input(check, enabled):
 
     for channel in ("pipe", "file"):
         if "bash" in enabled:
+            buffered = "buffered" if channel == "pipe" else channel
             for external, expected in (("/usr/bin/true", ""),
                                        ("/usr/bin/true; /usr/bin/true", ""),
                                        ("/usr/bin/printf ready", "ready")):
@@ -614,7 +630,14 @@ def check_input(check, enabled):
                          'echo "got:$v"\n')
                 check(f"read past a buffered {channel} after {external}",
                       buffered_prefix(first) + ": payload\necho end\n",
-                      f"{expected}got:: payload\nend\n", channel=channel)
+                      f"{expected}got:: payload\nend\n", channel=buffered)
+                if channel == "pipe":
+                    first = (f"cjshopt dialect bash {{ {external}; }}; echo GATE; read v; "
+                             'echo "got:$v"\n')
+                    padding = "x" * (BUFFER_SIZE // 2 - 1)
+                    check(f"read after half a pipe buffer with {external}",
+                          buffered_prefix(first) + ": payload\necho end\n",
+                          f"{expected}GATE\ngot:{padding}\nend\n", channel="partial")
             for redirect, expected in (("<data", "0:redirected\nend\n"),
                                        ("</dev/null", "1:\nend\n"), ("<&-", "1:\nend\n"),
                                        ("<&7", "0:echo end\n")):
@@ -622,7 +645,7 @@ def check_input(check, enabled):
                          f'read a; read b {redirect}; echo "$a|$?:$b"\n')
                 check(f"use {redirect} after a buffered read from a {channel}",
                       buffered_prefix(first) + ": one\necho end\n",
-                      ": one|" + expected, channel=channel)
+                      ": one|" + expected, channel=buffered)
             # The foreground reader cannot wait for the parent to refill its buffer.
             command = '(cjshopt dialect bash; read -r -t 1 v; echo "rc=$? v=$v")\n'
             check(f"see EOF in a foreground reader on a {channel}", command,
@@ -630,7 +653,7 @@ def check_input(check, enabled):
             padding = buffered_prefix(command).removeprefix(command)
             check(f"read after a buffer boundary in a foreground reader on a {channel}",
                   padding + command + ": payload\necho end\n",
-                  "rc=0 v=: payload\nend\n", channel=channel)
+                  "rc=0 v=: payload\nend\n", channel=buffered)
         for dialect in enabled:
             if dialect not in {"bash", "cjsh", "posix", "zsh"}:
                 continue
@@ -845,9 +868,8 @@ def main(binary):
         if channel == "staged":
             rc, out, err = check_delayed_refill(binary, prefix, script)
             actual = rc, out, err
-        elif channel == "live":
-            rc, out, err, ready = check_live_input(binary, prefix, script)
-            actual = rc, out, err if ready else err + "No response before EOF"
+        elif channel in ("live", "buffered", "partial"):
+            actual = check_pipe_input(binary, prefix, script, channel)
         elif channel == "relay":
             rc, out, err, count = check_single_relay(binary, prefix)
             actual = rc, out, err if count == 2 else err + f"Expected one relay, found {count - 1}."
