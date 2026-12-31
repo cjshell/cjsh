@@ -144,7 +144,13 @@ nav:
   - Reference:
       - Builtins: reference/builtins.md
       - cjshopt: reference/cjshopt.md
-      - Compatibility: reference/language-compatibility.md
+      - Compatibility:
+          - Overview: reference/language-compatibility.md
+          - Native (cjsh): reference/compatibility/cjsh.md
+          - POSIX: reference/compatibility/posix.md
+          - Bash: reference/compatibility/bash.md
+          - Dash: reference/compatibility/dash.md
+          - Zsh: reference/compatibility/zsh.md
   - Resources:
       - Releases: https://github.com/cjshell/cjsh/releases
       - Changelog: changelog.md

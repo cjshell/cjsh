@@ -26,18 +26,19 @@
   SOFTWARE.
 */
 
-#ifndef CJSH_CORE_SRC_SHELL_REMOTE_PATH_LISTINGS_H
-#define CJSH_CORE_SRC_SHELL_REMOTE_PATH_LISTINGS_H
+#ifndef CJSH_CORE_SRC_FILESYSTEM_REMOTE_PATH_LISTINGS_H
+#define CJSH_CORE_SRC_FILESYSTEM_REMOTE_PATH_LISTINGS_H
 
 #include <dirent.h>
 #ifdef __linux__
 #include <mntent.h>
-#endif
 
 #include <algorithm>
+#include <cstdio>
+#endif
+
 #include <atomic>
 #include <cerrno>
-#include <cstdio>
 #include <memory>
 #include <string>
 #include <string_view>

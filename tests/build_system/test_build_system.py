@@ -1139,6 +1139,8 @@ exec {shlex.quote(real_compiler)} "$@"
         self.assertIn("-O0", args)
         self.assertIn("-g", args)
         self.assertIn("-fsanitize=address", args)
+        self.assertIn("-fno-omit-frame-pointer", args)
+        self.assertIn(f"-ffile-prefix-map={self.source_dir.resolve()}=.", args)
         self.assertNotIn("-O3", args)
         self.assertIn("CJSH_ENABLE_DEBUG", definitions)
         self.assertNotIn("DEBUG", definitions)
@@ -1146,6 +1148,57 @@ exec {shlex.quote(real_compiler)} "$@"
         self.assertNotIn("NDEBUG", definitions)
         self.assertNotIn("_FORTIFY_SOURCE", definitions)
         self.assertNotIn("-U_FORTIFY_SOURCE", args)
+
+    def test_optimized_sanitizer_debug_settings(self) -> None:
+        presets = json.loads((self.source_dir / "CMakePresets.json").read_text(encoding="utf-8"))
+        ci_debug = next(
+            p for p in presets["configurePresets"] if p["name"] == "ci-linux-clang-debug"
+        )
+        self.assertEqual(ci_debug["cacheVariables"].get("CJSH_ENABLE_UBSAN"), "ON")
+        self.assertEqual(ci_debug["cacheVariables"].get("CJSH_DEBUG_OPTIMIZE"), "ON")
+
+        build_dir = self.configure_project(
+            [
+                "-DCMAKE_BUILD_TYPE=Debug",
+                "-DCJSH_ENABLE_UBSAN=ON",
+                "-DCJSH_DEBUG_OPTIMIZE=ON",
+            ]
+        )
+        args = load_cpp_compile_arguments(build_dir)
+        self.assertIn("-O1", args)
+        self.assertNotIn("-O0", args)
+        self.assertIn("-g", args)
+        self.assertIn("-fno-omit-frame-pointer", args)
+        self.assertIn("-fsanitize=address", args)
+        self.assertIn("-fsanitize=undefined", args)
+        self.assertIn("-fno-sanitize-recover=undefined", args)
+        self.assertIn(f"-ffile-prefix-map={self.source_dir.resolve()}=.", args)
+
+        if self.has_mixed_fixtures():
+            result = subprocess.check_output(
+                ["ctest", "--test-dir", str(build_dir), "--show-only=json-v1"],
+                text=True,
+            )
+            tests = {
+                t["name"]: {item["name"]: item["value"] for item in t["properties"]}
+                for t in json.loads(result)["tests"]
+            }
+            for suite in ("shell.test_tree_execution", "syntax_parser_tests", "completion_latency_tests"):
+                if suite in tests:
+                    self.assertFalse(tests[suite].get("RUN_SERIAL", False), suite)
+
+    def test_include_dirs_are_sorted(self) -> None:
+        _build_dir, args, _definitions = self.release_tree_definitions()
+        include_dirs = [arg[2:] for arg in args if arg.startswith("-I")]
+        core_src = str((self.source_dir / "cjsh-core/src").resolve())
+        core_includes = [path for path in include_dirs if path.startswith(core_src)]
+        self.assertGreater(len(core_includes), 1)
+        self.assertEqual(core_includes, sorted(core_includes))
+
+        isocline_src = str((self.source_dir / "cjsh-isocline/src").resolve())
+        isocline_includes = [path for path in include_dirs if path.startswith(isocline_src)]
+        self.assertGreater(len(isocline_includes), 1)
+        self.assertEqual(isocline_includes, sorted(isocline_includes))
 
     def test_minimal_preset_settings(self) -> None:
         build_dir = self.configure_project(

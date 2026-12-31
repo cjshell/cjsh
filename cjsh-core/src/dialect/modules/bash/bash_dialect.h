@@ -54,6 +54,7 @@ constexpr DialectProfile bash_profile(DialectProfile profile) {
     policy.builtin.extended_printf_formats = true;
     policy.builtin.force_exit = true;
     policy.builtin.job_error_status_one = true;
+    policy.builtin.last_type_format = true;
     policy.builtin.list_functions_with_set = true;
     policy.builtin.local_option_snapshot = true;
     policy.builtin.multiple_limits = true;

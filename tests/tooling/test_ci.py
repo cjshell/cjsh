@@ -55,15 +55,60 @@ class WorkflowTests(unittest.TestCase):
         self.assertIn(r"-R '\.differential(\.|$)'", conformance)
         self.assertIn("cmake --preset minimal -DCJSH_DIALECTS=all", ci)
 
+    def test_compiler_cache_and_conformance_caching(self):
+        action = (ROOT / ".github/actions/ccache/action.yml").read_text(encoding="utf-8")
+        for needle in (
+            "ccache-$VERSION-darwin",
+            "ccache-$VERSION-linux-x86_64-musl-static",
+            "ccache-$VERSION-linux-aarch64-musl-static",
+            "DARWIN_SHA256:",
+            "LINUX_X86_64_SHA256:",
+            "LINUX_AARCH64_SHA256:",
+            "ccache -z",
+        ):
+            self.assertIn(needle, action)
+
+        ci = (ROOT / ".github/workflows/ci.yml").read_text(encoding="utf-8")
+        sanitizers = ci.split("\n  build-sanitizers:\n")[1].split("\n  fuzz-parser:\n")[0]
+        self.assertIn("name: Linux Clang ASan and UBSan", sanitizers)
+        self.assertIn("uses: ./.github/actions/ccache", sanitizers)
+        self.assertIn("key: linux-clang-sanitizers", sanitizers)
+        self.assertIn("ctest --preset ci-linux-clang-debug --parallel 4 -E '^build_system_configuration_tests$'", sanitizers)
+        self.assertIn("ccache -s", sanitizers)
+
+        for job_name, next_job, expected_key in (
+            ("runtime-coverage", "lint", "key: coverage"),
+            ("fuzz-parser", "conformance", "key: linux-clang-fuzzers"),
+            ("conformance", "build-macos", "key: linux-conformance-${{ matrix.dialect }}"),
+            ("build-linux-gnu", "build-linux-gnu-arm64", "key: linux-gnu-${{ env.EXPECTED_MACHINE }}"),
+            ("build-minimal", None, "key: linux-minimal"),
+        ):
+            block = ci.split(f"\n  {job_name}:\n")[1]
+            if next_job is not None:
+                block = block.split(f"\n  {next_job}:\n")[0]
+            self.assertIn("uses: ./.github/actions/ccache", block, job_name)
+            self.assertIn(expected_key, block, job_name)
+            self.assertIn("ccache -s", block, job_name)
+
+        for job_name, next_job in (("runtime-coverage", "lint"), ("conformance", "build-macos")):
+            block = ci.split(f"\n  {job_name}:\n")[1].split(f"\n  {next_job}:\n")[0]
+            self.assertIn("key: conformance-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('tests/conformance/PINS') }}", block)
+            self.assertLess(block.index("Restore pinned conformance suites"), block.index("Prepare pinned conformance suites"))
+
     def test_platform_schedule(self):
         ci = (ROOT / ".github/workflows/ci.yml").read_text()
         self.assertNotIn("\n  push:", ci)
         self.assertIn("    - cron: '37 6 * * *'", ci)
         self.assertIn("  workflow_dispatch:", ci)
-        self.assertIn("if: github.event_name == 'pull_request'", ci)
+        # The merge queue runs the same checks as a pull request. A missing trigger blocks every merge.
+        self.assertIn("\n  merge_group:\n    types: [checks_requested]\n", ci)
+        review = "contains(fromJSON('[\"pull_request\", \"merge_group\"]'), github.event_name)"
+        self.assertIn(f"\n  changes:\n    if: {review}\n", ci)
+        self.assertIn("BASE: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha }}", ci)
+        self.assertNotRegex(ci, r"github\.event_name [!=]= 'pull_request'")
         self.assertIn("if: &platform ${{ !cancelled() && !inputs.source_ref && needs.changes.outputs.docs_only != 'true' }}", ci)
-        self.assertIn("if: &extra ${{ !cancelled() && !inputs.source_ref && github.event_name != 'pull_request' }}", ci)
-        self.assertIn("github.event_name == 'pull_request' && '120' || '600'", ci)
+        self.assertIn(f"if: &extra ${{{{ !cancelled() && !inputs.source_ref && !{review} }}}}", ci)
+        self.assertIn(f"{review} && '120' || '600'", ci)
         for target, condition in (
             ("macos-x86_64", "&extra"),
             ("macos-arm64", "&platform"),
@@ -72,7 +117,7 @@ class WorkflowTests(unittest.TestCase):
             ("macos-universal2", "*extra"),
             ("linux-gnu-arm64", "*extra"),
             ("linux-musl-arm64", "*extra"),
-            ("windows-wsl2-ubuntu-24.04-x86_64", "github.event_name != 'pull_request'"),
+            ("windows-wsl2-ubuntu-24.04-x86_64", f"${{{{ !{review} }}}}"),
         ):
             job = ci.split(f"    name: Test {target}\n")[1].split("    runs-on:")[0]
             self.assertIn(f"    if: {condition}", job)
@@ -111,20 +156,29 @@ class WorkflowTests(unittest.TestCase):
         self.assertIn("needs.check.outputs.runtime", deploy)
         self.assertLess(deploy.index("sha256sum"), deploy.index("git init"))
 
+    def assert_signed_alpine_packages(self, text):
+        # Alpine deletes old revisions, so an exact version or file stops the build later.
+        self.assertRegex(text, r"alpine:[^ @]+@sha256:[a-f0-9]{64}")
+        self.assertNotIn("--allow-untrusted", text)
+        self.assertNotIn("dl-cdn.alpinelinux.org", text)
+        installs = re.findall(r"apk add (.+)", text)
+        self.assertEqual(len(installs), 1)
+        self.assertRegex(installs[0], r"^--no-cache( [a-z][a-z0-9+-]*)+$")
+
     def test_playground_packages(self):
         source = ROOT / ".github/scripts/playground"
         dockerfile = (source / "Dockerfile").read_text()
         self.assertNotIn("apt-get update", dockerfile)
-        self.assertEqual(dockerfile.count("RUN --network=none"), 2)
-        for install in ("apt-get --no-install-recommends -y install /packages/*.deb",
-                        "apk add --no-network /packages/*.apk"):
-            self.assertLess(dockerfile.index("sha256sum -c"), dockerfile.index(install))
-        for arch in ("debian-amd64", "debian-arm64", "alpine-x86"):
+        self.assertEqual(dockerfile.count("RUN --network=none"), 1)
+        self.assertLess(dockerfile.index("sha256sum -c"),
+                        dockerfile.index("apt-get --no-install-recommends -y install /packages/*.deb"))
+        self.assert_signed_alpine_packages(dockerfile)
+        for arch in ("debian-amd64", "debian-arm64"):
             packages = (source / f"{arch}.sha256").read_text().splitlines()
             self.assertTrue(packages)
             names = set()
             for line in packages:
-                self.assertRegex(line, r"^[0-9a-f]{64}  https://[a-z.-]+/[a-zA-Z0-9_+.~/-]+\.(deb|apk)$")
+                self.assertRegex(line, r"^[0-9a-f]{64}  https://[a-z.-]+/[a-zA-Z0-9_+.~/-]+\.deb$")
                 name = line.rsplit("/", 1)[1]
                 self.assertNotIn(name, names)
                 names.add(name)
@@ -164,7 +218,7 @@ class WorkflowTests(unittest.TestCase):
         self.assertIn("cmake --build --preset release-artifact", build)
         check, artifact = timing.split("      - name: Preserve function and release timings")
         self.assertIn("if: env.EXPECTED_MACHINE == 'x86_64'", check)
-        self.assertIn("BASE_SHA: ${{ github.event.pull_request.base.sha || 'origin/master' }}", check)
+        self.assertIn("BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha || 'origin/master' }}", check)
         self.assertIn("python3 tests/release_timing_ratchet.py --jobs 4 --output release-timings.csv", check)
         self.assertIn("if: always() && env.EXPECTED_MACHINE == 'x86_64'", artifact)
         self.assertIn("name: function-timings-linux-gnu-x86_64", artifact)
@@ -180,15 +234,7 @@ class WorkflowTests(unittest.TestCase):
     def test_musl_build_inputs(self):
         workflow = (ROOT / ".github/workflows/release.yml").read_text()
         musl = workflow.split("\n  build-linux-musl:\n")[1].split("\n  assemble:\n")[0]
-        self.assertRegex(musl, r"alpine:[^ @]+@sha256:[a-f0-9]{64}")
-        self.assertIn("sha256sum -c", musl)
-        self.assertLess(musl.index("sha256sum -c"), musl.index("apk add --no-network"))
-        for arch in ("x86_64", "aarch64"):
-            manifest = ROOT / f".github/musl/{arch}.sha256"
-            packages = manifest.read_text().splitlines()
-            self.assertTrue(packages)
-            for package in packages:
-                self.assertRegex(package, r"^[a-f0-9]{64}  [a-zA-Z0-9_+.~-]+\.apk$")
+        self.assert_signed_alpine_packages(musl)
 
     def test_release_updates_packages(self):
         release = (ROOT / ".github/workflows/release.yml").read_text()

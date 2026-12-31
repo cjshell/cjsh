@@ -35,6 +35,9 @@ on:
         required: true
         type: string
   pull_request:
+  # The merge queue tests each pull request on top of master and the entries ahead of it.
+  merge_group:
+    types: [checks_requested]
   workflow_dispatch:
 
 permissions:
@@ -46,7 +49,7 @@ concurrency:
 
 jobs:
   changes:
-    if: github.event_name == 'pull_request'
+    if: contains(fromJSON('["pull_request", "merge_group"]'), github.event_name)
     runs-on: ubuntu-24.04
     outputs:
       docs_only: ${{ steps.diff.outputs.docs_only }}
@@ -57,7 +60,7 @@ jobs:
           persist-credentials: false
       - id: diff
         env:
-          BASE: ${{ github.event.pull_request.base.sha }}
+          BASE: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha }}
         run: sh .github/scripts/ci-changes.sh "$BASE" >> "$GITHUB_OUTPUT"
 
   runtime-coverage:
@@ -87,7 +90,7 @@ jobs:
 
       - name: Check the coverage floor against the base commit
         env:
-          BASE_SHA: ${{ github.event.pull_request.base.sha || 'origin/master' }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha || 'origin/master' }}
         run: |
           file=tests/coverage-floor.txt
           floor=$(cat "$file")
@@ -114,6 +117,14 @@ jobs:
             exit 1
           fi
 
+      - name: Restore pinned conformance suites
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ${{ runner.temp }}/oils
+            ${{ runner.temp }}/yash
+          key: conformance-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('tests/conformance/PINS') }}
+
       - name: Prepare pinned conformance suites
         run: sh tools/setup-conformance.sh
 
@@ -128,9 +139,12 @@ jobs:
       - name: Build coverage binaries
         run: cmake --build --preset coverage --parallel 4
 
+      - name: Report compiler cache statistics
+        run: ccache -s
+
       - name: Run tests and check coverage and function timings
         env:
-          BASE_SHA: ${{ github.event.pull_request.base.sha || 'origin/master' }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha || 'origin/master' }}
         run: python3 tests/coverage.py
 
       - name: Save coverage report
@@ -204,14 +218,23 @@ jobs:
         with:
           python-version: "3.13"
 
+      - name: Set up the compiler cache
+        uses: ./.github/actions/ccache
+        with:
+          key: linux-clang-sanitizers
+
       - name: Configure
         run: cmake --preset ci-linux-clang-debug
 
       - name: Build
         run: cmake --build --preset ci-linux-clang-debug --parallel 4
 
+      - name: Report compiler cache statistics
+        run: ccache -s
+
       - name: Run tests with sanitizers
-        run: ctest --preset ci-linux-clang-debug --parallel 4
+        # linux-gnu-x86_64 runs the slow build-system suite for this platform.
+        run: ctest --preset ci-linux-clang-debug --parallel 4 -E '^build_system_configuration_tests$'
 
       - name: Preserve sanitizer test logs
         if: failure()
@@ -235,6 +258,11 @@ jobs:
       - name: Install fuzzing toolchain
         run: sudo apt-get update && sudo apt-get install -y clang libclang-rt-dev ninja-build
 
+      - name: Set up the compiler cache
+        uses: ./.github/actions/ccache
+        with:
+          key: linux-clang-fuzzers
+
       - name: Configure fuzzing
         run: cmake --preset ci-linux-clang-debug -DCJSH_BUILD_FUZZERS=ON
 
@@ -243,11 +271,14 @@ jobs:
           cmake --build --preset ci-linux-clang-debug \
             --target parser_fuzzer validation_fuzzer exec_fuzzer pattern_fuzzer --parallel 4
 
+      - name: Report compiler cache statistics
+        run: ccache -s
+
       # libFuzzer uses one core, so the four fuzzers run at the same time on four vCPUs.
       - name: Fuzz the parser, syntax validation, execution, and pattern matching
         shell: bash
         env:
-          FUZZ_SECONDS: ${{ github.event_name == 'pull_request' && '120' || '600' }}
+          FUZZ_SECONDS: ${{ contains(fromJSON('["pull_request", "merge_group"]'), github.event_name) && '120' || '600' }}
         run: |
           set -euo pipefail
           mkdir -p build/fuzz-artifacts build/fuzz-logs
@@ -320,8 +351,21 @@ jobs:
         if: runner.os == 'Linux'
         run: sudo apt-get update && sudo apt-get install -y libncurses-dev
 
+      - name: Restore pinned conformance suites
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ${{ runner.temp }}/oils
+            ${{ runner.temp }}/yash
+          key: conformance-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('tests/conformance/PINS') }}
+
       - name: Prepare pinned conformance suites
         run: sh tools/setup-conformance.sh
+
+      - name: Set up the compiler cache
+        uses: ./.github/actions/ccache
+        with:
+          key: linux-conformance-${{ matrix.dialect }}
 
       - name: Configure
         env:
@@ -330,6 +374,9 @@ jobs:
 
       - name: Build
         run: cmake --build --preset release --parallel
+
+      - name: Report compiler cache statistics
+        run: ccache -s
 
       - name: Run the conformance, corpus, and crash-matrix tests
         env:
@@ -368,7 +415,7 @@ jobs:
     needs: changes
     name: Test macos-x86_64
     # Release builds already test all seven archive targets.
-    if: &extra ${{ !cancelled() && !inputs.source_ref && github.event_name != 'pull_request' }}
+    if: &extra ${{ !cancelled() && !inputs.source_ref && !contains(fromJSON('["pull_request", "merge_group"]'), github.event_name) }}
     runs-on: macos-15-intel
     timeout-minutes: 60
     env:
@@ -397,6 +444,9 @@ jobs:
 
       - name: Build
         run: cmake --build --preset release-artifact --parallel
+
+      - name: Report compiler cache statistics
+        run: ccache -s
 
       - name: Run all tests in parallel
         if: env.TARGET != 'macos-universal2'
@@ -463,11 +513,19 @@ jobs:
         with:
           python-version: "3.13"
 
+      - name: Set up the compiler cache
+        uses: ./.github/actions/ccache
+        with:
+          key: linux-gnu-${{ env.EXPECTED_MACHINE }}
+
       - name: Configure
         run: cmake --preset release-artifact
 
       - name: Build
         run: cmake --build --preset release-artifact --parallel
+
+      - name: Report compiler cache statistics
+        run: ccache -s
 
       - name: Run all tests in parallel
         # Only one Linux and one macOS target run the slow build-system suite.
@@ -484,7 +542,7 @@ jobs:
       - name: Check release CPU timings
         if: env.EXPECTED_MACHINE == 'x86_64'
         env:
-          BASE_SHA: ${{ github.event.pull_request.base.sha || 'origin/master' }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha || 'origin/master' }}
         run: python3 tests/release_timing_ratchet.py --jobs 4 --output release-timings.csv
 
       - name: Preserve function and release timings
@@ -525,7 +583,7 @@ jobs:
 
   build-windows-wsl:
     name: Test windows-wsl2-ubuntu-24.04-x86_64
-    if: github.event_name != 'pull_request'
+    if: ${{ !contains(fromJSON('["pull_request", "merge_group"]'), github.event_name) }}
     runs-on: windows-2025
     timeout-minutes: 60
     defaults:
@@ -653,6 +711,11 @@ jobs:
         with:
           python-version: "3.13"
 
+      - name: Set up the compiler cache
+        uses: ./.github/actions/ccache
+        with:
+          key: linux-minimal
+
       - name: Configure without F_DUPFD_CLOEXEC
         run: |
           # Older macOS headers lack this command. Exercise the fallback in this build.
@@ -661,6 +724,9 @@ jobs:
 
       - name: Build
         run: cmake --build --preset minimal --parallel
+
+      - name: Report compiler cache statistics
+        run: ccache -s
 
       - name: Run all tests in parallel
         # linux-gnu-x86_64 runs the slow build-system suite for this platform.

@@ -263,12 +263,16 @@ The script builds cjsh from the current checkout and creates the temporary file 
 The output in `docs/src/assets/playground/runtime/` includes source archives for the guest software.
 Run the browser tests after you change an image, the startup files, or the terminal.
 
-The files `debian-{amd64,arm64}.sha256` and `alpine-x86.sha256` list the packages that the base images need.
-When you update an image or package, use its package manager to resolve all dependencies against the new base image.
+The files `debian-{amd64,arm64}.sha256` list the Debian packages that build the kernel.
+When you update the image or a package, use its package manager to resolve all dependencies against the new base image.
 
 1. Download the packages through the distribution's signed repositories.
 2. Record each SHA-256 digest and full package URL in the corresponding file.
 3. Verify that the packages install without network access.
+4. Set the snapshot date in the Dockerfile to a date that includes every listed package.
+
+The playground and the musl release build install current Alpine packages by name, and `apk` checks their signatures.
+Do not pin Alpine package versions. Alpine deletes a package when it publishes a new revision.
 
 If the runtime file list changes, update `runtime-manifest.sh` and its test in `tests/tooling/test_ci.py`.
 The deployment job checks the runtime against the files from the browser test build.
@@ -325,17 +329,20 @@ Manual runs and changes that remove the regular `README.md` file run full CI.
 CI also runs all checks if Git cannot compare the checkout with its base.
 
 The branch ruleset accepts changes to `master` only through a pull request.
-It requires the lint, build and test, coverage, sanitizer, and fuzzing jobs to pass, and the administrator role cannot bypass it. The branch must contain the latest `master`.
-Use a squash merge. GitHub signs the squash commit, so the commits of the pull request do not need a signature.
+It requires the lint, build and test, coverage, sanitizer, and fuzzing jobs to pass, and the administrator role cannot bypass it.
+The merge queue tests each pull request on top of the latest `master` and the entries ahead of it. You do not need to update a branch that has no conflicts.
+The queue makes a squash merge. GitHub signs the squash commit, so the commits of the pull request do not need a signature.
 
-The ruleset also requires signed commits. GitHub reports a pull request with unsigned commits as blocked, even after all required checks pass.
-Because of this status, `gh pr merge --squash` refuses the merge. Use the GitHub merge API instead:
+After the required checks pass, select **Merge when ready** on the pull request or add it to the merge queue with the GitHub API:
 
 ```bash
-gh api -X PUT repos/cjshell/cjsh/pulls/<number>/merge -f merge_method=squash -f sha=<head commit>
+gh api graphql -F id="$(gh pr view <number> --json id --jq .id)" -F sha=<head commit> -f query='
+  mutation($id: ID!, $sha: GitObjectID!) {
+    enqueuePullRequest(input: {pullRequestId: $id, expectedHeadOid: $sha}) { mergeQueueEntry { position } }
+  }'
 ```
 
-GitHub applies every rule of the ruleset to this request. The `sha` value prevents a merge if the branch changed after the last check.
+GitHub rejects the request if the branch changed after the `sha` commit. If a check fails in the queue, GitHub removes the pull request and does not merge it.
 Do not use `gh pr merge --admin`.
 
 Administrators must also enable **Private vulnerability reporting** in GitHub's
@@ -347,12 +354,13 @@ Do not use public issues for sensitive vulnerability details.
 - For code changes, pull requests test ARM64 macOS and x86-64 Linux with glibc and musl.
   CI also checks the minimal build, lint, coverage, sanitizers, conformance, and four fuzz targets.
   Each fuzzer runs for two minutes.
+- The merge queue runs the same checks as a pull request before each merge.
 - After a merge, a Linux smoke test checks pipelines, POSIX arithmetic, and command substitution on `master`.
 - Daily at 06:37 UTC and on manual runs, CI also tests Intel macOS, ARM64 Linux with both libraries, and Ubuntu 24.04 under WSL 2.
   It verifies both slices of the Universal2 binary. Each fuzzer runs for ten minutes.
 - Before release, the release workflow tests the seven archive targets. It calls CI for the remaining checks on the same commit.
 
-GitHub reports the five deferred platform checks as skipped on pull requests.
+GitHub reports the five deferred platform checks as skipped on pull requests and in the merge queue.
 To test all platforms before a merge, run **CI Build and Test** manually on the branch.
 
 WSL 2 tests use a regular Linux user and four test workers on Windows 2025.

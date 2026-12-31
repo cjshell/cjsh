@@ -87,6 +87,7 @@ date where available and the tag date otherwise, in the tag's local time zone.
 - An agent executor gets one interrupt for each `Ctrl+C`, not a continuous series.
 - Limit the output that cjsh keeps from an agent executor to 4 MiB for each stream. cjsh stops an executor that writes more to standard output.
 - Accept an agent response after log lines such as `[INFO] loading model` or JSON log records.
+- Accept an agent response that wraps the suggestion list in a `commands` field.
 - Keep empty arguments in the agent executor command and in `BROWSER`.
 - Keep an escaped space at the end of a suggested command.
 - `cjshopt agent-mode set` reports an option without a value. It no longer ignores the option.
@@ -101,6 +102,7 @@ date where available and the tag date otherwise, in the tag's local time zone.
 - List all builtins in the `help` overview. Show `-P` and `-T` in the help for `cjsh` and `set`, and `on` in the usage of `completion-preview` and `history-preview`.
 - Show the word movement keys that work on macOS in the `F1` help.
 - Describe the `-C` and `-c` options in the help for `mapfile` and `readarray`.
+- Expand a word that mixes quoted text and many brace ranges such as `{1..1}` in one pass. Each range no longer causes a new scan of the word.
 
 ### Security
 

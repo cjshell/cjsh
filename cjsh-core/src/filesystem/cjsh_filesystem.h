@@ -26,8 +26,8 @@
   SOFTWARE.
 */
 
-#ifndef CJSH_CORE_SRC_SHELL_CJSH_FILESYSTEM_H
-#define CJSH_CORE_SRC_SHELL_CJSH_FILESYSTEM_H
+#ifndef CJSH_CORE_SRC_FILESYSTEM_CJSH_FILESYSTEM_H
+#define CJSH_CORE_SRC_FILESYSTEM_CJSH_FILESYSTEM_H
 
 #include <sys/types.h>
 
@@ -378,4 +378,4 @@ void process_logout_file();
 void process_source_files();
 }  // namespace cjsh_filesystem
 
-#endif  // CJSH_CORE_SRC_SHELL_CJSH_FILESYSTEM_H
+#endif  // CJSH_CORE_SRC_FILESYSTEM_CJSH_FILESYSTEM_H

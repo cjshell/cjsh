@@ -69,6 +69,13 @@ def check_pair(check, other):
           f"cjshopt dialect {other} {{ {word}; }}; {word}; }}; {word}",
           f"{result}<$text>\n{result}<$text>\n{result}", session=other)
 
+    # Dash formats a double. The other dialects can keep more digits in a long double.
+    number = r"""printf '%.0f\n' 9007199254740993"""
+    check(f"restore the {other} numeric precision after a Dash block",
+          f"{number} >before; cjshopt dialect dash {{ {number}; }}; {number} >after; "
+          'read first <before && read last <after && [ "$first" = "$last" ]',
+          "9007199254740992\n", session=other)
+
     check(f"restore Dash after nested {other} blocks",
           f"{PROBE}; cjshopt dialect {other} {{ {STATUS}; probe; "
           f"cjshopt dialect dash {{ {STATUS}; probe; set -f; false; }}; "

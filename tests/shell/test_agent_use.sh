@@ -309,7 +309,8 @@ class AgentUse(unittest.TestCase):
             home = Path(self.enter_home())
             (home / "history").touch()
             inner = "x=$(sh -c 'echo CMD-READY >&2; exec sleep 5'); echo CJSH-DONE"
-            sibling = "echo SIBLING-READY >&2; sleep 5; echo SIBLING-DONE"
+            # Print the marker from the last child. Dash can lose a Ctrl-C that arrives just before it starts a child.
+            sibling = "sh -c 'echo SIBLING-READY >&2; exec sleep 5'; echo SIBLING-DONE"
             pipeline = f"{shlex.quote(CJSH)} --no-config -c {shlex.quote(inner)} | sh -c {shlex.quote(sibling)}"
             started = time.monotonic()
             code, output = self.run_pty_case([shell, "-c", pipeline], home,

@@ -141,6 +141,8 @@ class TimeTestDialectTests(unittest.TestCase):
 
     def test_every_dialect_runs_every_workload(self):
         os.chdir(ROOT)
+        # Sanitizers slow each workload.
+        timeout = 180 if os.environ.get("CJSH_TEST_SANITIZERS") == "1" else 30
         self.assertEqual(timer.compiled_dialects(CJSH), ENABLED)
         self.assertEqual([d for d in ENABLED if d in {"cjsh", "posix", "bash", "zsh"}],
                          ["cjsh", "posix", "bash", "zsh"])
@@ -153,7 +155,9 @@ class TimeTestDialectTests(unittest.TestCase):
                         self.assertIsNone(command)
                         continue
                     self.assertTrue(command.startswith(f"--dialect {dialect} "))
-                    valid, error = timer.validate_command_output(CJSH, command, key)
+                    valid, error = timer.validate_command_output(
+                        CJSH, command, key, timeout
+                    )
                     self.assertTrue(valid, error)
 
 

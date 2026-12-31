@@ -39,6 +39,7 @@ Requires tmux and git. Run from the repository root after a release build:
 """
 
 import argparse
+import locale
 import os
 import random
 import shlex
@@ -67,6 +68,17 @@ abbr gl='git log --oneline --decorate'
 
 def tmux(*args):
     return subprocess.run(["tmux", "-L", SOCKET, *args], capture_output=True, text=True).stdout
+
+
+def utf8_locale():
+    """Return an installed UTF-8 locale, because cjsh draws ASCII menus without one."""
+    for name in ("en_US.UTF-8", "C.UTF-8"):
+        try:
+            locale.setlocale(locale.LC_CTYPE, name)
+            return name
+        except locale.Error:
+            continue
+    sys.exit("install the en_US.UTF-8 or C.UTF-8 locale to record the demos")
 
 
 def git(cwd, *args):
@@ -206,7 +218,7 @@ def record(name, scene, cjsh):
 
     tmp = os.path.realpath(tempfile.mkdtemp(prefix="cjsh-demo-"))
     try:
-        env = {"TERM": "xterm-256color", "COLORTERM": "truecolor", "LANG": "en_US.UTF-8",
+        env = {"TERM": "xterm-256color", "COLORTERM": "truecolor", "LANG": utf8_locale(),
                "USER": "demo", "PATH": os.environ.get("PATH", "/usr/bin:/bin"),
                "CJSH_SHOW_CREATED": "1", **scene.get("env", {})}
         home, project = make_home(tmp, scene, cjsh, env)
