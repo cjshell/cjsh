@@ -46,6 +46,46 @@ class WorkflowTests(unittest.TestCase):
         for tool in ("clang-format-23", "clang-tidy-23"):
             self.assertIn(tool, lint)
 
+    def test_compiler_cache_and_conformance_caching(self):
+        action = (ROOT / ".github/actions/ccache/action.yml").read_text(encoding="utf-8")
+        for needle in (
+            "ccache-$VERSION-darwin",
+            "ccache-$VERSION-linux-x86_64-musl-static",
+            "ccache-$VERSION-linux-aarch64-musl-static",
+            "DARWIN_SHA256:",
+            "LINUX_X86_64_SHA256:",
+            "LINUX_AARCH64_SHA256:",
+            "ccache -z",
+        ):
+            self.assertIn(needle, action)
+
+        ci = (ROOT / ".github/workflows/ci.yml").read_text(encoding="utf-8")
+        sanitizers = ci.split("\n  build-sanitizers:\n")[1].split("\n  fuzz-parser:\n")[0]
+        self.assertIn("name: Linux Clang ASan and UBSan", sanitizers)
+        self.assertIn("uses: ./.github/actions/ccache", sanitizers)
+        self.assertIn("key: linux-clang-sanitizers", sanitizers)
+        self.assertIn("ctest --preset ci-linux-clang-debug --parallel 4 -E '^build_system_configuration_tests$'", sanitizers)
+        self.assertIn("ccache -s", sanitizers)
+
+        for job_name, next_job, expected_key in (
+            ("runtime-coverage", "lint", "key: coverage"),
+            ("fuzz-parser", "conformance", "key: linux-clang-fuzzers"),
+            ("conformance", "build-macos", "key: linux-conformance-${{ matrix.dialect }}"),
+            ("build-linux-gnu", "build-linux-gnu-arm64", "key: linux-gnu-${{ env.EXPECTED_MACHINE }}"),
+            ("build-minimal", None, "key: linux-minimal"),
+        ):
+            block = ci.split(f"\n  {job_name}:\n")[1]
+            if next_job is not None:
+                block = block.split(f"\n  {next_job}:\n")[0]
+            self.assertIn("uses: ./.github/actions/ccache", block, job_name)
+            self.assertIn(expected_key, block, job_name)
+            self.assertIn("ccache -s", block, job_name)
+
+        for job_name, next_job in (("runtime-coverage", "lint"), ("conformance", "build-macos")):
+            block = ci.split(f"\n  {job_name}:\n")[1].split(f"\n  {next_job}:\n")[0]
+            self.assertIn("key: conformance-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('tests/conformance/PINS') }}", block)
+            self.assertLess(block.index("Restore pinned conformance suites"), block.index("Prepare pinned conformance suites"))
+
     def test_platform_schedule(self):
         ci = (ROOT / ".github/workflows/ci.yml").read_text()
         self.assertNotIn("\n  push:", ci)

@@ -270,6 +270,7 @@ def main() -> int:
     # The terminal tests check ANSI colors inside their own pseudoterminals.
     env = os.environ.copy()
     env.pop("NO_COLOR", None)
+    env["LLVM_PROFILE_FILE"] = str(PROFILES / "%m%c.profraw")
     tests = subprocess.run(["ctest", "--preset", "coverage", "--parallel", "4"], cwd=ROOT, env=env)
     if not any(PROFILES.glob("*.profraw")):
         sys.exit("CTest produced no profiles.")
