@@ -622,6 +622,30 @@ def prompt(typ, key, wait, wait_for, part):
 
 
 def agent(typ, key, wait, wait_for, part):
+    part("Agent mode has no agent until you add one")
+    typ("cjshopt agent-mode status")
+    wait(0.6)
+    key("Enter")
+    wait(2.4)
+
+    part("Choose a prefix and the command that gets your request")
+    typ("cjshopt agent-mode set --trigger-prefix '@@ ' --command 'claude -p --model haiku'",
+        speed=0.03)
+    wait(1.0)
+    key("Enter")
+    wait(2.4)
+
+    part("Add a second prefix that continues the conversation")
+    typ("cjshopt agent-mode set --trigger-prefix '@+ ' "
+        "--command 'claude -p --continue --model haiku'", speed=0.03)
+    wait(1.0)
+    key("Enter")
+    wait(1.6)
+    typ("cjshopt agent-mode status")
+    wait(0.4)
+    key("Enter")
+    wait(2.6)
+
     part("Describe a task after your prefix")
     typ("@@ count the lines in every .c file, largest first")
     wait(1.0)
@@ -754,10 +778,6 @@ SCENES = {
     "palette": {"output": "docs/src/demos/palette.svg", "run": palette},
     "prompt": {"output": "docs/src/demos/prompt.svg", "run": prompt,
                "rc": "cjshopt completion-spell off\n"},
-    "agent": {"output": "docs/src/demos/agent.svg", "run": agent, "real_login": ["claude"],
-              "rc": "cjshopt agent-mode set --trigger-prefix '@@ ' "
-                    "--command 'claude -p --model haiku'\n"
-                    "cjshopt agent-mode set --trigger-prefix '@+ ' "
-                    "--command 'claude -p --continue --model haiku'\n"},
+    "agent": {"output": "docs/src/demos/agent.svg", "run": agent, "real_login": ["claude"]},
     "dialects": {"output": "docs/src/demos/dialects.svg", "run": dialects},
 }
