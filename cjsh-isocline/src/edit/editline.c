@@ -152,9 +152,10 @@ typedef struct editor_s {
     bool refresh_suppressed;     // batch screen updates during high-volume input
     bool refresh_pending;        // remember to refresh when suppression lifts
     ssize_t paste_known_prefix;  // during a paste, input bytes unchanged since the last undo state
-    bool main_key_dispatch;      // the main loop handles a key and no nested menu has read one
-    bool burst_key;              // the key only edits text, so its redraw can wait for typeahead
-    bool refresh_deferred;       // typeahead postponed a hint and redraw until the input is idle
+    bool main_key_dispatch;          // the main loop handles a key and no nested menu has read one
+    bool burst_key;                  // the key only edits text, so its redraw can wait for typeahead
+    bool refresh_deferred;           // typeahead postponed a hint and redraw until the input is idle
+    int64_t refresh_defer_start_ms;  // monotonic time when the current deferral streak started
     bool completion_auto_menu_visible;         // passive list owned by the main editor
     bool completion_auto_menu_dismissed;       // Escape suppresses passive menus until explicit
                                                // completion
@@ -307,6 +308,7 @@ static void edit_insert_auto_indented_linefeed(ic_env_t* env, editor_t* eb);
 static bool edit_try_expand_abbreviation(ic_env_t* env, editor_t* eb, bool boundary_char_present,
                                          bool modification_started);
 static void edit_refresh(ic_env_t* env, editor_t* eb);
+static bool edit_refresh_impl(ic_env_t* env, editor_t* eb, bool full_input);
 static void edit_refresh_hint(ic_env_t* env, editor_t* eb);
 static void redraw_prompt_prefix_lines(ic_env_t* env, editor_t* eb);
 static bool edit_handle_mouse_click(ic_env_t* env, editor_t* eb, const char* rendered_hint);
