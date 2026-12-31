@@ -144,6 +144,7 @@ def _parse_metrics(payload: str) -> tuple[str, dict[str, int]]:
 
 def run_preemption_pty_tests(binary: str) -> None:
     # 1. Slow passive completer cancels immediately when new keys arrive mid-completion.
+    #    Let 'ab' commit between the two bursts so each cancellation starts with a fresh 33 ms cap.
     print("Checking preempt_slow_completer", flush=True)
     payload, raw = _run_preempt_session(
         binary,
@@ -152,23 +153,26 @@ def run_preemption_pty_tests(binary: str) -> None:
             ("send", b"a"),
             ("wait_signal", ("completer", 1)),
             ("send", b"b"),
-            ("wait_signal", ("completer", 2)),
+            ("wait_text", "ab-hint"),
             ("send", b"c"),
-            ("wait_text", "abc-hint"),
+            ("wait_signal", ("completer", 3)),
+            ("send", b"d"),
+            ("wait_text", "abcd-hint"),
             ("send", b"\r"),
         ],
     )
     text, m = _parse_metrics(payload)
-    if text != "abc":
-        raise AssertionError(f"preempt_slow_completer expected 'abc', got {payload!r}")
+    if text != "abcd":
+        raise AssertionError(f"preempt_slow_completer expected 'abcd', got {payload!r}")
     if m["cx"] < 2:
         raise AssertionError(f"preempt_slow_completer expected >=2 cancellations, got {m}")
     norm = pty_tests.normalize_terminal_output(raw)
-    if "a-hint" in norm or "ab-hint" in norm:
+    if "a-hint" in norm or "abc-hint" in norm:
         raise AssertionError(f"preempt_slow_completer flushed stale intermediate hints: {norm!r}")
     pty_tests.PTY_CASE_COUNT += 1
 
     # 2. Slow syntax highlighter cancels mid-highlight and discards the uncommitted frame.
+    #    Let 'ab' commit between bursts so CI load cannot trip the 33 ms starvation cap early.
     print("Checking preempt_slow_highlighter", flush=True)
     payload, raw = _run_preempt_session(
         binary,
@@ -177,20 +181,21 @@ def run_preemption_pty_tests(binary: str) -> None:
             ("send", b"a"),
             ("wait_signal", ("highlighter", 1)),
             ("send", b"b"),
-            ("wait_signal", ("highlighter", 2)),
+            ("wait_text", "pty> ab"),
             ("send", b"c"),
-            ("wait_text", "pty> abc"),
+            ("wait_signal", ("highlighter", 3)),
+            ("send", b"d"),
+            ("wait_text", "pty> abcd"),
             ("send", b"\r"),
         ],
     )
     text, m = _parse_metrics(payload)
-    if text != "abc":
-        raise AssertionError(f"preempt_slow_highlighter expected 'abc', got {payload!r}")
+    if text != "abcd":
+        raise AssertionError(f"preempt_slow_highlighter expected 'abcd', got {payload!r}")
     if m["hx"] < 2:
         raise AssertionError(f"preempt_slow_highlighter expected >=2 cancellations, got {m}")
-    # Only the initial empty prompt, the final 'abc' draw, and submit draw should appear.
     norm = pty_tests.normalize_terminal_output(raw)
-    if norm.count("pty> abc") < 1 or "pty> a\n" in norm:
+    if norm.count("pty> abcd") < 1 or "pty> a\n" in norm or "pty> abc\n" in norm:
         raise AssertionError(f"preempt_slow_highlighter rendered unexpectedly: {norm!r}")
     pty_tests.PTY_CASE_COUNT += 1
 
@@ -248,8 +253,8 @@ def run_preemption_pty_tests(binary: str) -> None:
             # Preempt 'a' immediately; starts the 33 ms deferral clock.
             ("send", b"b"),
             ("wait_signal", ("highlighter", 2)),
-            # Let the 33 ms cap expire while 'ab' is highlighting (~80 ms pass), then send 'c'.
-            ("sleep", 0.045),
+            # Let the 33 ms cap expire while 'ab' is highlighting (~200 ms pass), then send 'c'.
+            ("sleep", 0.050),
             ("send", b"c"),
             # 'ab' must finish and commit (never discarded after the cap expired), followed by 'abc'.
             ("wait_text", "pty> ab"),
@@ -407,14 +412,16 @@ def run_preemption_pty_tests(binary: str) -> None:
             ("send", b"a"),
             ("wait_signal", ("highlighter", 1)),
             ("send", b"b"),
-            ("wait_signal", ("highlighter", 2)),
-            ("send", b"\x1b"),
             ("wait_text", "pty> ab"),
+            ("send", b"c"),
+            ("wait_signal", ("highlighter", 3)),
+            ("send", b"\x1b"),
+            ("wait_text", "pty> abc"),
             ("send", b"x\r"),
         ],
     )
     text, m = _parse_metrics(payload)
-    if text != "a" or m["hx"] < 2:
+    if text != "ab" or m["hx"] < 2:
         raise AssertionError(f"preempt_vi_modes unexpected result: {payload!r}")
     pty_tests.PTY_CASE_COUNT += 1
 

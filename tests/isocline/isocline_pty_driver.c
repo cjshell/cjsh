@@ -2040,7 +2040,7 @@ static int run_case(const char* scenario) {
         preempt_report_metrics = true;
     } else if (strcmp(scenario, "preempt_starvation_guard") == 0) {
         memset(&g_preempt_state, 0, sizeof(g_preempt_state));
-        g_preempt_state.sleep_ms = 90;
+        g_preempt_state.sleep_ms = 200;
         g_preempt_state.signal_dir = getenv("IC_PREEMPT_SIGNAL_DIR");
         ic_set_default_highlighter(preempt_slow_highlighter, NULL);
         (void)ic_enable_highlight(true);
