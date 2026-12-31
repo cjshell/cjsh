@@ -229,7 +229,13 @@ CASES = [
     Case("quote transforms", r"""x="it's"; y=$'a\tb'; z=; q="'"; a=(x 'y z' $'n\n'); declare -i n=5; declare -A m=([k]='v w'); echo "${x@Q} ${y@Q} ${z@Q} ${q@Q}"; echo "${a[@]@Q}"; echo "${a[@]@A}"; echo "${a[@]@K}"; echo "${m[@]@A}"; echo "${m[@]@K}|"; echo "${n@A} ${x@A}"; :"""),
     Case("xtrace covers every dispatch path", r"""f() { :; }; set -x; echo "a b" >/dev/null; ! true; f a "b c"; : $'t\n' x~y '#c' '' "it's" 'a=b c'; x='a b'; x+=c; { echo g; } >/dev/null; if true >/dev/null; then :; fi"""),
     Case("trap list order", r"""trap 'echo t' TERM 2 EXIT; trap '' USR2 USR1; trap; trap - EXIT; trap 07 2; echo "rc=$?"; trap"""),
-    Case("type option matrix", r"""f() { :; }; shopt -s expand_aliases; alias ll='ls -l'; mkdir t; : > t/file; printf '#!/bin/sh\n' > t/ex; chmod +x t/ex; for o in -p -ap -P -aP -t -f -af; do for n in cd f ll ls nosuch if t/ex t/file; do printf '%s %s [%s] %s\n' "$o" "$n" "$(type $o $n 2>/dev/null | head -1)" "$(type $o $n >/dev/null 2>&1; echo $?)"; done; done; type t/ex; command -v t/ex t/file; echo "rc=$?"; command -V t/ex"""),
+    Case("type option matrix", r"""f() { :; }; shopt -s expand_aliases; alias ll='ls -l'; mkdir t; : > t/file; printf '#!/bin/sh\n' > t/ex; chmod +x t/ex
+for o in -p -ap -P -aP -t -f -af -tp -pt -tP -Pt '-t -p' '-p -t' '-t -P' '-P -t'; do
+    for n in cd echo f ll ls nosuch if t/ex t/file; do
+        printf '%s %s [%s] %s\n' "$o" "$n" "$(type $o $n 2>/dev/null | head -1)" "$(type $o $n >/dev/null 2>&1; echo $?)"
+    done
+done
+type t/ex; command -v t/ex t/file; echo "rc=$?"; command -V t/ex"""),
     Case("function overrides a regular builtin in type", r"""cd() { :; }; type -t cd; type cd | head -1"""),
     Case("lastpipe keeps every stage status", r"""shopt -s lastpipe; three() { return 3; }; i=0; while [ $i -lt 20 ]; do { sleep 0.02; exit 1; } | { sleep 0.01; exit 2; } | { sleep 0.01; three; }; echo "${PIPESTATUS[*]}"; i=$((i + 1)); done | sort -u"""),
     Case("directory stack matrix", r"""mkdir -p d/a d/b d/c; R=$PWD/d; HOME=$R/a; cd "$R"
