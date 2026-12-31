@@ -300,7 +300,8 @@ struct DirectoryListing {
     }
 };
 
-const DirectoryListing* list_directory(const std::filesystem::path& dir_path) {
+const DirectoryListing* list_directory(const std::filesystem::path& dir_path,
+                                       ic_completion_env_t* cenv) {
     constexpr size_t max_listings = 8;
     static std::unordered_map<std::string, DirectoryListing> listings;
     const auto snapshot = cjsh_filesystem::FileSnapshot::read(dir_path);
@@ -319,7 +320,11 @@ const DirectoryListing* list_directory(const std::filesystem::path& dir_path) {
     const int directory_fd = dirfd(directory.get());
     listing.snapshot.error =
         directory_fd >= 0 && fstat(directory_fd, &listing.snapshot.info) == 0 ? 0 : errno;
+    unsigned int scanned = 0;
     for (;;) {
+        if (cenv != nullptr && (++scanned & 63U) == 0 && ic_stop_completing(cenv)) {
+            return nullptr;
+        }
         errno = 0;
         const dirent* entry = readdir(directory.get());
         if (entry == nullptr) {
@@ -337,6 +342,9 @@ const DirectoryListing* list_directory(const std::filesystem::path& dir_path) {
         listing.sorted_keys.emplace_back(string_utils::to_lower_copy(listing.names.back()),
                                          listing.names.size() - 1);
     }
+    if (cenv != nullptr && ic_stop_completing(cenv)) {
+        return nullptr;
+    }
     std::sort(listing.sorted_keys.begin(), listing.sorted_keys.end());
     if (listings.size() >= max_listings) {
         listings.clear();
@@ -349,9 +357,9 @@ bool iterate_directory_entries(ic_completion_env_t* cenv, const std::filesystem:
                                bool directories_only, bool skip_hidden_without_prefix,
                                bool restrict_to_executables = false) {
     namespace fs = std::filesystem;
-    const auto* listing = list_directory(dir_path);
+    const auto* listing = list_directory(dir_path, cenv);
     if (listing == nullptr) {
-        return true;
+        return cenv == nullptr || !ic_stop_completing(cenv);
     }
 
     auto emit_completion = [&](const CompletionEntry& entry) {
@@ -362,7 +370,11 @@ bool iterate_directory_entries(ic_completion_env_t* cenv, const std::filesystem:
     if (restrict_to_executables) {
         deferred_entries.reserve(32);
     }
+    unsigned int checked = 0;
     for (const size_t index : listing->candidates(match_prefix)) {
+        if ((++checked & 63U) == 0 && ic_stop_completing(cenv)) {
+            return false;
+        }
         const std::string& filename = listing->names[index];
         const unsigned char type = listing->types[index];
         // Only a directory, a symlink, or an unknown type can be a directory.
@@ -2275,23 +2287,11 @@ void cjsh_default_completer(ic_completion_env_t* cenv, const char* prefix) {
             }
             add_history_file_completions(cenv, history_matches);
             cjsh_filename_completer(cenv, command_raw_prefix.c_str());
-            if (ic_has_completions(cenv) && ic_stop_completing(cenv)) {
-                return;
-            }
-
             add_command_token_completions(cenv, command_prefix, command_raw_prefix.size());
-            if (ic_has_completions(cenv) && ic_stop_completing(cenv)) {
-                return;
-            }
-
             if (has_history_matches) {
                 add_history_completion_matches(cenv, history_matches,
                                                HistoryCompletionGroup::REMAINING);
             }
-            if (ic_has_completions(cenv) && ic_stop_completing(cenv)) {
-                return;
-            }
-
             break;
         }
 
@@ -2367,15 +2367,15 @@ void cjsh_default_completer(ic_completion_env_t* cenv, const char* prefix) {
             }
 
             (void)add_job_control_argument_completions(cenv, tokens, ends_with_space);
-
             (void)add_builtin_argument_completions(cenv, tokens, ends_with_space);
-
             ArgumentFileCompletion file_completion = ArgumentFileCompletion::Files;
             if (!tokens.empty()) {
                 file_completion = handle_external_sub_completions(cenv, command_context);
             }
-
             (void)add_split_unknown_command_completions(cenv, tokens, ends_with_space, prefix_str);
+            if (ic_stop_completing(cenv)) {
+                return;
+            }
 
             const bool offer_history =
                 tokens.empty() || !completion_utils::equals_completion_token(tokens[0], "cd");

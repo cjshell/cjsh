@@ -479,6 +479,133 @@ static void contextual_menu_highlighter(ic_highlight_env_t* henv, const char* in
 static bool g_deferred_candidates_ready = false;
 static bool g_deferred_candidates_add = true;
 
+typedef struct preempt_test_state_s {
+    int completer_calls;
+    int completer_cancelled;
+    int highlighter_calls;
+    int highlighter_cancelled;
+    long sleep_ms;
+    const char* signal_dir;
+    bool emit_auto_menu_candidates;
+} preempt_test_state_t;
+
+static preempt_test_state_t g_preempt_state = {0};
+
+static int64_t preempt_monotonic_ms(void) {
+    struct timespec now = {0, 0};
+    (void)clock_gettime(CLOCK_MONOTONIC, &now);
+    return ((int64_t)now.tv_sec * 1000) + ((int64_t)now.tv_nsec / 1000000);
+}
+
+static void preempt_sleep_ms(long ms) {
+    struct timespec ts;
+    ts.tv_sec = ms / 1000;
+    ts.tv_nsec = (ms % 1000) * 1000000L;
+    (void)nanosleep(&ts, NULL);
+}
+
+static void preempt_signal_entry(const char* kind, int call_number) {
+    if (g_preempt_state.signal_dir == NULL || g_preempt_state.signal_dir[0] == '\0') {
+        return;
+    }
+    char path[512];
+    (void)snprintf(path, sizeof(path), "%s/%s.log", g_preempt_state.signal_dir, kind);
+    FILE* fp = fopen(path, "a");
+    if (fp != NULL) {
+        // Always write one single line per pass, even for multiline input buffers.
+        (void)fprintf(fp, "%d\n", call_number);
+        (void)fclose(fp);
+    }
+}
+
+static void preempt_slow_completer(ic_completion_env_t* cenv, const char* prefix) {
+    g_preempt_state.completer_calls++;
+    preempt_signal_entry("completer", g_preempt_state.completer_calls);
+    if (ic_completion_is_hint(cenv)) {
+        const int64_t deadline = preempt_monotonic_ms() + (int64_t)g_preempt_state.sleep_ms;
+        while (preempt_monotonic_ms() < deadline) {
+            if (ic_stop_completing(cenv)) {
+                g_preempt_state.completer_cancelled++;
+                return;
+            }
+            preempt_sleep_ms(2);
+        }
+        if (ic_stop_completing(cenv)) {
+            g_preempt_state.completer_cancelled++;
+            return;
+        }
+    }
+    if (g_preempt_state.emit_auto_menu_candidates) {
+        char cand1[128];
+        char cand2[128];
+        (void)snprintf(cand1, sizeof(cand1), "%s-alpha", prefix);
+        (void)snprintf(cand2, sizeof(cand2), "%s-beta", prefix);
+        (void)ic_add_completion_prim(cenv, cand1, NULL, NULL, (long)strlen(prefix), 0);
+        (void)ic_add_completion_prim(cenv, cand2, NULL, NULL, (long)strlen(prefix), 0);
+    } else {
+        char cand[128];
+        (void)snprintf(cand, sizeof(cand), "%s-hint", prefix);
+        (void)ic_add_completion_prim(cenv, cand, NULL, NULL, (long)strlen(prefix), 0);
+    }
+}
+
+static void preempt_autotab_completer(ic_completion_env_t* cenv, const char* prefix) {
+    g_preempt_state.completer_calls++;
+    preempt_signal_entry("completer", g_preempt_state.completer_calls);
+    if (ic_completion_is_hint(cenv)) {
+        const int64_t deadline = preempt_monotonic_ms() + (int64_t)g_preempt_state.sleep_ms;
+        while (preempt_monotonic_ms() < deadline) {
+            if (ic_stop_completing(cenv)) {
+                g_preempt_state.completer_cancelled++;
+                return;
+            }
+            preempt_sleep_ms(2);
+        }
+        if (ic_stop_completing(cenv)) {
+            g_preempt_state.completer_cancelled++;
+            return;
+        }
+    }
+    if (strcmp(prefix, "a") == 0) {
+        (void)ic_add_completion_prim(cenv, "alpha/", NULL, NULL, 1, 0);
+    } else if (strcmp(prefix, "alpha/") == 0) {
+        (void)ic_add_completion_prim(cenv, "alpha/beta", NULL, NULL, 6, 0);
+    } else if (strcmp(prefix, "ab") == 0) {
+        (void)ic_add_completion_prim(cenv, "ab-done", NULL, NULL, 2, 0);
+    }
+}
+
+static void preempt_bound_key_completer(ic_completion_env_t* cenv, const char* prefix) {
+    const size_t len = strlen(prefix);
+    if (len >= 2 && strcmp(prefix + len - 2, "zf") == 0) {
+        (void)ic_add_completion_prim(cenv, "zfoo1", NULL, NULL, 2, 0);
+        (void)ic_add_completion_prim(cenv, "zfoo2", NULL, NULL, 2, 0);
+    }
+}
+
+static void preempt_slow_highlighter(ic_highlight_env_t* henv, const char* input, void* arg) {
+    (void)arg;
+    const long len = (long)strlen(input);
+    if (len <= 0) {
+        return;
+    }
+    g_preempt_state.highlighter_calls++;
+    preempt_signal_entry("highlighter", g_preempt_state.highlighter_calls);
+    const int64_t deadline = preempt_monotonic_ms() + (int64_t)g_preempt_state.sleep_ms;
+    while (preempt_monotonic_ms() < deadline) {
+        if (ic_stop_highlighting(henv)) {
+            g_preempt_state.highlighter_cancelled++;
+            return;
+        }
+        preempt_sleep_ms(2);
+    }
+    if (ic_stop_highlighting(henv)) {
+        g_preempt_state.highlighter_cancelled++;
+        return;
+    }
+    ic_highlight(henv, 0, len, "ansi-green");
+}
+
 static bool deferred_candidates_poll(void* arg, bool cancel) {
     (void)arg;
     if (!cancel) {
@@ -901,6 +1028,8 @@ static int run_case(const char* scenario) {
         return 0;
     }
 
+    bool preempt_report_metrics = false;
+    char* large_initial_input = NULL;
     if (strcmp(scenario, "typeahead_capture_empty") == 0) {
         ic_env_t* env = ic_get_env();
         if (env == NULL || env->tty == NULL) {
@@ -1882,6 +2011,115 @@ static int run_case(const char* scenario) {
     } else if (strcmp(scenario, "prompt_guard_region_marking_external_visible") == 0) {
         pre_prompt_output = "visible-before-prompt";
         external_pre_prompt_output = true;
+    } else if (strcmp(scenario, "preempt_slow_completer") == 0 ||
+               strcmp(scenario, "preempt_hint_right_accept") == 0) {
+        memset(&g_preempt_state, 0, sizeof(g_preempt_state));
+        g_preempt_state.sleep_ms = 400;
+        g_preempt_state.signal_dir = getenv("IC_PREEMPT_SIGNAL_DIR");
+        ic_set_default_completer(preempt_slow_completer, NULL);
+        (void)ic_enable_hint(true);
+        (void)ic_set_hint_delay(0);
+        preempt_report_metrics = true;
+    } else if (strcmp(scenario, "preempt_auto_menu_and_tab") == 0) {
+        memset(&g_preempt_state, 0, sizeof(g_preempt_state));
+        g_preempt_state.sleep_ms = 400;
+        g_preempt_state.signal_dir = getenv("IC_PREEMPT_SIGNAL_DIR");
+        g_preempt_state.emit_auto_menu_candidates = true;
+        ic_set_default_completer(preempt_slow_completer, NULL);
+        (void)ic_enable_completion_auto_menu(true);
+        (void)ic_enable_hint(true);
+        (void)ic_set_hint_delay(0);
+        preempt_report_metrics = true;
+    } else if (strcmp(scenario, "preempt_slow_highlighter") == 0) {
+        memset(&g_preempt_state, 0, sizeof(g_preempt_state));
+        g_preempt_state.sleep_ms = 400;
+        g_preempt_state.signal_dir = getenv("IC_PREEMPT_SIGNAL_DIR");
+        ic_set_default_highlighter(preempt_slow_highlighter, NULL);
+        (void)ic_enable_highlight(true);
+        (void)ic_enable_hint(false);
+        preempt_report_metrics = true;
+    } else if (strcmp(scenario, "preempt_starvation_guard") == 0) {
+        memset(&g_preempt_state, 0, sizeof(g_preempt_state));
+        g_preempt_state.sleep_ms = 200;
+        g_preempt_state.signal_dir = getenv("IC_PREEMPT_SIGNAL_DIR");
+        ic_set_default_highlighter(preempt_slow_highlighter, NULL);
+        (void)ic_enable_highlight(true);
+        (void)ic_enable_hint(false);
+        preempt_report_metrics = true;
+    } else if (strcmp(scenario, "preempt_bound_burst_key_completion") == 0) {
+        memset(&g_preempt_state, 0, sizeof(g_preempt_state));
+        ic_set_default_completer(preempt_bound_key_completer, NULL);
+        (void)ic_enable_completion_auto_menu(false);
+        (void)ic_enable_hint(false);
+        (void)ic_bind_key(IC_KEY_CTRL_B, IC_KEY_ACTION_COMPLETE);
+        (void)ic_bind_key(IC_KEY_LEFT, IC_KEY_ACTION_COMPLETE);
+        preempt_report_metrics = true;
+    } else if (strcmp(scenario, "preempt_hint_delay") == 0) {
+        memset(&g_preempt_state, 0, sizeof(g_preempt_state));
+        g_preempt_state.sleep_ms = 400;
+        g_preempt_state.signal_dir = getenv("IC_PREEMPT_SIGNAL_DIR");
+        ic_set_default_completer(preempt_slow_completer, NULL);
+        (void)ic_enable_hint(true);
+        (void)ic_set_hint_delay(120);
+        preempt_report_metrics = true;
+    } else if (strcmp(scenario, "preempt_complete_autotab") == 0) {
+        memset(&g_preempt_state, 0, sizeof(g_preempt_state));
+        g_preempt_state.sleep_ms = 250;
+        g_preempt_state.signal_dir = getenv("IC_PREEMPT_SIGNAL_DIR");
+        ic_set_default_completer(preempt_autotab_completer, NULL);
+        (void)ic_enable_hint(true);
+        (void)ic_enable_auto_tab(true);
+        (void)ic_set_hint_delay(0);
+        preempt_report_metrics = true;
+    } else if (strcmp(scenario, "preempt_vi_modes") == 0) {
+        memset(&g_preempt_state, 0, sizeof(g_preempt_state));
+        g_preempt_state.sleep_ms = 400;
+        g_preempt_state.signal_dir = getenv("IC_PREEMPT_SIGNAL_DIR");
+        ic_set_default_highlighter(preempt_slow_highlighter, NULL);
+        (void)ic_enable_highlight(true);
+        (void)ic_enable_hint(false);
+        (void)ic_enable_vi_mode(true);
+        ic_set_tty_esc_delay(20, 10);
+        preempt_report_metrics = true;
+    } else if (strcmp(scenario, "preempt_cursor_delete_burst") == 0) {
+        memset(&g_preempt_state, 0, sizeof(g_preempt_state));
+        g_preempt_state.sleep_ms = 400;
+        g_preempt_state.signal_dir = getenv("IC_PREEMPT_SIGNAL_DIR");
+        ic_set_default_highlighter(preempt_slow_highlighter, NULL);
+        (void)ic_enable_highlight(true);
+        (void)ic_enable_hint(false);
+        initial_input = "0123456789abcdef";
+        preempt_report_metrics = true;
+    } else if (strcmp(scenario, "preempt_large_frame_inline_right") == 0) {
+        memset(&g_preempt_state, 0, sizeof(g_preempt_state));
+        g_preempt_state.sleep_ms = 400;
+        g_preempt_state.signal_dir = getenv("IC_PREEMPT_SIGNAL_DIR");
+        ic_set_default_highlighter(preempt_slow_highlighter, NULL);
+        (void)ic_enable_highlight(true);
+        (void)ic_enable_hint(false);
+        (void)ic_set_multiline_max_line_count(50);
+        inline_right_text = "[12:34:56]";
+        // Keep row 0 short so the inline right prompt renders on row 0 while the full frame
+        // exceeds 4,000 bytes.
+        const size_t line_count = 44;
+        const size_t line_len = 96;
+        large_initial_input = (char*)malloc(line_count * (line_len + 1) + 16);
+        if (large_initial_input == NULL) {
+            return 8;
+        }
+        char* out = large_initial_input;
+        memcpy(out, "row0\n", 5);
+        out += 5;
+        for (size_t i = 1; i < line_count; ++i) {
+            memset(out, (int)('a' + (i % 26)), line_len);
+            out += line_len;
+            if (i + 1 < line_count) {
+                *out++ = '\n';
+            }
+        }
+        *out = '\0';
+        initial_input = large_initial_input;
+        preempt_report_metrics = true;
     } else if (strncmp(scenario, "typeahead_", 10) == 0) {
         // Input is staged below, immediately before readline. Keeping these as
         // named scenarios makes each byte-level Return/Ctrl+J contract visible
@@ -2093,7 +2331,18 @@ static int run_case(const char* scenario) {
         ic_mark_command_finished(7);
     }
 
-    emit_result(line);
+    if (preempt_report_metrics) {
+        char payload[256];
+        const size_t line_len = strlen(line);
+        const char* tail = (line_len > 64 ? line + line_len - 64 : line);
+        (void)snprintf(payload, sizeof(payload), "%s|cc=%d|cx=%d|hc=%d|hx=%d", tail,
+                       g_preempt_state.completer_calls, g_preempt_state.completer_cancelled,
+                       g_preempt_state.highlighter_calls, g_preempt_state.highlighter_cancelled);
+        emit_result(payload);
+    } else {
+        emit_result(line);
+    }
+    free(large_initial_input);
     ic_free(line);
     return 0;
 }

@@ -598,6 +598,27 @@ class InteractiveTests(unittest.TestCase):
                 start = session.run_command(b"echo alive")
                 session.wait_for_normalized(b"\nalive\n", start)
 
+    def test_scrolled_viewport_preserves_offscreen_case_brace_skip(self):
+        # Off-screen case pattern ')' must still skip brace matching so visible '{' is not marked
+        # as an unmatched brace error (I4 regression).
+        session = self.session(terminal_size=(20, 80), syntax_highlighting=True)
+        lines = ["( { echo top"] + [f"echo line{i}" for i in range(60)] + [
+            "case x in a) echo hi;; esac",
+            "}; )",
+        ]
+        body = "\n".join(lines).encode()
+        start = len(session.output)
+        session.write(b"\x1b[200~" + body + b"\x1b[201~")
+        session.wait_for_normalized(b"}; )", start)
+        top_start = len(session.output)
+        # Ctrl+Home scrolls the viewport back to row 0 where "( { echo top" is visible.
+        session.write(b"\x1b[1;5H")
+        session.wait_for_normalized(b"echo top", top_start)
+        raw_top = bytes(session.output[top_start:])
+        # The visible '{' must not receive ic-error styling (ANSI 160 / bright red error).
+        self.assertNotIn(b"\x1b[38;5;160m{", raw_top)
+        self.assertNotIn(b"\x1b[31m{", raw_top)
+
     def test_ignoreeof_counts_only_consecutive_eofs(self):
         session = self.session()
         session.run_command(b"set -o ignoreeof; IGNOREEOF=1")

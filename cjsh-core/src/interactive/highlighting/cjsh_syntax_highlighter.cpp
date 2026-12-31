@@ -317,7 +317,7 @@ void highlight_command_range(ic_highlight_env_t* henv, const syntax::QuoteMap& q
     using namespace token_classifier;
     using namespace highlight_helpers;
 
-    if (cmd_start >= cmd_end ||
+    if (cmd_start >= cmd_end || ic_stop_highlighting(henv) ||
         !ic_highlight_is_visible(henv, static_cast<long>(cmd_start), static_cast<long>(cmd_end))) {
         return;
     }
@@ -458,6 +458,9 @@ void highlight_command_range(ic_highlight_env_t* henv, const syntax::QuoteMap& q
     const bool requires_existing_path =
         is_cd_command || token == "pushd" || token == "source" || token == ".";
     for (size_t token_index = token_offset + 1; token_index < tokens.size(); ++token_index) {
+        if ((token_index & 7U) == 0 && ic_stop_highlighting(henv)) {
+            return;
+        }
         const size_t arg_start = tokens[token_index].first;
         const size_t arg_end = tokens[token_index].second;
         size_t absolute_arg_start = cmd_start + arg_start;
@@ -677,6 +680,9 @@ void SyntaxHighlighter::highlight(ic_highlight_env_t* henv, const char* input, v
     (void)command_analysis::visit_command_ranges(
         sanitized_input,
         [&](size_t command_start, size_t command_end) {
+            if (ic_stop_highlighting(henv)) {
+                return false;
+            }
             const auto command = std::string_view(sanitized_input)
                                      .substr(command_start, command_end - command_start);
             if (const auto header = function_evaluator::parse_function_header(command, true)) {
@@ -732,6 +738,10 @@ void SyntaxHighlighter::highlight(ic_highlight_env_t* henv, const char* input, v
             }
         },
         &quotes);
+
+    if (ic_stop_highlighting(henv)) {
+        return;
+    }
 
     if (config::history_expansion_enabled) {
         highlight_history_expansions(henv, input, quotes, len);

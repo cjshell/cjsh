@@ -49,17 +49,21 @@
 #include <time.h>
 #include <unistd.h>
 
+#include "attr.h"
+#include "bbcode.h"
 #include "common.h"
 #include "completions.h"
 #include "env.h"
 #include "env_internal.h"
 #include "fuzzy_match.h"
+#include "highlight.h"
 #include "history.h"
 #include "history_test_helpers.h"
 #include "isocline.h"
 #include "keybindings.h"
 #include "keycodes.h"
 #include "stringbuf.h"
+#include "term.h"
 #include "undo.h"
 #include "unicode.h"
 
@@ -2094,6 +2098,256 @@ static bool test_history_shared_file_is_not_replaced(void) {
     return true;
 }
 
+typedef struct cancel_trigger_s {
+    int checks;
+    int trigger_at;
+    bool cancelled;
+} cancel_trigger_t;
+
+static bool cancel_trigger_check(void* arg) {
+    cancel_trigger_t* state = (cancel_trigger_t*)arg;
+    state->checks++;
+    if (state->cancelled || (state->trigger_at >= 0 && state->checks >= state->trigger_at)) {
+        state->cancelled = true;
+        return true;
+    }
+    return false;
+}
+
+typedef struct cancel_completer_state_s {
+    int emitted;
+    int iterations;
+    bool saw_stop;
+    cancel_trigger_t* trigger;
+} cancel_completer_state_t;
+
+static void cancellable_test_completer(ic_completion_env_t* cenv, const char* prefix) {
+    ic_unused(prefix);
+    cancel_completer_state_t* state = (cancel_completer_state_t*)ic_completion_arg(cenv);
+    for (int i = 0; i < 500; ++i) {
+        state->iterations++;
+        if (i == 12 && state->trigger != NULL) {
+            state->trigger->cancelled = true;
+        }
+        if (ic_stop_completing(cenv)) {
+            state->saw_stop = true;
+            return;
+        }
+        char buf[32];
+        (void)snprintf(buf, sizeof(buf), "cand-%03d", i);
+        if (!ic_add_completion(cenv, buf)) {
+            state->saw_stop = true;
+            return;
+        }
+        state->emitted++;
+    }
+}
+
+typedef struct cancel_highlighter_state_s {
+    int iterations;
+    int highlighted;
+    int stopped;
+    bool visible_when_stopped;
+    cancel_trigger_t* trigger;
+} cancel_highlighter_state_t;
+
+static void cancellable_test_highlighter(ic_highlight_env_t* henv, const char* input, void* arg) {
+    cancel_highlighter_state_t* state = (cancel_highlighter_state_t*)arg;
+    const long len = (long)strlen(input);
+    for (long i = 0; i < len; ++i) {
+        state->iterations++;
+        if (i == 20 && state->trigger != NULL) {
+            state->trigger->cancelled = true;
+        }
+        if (ic_stop_highlighting(henv)) {
+            state->stopped++;
+            // Visibility stays purely geometric even after cancellation.
+            state->visible_when_stopped = ic_highlight_is_visible(henv, i, i + 1);
+            return;
+        }
+        if (!ic_highlight_is_visible(henv, i, i + 1)) {
+            continue;
+        }
+        state->highlighted++;
+        ic_highlight(henv, i, 1, "ansi-green");
+    }
+}
+
+static size_t read_nonblock_fd(int fd, char* buf, size_t cap) {
+    size_t total = 0;
+    while (total < cap) {
+        ssize_t n = read(fd, buf + total, cap - total);
+        if (n <= 0) {
+            break;
+        }
+        total += (size_t)n;
+    }
+    return total;
+}
+
+static bool test_term_frame_staging_and_abort(void) {
+    int pipefd[2] = {-1, -1};
+    CHECK(pipe(pipefd) == 0);
+    const int flags = fcntl(pipefd[0], F_GETFL, 0);
+    CHECK(flags >= 0 && fcntl(pipefd[0], F_SETFL, flags | O_NONBLOCK) == 0);
+
+    term_t* term = term_new(&allocator, NULL, false, true, pipefd[1]);
+    CHECK(term != NULL);
+    term_flush(term);
+
+    char drained[256];
+    (void)read_nonblock_fd(pipefd[0], drained, sizeof(drained));
+
+    const attr_t initial_attr = term_get_attr(term);
+    term_frame_state_t saved;
+    term_begin_frame(term, &saved);
+    (void)term_set_buffer_mode(term, BUFFERED);
+    attr_t changed_attr = initial_attr;
+    changed_attr.x.bold = IC_ON;
+    term_set_attr(term, changed_attr);
+    // Write over 8,000 bytes (past the 4,000-byte auto-flush limit) and call term_flush.
+    for (int i = 0; i < 200; ++i) {
+        term_write(term, "0123456789abcdefghijklmnopqrstuvwxyz0123456789\n");
+    }
+    term_flush(term);
+    char check_buf[64];
+    CHECK(read_nonblock_fd(pipefd[0], check_buf, sizeof(check_buf)) == 0);
+
+    term_abort_frame(term, &saved);
+    CHECK(attr_is_eq(term_get_attr(term), initial_attr));
+    term_flush(term);
+    CHECK(read_nonblock_fd(pipefd[0], check_buf, sizeof(check_buf)) == 0);
+
+    // Verify a subsequent committed frame writes only its own bytes.
+    term_begin_frame(term, &saved);
+    term_write(term, "COMMITTED");
+    CHECK(read_nonblock_fd(pipefd[0], check_buf, sizeof(check_buf)) == 0);
+    term_commit_frame(term);
+    const size_t nread = read_nonblock_fd(pipefd[0], check_buf, sizeof(check_buf));
+    CHECK(nread == 9 && memcmp(check_buf, "COMMITTED", 9) == 0);
+
+    // Verify interaction with term_begin_update preserves pre-frame bytes on abort.
+    term_begin_update(term);
+    term_write(term, "OUTER");
+    term_begin_frame(term, &saved);
+    term_write(term, "ABORTED");
+    term_abort_frame(term, &saved);
+    CHECK(read_nonblock_fd(pipefd[0], check_buf, sizeof(check_buf)) == 0);
+    term_end_update(term);
+    char update_buf[128];
+    const size_t uread = read_nonblock_fd(pipefd[0], update_buf, sizeof(update_buf) - 1);
+    update_buf[uread] = '\0';
+    CHECK(strstr(update_buf, "OUTER") != NULL && strstr(update_buf, "ABORTED") == NULL);
+
+    term_free(term);
+    CHECK(close(pipefd[0]) == 0 && close(pipefd[1]) == 0);
+    return true;
+}
+
+static bool test_cancellable_hint_completion(void) {
+    ic_env_t fake_env;
+    memset(&fake_env, 0, sizeof(fake_env));
+    fake_env.mem = &allocator;
+    completions_t* cms = completions_new(&allocator);
+    CHECK(cms != NULL);
+    fake_env.completions = cms;
+
+    cancel_trigger_t trigger = {0, -1, false};
+    cancel_completer_state_t state = {0, 0, false, &trigger};
+    completions_set_completer(cms, cancellable_test_completer, &state);
+
+    // 1. Mid-pass cancellation stops the completer early and clears partial candidates.
+    bool was_cancelled = false;
+    ssize_t count = completions_generate_hint_cancellable(
+        &fake_env, cms, "cand", 4, 500, cancel_trigger_check, &trigger, &was_cancelled);
+    CHECK(was_cancelled);
+    CHECK(count == 0 && completions_count(cms) == 0);
+    CHECK(state.saw_stop && state.iterations < 50 && state.emitted < 50);
+
+    // 2. Pre-cancelled trigger skips invoking the completer altogether.
+    memset(&state, 0, sizeof(state));
+    trigger = (cancel_trigger_t){0, 1, true};
+    state.trigger = &trigger;
+    count = completions_generate_hint_cancellable(&fake_env, cms, "cand", 4, 500,
+                                                  cancel_trigger_check, &trigger, &was_cancelled);
+    CHECK(was_cancelled && count == 0 && state.iterations == 0);
+
+    // 3. Explicit completions_generate is never cancelled.
+    memset(&state, 0, sizeof(state));
+    trigger = (cancel_trigger_t){0, -1, false};
+    state.trigger = &trigger;
+    count = completions_generate(&fake_env, cms, "cand", 4, 100);
+    CHECK(count == 100 && completions_count(cms) == 100);
+
+    completions_free(cms);
+    return true;
+}
+
+static bool test_cancellable_highlighting_and_braces(void) {
+    int pipefd[2] = {-1, -1};
+    CHECK(pipe(pipefd) == 0);
+    term_t* term = term_new(&allocator, NULL, true, true, pipefd[1]);
+    CHECK(term != NULL);
+    bbcode_t* bb = bbcode_new(&allocator, term);
+    CHECK(bb != NULL);
+    attrbuf_t* attrs = attrbuf_new(&allocator);
+    CHECK(attrs != NULL);
+
+    char input[128];
+    memset(input, 'a', sizeof(input) - 1);
+    input[sizeof(input) - 1] = '\0';
+
+    // 1. Mid-pass cancellation makes ic_stop_highlighting return true while keeping
+    // ic_highlight_is_visible purely geometric.
+    cancel_trigger_t trigger = {0, -1, false};
+    cancel_highlighter_state_t state = {0, 0, 0, false, &trigger};
+    bool ok = highlight_cancellable(&allocator, bb, input, attrs, cancellable_test_highlighter,
+                                    &state, 0, -1, cancel_trigger_check, &trigger);
+    CHECK(!ok);
+    CHECK(state.stopped == 1 && state.visible_when_stopped && state.iterations < 64);
+
+    // 2. Pre-cancelled trigger skips invoking the highlighter altogether.
+    memset(&state, 0, sizeof(state));
+    trigger = (cancel_trigger_t){0, 1, true};
+    state.trigger = &trigger;
+    ok = highlight_cancellable(&allocator, bb, input, attrs, cancellable_test_highlighter, &state,
+                               0, -1, cancel_trigger_check, &trigger);
+    CHECK(!ok && state.iterations == 0);
+
+    // 3. Uncancelled pass completes every character.
+    memset(&state, 0, sizeof(state));
+    trigger = (cancel_trigger_t){0, -1, false};
+    state.trigger = NULL;
+    ok = highlight_cancellable(&allocator, bb, input, attrs, cancellable_test_highlighter, &state,
+                               0, -1, cancel_trigger_check, &trigger);
+    CHECK(ok && state.highlighted == (int)strlen(input) && state.stopped == 0);
+
+    // 4. Brace matching aborts cleanly on large inputs when cancelled.
+    char* large = (char*)malloc(16385);
+    CHECK(large != NULL);
+    memset(large, 'x', 16384);
+    large[0] = '(';
+    large[16383] = ')';
+    large[16384] = '\0';
+    attrbuf_set_at(attrs, 0, 16384, attr_none());
+    trigger = (cancel_trigger_t){0, 2, false};
+    ok = highlight_match_braces_cancellable(large, attrs, 16384, "()", attr_default(),
+                                            attr_default(), cancel_trigger_check, &trigger);
+    CHECK(!ok && trigger.cancelled);
+
+    trigger = (cancel_trigger_t){0, -1, false};
+    ok = highlight_match_braces_cancellable(large, attrs, 16384, "()", attr_default(),
+                                            attr_default(), cancel_trigger_check, &trigger);
+    CHECK(ok);
+
+    free(large);
+    attrbuf_free(attrs);
+    bbcode_free(bb);
+    term_free(term);
+    CHECK(close(pipefd[0]) == 0 && close(pipefd[1]) == 0);
+    return true;
+}
+
 int main(void) {
     const struct {
         const char* name;
@@ -2138,6 +2392,9 @@ int main(void) {
         {"option_updates_survive_allocation_failure",
          test_option_updates_survive_allocation_failure},
         {"line_count_limits", test_line_count_limits},
+        {"term_frame_staging_and_abort", test_term_frame_staging_and_abort},
+        {"cancellable_hint_completion", test_cancellable_hint_completion},
+        {"cancellable_highlighting_and_braces", test_cancellable_highlighting_and_braces},
     };
     for (size_t i = 0; i < sizeof(tests) / sizeof(tests[0]); ++i) {
         reset_measurements();
