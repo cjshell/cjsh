@@ -96,6 +96,7 @@ option(CJSH_GENERATE_COMPILE_COMMANDS "Generate compile_commands.json" ON)
 option(CJSH_BUILD_TESTS "Build cjsh test binaries" ON)
 option(CJSH_BUILD_FUZZERS "Build the Clang libFuzzer targets" OFF)
 option(CJSH_ENABLE_UBSAN "Enable undefined-behavior sanitizer instrumentation" OFF)
+option(CJSH_DEBUG_OPTIMIZE "Optimize Debug builds with -O1" OFF)
 option(CJSH_MINIMAL_BUILD "Enable the minimal size-oriented build profile" OFF)
 option(CJSH_STRIP_BINARY "Strip non-Debug binaries" ${_cjsh_strip_binary_default})
 option(CJSH_STATIC_LINK "Link the cjsh executable statically (Linux only)" OFF)
@@ -162,6 +163,22 @@ cjsh_apply_build_profile(
     TARGET cjsh_build_profile
     MINIMAL_BUILD ${CJSH_MINIMAL_BUILD}
 )
+if(CMAKE_BUILD_TYPE STREQUAL "Coverage")
+    # Keep ${CMAKE_SOURCE_DIR} out of shared compile flags so translation units hit ccache
+    # across worktrees. Link one tiny generated object that sets the fallback profile path
+    # for tests that clear the environment before invoking cjsh.
+    set(_cjsh_coverage_profile_src "${CMAKE_BINARY_DIR}/generated/coverage_profile_path.c")
+    if(NOT EXISTS "${_cjsh_coverage_profile_src}")
+        file(WRITE "${_cjsh_coverage_profile_src}" "void cjsh_coverage_profile_anchor(void) {}\n")
+    endif()
+    add_library(cjsh_coverage_profile OBJECT "${_cjsh_coverage_profile_src}")
+    target_compile_options(
+        cjsh_coverage_profile
+        PRIVATE
+            "-fprofile-instr-generate=${CMAKE_BINARY_DIR}/profiles/%m%c.profraw"
+    )
+    target_link_libraries(cjsh_build_profile INTERFACE cjsh_coverage_profile)
+endif()
 
 add_library(cjsh_build_settings INTERFACE)
 target_link_libraries(cjsh_build_settings INTERFACE cjsh_build_profile)

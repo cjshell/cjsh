@@ -52,6 +52,7 @@ function(cjsh_collect_include_dirs)
         list(APPEND _include_dirs "${_header_dir}")
     endforeach()
     list(REMOVE_DUPLICATES _include_dirs)
+    list(SORT _include_dirs)
 
     set(${CJSH_DIRS_OUT_VAR} "${_include_dirs}" PARENT_SCOPE)
 endfunction()
@@ -135,10 +136,16 @@ function(cjsh_apply_build_profile)
         )
     endif()
 
+    if(CJSH_DEBUG_OPTIMIZE)
+        set(_cjsh_debug_opt -O1)
+    else()
+        set(_cjsh_debug_opt -O0)
+    endif()
+
     target_compile_options(
         ${CJSH_PROFILE_TARGET}
         INTERFACE
-            "$<$<CONFIG:Debug>:-O0>"
+            "$<$<CONFIG:Debug>:${_cjsh_debug_opt}>"
             "$<$<CONFIG:Debug>:-g>"
             "$<$<CONFIG:Debug>:-fsanitize=address>"
             "$<$<CONFIG:Debug>:-fno-omit-frame-pointer>"
@@ -150,6 +157,11 @@ function(cjsh_apply_build_profile)
     )
 
     if(CMAKE_C_COMPILER_ID MATCHES "Clang|GNU" AND CMAKE_CXX_COMPILER_ID MATCHES "Clang|GNU")
+        target_compile_options(
+            ${CJSH_PROFILE_TARGET}
+            INTERFACE
+                "$<$<CONFIG:Debug>:-ffile-prefix-map=${CMAKE_SOURCE_DIR}=.>"
+        )
         target_compile_definitions(
             ${CJSH_PROFILE_TARGET}
             INTERFACE

@@ -56,6 +56,7 @@ endforeach()
 # Keep module headers private. A module can use the same file names as another module.
 list(FILTER CJSH_INCLUDE_DIRS EXCLUDE REGEX "/src/dialect/modules(/|$)")
 list(REMOVE_DUPLICATES CJSH_INCLUDE_DIRS)
+list(SORT CJSH_INCLUDE_DIRS)
 
 add_library(cjsh_core STATIC)
 target_sources(cjsh_core PRIVATE ${CJSH_CORE_SOURCES} ${CJSH_ALL_HEADERS})

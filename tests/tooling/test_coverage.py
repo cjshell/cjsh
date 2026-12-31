@@ -76,6 +76,21 @@ int main(void) {
 """
 
 
+class CoveragePresetTests(unittest.TestCase):
+    def test_coverage_preset_omits_source_dir_from_compile_flags(self):
+        presets = json.loads((ROOT / "CMakePresets.json").read_text())
+        configure = next(p for p in presets["configurePresets"] if p["name"] == "coverage")
+        cache_vars = configure["cacheVariables"]
+        for key in ("CMAKE_C_FLAGS", "CMAKE_CXX_FLAGS"):
+            flags = shlex.split(cache_vars[key])
+            self.assertIn("-fprofile-instr-generate", flags)
+            self.assertNotIn("${sourceDir}", cache_vars[key])
+        test_preset = next(p for p in presets["testPresets"] if p["name"] == "coverage")
+        self.assertIn("LLVM_PROFILE_FILE", test_preset.get("environment", {}))
+        coverage_script = (ROOT / "tests/coverage.py").read_text()
+        self.assertIn('env["LLVM_PROFILE_FILE"] = str(PROFILES / "%m%c.profraw")', coverage_script)
+
+
 @unittest.skipUnless(sys.platform == "darwin", "requires the macOS coverage toolchain")
 class CoverageAccountingTests(unittest.TestCase):
     def check_line_counts(self, language, suffix):
@@ -88,6 +103,7 @@ class CoverageAccountingTests(unittest.TestCase):
             self.skipTest("requires upstream Clang 23 or later on PATH")
         llvm_bin = Path(compiler).parent
         flags = shlex.split(preset[f"CMAKE_{language}_FLAGS"])
+        self.assertNotIn("${sourceDir}", preset[f"CMAKE_{language}_FLAGS"])
         with tempfile.TemporaryDirectory(prefix="cjsh coverage ") as tmp:
             root = Path(tmp)
             profiles = root / "build/coverage/profiles"
@@ -95,10 +111,9 @@ class CoverageAccountingTests(unittest.TestCase):
             source = root / f"probe.{suffix}"
             source.write_text(SOURCE)
             binary = root / "probe"
-            compile_flags = [flag.replace("${sourceDir}", tmp) for flag in flags]
-            subprocess.run([compiler, *compile_flags, source, "-o", binary], check=True)
+            subprocess.run([compiler, *flags, source, "-o", binary], check=True)
             env = os.environ.copy()
-            env.pop("LLVM_PROFILE_FILE", None)
+            env["LLVM_PROFILE_FILE"] = str(profiles / "%m%c.profraw")
             subprocess.run([binary], check=True, env=env)
             profile = root / "probe.profdata"
             subprocess.run(
