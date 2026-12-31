@@ -537,6 +537,9 @@ check_printf 'printf handles repeated numeric flags and negative dynamic widths'
 check_printf 'printf numeric flags work in command substitution and -v capture' \
     'LC_ALL=C; a=$(printf "[%#x][%+06.2f][%-*d]" 26 1.5 4 9); printf -v b "[%#X][% 5.0d][%05o]" 26 0 9; printf "%s|%s" "$a" "$b"' \
     '[0x1a][+01.50][9   ]|[0X1A][     ][00011]'
+check_printf 'printf formats all floating conversion specifiers with flags' \
+    "LC_ALL=C; printf '[%.1F][%.3g][%.3G][%'\\''d]' 2.5 12.3 12.3 1000" \
+    '[2.5][12.3][12.3][1000]'
 
 echo ""
 echo "Printf Comprehensive Tests Summary:"

@@ -432,7 +432,7 @@ constexpr std::array<char, kNumericConversionCount> kNumericConversions = {
     'd', 'o', 'u', 'x', 'X', 'a', 'A', 'e', 'E', 'f', 'F', 'g', 'G',
 };
 
-constexpr NumericFormatTable build_numeric_format_table() {
+NumericFormatTable build_numeric_format_table() {
     NumericFormatTable table{};
     for (size_t flag_idx = 0; flag_idx < kNumericFlagVariantCount; ++flag_idx) {
         const size_t align = flag_idx % 3;
@@ -476,87 +476,36 @@ constexpr NumericFormatTable build_numeric_format_table() {
     return table;
 }
 
-constexpr NumericFormatTable kNumericFormatTable = build_numeric_format_table();
+const NumericFormatTable& numeric_format_table() {
+    static const NumericFormatTable kTable = build_numeric_format_table();
+    return kTable;
+}
 
 size_t numeric_conversion_index(char conversion) {
-    switch (conversion) {
-        case 'd':
-        case 'i':
-            return 0;
-        case 'o':
-            return 1;
-        case 'u':
-            return 2;
-        case 'x':
-            return 3;
-        case 'X':
-            return 4;
-        case 'a':
-            return 5;
-        case 'A':
-            return 6;
-        case 'e':
-            return 7;
-        case 'E':
-            return 8;
-        case 'f':
-            return 9;
-        case 'F':
-            return 10;
-        case 'g':
-            return 11;
-        case 'G':
-            return 12;
-        default:
-            return kNumericConversionCount;
+    const char normalized = conversion == 'i' ? 'd' : conversion;
+    size_t index = 0;
+    for (size_t i = 0; i < kNumericConversionCount; ++i) {
+        if (kNumericConversions[i] == normalized) {
+            index = i;
+            break;
+        }
     }
+    return index;
 }
 
 size_t numeric_flag_index(std::string_view flags, char conversion, bool negative_width) {
-    bool left = negative_width;
-    bool zero = false;
-    bool plus = false;
-    bool space = false;
-    bool alt = false;
-    bool group = false;
-
-    for (const char ch : flags) {
-        switch (ch) {
-            case '-':
-                left = true;
-                break;
-            case '0':
-                zero = true;
-                break;
-            case '+':
-                plus = true;
-                break;
-            case ' ':
-                space = true;
-                break;
-            case '#':
-                alt = true;
-                break;
-            case '\'':
-                group = true;
-                break;
-            default:
-                break;
-        }
-    }
-
+    const bool left = negative_width || flags.find('-') != std::string_view::npos;
+    const bool zero = !left && flags.find('0') != std::string_view::npos;
     const bool signed_conv =
-        conversion != 'o' && conversion != 'u' && conversion != 'x' && conversion != 'X';
-    const bool alt_conv = conversion != 'd' && conversion != 'i' && conversion != 'u';
-    const bool group_conv = conversion == 'd' || conversion == 'i' || conversion == 'u' ||
-                            conversion == 'f' || conversion == 'F' || conversion == 'g' ||
-                            conversion == 'G';
-
-    const size_t align = left ? 1 : (zero ? 2 : 0);
-    const size_t sign = signed_conv ? (plus ? 1 : (space ? 2 : 0)) : 0;
-    const size_t alt_bit = (alt && alt_conv) ? 1 : 0;
-    const size_t group_bit = (group && group_conv) ? 1 : 0;
-    return align + (sign * 3) + (alt_bit * 9) + (group_bit * 18);
+        std::string_view("diaAeEfFgG").find(conversion) != std::string_view::npos;
+    const bool plus = signed_conv && flags.find('+') != std::string_view::npos;
+    const bool space = signed_conv && !plus && flags.find(' ') != std::string_view::npos;
+    const bool alt = std::string_view("oxXaAeEfFgG").find(conversion) != std::string_view::npos &&
+                     flags.find('#') != std::string_view::npos;
+    const bool group = std::string_view("diufFgG").find(conversion) != std::string_view::npos &&
+                       flags.find('\'') != std::string_view::npos;
+    return (left ? 1U : (zero ? 2U : 0U)) + (plus ? 3U : (space ? 6U : 0U)) + (alt ? 9U : 0U) +
+           (group ? 18U : 0U);
 }
 
 template <typename T>
@@ -608,9 +557,6 @@ static void print_direc(std::string_view flags, char conversion, std::optional<i
     }
 
     const size_t conv_idx = numeric_conversion_index(conversion);
-    if (conv_idx >= kNumericConversionCount) {
-        return;
-    }
     int width = field_width.value_or(0);
     const bool negative_width = width < 0;
     if (negative_width) {
@@ -618,7 +564,7 @@ static void print_direc(std::string_view flags, char conversion, std::optional<i
     }
     const int prec = precision.value_or(-1);
     const size_t flag_idx = numeric_flag_index(flags, conversion, negative_width);
-    const char* fmt_ptr = kNumericFormatTable[flag_idx][conv_idx].data();
+    const char* fmt_ptr = numeric_format_table()[flag_idx][conv_idx].data();
 
     switch (conversion) {
         case 'd':
