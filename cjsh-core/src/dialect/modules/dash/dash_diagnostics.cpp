@@ -57,6 +57,7 @@
 #include "shell_dialect.h"
 #include "shell_env.h"
 #include "syntax_parser.h"
+#include "syntax_tree.h"
 #include "tree_executor_internal.h"
 
 namespace {

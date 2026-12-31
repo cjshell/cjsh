@@ -32,10 +32,12 @@
 
 #include "dash_dialect.h"
 #include "dialect_profile.h"
+#include "grammar_rules.h"
 #include "shell.h"
 #include "shell_dialect.h"
 #include "shell_option.h"
 #include "syntax_parser.h"
+#include "syntax_tree.h"
 #include "test_support.h"
 
 std::unique_ptr<Shell> shell;
