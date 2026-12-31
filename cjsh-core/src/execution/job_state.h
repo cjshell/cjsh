@@ -71,6 +71,7 @@ struct JobControlJob {
     int status{0};       // Most recent stop or terminal wait report.
     int last_status{0};  // Terminal result of the last pipeline member.
     std::vector<int> pipeline_statuses;
+    bool pipefail{false};  // Captured when the pipeline is launched.
     std::shared_ptr<OutputRelayState> output_relay;
     int launch_barrier_fd{-1};
     std::atomic<JobState> state{JobState::RUNNING};

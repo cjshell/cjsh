@@ -180,13 +180,13 @@ long long ArithmeticEvaluator::evaluate(std::string_view expr, FloatingPoint* fl
     if (pos_ >= text_.size()) {
         return 0;
     }
-    if (!floating_) {
-        if (long long simple = 0; evaluate_simple(simple)) {
+    long long simple = 0;
+    if (floating_) {
+        if (evaluate_simple<true>(simple)) {
             return simple;
         }
-        if (long long cached = 0; evaluate_cached_bytecode(expr, cached)) {
-            return cached;
-        }
+    } else if (evaluate_simple<false>(simple) || evaluate_cached_bytecode(expr, simple)) {
+        return simple;
     }
     const Value result = comma(0);
     skip_spaces();
@@ -199,6 +199,7 @@ long long ArithmeticEvaluator::evaluate(std::string_view expr, FloatingPoint* fl
     return result.real ? static_cast<long long>(result.truth()) : result.number;
 }
 
+template <bool floating>
 bool ArithmeticEvaluator::evaluate_simple(long long& result) {
     struct Operand {
         std::string_view name;
@@ -249,6 +250,10 @@ bool ArithmeticEvaluator::evaluate_simple(long long& result) {
                 return true;
             }
         }
+        if constexpr (floating) {
+            // The full parser handles long literals and the Zsh base rules.
+            return false;
+        }
         const auto parsed = std::from_chars(data + at, data + size, out.number);
         if (parsed.ec != std::errc{}) {
             return false;
@@ -260,8 +265,34 @@ bool ArithmeticEvaluator::evaluate_simple(long long& result) {
         return at == size ||
                (!is_valid_identifier_char(data[at]) && data[at] != '#' && data[at] != '@');
     };
-    const auto value = [&](const Operand& item) {
-        return item.name.empty() ? item.number : read(item.name);
+    const auto value = [&](const Operand& item, Op op = Op::None) {
+        if constexpr (floating) {
+            return item.name.empty() ? Value{item.number, {}} : read_floating(item.name, op);
+        } else {
+            return item.name.empty() ? item.number : read(item.name);
+        }
+    };
+    const auto finish = [&](const auto& answer) {
+        if constexpr (floating) {
+            floating_->result = answer.real;
+            result = answer.real ? static_cast<long long>(answer.truth()) : answer.number;
+        } else {
+            result = answer;
+        }
+        pos_ = at;
+        return true;
+    };
+    const auto update = [&](const Operand& target, bool inc, bool prefix) {
+        const auto original = value(target, inc ? Op::Inc : Op::Dec);
+        if constexpr (floating) {
+            const auto next = combine(inc ? Op::Add : Op::Sub, original, {1, {}});
+            store(target.name, next);
+            return finish(prefix ? next : original);
+        } else {
+            const auto next = inc ? wrap_add(original, 1) : wrap_sub(original, 1);
+            write(target.name, next);
+            return finish(prefix ? next : original);
+        }
     };
 
     if (at + 2 < size &&
@@ -273,12 +304,7 @@ bool ArithmeticEvaluator::evaluate_simple(long long& result) {
         if (operand(target) && !target.name.empty()) {
             spaces();
             if (at == size) {
-                const long long updated =
-                    inc ? wrap_add(read(target.name), 1) : wrap_sub(read(target.name), 1);
-                write(target.name, updated);
-                result = updated;
-                pos_ = at;
-                return true;
+                return update(target, inc, true);
             }
         }
         return false;
@@ -290,9 +316,7 @@ bool ArithmeticEvaluator::evaluate_simple(long long& result) {
     }
     spaces();
     if (at == size) {
-        result = value(left);
-        pos_ = at;
-        return true;
+        return finish(value(left));
     }
 
     const char c = data[at];
@@ -303,11 +327,7 @@ bool ArithmeticEvaluator::evaluate_simple(long long& result) {
         at += 2;
         spaces();
         if (at == size) {
-            const long long original = read(left.name);
-            write(left.name, c == '+' ? wrap_add(original, 1) : wrap_sub(original, 1));
-            result = original;
-            pos_ = at;
-            return true;
+            return update(left, c == '+', false);
         }
         return false;
     }
@@ -440,22 +460,32 @@ bool ArithmeticEvaluator::evaluate_simple(long long& result) {
         return false;
     }
 
-    if (op == Op::Assign) {
-        const long long rhs = value(right);
-        write(left.name, rhs);
-        result = rhs;
-        pos_ = at;
-        return true;
+    if constexpr (floating) {
+        Value answer;
+        if (op == Op::Assign) {
+            answer = value(right);
+        } else {
+            const auto lhs = value(left);
+            answer = combine(op, lhs, value(right));
+        }
+        if (compound_assign || op == Op::Assign) {
+            store(left.name, answer);
+        }
+        return finish(answer);
+    } else {
+        if (op == Op::Assign) {
+            const long long rhs = value(right);
+            write(left.name, rhs);
+            return finish(rhs);
+        }
+        const long long a = value(left);
+        const long long b = value(right);
+        const long long computed = apply(op, a, b);
+        if (compound_assign) {
+            write(left.name, computed);
+        }
+        return finish(computed);
     }
-    const long long a = value(left);
-    const long long b = value(right);
-    const long long computed = apply(op, a, b);
-    if (compound_assign) {
-        write(left.name, computed);
-    }
-    result = computed;
-    pos_ = at;
-    return true;
 }
 
 void ArithmeticEvaluator::skip_spaces() {
@@ -1005,21 +1035,24 @@ ArithmeticEvaluator::Value ArithmeticEvaluator::primary(unsigned depth, Op prefi
     }
     // A plain assignment does not read the previous value.
     if (floating_ && skip_ == 0 && peek_op().op != Op::Assign) {
-        Value value{0, name};
-        try {
-            value.number = floating_->read(name, value.real);
-        } catch (const InterpreterError& error) {
-            // Zsh updates the operand even when nounset stops the expression.
-            const auto op = prefix == Op::None ? peek_op().op : prefix;
-            if (error.kind == InterpreterError::Kind::Nounset && (op == Op::Inc || op == Op::Dec)) {
-                write(name, op == Op::Inc ? 1 : -1);
-            }
-            throw;
-        }
-        return value;
+        return read_floating(name, prefix == Op::None ? peek_op().op : prefix);
     }
     const long long value = peek_op().op == Op::Assign ? 0 : read(name);
     return {value, name};
+}
+
+ArithmeticEvaluator::Value ArithmeticEvaluator::read_floating(std::string_view name, Op op) {
+    Value value{0, name};
+    try {
+        value.number = floating_->read(name, value.real);
+    } catch (const InterpreterError& error) {
+        // Zsh updates the operand even when nounset stops the expression.
+        if (error.kind == InterpreterError::Kind::Nounset && (op == Op::Inc || op == Op::Dec)) {
+            write(name, op == Op::Inc ? 1 : -1);
+        }
+        throw;
+    }
+    return value;
 }
 
 ArithmeticEvaluator::Value ArithmeticEvaluator::call_function(unsigned depth,

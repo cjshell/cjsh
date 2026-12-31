@@ -44,6 +44,7 @@
 #include <array>
 #include <cctype>
 #include <climits>
+#include <cstddef>
 #include <cstdint>
 #include <cstdlib>
 #include <cwchar>
@@ -660,6 +661,10 @@ std::string ParameterExpansionEvaluator::pattern_match_prefix(const std::string&
         return value;
     }
 
+    if (pattern == "?") {
+        return value.substr(string_utils::first_character(value).size());
+    }
+
     // A literal has only one possible match length, for both # and ##.
     if (is_literal_pattern(pattern)) {
         return value.compare(0, pattern.size(), pattern) == 0 ? value.substr(pattern.size())
@@ -724,6 +729,10 @@ std::string ParameterExpansionEvaluator::pattern_match_suffix(const std::string&
         return value;
     }
 
+    if (pattern == "?" &&
+        (MB_CUR_MAX == 1 || string_utils::single_byte_run(value, {}) == value.size())) {
+        return value.substr(0, value.size() - 1);
+    }
     if (is_literal_pattern(pattern)) {
         if (pattern.size() <= value.size() &&
             value.compare(value.size() - pattern.size(), pattern.size(), pattern) == 0) {
@@ -840,6 +849,54 @@ std::string ParameterExpansionEvaluator::remove_pattern(const std::string& value
         }
     }
     return string_utils::join_strings(fields, " ");
+}
+
+std::string ParameterExpansionEvaluator::replace_literal(const std::string& value,
+                                                         std::string_view pattern,
+                                                         std::string_view replacement,
+                                                         bool global) {
+    if (pattern.empty()) {
+        return value;
+    }
+    size_t hit = pattern.size() == 1 ? value.find(pattern.front()) : value.find(pattern);
+    if (hit == std::string::npos) {
+        return value;
+    }
+    if (global && pattern.size() == 1 && replacement.size() <= 1) {
+        std::string result = value;
+        const auto first = result.begin() + static_cast<std::ptrdiff_t>(hit);
+        if (replacement.empty()) {
+            result.erase(std::remove(first, result.end(), pattern.front()), result.end());
+        } else {
+            std::replace(first, result.end(), pattern.front(), replacement.front());
+        }
+        return result;
+    }
+
+    std::string result;
+    result.reserve(value.size() + replacement.size());
+    size_t cursor = 0;
+    do {
+        if (cursor != hit) {
+            result.append(value, cursor, hit - cursor);
+        }
+        if (replacement.size() == 1) {
+            result.push_back(replacement.front());
+        } else {
+            result.append(replacement);
+        }
+        cursor = hit + pattern.size();
+        if (!global || cursor == value.size()) {
+            break;
+        }
+        // Check adjacent matches before we search for the next occurrence.
+        hit =
+            value[cursor] == pattern.front() && value.compare(cursor, pattern.size(), pattern) == 0
+                ? cursor
+                : value.find(pattern, cursor + 1);
+    } while (hit != std::string::npos);
+    result.append(value, cursor, std::string::npos);
+    return result;
 }
 
 std::string ParameterExpansionEvaluator::pattern_substitute(const std::string& value,
@@ -996,6 +1053,12 @@ std::string ParameterExpansionEvaluator::pattern_substitute(const std::string& v
         return result;
     }
 
+    if (!nocasematch && !anchor_prefix && !anchor_suffix && occurrence == 1 &&
+        (!patsub_enabled || replacement.find_first_of("&\x1F") == std::string::npos) &&
+        is_literal_pattern(pattern)) {
+        return replace_literal(value, pattern, replacement, global);
+    }
+
     const std::string match_value = nocasematch ? string_utils::to_lower_copy(value) : value;
     const std::string match_pattern = nocasematch ? string_utils::to_lower_copy(pattern) : pattern;
     const bool literal_pattern = is_literal_pattern(match_pattern);
@@ -1029,34 +1092,6 @@ std::string ParameterExpansionEvaluator::pattern_substitute(const std::string& v
     // Quoted, escaped and glob patterns still use the matcher. A plain literal
     // has only one possible match length, so there is no need to try substrings.
     if (literal_pattern) {
-        if (occurrence == 1 && !nocasematch && !patsub_enabled && global && pattern.size() == 1) {
-            const char target = pattern[0];
-            size_t first = value.find(target);
-            if (first == std::string::npos) {
-                return value;
-            }
-            if (replacement.empty()) {
-                std::string filtered;
-                filtered.reserve(value.size());
-                filtered.append(value, 0, first);
-                for (size_t i = first + 1; i < value.size(); ++i) {
-                    if (value[i] != target) {
-                        filtered.push_back(value[i]);
-                    }
-                }
-                return filtered;
-            }
-            if (replacement.size() == 1) {
-                const char rep = replacement[0];
-                std::string replaced = value;
-                for (size_t i = first; i < replaced.size(); ++i) {
-                    if (replaced[i] == target) {
-                        replaced[i] = rep;
-                    }
-                }
-                return replaced;
-            }
-        }
         size_t pos = match_value.find(match_pattern);
         while (pos != std::string::npos && occurrence > 1) {
             --occurrence;
@@ -1265,8 +1300,13 @@ bool ParameterExpansionEvaluator::try_evaluate_substring(const std::string& para
         return true;
     }
 
-    const auto offsets = string_utils::character_offsets(var_value);
-    const auto value_len = static_cast<long>(offsets.size() - 1);
+    // Negative indices need the character count. Single-byte text already uses byte indices.
+    std::vector<size_t> offsets;
+    if (MB_CUR_MAX > 1 && string_utils::single_byte_run(var_value, {}) != var_value.size()) {
+        offsets = string_utils::character_offsets(var_value);
+    }
+    const auto value_len =
+        static_cast<long>(offsets.empty() ? var_value.size() : offsets.size() - 1);
     long start = offset_value < 0 ? value_len + offset_value : offset_value;
     if (config::active_profile().expansion) {
         start = std::max(0L, start);
@@ -1289,8 +1329,9 @@ bool ParameterExpansionEvaluator::try_evaluate_substring(const std::string& para
             throw ArithmeticError(std::to_string(length_value) + ": substring expression < 0");
         }
     }
-    const size_t first_byte = offsets[static_cast<size_t>(start)];
-    result = var_value.substr(first_byte, offsets[static_cast<size_t>(end)] - first_byte);
+    const auto byte_index = [&](size_t index) { return offsets.empty() ? index : offsets[index]; };
+    const size_t first_byte = byte_index(static_cast<size_t>(start));
+    result = var_value.substr(first_byte, byte_index(static_cast<size_t>(end)) - first_byte);
     return true;
 }
 
@@ -1302,22 +1343,29 @@ std::string ParameterExpansionEvaluator::case_convert(const std::string& value,
     }
 
     const std::string effective_pattern = pattern.empty() ? "?" : pattern;
-    const auto offsets = string_utils::character_offsets(value);
     std::string result;
     result.reserve(value.size());
-    for (size_t i = 0; i + 1 < offsets.size(); ++i) {
-        const auto character = value.substr(offsets[i], offsets[i + 1] - offsets[i]);
-        const bool selected =
-            (all_chars || i == 0) && matches_pattern(character, effective_pattern);
-        if (!selected) {
-            result += character;
+    std::mbstate_t state{};
+    std::string_view rest(value);
+    while (!rest.empty()) {
+        if (!all_chars && rest.size() != value.size()) {
+            result.append(rest);
+            break;
+        }
+        const auto character = rest.substr(0, string_utils::character_length(rest, state));
+        rest.remove_prefix(character.size());
+        const auto byte = static_cast<unsigned char>(character.front());
+        const bool ascii = character.size() == 1 && byte < 128;
+        if ((!ascii || effective_pattern != "?") &&
+            !matches_pattern(std::string(character), effective_pattern)) {
+            result.append(character);
             continue;
         }
 
         std::mbstate_t input_state{};
-        wchar_t wide = 0;
+        wchar_t wide = static_cast<wchar_t>(byte);
         const size_t consumed =
-            std::mbrtowc(&wide, character.data(), character.size(), &input_state);
+            ascii ? 1 : std::mbrtowc(&wide, character.data(), character.size(), &input_state);
         if (consumed == static_cast<size_t>(-1) || consumed == static_cast<size_t>(-2) ||
             consumed == 0) {
             for (const unsigned char ch : character) {
@@ -1333,6 +1381,10 @@ std::string ParameterExpansionEvaluator::case_convert(const std::string& value,
                            (change == CaseChange::Toggle && std::iswupper(wide_character) == 0);
         const wchar_t converted = static_cast<wchar_t>(upper ? std::towupper(wide_character)
                                                              : std::towlower(wide_character));
+        if (ascii && static_cast<wint_t>(converted) < 128) {
+            result += static_cast<char>(converted);
+            continue;
+        }
         char buffer[MB_LEN_MAX];
         std::mbstate_t output_state{};
         const size_t written = std::wcrtomb(buffer, converted, &output_state);

@@ -2006,10 +2006,22 @@ static bool test_line_wrapping_calculations(void) {
     rowcol_t wide = {0};
     (void)sbuf_get_rc_at_pos(sb, 10, 0, 0, true, 7, &wide);
     rowcol_t shrink = {0};
-    (void)sbuf_get_wrapped_rc_at_pos(sb, 10, 5, 0, 0, true, 7, &shrink);
+    (void)sbuf_get_wrapped_rc_at_pos(sb, 10, 5, 0, 0, true, 0, 7, &shrink);
     EXPECT_TRUE(shrink.row >= wide.row, "shrinking the terminal should not decrease row index");
     EXPECT_TRUE(shrink.col >= 0 && shrink.col < 5,
                 "shrinking the terminal should recompute wrapped columns");
+
+    sbuf_replace(sb, "");
+    ssize_t reflow_rows = sbuf_get_wrapped_rc_at_pos(sb, 32, 17, 17, 2, 1, 0, 0, &rc);
+    EXPECT_TRUE(reflow_rows == 1 && rc.row == 0 && rc.col == 16,
+                "a full prompt should keep the cursor on its last cell until text wraps");
+    sbuf_replace(sb, "abc");
+    reflow_rows = sbuf_get_wrapped_rc_at_pos(sb, 32, 7, 17, 2, 1, 0, 2, &rc);
+    EXPECT_TRUE(reflow_rows == 3 && rc.row == 2 && rc.col == 5,
+                "reflow should count every row of a prompt wider than the terminal");
+    reflow_rows = sbuf_get_wrapped_rc_at_pos(sb, 32, 9, 15, 2, 1, 1, 2, &rc);
+    EXPECT_TRUE(reflow_rows == 3 && rc.row == 2 && rc.col == 0,
+                "reflow should include the cell before a double-width prompt character");
 
     const struct {
         const char* input;
@@ -2037,7 +2049,7 @@ static bool test_line_wrapping_calculations(void) {
     }
 
     sbuf_replace(sb, "12345678x");
-    ssize_t resized_rows = sbuf_get_wrapped_rc_at_pos(sb, 10, 8, 2, 3, false, sbuf_len(sb), &rc);
+    ssize_t resized_rows = sbuf_get_wrapped_rc_at_pos(sb, 10, 8, 2, 3, false, 0, sbuf_len(sb), &rc);
     EXPECT_TRUE(resized_rows == 3 && rc.row == 2 && rc.col == 4,
                 "resize should count full-width rows without adding a hidden marker");
 
@@ -2061,7 +2073,7 @@ static bool test_line_wrapping_calculations(void) {
     }
 
     sbuf_replace(sb, "1234567x");
-    resized_rows = sbuf_get_wrapped_rc_at_pos(sb, 10, 10, 2, 3, true, sbuf_len(sb), &rc);
+    resized_rows = sbuf_get_wrapped_rc_at_pos(sb, 10, 10, 2, 3, true, 0, sbuf_len(sb), &rc);
     EXPECT_TRUE(resized_rows == 2 && rc.row == 1 && rc.col == 4,
                 "a marker in the final column should not count as a hard wrap");
 
@@ -2074,7 +2086,7 @@ static bool test_line_wrapping_calculations(void) {
         EXPECT_TRUE(sbuf_get_pos_at_rc(sb, 10, 2, 3, 2, rc.row, rc.col) == pos,
                     "wide marker row/column lookup should round-trip character positions");
     }
-    resized_rows = sbuf_get_wrapped_rc_at_pos(sb, 10, 9, 2, 3, 2, sbuf_len(sb), &rc);
+    resized_rows = sbuf_get_wrapped_rc_at_pos(sb, 10, 9, 2, 3, 2, 0, sbuf_len(sb), &rc);
     EXPECT_TRUE(resized_rows == 3 && rc.row == 2 && rc.col == 4,
                 "resize should account for a wide marker that no longer fits its old row");
 

@@ -280,6 +280,10 @@ set -o pipefail # a pipeline fails if any stage fails
 trap 'echo "failed with $?" >&2' ERR
 ```
 
+For a background pipeline, `wait "$!"` reports the rightmost nonzero stage status
+if `pipefail` was enabled when the pipeline was launched. Launching the pipeline
+still returns success immediately.
+
 The `ERR` trap runs where `set -e` would stop, and is inherited by functions and subshells only
 with `set -E`. It does not run for `if`/`while`/`until` conditions, commands before the final one in
 `&&`/`||` lists, or commands after `!`. `--posix` rejects `trap ... ERR` and `set -E`.

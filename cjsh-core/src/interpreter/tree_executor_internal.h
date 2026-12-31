@@ -184,6 +184,10 @@ inline bool extract_plain_param_name(const syntax::WordPart& part, std::string_v
 
 // Built-in dynamic variables that are always set even under set -u.
 inline bool is_dynamic_parameter(std::string_view name) {
+    const auto& profile = config::active_profile();
+    if (!profile.may_be_dynamic(name)) {
+        return false;
+    }
     if (name == "PPID" || name == "LINENO" || name == "OPTIND") {
         return true;
     }
@@ -195,9 +199,21 @@ inline bool is_dynamic_parameter(std::string_view name) {
         return policy.variables.dynamic_random;
     }
 
-    const auto* params = config::active_profile().parameters;
+    const auto* params = profile.parameters;
     return name == "SECONDS" || name == "HISTCMD" || name == "UID" || name == "EUID" ||
            name == "OSTYPE" || name == "MACHTYPE" || (params && params->dynamic(name));
+}
+
+// A stored scalar needs no array or expansion operators. Other parameters use the full evaluator.
+inline const std::string* plain_parameter_value(const VariableManager& variables,
+                                                const syntax::WordPart& part,
+                                                std::string_view source) {
+    std::string_view name;
+    if (!extract_plain_param_name(part, source, name) || is_dynamic_parameter(name)) {
+        return nullptr;
+    }
+    const auto lookup = variables.find_plain_scalar_ptr(std::string(name));
+    return lookup.resolved ? lookup.value : nullptr;
 }
 
 struct TildePrefix {

@@ -602,11 +602,16 @@ std::optional<std::string>* VariableManager::hidden_export(const std::string& na
     return nullptr;
 }
 
-void VariableManager::store_global_scalar(const std::string& name, const std::string& stored) {
+void VariableManager::store_global_scalar(const std::string& name, const std::string& value,
+                                          bool append) {
     if (shell) {
         (void)global_declared_unset.erase(name);
-        auto& env_vars = cjsh_env::env_vars();
-        env_vars[name] = stored;
+        auto& stored = cjsh_env::env_vars()[name];
+        if (append) {
+            stored.append(value);
+        } else {
+            stored = value;
+        }
         sync_prompt_peer(name, stored);
         if (name == "PATH") {
             cjsh_filesystem::reset_path_hash();
@@ -720,48 +725,6 @@ bool VariableManager::assign_variable(const std::string& target, const std::stri
     }
 
     return assign_scalar_in_frame(parsed.name, value, append, frame);
-}
-
-bool VariableManager::append_to_variable(const std::string& target, std::string_view suffix) {
-    if (config::active_profile().parameter_tie || !parameter_ties_.empty()) {
-        return assign_variable(target, std::string(suffix), true);
-    }
-    if (!has_any_nameref() && is_valid_identifier(target) && shell &&
-        local_variable_stack.empty() && global_associative_array_variables.empty() &&
-        global_array_variables.empty() && global_variable_attributes.empty() &&
-        !is_assignable_dynamic_scalar(target) && !config::is_terminal_dimension(target)) {
-        auto& env_vars = cjsh_env::env_vars();
-        const auto it = env_vars.find(target);
-        if (it != env_vars.end()) {
-            it->second.append(suffix);
-            if (target == "PATH") {
-                cjsh_filesystem::reset_path_hash();
-            }
-            cjsh_env::mirror_set_to_process_env(target, it->second);
-            record_global_variable_write(target);
-            return true;
-        }
-    }
-    std::string resolved_target = resolve_nameref_reference(target);
-    ParsedArrayReference parsed;
-    if (!parse_array_reference(resolved_target, parsed) || parsed.has_index || !shell ||
-        is_local_variable(parsed.name) || get_global_associative_array(parsed.name) != nullptr ||
-        get_global_array(parsed.name) != nullptr || !has_global_scalar_binding(parsed.name) ||
-        attributes_for_frame(parsed.name, local_variable_stack.size()) != AttrNone ||
-        is_assignable_dynamic_scalar(parsed.name)) {
-        return assign_variable(target, std::string(suffix), true);
-    }
-    auto& value = cjsh_env::env_vars()[parsed.name];
-    value.append(suffix);
-    if (parsed.name == "PATH") {
-        cjsh_filesystem::reset_path_hash();
-    }
-    cjsh_env::mirror_set_to_process_env(parsed.name, value);
-    if (!global_nameref_variables.empty()) {
-        (void)global_nameref_variables.erase(parsed.name);
-    }
-    record_global_variable_write(parsed.name);
-    return true;
 }
 
 bool VariableManager::assign_global_variable(const std::string& target, const std::string& value,
@@ -1235,14 +1198,26 @@ bool VariableManager::in_function_scope() const {
 
 VariableManager::ScalarLookupView VariableManager::find_plain_scalar_ptr(
     const std::string& name) const {
-    if (is_line_number(name) || is_dynamic_scalar(name) || is_dynamic_array(name) ||
+    const auto& profile = config::active_profile();
+    if ((profile.may_be_dynamic(name) &&
+         (is_line_number(name) || is_dynamic_scalar(name) || is_dynamic_array(name))) ||
         has_any_nameref() ||
-        (config::active_profile().editor && shell && shell->dialect_editor().has_parameter(name)) ||
-        (config::dialect_policy().variables.typeset_attributes &&
-         (is_indexed_array(name) || is_associative_array(name) ||
-          (get_variable_attributes(name) &
-           (AttrLowercase | AttrUppercase | AttrInteger | AttrJustify)) != 0))) {
+        (profile.editor && shell && shell->dialect_editor().has_parameter(name))) {
         return {};
+    }
+    if (profile.policy.variables.typeset_attributes) {
+        // The name cannot be a reference. Inspect its frame once for arrays and formatting.
+        const size_t frame = find_local_frame(name);
+        const bool local = frame < local_variable_stack.size();
+        const auto& indexed = local ? local_array_stack[frame] : global_array_variables;
+        const auto& associative =
+            local ? local_associative_array_stack[frame] : global_associative_array_variables;
+        if ((!local && profile.parameter_tie && special_array(name)) || indexed.count(name) ||
+            associative.count(name) || (!local && module_association(name)) ||
+            (attributes_for_frame(name, frame) &
+             (AttrLowercase | AttrUppercase | AttrInteger | AttrJustify)) != 0) {
+            return {};
+        }
     }
     for (size_t depth = local_variable_stack.size(); depth > 0; --depth) {
         const size_t frame = depth - 1;
@@ -1294,11 +1269,14 @@ VariableManager::ScalarLookupView VariableManager::find_plain_scalar_ptr(
 }
 
 bool VariableManager::assign_numeric_variable(const std::string& name, long long value) {
-    if (parameter_tie(name) ||
-        (config::active_profile().editor && shell && shell->dialect_editor().has_parameter(name))) {
+    const auto& profile = config::active_profile();
+    if (((profile.parameter_tie || !parameter_ties_.empty()) && parameter_tie(name)) ||
+        (profile.editor && shell && shell->dialect_editor().has_parameter(name))) {
         return assign_variable(name, std::to_string(value));
     }
-    if (config::dialect_policy().variables.typeset_attributes && is_valid_identifier(name) &&
+    // A stored scalar already has a type. Only arrays and new parameters need integer declarations.
+    if (profile.policy.variables.typeset_attributes && is_valid_identifier(name) &&
+        !find_plain_scalar_ptr(name).value &&
         (is_indexed_array(name) || is_associative_array(name) ||
          (!variable_is_set(name) && !is_declared_unset(name)))) {
         if (!assign_variable(name, std::to_string(value))) {
@@ -1318,7 +1296,7 @@ bool VariableManager::assign_numeric_variable(const std::string& name, long long
     const size_t length =
         (ec == std::errc{}) ? static_cast<size_t>(ptr - buffer) : static_cast<size_t>(0);
     if (ec == std::errc{} && !has_any_nameref() && is_valid_identifier(name) &&
-        !is_dynamic_scalar(name)) {
+        (!profile.may_be_dynamic(name) || !is_dynamic_scalar(name))) {
         if (!local_variable_stack.empty()) {
             const size_t frame = find_local_frame(name);
             if (frame < local_variable_stack.size()) {
@@ -1821,16 +1799,19 @@ bool VariableManager::assign_scalar_in_frame(const std::string& name, const std:
         shell->dialect_editor().has_parameter(name)) {
         return shell->dialect_editor().assign(name, value, append);
     }
-    if (frame == local_variable_stack.size() && module_association(name)) {
+    if (config::active_profile().modules && frame == local_variable_stack.size() &&
+        module_association(name)) {
         throw InterpreterError(name + ": cannot assign a scalar to a special association",
                                InterpreterError::Kind::ListAbort);
     }
     if (config::dialect_policy().variables.positional_parameters && name == "argv") {
         return assign_array_literal(name, {{value, std::nullopt, false}}, append);
     }
-    if (const auto tie = parameter_tie(name, frame)) {
-        assign_parameter_tie(*tie, frame, name, value, append);
-        return true;
+    if (config::active_profile().parameter_tie || !parameter_ties_.empty()) {
+        if (const auto tie = parameter_tie(name, frame)) {
+            assign_parameter_tie(*tie, frame, name, value, append);
+            return true;
+        }
     }
     if (config::dialect_policy().variables.dense_arrays && !append &&
         remove_array_binding(name, frame)) {
@@ -1840,7 +1821,8 @@ bool VariableManager::assign_scalar_in_frame(const std::string& name, const std:
             clear_export(name, true);
         }
     }
-    if (frame >= local_variable_stack.size() && is_assignable_dynamic_scalar(name)) {
+    if (frame >= local_variable_stack.size() && config::active_profile().may_be_dynamic(name) &&
+        is_assignable_dynamic_scalar(name)) {
         const std::string current = append ? *read_dynamic_scalar(name) : std::string{};
         const std::string final_val = transform_assigned_value(name, frame, current, value, append);
         set_environment_variable(name, final_val);
@@ -1849,8 +1831,16 @@ bool VariableManager::assign_scalar_in_frame(const std::string& name, const std:
     if (frame < local_variable_stack.size()) {
         auto& scalars = local_variable_stack[frame];
         if (const auto it = scalars.find(name); it != scalars.end()) {
-            const std::string current = it->second ? *it->second : std::string{};
-            it->second = transform_scalar(name, frame, current, value, append);
+            if (it->second && attributes_for_frame(name, frame) == AttrNone) {
+                if (append) {
+                    it->second->append(value);
+                } else {
+                    *it->second = value;
+                }
+            } else {
+                const std::string current = it->second ? *it->second : std::string{};
+                it->second = transform_scalar(name, frame, current, value, append);
+            }
             sync_prompt_peer(name, *it->second);
             if (name == "PATH") {
                 cjsh_filesystem::reset_path_hash();
@@ -1899,8 +1889,13 @@ bool VariableManager::assign_scalar_in_frame(const std::string& name, const std:
     if (shell) {
         auto& env_vars = cjsh_env::env_vars();
         if (const auto it = env_vars.find(name); it != env_vars.end()) {
-            store_global_scalar(name,
-                                transform_scalar(name, global_frame, it->second, value, append));
+            // Grow ordinary strings in place. Typed assignments can evaluate expressions.
+            if (attributes_for_frame(name, global_frame) == AttrNone) {
+                store_global_scalar(name, value, append);
+            } else {
+                store_global_scalar(
+                    name, transform_scalar(name, global_frame, it->second, value, append));
+            }
             return true;
         }
     }

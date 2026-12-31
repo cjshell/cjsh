@@ -87,6 +87,17 @@ void VariableManager::set_pipeline_status_array(const std::vector<int>& statuses
         pipestatus_from_executor_ = true;
         return;
     }
+    // Most commands replace one status. Keep its node when no scalar needs removal.
+    if (statuses.size() == 1 && pipestatus_from_executor_ &&
+        !hidden_export(name, local_variable_stack.size())) {
+        const auto it = global_array_variables.find(name);
+        if (it != global_array_variables.end() && it->second.size() == 1 &&
+            it->second.begin()->first == 0 && !cjsh_env::env_vars().count(name) &&
+            !cjsh_env::process_env_may_have(name)) {
+            it->second.begin()->second = std::to_string(statuses.front());
+            return;
+        }
+    }
     auto& array = prepare_indexed_array(name, false, false);
     long long index = 0;
     for (int status : statuses) {
