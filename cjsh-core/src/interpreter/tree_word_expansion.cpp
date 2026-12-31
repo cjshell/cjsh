@@ -431,10 +431,13 @@ std::optional<BraceChoices> mixed_brace_choices(const syntax::Word& word, std::s
     return selected;
 }
 
-std::optional<BraceRange> mixed_brace_range(const syntax::Word& word, std::string_view source) {
+// Return the ranges that open before limit, in order. Only the last one can have several values.
+std::vector<BraceRange> mixed_brace_ranges(const syntax::Word& word, std::string_view source,
+                                           size_t limit) {
+    std::vector<BraceRange> ranges;
     if (!config::dialect_policy().expansion.brace_expansion || word.parts.empty() ||
         !shell->get_shell_option(ShellOption::BraceExpand) || literal_brace_word(word, source)) {
-        return std::nullopt;
+        return ranges;
     }
     ExpansionEngine engine(shell.get());
     std::vector<size_t> opens;
@@ -442,6 +445,7 @@ std::optional<BraceRange> mixed_brace_range(const syntax::Word& word, std::strin
         if (part.kind != syntax::WordPartKind::Literal || !part.generated_text().empty()) {
             continue;
         }
+        size_t literal_begin = part.span.begin;
         for (size_t i = part.span.begin; i < part.span.end; ++i) {
             if (source[i] == '{') {
                 opens.push_back(i);
@@ -453,17 +457,57 @@ std::optional<BraceRange> mixed_brace_range(const syntax::Word& word, std::strin
             const size_t open = opens.back();
             opens.pop_back();
             const std::string_view text = source.substr(open, i - open + 1);
-            if (open < part.span.begin || text.find("..") == std::string_view::npos ||
+            if (open < literal_begin || text.find("..") == std::string_view::npos ||
                 text.find(',') != std::string_view::npos) {
                 continue;
             }
-            const auto values = engine.expand_braces(std::string(text));
-            if (values.size() > 1 || (values.size() == 1 && values.front() != text)) {
-                return BraceRange{open, i, values};
+            auto values = engine.expand_braces(std::string(text));
+            if (values.empty() || (values.size() == 1 && values.front() == text)) {
+                continue;
             }
+            if (open > limit) {
+                return ranges;
+            }
+            ranges.push_back(BraceRange{open, i, std::move(values)});
+            if (ranges.back().values.size() > 1) {
+                return ranges;
+            }
+            // The value of this range cannot be part of another range.
+            literal_begin = i + 1;
         }
     }
-    return std::nullopt;
+    return ranges;
+}
+
+// Replace each range with its only value. Each range is inside one literal part.
+syntax::Word replace_single_ranges(const syntax::Word& word, std::vector<BraceRange> ranges) {
+    syntax::Word result;
+    result.span = word.span;
+    result.parts.reserve(word.parts.size() + (2 * ranges.size()));
+    auto range = ranges.begin();
+    for (const auto& part : word.parts) {
+        size_t begin = part.span.begin;
+        for (; range != ranges.end() && range->open >= begin && range->close < part.span.end;
+             ++range) {
+            if (begin < range->open) {
+                result.parts.push_back(part);
+                result.parts.back().span = {begin, range->open};
+            }
+            syntax::WordPart generated;
+            generated.kind = syntax::WordPartKind::Literal;
+            generated.span = {range->open, range->close + 1};
+            generated.payload = std::move(range->values.front());
+            result.parts.push_back(std::move(generated));
+            begin = range->close + 1;
+        }
+        if (begin == part.span.begin) {
+            result.parts.push_back(part);
+        } else if (begin < part.span.end) {
+            result.parts.push_back(part);
+            result.parts.back().span.begin = begin;
+        }
+    }
+    return result;
 }
 
 bool mixed_brace_within_limits(const syntax::Word& word, std::string_view source) {
@@ -1031,70 +1075,54 @@ void ShellScriptInterpreter::expand_complex_word(const syntax::Word& word, std::
     const bool late_braces =
         config::dialect_policy().expansion.late_braces && !word_has_process_substitution(word);
     if (!late_braces && mixed_brace_within_limits(word, source)) {
-        for (;;) {
-            const auto& current_word = replacement ? *replacement : word;
-            const auto choices = mixed_brace_choices(current_word, source);
-            const auto range = mixed_brace_range(current_word, source);
-            if (range && (!choices || range->open < choices->open)) {
-                if (range->values.size() == 1) {
-                    syntax::Word selected;
-                    append_word_range(selected, current_word, current_word.span.begin, range->open);
-                    syntax::WordPart generated;
-                    generated.kind = syntax::WordPartKind::Literal;
-                    generated.span = {range->open, range->close + 1};
-                    generated.payload = range->values.front();
-                    selected.parts.push_back(std::move(generated));
-                    append_word_range(selected, current_word, range->close + 1,
-                                      current_word.span.end);
-                    selected.span =
-                        selected.parts.empty()
-                            ? syntax::Span{current_word.span.begin, current_word.span.begin}
-                            : syntax::Span{selected.parts.front().span.begin,
-                                           selected.parts.back().span.end};
-                    replacement = std::move(selected);
-                    continue;
-                }
-                for (const auto& value : range->values) {
-                    syntax::Word selected;
-                    append_word_range(selected, current_word, current_word.span.begin, range->open);
-                    syntax::WordPart generated;
-                    generated.kind = syntax::WordPartKind::Literal;
-                    generated.span = {range->open, range->close + 1};
-                    generated.payload = value;
-                    selected.parts.push_back(std::move(generated));
-                    append_word_range(selected, current_word, range->close + 1,
-                                      current_word.span.end);
-                    selected.span =
-                        selected.parts.empty()
-                            ? syntax::Span{current_word.span.begin, current_word.span.begin}
-                            : syntax::Span{selected.parts.front().span.begin,
-                                           selected.parts.back().span.end};
-                    expand_word_fields(selected, source, out, substitutions, pathnames);
-                }
-                return;
+        const auto choices = mixed_brace_choices(word, source);
+        auto ranges =
+            mixed_brace_ranges(word, source, choices ? choices->open : std::string_view::npos);
+        std::optional<BraceRange> range;
+        if (!ranges.empty() && ranges.back().values.size() > 1) {
+            range = std::move(ranges.back());
+            ranges.pop_back();
+        }
+        if (!ranges.empty()) {
+            replacement = replace_single_ranges(word, std::move(ranges));
+        }
+        const auto& current_word = replacement ? *replacement : word;
+        if (range) {
+            for (const auto& value : range->values) {
+                syntax::Word selected;
+                append_word_range(selected, current_word, current_word.span.begin, range->open);
+                syntax::WordPart generated;
+                generated.kind = syntax::WordPartKind::Literal;
+                generated.span = {range->open, range->close + 1};
+                generated.payload = value;
+                selected.parts.push_back(std::move(generated));
+                append_word_range(selected, current_word, range->close + 1, current_word.span.end);
+                selected.span = selected.parts.empty()
+                                    ? syntax::Span{current_word.span.begin, current_word.span.begin}
+                                    : syntax::Span{selected.parts.front().span.begin,
+                                                   selected.parts.back().span.end};
+                expand_word_fields(selected, source, out, substitutions, pathnames);
             }
-            if (choices) {
-                size_t start = choices->open + 1;
-                auto commas = choices->commas;
-                commas.push_back(choices->close);
-                for (const size_t end : commas) {
-                    syntax::Word selected;
-                    append_word_range(selected, current_word, current_word.span.begin,
-                                      choices->open);
-                    append_word_range(selected, current_word, start, end);
-                    append_word_range(selected, current_word, choices->close + 1,
-                                      current_word.span.end);
-                    selected.span =
-                        selected.parts.empty()
-                            ? syntax::Span{current_word.span.begin, current_word.span.begin}
-                            : syntax::Span{selected.parts.front().span.begin,
-                                           selected.parts.back().span.end};
-                    expand_word_fields(selected, source, out, substitutions, pathnames);
-                    start = end + 1;
-                }
-                return;
+            return;
+        }
+        if (choices) {
+            size_t start = choices->open + 1;
+            auto commas = choices->commas;
+            commas.push_back(choices->close);
+            for (const size_t end : commas) {
+                syntax::Word selected;
+                append_word_range(selected, current_word, current_word.span.begin, choices->open);
+                append_word_range(selected, current_word, start, end);
+                append_word_range(selected, current_word, choices->close + 1,
+                                  current_word.span.end);
+                selected.span = selected.parts.empty()
+                                    ? syntax::Span{current_word.span.begin, current_word.span.begin}
+                                    : syntax::Span{selected.parts.front().span.begin,
+                                                   selected.parts.back().span.end};
+                expand_word_fields(selected, source, out, substitutions, pathnames);
+                start = end + 1;
             }
-            break;
+            return;
         }
     }
     const syntax::Word& expanded_word = replacement ? *replacement : word;
