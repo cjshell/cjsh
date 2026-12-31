@@ -55,7 +55,7 @@
       "inherits": "base",
       "cacheVariables": {
         "CMAKE_BUILD_TYPE": "Release",
-        "CJSH_DIALECTS": "cjsh;posix;bash;zsh",
+        "CJSH_DIALECTS": "AUTO",
         "CJSH_REQUIRE_CONFORMANCE": "ON"
       }
     },

@@ -36,7 +36,7 @@ file(
     "${CMAKE_CURRENT_SOURCE_DIR}/src/*.h"
 )
 
-set(CJSH_DIALECTS "all" CACHE STRING "Build all dialects or a semicolon-separated list of dialect names")
+set(CJSH_DIALECTS "AUTO" CACHE STRING "Select AUTO, all, or a semicolon-separated list of dialect names")
 include("${PROJECT_SOURCE_DIR}/cmake/CJSHDialects.cmake")
 set(dialect_inputs ${CJSH_ALL_CPP} ${CJSH_ALL_HEADERS})
 cjsh_select_dialects()

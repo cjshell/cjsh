@@ -483,7 +483,8 @@ class DevSetupTests(unittest.TestCase):
 
             write_executable(bin_dir / "clang-format-23", "#!/bin/sh\necho 'clang-format version 23.0.1'\n")
             write_executable(bin_dir / "clang-tidy-23", "#!/bin/sh\necho 'LLVM version 23.0.1'\n")
-            write_executable(bin_dir / "cmake", "#!/bin/sh\nexit 0\n")
+            cmake_args = root / "cmake-args.txt"
+            write_executable(bin_dir / "cmake", f'#!/bin/sh\nprintf "%s\\n" "$*" >> "{cmake_args}"\n')
             write_executable(bin_dir / "ctest", "#!/bin/sh\nexit 0\n")
             log_file = root / "lint-args.txt"
             write_executable(
@@ -499,6 +500,8 @@ class DevSetupTests(unittest.TestCase):
                 text=True,
             )
             self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+            configure = cmake_args.read_text(encoding="utf-8").splitlines()[0]
+            self.assertIn("-DCJSH_DIALECTS=all", configure.split())
             args = log_file.read_text(encoding="utf-8").splitlines()
             self.assertIn("--clang-format", args)
             self.assertIn(str(bin_dir / "clang-format-23"), args)

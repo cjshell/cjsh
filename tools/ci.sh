@@ -64,7 +64,7 @@ if ! find_llvm23; then
     fi
 fi
 
-configure_args=(--preset release)
+configure_args=(--preset release -DCJSH_DIALECTS=all)
 common=$(git rev-parse --path-format=absolute --git-common-dir 2>/dev/null || true)
 add_checkout() {
     local option=$1 checkout="${common%/.git}/build/conformance/$2"

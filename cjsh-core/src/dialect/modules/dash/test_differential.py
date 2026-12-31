@@ -29,8 +29,8 @@
 
 """Run comparisons with the reference version when the host provides it."""
 
+import argparse
 import os
-from functools import partial
 from pathlib import Path
 import shutil
 import subprocess
@@ -57,45 +57,65 @@ def reference_shell():
     return None
 
 
-def compare_scripts(binary, reference):
-    if not differential.SANITIZERS:
-        return differential.compare(binary, reference)
-    scripts = differential.collect_cases()
-    for name in LOW_DESCRIPTOR_LIMITS:
-        del scripts[name]
-    failures, total = differential.compare(binary, reference, cases=scripts)
-    failed, count = differential.compare(binary, reference, modes=["syntax"], cases=LOW_DESCRIPTOR_LIMITS)
-    return failures + failed, total + count
+SUITES = {
+    "stream": stream_input.compare,
+    "arithmetic": arithmetic.compare,
+    "fields": field_matrix.compare,
+    "read": read_fields.compare,
+}
+GROUPS = (*differential.MODES, "startup", *SUITES)
 
 
-def main(binary):
+def compare_group(binary, reference, group):
+    skipped = 0
+    if group in differential.MODES:
+        scripts = differential.collect_cases()
+        if differential.SANITIZERS and group != "syntax":
+            for name in LOW_DESCRIPTOR_LIMITS:
+                del scripts[name]
+            skipped = len(LOW_DESCRIPTOR_LIMITS)
+        failed, count = differential.compare(binary, reference, cases=scripts, modes=[group])
+    elif group == "startup":
+        invocations = [name for name, case in startup.CASES.items()
+                       if not differential.needs_descriptors(case.descriptor_limit)]
+        skipped = len(startup.CASES) - len(invocations)
+        failed, count = startup.compare_all(binary, reference, names=invocations)
+    else:
+        failed, count = SUITES[group](binary, reference)
+    return failed, count, skipped
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("binary", type=Path)
+    parser.add_argument("group", choices=GROUPS, nargs="?")
+    args = parser.parse_args()
+    binary = args.binary.resolve()
+    if Path(__file__).with_suffix(".groups").read_text().splitlines() != list(GROUPS):
+        raise AssertionError("List each comparison group once in test_differential.groups.")
     reference = reference_shell()
     if reference is None:
-        print("SKIP Set CJSH_DASH_REFERENCE to the Dash 0.5.12-6ubuntu5 executable.")
+        message = "Set CJSH_DASH_REFERENCE to the Dash 0.5.12-6ubuntu5 executable."
+        if os.environ.get("CJSH_REQUIRE_DIALECT_REFERENCES") == "1":
+            raise SystemExit(message)
+        print("SKIP", message)
         return 77
     differential.check_reference(binary, reference)
-    print(f"Reference executable {reference}")
-    invocations = [name for name, case in startup.CASES.items()
-                   if not differential.needs_descriptors(case.descriptor_limit)]
-    skipped = len(startup.CASES) - len(invocations)
-    if differential.SANITIZERS:
-        skipped += len(LOW_DESCRIPTOR_LIMITS) * (len(differential.MODES) - 1)
-        print(f"SKIP {skipped} executions leave too few descriptors for sanitizers.")
-    failures = total = 0
-    for label, suite in (("Script and mode pairs", compare_scripts),
-                         ("Startup invocations", partial(startup.compare_all, names=invocations)),
-                         ("Streaming input", stream_input.compare),
-                         ("Arithmetic expressions", arithmetic.compare),
-                         ("Field splitting combinations", field_matrix.compare),
-                         ("Read inputs and destinations", read_fields.compare)):
-        failed, count = suite(binary, reference)
-        print(label, end="  ")
+    print(f"Reference executable {reference}", flush=True)
+    failures = total = skipped = 0
+    groups = (args.group,) if args.group else GROUPS
+    for group in groups:
+        print(group, flush=True)
+        failed, count, omitted = compare_group(binary, reference, group)
+        if omitted:
+            print(f"SKIP {omitted} executions leave too few descriptors for sanitizers.")
         differential.summary(failed, count)
         failures += failed
         total += count
+        skipped += omitted
     print(f"CJSH_TEST_COUNTS passed={total-failures} failed={failures} skipped={skipped}")
     return int(bool(failures))
 
 
 if __name__ == "__main__":
-    sys.exit(main(Path(sys.argv[1]).resolve()))
+    sys.exit(main())

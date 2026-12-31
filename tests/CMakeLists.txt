@@ -86,10 +86,18 @@ foreach(fuzzer IN ITEMS parser validation exec pattern)
     endif()
 endforeach()
 
+function(cjsh_add_module_script module name script)
+    cjsh_add_test(NAME "${name}"
+        COMMAND "${Python3_EXECUTABLE}" -B "${script}" $<TARGET_FILE:cjsh> ${ARGN})
+    set_tests_properties("${name}" PROPERTIES LABELS "${module}" SKIP_RETURN_CODE 77
+        ENVIRONMENT "CJSH_TEST_SANITIZERS=$<OR:$<CONFIG:Debug>,$<BOOL:${CJSH_ENABLE_UBSAN}>>")
+endfunction()
+
 # Exercise the selected modules before registering fixtures that require the full distribution.
 foreach(module IN LISTS CJSH_ENABLED_DIALECTS)
     set(module_dir "${CMAKE_CURRENT_SOURCE_DIR}/../cjsh-core/src/dialect/modules/${module}")
     file(GLOB module_tests CONFIGURE_DEPENDS "${module_dir}/test_*.cpp" "${module_dir}/test_*.py")
+    file(GLOB group_files CONFIGURE_DEPENDS "${module_dir}/test_*.groups")
     foreach(test_file IN LISTS module_tests)
         get_filename_component(suite "${test_file}" NAME_WE)
         string(REGEX REPLACE "^test_" "" suite "${suite}")
@@ -102,13 +110,25 @@ foreach(module IN LISTS CJSH_ENABLED_DIALECTS)
             cjsh_add_test(NAME "${test_name}" COMMAND "${target}")
             set_tests_properties("${test_name}" PROPERTIES LABELS "${module};unit")
         elseif(Python3_Interpreter_FOUND)
-            cjsh_add_test(NAME "${test_name}"
-                COMMAND "${Python3_EXECUTABLE}" -B "${test_file}" $<TARGET_FILE:cjsh>)
-            set_tests_properties("${test_name}" PROPERTIES LABELS "${module}" SKIP_RETURN_CODE 77
-                ENVIRONMENT "CJSH_TEST_SANITIZERS=$<OR:$<CONFIG:Debug>,$<BOOL:${CJSH_ENABLE_UBSAN}>>")
-            if(suite STREQUAL "differential")
-                set_tests_properties("${test_name}" PROPERTIES COST 150)
+            get_filename_component(test_dir "${test_file}" DIRECTORY)
+            set(group_file "${test_dir}/test_${suite}.groups")
+            if(NOT group_file IN_LIST group_files)
+                cjsh_add_module_script("${module}" "${test_name}" "${test_file}")
+                continue()
             endif()
+            set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${group_file}")
+            file(STRINGS "${group_file}" groups)
+            if("${groups}" STREQUAL "")
+                message(FATAL_ERROR "Add at least one test group to ${group_file}.")
+            endif()
+            foreach(group IN LISTS groups)
+                if(NOT group MATCHES "^[a-zA-Z0-9_-]+$")
+                    message(FATAL_ERROR "Invalid test group '${group}' in ${group_file}.")
+                endif()
+                # Expand names such as COMMAND after cjsh_add_test parses its keywords.
+                cjsh_add_module_script("${module}" "${test_name}.${group}" "${test_file}" "$<1:${group}>")
+                set_tests_properties("${test_name}.${group}" PROPERTIES COST 150)
+            endforeach()
         endif()
     endforeach()
 endforeach()
@@ -500,6 +520,7 @@ if(Python3_Interpreter_FOUND)
     cjsh_add_test(NAME time_test_dialect_tests
         COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/core/test_time_test_binaries.py"
                 $<TARGET_FILE:cjsh> "--dialects=${benchmark_dialects}")
+    set_tests_properties(time_test_dialect_tests PROPERTIES RUN_SERIAL TRUE LABELS "timing")
     cjsh_add_test(NAME syntax_regression_tests
         COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/core/test_syntax_regressions.py"
                 $<TARGET_FILE:cjsh> $<TARGET_FILE:syntax_validation_probe>)
