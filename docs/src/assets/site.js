@@ -50,18 +50,131 @@ backToTop.addEventListener("click", () => {
   updateBackToTop()
 })
 
-// The theme colors fade on the body. Other transitions stop during the fade.
-document.querySelector('[data-md-component="palette"]').addEventListener("change", () => {
-  // Material changes this element after the fade starts. Safari then stops the fade. The style sheet sets the color scheme.
-  document.querySelector('meta[name="color-scheme"]')?.remove()
-  document.body.toggleAttribute("data-fading", !reducedMotion.matches)
-}, true)
-document.body.addEventListener("transitionend", ({ target }) => {
-  if (target !== document.body || !target.hasAttribute("data-fading")) return
-  target.removeAttribute("data-fading")
-  // Material reads this color at the start of the fade.
-  document.querySelector('meta[name="theme-color"]').content = getComputedStyle(document.querySelector(".md-header")).backgroundColor
-})
+{
+  const palette = document.querySelector('[data-md-component="palette"]')
+  const paletteInputs = [...palette.querySelectorAll('input[name="__palette"]')]
+  const supportsViewTransition = typeof document.startViewTransition === "function"
+  if (!supportsViewTransition) document.documentElement.toggleAttribute("data-theme-fade", true)
+
+  function updateThemeColor() {
+    document.querySelector('meta[name="theme-color"]').content = getComputedStyle(document.querySelector(".md-header")).backgroundColor
+  }
+
+  let applyingTheme = false
+  let pendingPaletteIndex = null
+  let activeThemeTransition = null
+
+  function applyPalette(index) {
+    const input = paletteInputs[index]
+    if (!input) return
+    applyingTheme = true
+    try {
+      input.checked = true
+      input.dispatchEvent(new Event("change", { bubbles: true }))
+    } finally {
+      applyingTheme = false
+    }
+    updateThemeColor()
+  }
+
+  function transitionTheme(index, button) {
+    const rect = (button ?? palette.querySelector("label:not([hidden])"))?.getBoundingClientRect()
+    const x = rect && rect.width ? rect.left + rect.width / 2 : innerWidth / 2
+    const y = rect && rect.height ? rect.top + rect.height / 2 : innerHeight / 2
+    const maxRadius = Math.hypot(Math.max(x, innerWidth - x), Math.max(y, innerHeight - y))
+    pendingPaletteIndex = index
+    // Material updates this element on change. The style sheet already sets the color scheme.
+    document.querySelector('meta[name="color-scheme"]')?.remove()
+    const transition = document.startViewTransition(() => {
+      applyPalette(index)
+      if (pendingPaletteIndex === index) pendingPaletteIndex = null
+    })
+    activeThemeTransition = transition
+    const clearPending = () => {
+      if (pendingPaletteIndex === index) pendingPaletteIndex = null
+      if (activeThemeTransition === transition) activeThemeTransition = null
+    }
+    transition.finished.then(clearPending, clearPending)
+    transition.ready.then(() => {
+      document.documentElement.animate(
+        {
+          clipPath: [
+            `circle(0px at ${x}px ${y}px)`,
+            `circle(${maxRadius}px at ${x}px ${y}px)`,
+          ],
+        },
+        {
+          duration: 420,
+          easing: "cubic-bezier(0.22, 1, 0.36, 1)",
+          fill: "both",
+          pseudoElement: "::view-transition-new(root)",
+        },
+      )
+    }).catch(() => {})
+  }
+
+  function toggleFromLabel(label) {
+    const targetIndex = pendingPaletteIndex !== null
+      ? (pendingPaletteIndex + 1) % paletteInputs.length
+      : paletteInputs.findIndex(input => input.id === label.htmlFor)
+    if (targetIndex !== -1) transitionTheme(targetIndex, label)
+  }
+
+  // Expand a circular wave from the theme button when the browser supports view transitions.
+  palette.addEventListener("click", event => {
+    const label = event.target.closest("label[for]")
+      ?? (event.target === palette ? palette.querySelector("label:not([hidden])") : null)
+    if (!label || !supportsViewTransition || reducedMotion.matches) return
+    event.preventDefault()
+    toggleFromLabel(label)
+  })
+
+  function isInsideActiveLabel(event) {
+    if (!activeThemeTransition || event.target !== document.documentElement || reducedMotion.matches) return null
+    const label = palette.querySelector("label:not([hidden])")
+    if (!label) return null
+    const rect = label.getBoundingClientRect()
+    if (event.clientX < rect.left || event.clientX > rect.right || event.clientY < rect.top || event.clientY > rect.bottom) return null
+    return label
+  }
+
+  // While a view transition captures snapshots, fast clicks on the button can target the document root.
+  document.addEventListener("mousedown", event => {
+    if (isInsideActiveLabel(event)) event.preventDefault()
+  })
+  document.addEventListener("click", event => {
+    const label = isInsideActiveLabel(event)
+    if (!label) return
+    event.preventDefault()
+    toggleFromLabel(label)
+  })
+
+  palette.addEventListener("change", event => {
+    if (applyingTheme) return
+    // Material changes this element after the fade starts. Safari then stops the fade. The style sheet sets the color scheme.
+    document.querySelector('meta[name="color-scheme"]')?.remove()
+    if (supportsViewTransition && !reducedMotion.matches) {
+      event.stopImmediatePropagation()
+      const targetIndex = pendingPaletteIndex !== null
+        ? (pendingPaletteIndex + 1) % paletteInputs.length
+        : paletteInputs.indexOf(event.target)
+      if (targetIndex !== -1) transitionTheme(targetIndex)
+      return
+    }
+    document.body.toggleAttribute("data-fading", !reducedMotion.matches)
+  }, true)
+
+  palette.addEventListener("change", () => {
+    if (reducedMotion.matches) updateThemeColor()
+  })
+
+  document.body.addEventListener("transitionend", ({ target }) => {
+    if (target !== document.body || !target.hasAttribute("data-fading")) return
+    target.removeAttribute("data-fading")
+    // Material reads this color at the start of the fade.
+    updateThemeColor()
+  })
+}
 
 const showcase = document.querySelector(".showcase")
 if (showcase) {
