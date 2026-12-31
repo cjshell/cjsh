@@ -310,6 +310,77 @@ test('a change between the 3D and the flat playground keeps the session', async 
   await expect(flat).toContainText('flat-carried-2')
 })
 
+test('scrolling in the 3D playground scrolls the focused terminal and zooms only when unfocused', async ({ browserName, page }) => {
+  test.skip(browserName === 'firefox', 'Firefox has no WebGL in the test image.')
+  test.slow() // The browser draws the 3D view without a graphics processor.
+  await setGraphics(page, 'Test GPU', 16)
+  await page.goto('playground/#3d')
+  const monitor = page.frameLocator('.crt iframe')
+  const rows = monitor.locator('.xterm-rows')
+  const screen = monitor.locator('.crt-screen-shell .screen')
+  const loading = page.locator('.loading')
+  await expect(rows).toContainText('help: f1', { timeout: 60_000 })
+  await expect(loading).toBeHidden({ timeout: 60_000 })
+
+  const waitFrames = () => monitor.locator('body').evaluate(() => new Promise(resolve => {
+    requestAnimationFrame(() => requestAnimationFrame(() => requestAnimationFrame(resolve)))
+  }))
+  const cameraDistance = () => monitor.locator('body').evaluate(() => window.__crtCameraState().distance)
+
+  const box = await screen.boundingBox()
+  const centerX = box.x + box.width / 2
+  const centerY = box.y + box.height / 2
+
+  await page.mouse.click(centerX, centerY)
+  await expect(monitor.locator('.screen textarea')).toBeFocused()
+  await page.keyboard.type('i=1; while [ $i -le 80 ]; do echo "SCROLL-$i"; i=$((i + 1)); done')
+  await page.keyboard.press('Enter')
+  await expect(rows).toContainText('SCROLL-80')
+
+  const initialDistance = await cameraDistance()
+
+  // Scrolling over the focused terminal scrolls the terminal without zooming the camera.
+  await page.mouse.move(centerX, centerY)
+  for (let i = 0; i < 4; i++) await page.mouse.wheel(0, -240)
+  await expect(rows).not.toContainText('SCROLL-80')
+  await waitFrames()
+  expect(Math.abs((await cameraDistance()) - initialDistance)).toBeLessThan(0.01)
+
+  // Scrolling back to and past the bottom does not zoom the camera.
+  for (let i = 0; i < 8; i++) await page.mouse.wheel(0, 240)
+  await expect(rows).toContainText('SCROLL-80')
+  await waitFrames()
+  expect(Math.abs((await cameraDistance()) - initialDistance)).toBeLessThan(0.01)
+
+  // Scrolling outside the glass while focused still scrolls the terminal without zooming.
+  await page.mouse.move(120, 420)
+  for (let i = 0; i < 4; i++) await page.mouse.wheel(0, -240)
+  await expect(rows).not.toContainText('SCROLL-80')
+  await waitFrames()
+  expect(Math.abs((await cameraDistance()) - initialDistance)).toBeLessThan(0.01)
+
+  // Clicking outside the monitor unfocuses the terminal so scrolling over the glass zooms the camera.
+  await page.mouse.click(120, 420)
+  await expect(monitor.locator('.screen textarea')).not.toBeFocused()
+  await page.mouse.move(centerX, centerY)
+  const beforeUnfocusedRows = await rows.textContent()
+  await page.mouse.wheel(0, 480)
+  await expect.poll(cameraDistance).toBeGreaterThan(initialDistance + 0.1)
+  const zoomedOutDistance = await cameraDistance()
+  expect(await rows.textContent()).toBe(beforeUnfocusedRows)
+
+  for (let i = 0; i < 3; i++) await page.mouse.wheel(0, -480)
+  await expect.poll(cameraDistance).toBeLessThan(zoomedOutDistance - 0.1)
+  expect(await rows.textContent()).toBe(beforeUnfocusedRows)
+
+  // Scrolling outside the glass while unfocused also zooms the camera.
+  const beforeOutsideZoom = await cameraDistance()
+  await page.mouse.move(120, 420)
+  for (let i = 0; i < 2; i++) await page.mouse.wheel(0, 480)
+  await expect.poll(cameraDistance).toBeGreaterThan(beforeOutsideZoom + 0.1)
+  expect(await rows.textContent()).toBe(beforeUnfocusedRows)
+})
+
 test('the loading screen of the 3D view stays until the shell starts and links to the flat view', async ({ browserName, page }) => {
   test.skip(browserName === 'firefox', 'Firefox has no WebGL in the test image.')
   test.slow()
