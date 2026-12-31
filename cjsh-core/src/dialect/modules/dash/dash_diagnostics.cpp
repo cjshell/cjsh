@@ -51,11 +51,13 @@
 #include "grammar_rules.h"
 #include "interpreter.h"
 #include "interpreter_error.h"
+#include "parser_utils.h"
 #include "prompt.h"
 #include "shell.h"
 #include "shell_dialect.h"
 #include "shell_env.h"
 #include "syntax_parser.h"
+#include "tree_executor_internal.h"
 
 namespace {
 
@@ -66,6 +68,59 @@ bool starts(std::string_view text, std::string_view prefix) {
 bool ends(std::string_view text, std::string_view suffix) {
     return text.size() >= suffix.size() && text.substr(text.size() - suffix.size()) == suffix;
 }
+
+// Dash reads one more character to decide whether these operators continue.
+size_t operator_end(std::string_view source, size_t end, std::string_view op) {
+    if (op == "<" || op == ">" || op == "<<" || op == "|" || op == "&" || op == ";") {
+        while (end < source.size() && source.substr(end, 2) == "\\\n") {
+            end += 2;
+        }
+    }
+    return end;
+}
+
+}  // namespace
+
+// A newline that Dash reads as a parameter operator does not advance its line counter.
+size_t config::dash_ignored_newlines(std::string_view text) {
+    if (text.find('$') == text.npos) {
+        return 0;
+    }
+    const auto joined = cjsh::tree_detail::joined_parameter_source(text);
+    if (joined) {
+        text = joined->text;
+    }
+    if (text.find("${") == text.npos || text.find('\n') == text.npos) {
+        return 0;
+    }
+    size_t skipped = 0;
+    const auto scan = syntax::Parser::scan(text, syntax::current_grammar_rules(), false);
+    size_t nested_end = 0;
+    for (const auto& region : scan.regions) {
+        if (region.kind == syntax::RegionKind::Backquote) {
+            nested_end = std::max(nested_end, region.span.end);
+        }
+        if (region.kind != syntax::RegionKind::Parameter || region.span.begin < nested_end) {
+            continue;
+        }
+        const auto part = text.substr(region.span.begin, region.span.end - region.span.begin);
+        const auto newline = part.find('\n');
+        if (newline == part.npos || !starts(part, "${")) {
+            continue;
+        }
+        auto name = part.substr(2, newline - 2);
+        if (ends(name, ":")) {
+            name.remove_suffix(1);
+        }
+        if (newline == 2 || (posix_parameter_name_end(name) == name.size() &&
+                             (name.size() == 1 || !starts(name, "#")))) {
+            ++skipped;
+        }
+    }
+    return skipped;
+}
+
+namespace {
 
 // The path cache skips directories and files that lack execute permission.
 int search_error(const std::string& name, std::optional<std::string_view> search_path) {
@@ -228,6 +283,21 @@ std::string expected_token(std::string_view expected) {
 
 }  // namespace
 
+size_t config::dash_command_offset(const syntax::Command& command, std::string_view source) {
+    // Dash records the line after it reads the first token, including an assignment.
+    if (command.kind == syntax::CommandKind::Simple) {
+        const auto& words = command.assignments.empty() ? command.words : command.assignments;
+        if (!words.empty() && words.front().span.begin == command.span.begin) {
+            return words.front().span.end;
+        }
+        if (!command.redirections.empty()) {
+            const auto& redirect = command.redirections.front();
+            return operator_end(source, redirect.operator_end, redirect.op);
+        }
+    }
+    return command.span.begin;
+}
+
 int config::dash_command_failure(const std::string& name, int number, bool replace,
                                  std::optional<std::string_view> search_path) {
     const bool search = name.find('/') == std::string::npos;
@@ -315,17 +385,20 @@ bool config::append_dash_message(std::ostream& out, const ErrorInfo& error, std:
     return true;
 }
 
-std::string config::dash_syntax_message(const syntax::SyntaxError& error, std::string_view tail,
-                                        size_t& line) {
+std::string config::dash_syntax_message(const syntax::SyntaxError& error, std::string_view source,
+                                        size_t offset, size_t& line) {
     const std::string_view message = error.what();
     const auto& expected = error.expected();
+    const auto tail = source.substr(offset);
+    const bool at_end =
+        starts(message, "unterminated ") || message == "'case' statement missing 'esac'";
+    // Dash reports the line where it finished reading the unexpected token.
+    const auto end = operator_end(source, offset + error.token_size(), error.token().symbol);
+    const auto rest = at_end ? tail : tail.substr(0, end - offset);
+    line += static_cast<size_t>(std::count(rest.begin(), rest.end(), '\n'));
+    const auto consumed = source.substr(0, offset + rest.size());
+    line = dash_dialect.diagnostics.lines(consumed, line);
     if (starts(message, "unterminated ")) {
-        if (ends(message, " in backquote substitution")) {
-            const auto inner = tail.substr(0, tail.find('`', 1));
-            line = 1 + static_cast<size_t>(std::count(inner.begin(), inner.end(), '\n'));
-        } else {
-            line += static_cast<size_t>(std::count(tail.begin(), tail.end(), '\n'));
-        }
         if (starts(message, "unterminated single quote") ||
             starts(message, "unterminated double quote")) {
             return "Unterminated quoted string";
@@ -341,9 +414,6 @@ std::string config::dash_syntax_message(const syntax::SyntaxError& error, std::s
         }
     }
     if (expected == "a loop variable") {
-        if (starts(message, "unexpected newline")) {
-            ++line;
-        }
         return "Bad for loop variable";
     }
     if (starts(message, "invalid loop variable") || starts(message, "the for (( )) loop")) {
@@ -358,7 +428,6 @@ std::string config::dash_syntax_message(const syntax::SyntaxError& error, std::s
         return "end of file unexpected (expecting \"done\")";
     }
     if (message == "'case' statement missing 'esac'") {
-        line += static_cast<size_t>(std::count(tail.begin(), tail.end(), '\n'));
         return "end of file unexpected (expecting \")\")";
     }
     if (starts(message, "invalid function name")) {
@@ -368,29 +437,24 @@ std::string config::dash_syntax_message(const syntax::SyntaxError& error, std::s
         return "\"(\" unexpected";
     }
     if (starts(message, "unexpected newline")) {
-        ++line;
         return "newline unexpected" + expected_token(expected);
     }
     if (starts(message, "unexpected end of file")) {
         return "end of file unexpected" + expected_token(expected);
     }
-    if (starts(expected, "a word after '") && !tail.empty() &&
-        (tail.front() == '<' || tail.front() == '>')) {
-        return "redirection unexpected";
+    if (error.token().redirection) {
+        return "redirection unexpected" + expected_token(expected);
     }
     if (starts(message, "if missing condition")) {
         return "\"then\" unexpected";
     }
     if (starts(message, "unexpected token '") ||
         message.find(" without matching '") != std::string_view::npos) {
-        const auto begin = message.find('\'') + 1;
-        const auto token = message.substr(begin, message.find('\'', begin) - begin);
-        const bool op = !token.empty() &&
-                        std::string_view(";&|()<>").find(token.front()) != std::string_view::npos;
-        if (!op && !syntax::is_reserved_word(token, config::dash_dialect.grammar)) {
+        const auto& symbol = error.token().symbol;
+        if (symbol.empty()) {
             return "word unexpected" + expected_token(expected);
         }
-        return "\"" + std::string(token) + "\" unexpected" + expected_token(expected);
+        return "\"" + symbol + "\" unexpected" + expected_token(expected);
     }
     return std::string(message);
 }

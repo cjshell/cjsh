@@ -293,7 +293,9 @@ inline size_t count_lines(std::string_view source, size_t begin, size_t end) {
         ++count;
         ptr = static_cast<const char*>(nl) + 1;
     }
-    return count;
+    return count ? config::active_profile().diagnostics.lines(source.substr(begin, end - begin),
+                                                              count)
+                 : 0;
 }
 
 struct JoinedParameterSource {

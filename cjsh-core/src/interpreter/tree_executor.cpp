@@ -214,7 +214,9 @@ int ShellScriptInterpreter::execute_tree_list(
                 continue;
             }
             const size_t pipeline_line = line_at(pipeline.span.begin);
-            ActiveLineScope pipeline_line_scope(pipeline_line + 1, source, pipeline.span.begin);
+            const auto* first = pipeline.commands.empty() ? nullptr : &pipeline.commands.front();
+            ActiveLineScope pipeline_line_scope(pipeline_line + 1, source, pipeline.span.begin,
+                                                first);
             last_pipeline_line_ = pipeline_line + 1;
             if ((i == 0 || !config::dialect_policy().execution.scoped_traps) &&
                 !announce_pipeline(pipeline, source, terminator, pipeline_line)) {
@@ -904,7 +906,7 @@ int ShellScriptInterpreter::execute_expanded_pipeline(const syntax::Pipeline& pi
     const auto prepare_stage = [&](Command& prepared, size_t i, size_t stage_line,
                                    Command::ConnectPipes connect) -> int {
         const auto& stage = pipeline.commands[i];
-        ActiveLineScope line_scope(stage_line + 1, source, stage.span.begin);
+        ActiveLineScope line_scope(prepared.source_line, source, stage.span.begin, stage_line + 1);
         if (tracks_command_text_ && stage_count > 1 && stage.kind == syntax::CommandKind::Simple &&
             !trap_manager_action_running()) {
             variable_manager.set_command_text(syntax::print_command(stage, source));
@@ -1465,12 +1467,13 @@ int ShellScriptInterpreter::execute_expanded_pipeline(const syntax::Pipeline& pi
     size_t stage_line = pipeline_line;
     for (size_t i = 0; i < stage_count; ++i) {
         const auto& stage = pipeline.commands[i];
-        stage_line += static_cast<size_t>(
-            std::count(source.begin() + static_cast<std::ptrdiff_t>(stage_counted),
-                       source.begin() + static_cast<std::ptrdiff_t>(stage.span.begin), '\n'));
+        stage_line += count_lines(source, stage_counted, stage.span.begin);
         stage_counted = stage.span.begin;
         Command& stage_cmd = stage_count == 1 ? single_stage : pipeline_stages[i];
-        stage_cmd.source_line = stage_line + 1;
+        stage_cmd.source_line =
+            i == 0 && stage.span.begin == pipeline.span.begin
+                ? ActiveLineScope::current_line()
+                : ActiveLineScope::command_line(stage_line + 1, source, stage.span.begin, &stage);
         if (background || shell->is_job_control_enabled()) {
             if (const auto* jobs = config::active_profile().jobs; jobs && jobs->command) {
                 stage_cmd.job_text = jobs->command(stage, source);
@@ -1729,7 +1732,7 @@ int ShellScriptInterpreter::execute_source(const std::string& source, size_t fir
                         parameter_expansion_failed() || stop == source.size()) {
                         return status;
                     }
-                    line += static_cast<size_t>(std::count(text.begin(), text.end(), '\n'));
+                    line += count_lines(text, 0, text.size());
                     begin = stop;
                     base = begin;
                     tree.emplace(std::string_view(source).substr(base),
@@ -1786,9 +1789,7 @@ int ShellScriptInterpreter::execute_source(const std::string& source, size_t fir
         }
         const std::string_view view = std::string_view(source).substr(base);
         const size_t text_line = line;
-        line += static_cast<size_t>(std::count(source.begin() + static_cast<std::ptrdiff_t>(begin),
-                                               source.begin() + static_cast<std::ptrdiff_t>(end),
-                                               '\n'));
+        line += count_lines(source, begin, end);
         input_stop_depth = 0;
         auto text = std::string_view(source).substr(begin, end - begin);
         // An alias that a command defines first applies to the next complete command.
@@ -1817,9 +1818,7 @@ int ShellScriptInterpreter::execute_source(const std::string& source, size_t fir
                     break;
                 }
                 const size_t next_end = base + tree->offset();
-                line += static_cast<size_t>(
-                    std::count(source.begin() + static_cast<std::ptrdiff_t>(end),
-                               source.begin() + static_cast<std::ptrdiff_t>(next_end), '\n'));
+                line += count_lines(source, end, next_end);
                 end = next_end;
                 text = std::string_view(source).substr(begin, end - begin);
                 if (!expand_aliases(std::string(text), expanded)) {
@@ -1960,7 +1959,7 @@ bool ShellScriptInterpreter::announce_pipeline(const syntax::Pipeline& pipeline,
 }
 
 int ShellScriptInterpreter::run_tree_node(const TreeNode& node) {
-    ActiveLineScope line_scope(node.line + 1, node.source, node.command->span.begin);
+    ActiveLineScope line_scope(node.line + 1, node.source, node.command->span.begin, node.command);
     if (node.command->kind == syntax::CommandKind::Simple && node.command->words.empty()) {
         if (!node.command->assignments.empty()) {
             if (node.pipeline_size > 1) {

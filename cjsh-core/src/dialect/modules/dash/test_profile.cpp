@@ -73,6 +73,30 @@ int main() {
     derived.grammar.here_string = true;
     check(accepts(derived.grammar) && !accepts(config::dash_dialect.grammar),
           "Only the derivative accepts a here string after a grammar change");
+    const auto arithmetic = [&](std::string_view expression, bool closed) {
+        const auto scan =
+            syntax::Parser::scan(expression, syntax::with_runtime_extensions(derived.grammar));
+        return scan.regions.size() == 1 && scan.regions[0].kind == syntax::RegionKind::Arithmetic &&
+               scan.regions[0].closed == closed;
+    };
+    check(arithmetic("$((1)", false), "A lone parenthesis leaves an arithmetic expansion open");
+    check(arithmetic("$((1;2))", true), "A separator preserves the arithmetic region");
+    derived.grammar.backquote_command_list = false;
+    const auto& grammar = config::dash_dialect.grammar;
+    constexpr std::string_view partial = "if echo `echo ok )`; then\n";
+    syntax::CompletenessCheck input;
+    check(!input.complete(partial, grammar) && input.complete(partial, derived.grammar) &&
+              !input.complete(partial, grammar),
+          "Each grammar determines whether a backquote terminator ends the command list");
+    try {
+        (void)syntax::parse_program("echo `echo ok )`", derived.grammar);
+        check(false, "A strict backquote body rejects a stray parenthesis");
+    } catch (const syntax::SyntaxError& error) {
+        const auto* inner = error.substitution();
+        check(inner && inner->source == "echo ok )" && inner->cause.offset() == 8 &&
+                  inner->cause.token_size() == 1,
+              "A nested syntax error retains its own source and token span");
+    }
     check(!base.grammar.posix && !base.grammar.here_string && !base.builtins &&
               !base.option_default(ShellOption::ExpandAliases) &&
               config::parse_shell_dialect(base.name) == registered,

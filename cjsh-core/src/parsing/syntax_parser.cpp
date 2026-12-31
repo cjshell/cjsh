@@ -211,13 +211,14 @@ size_t Parser::line_of(size_t offset) const {
     return 1 + static_cast<size_t>(std::count(source_.begin(), end, '\n'));
 }
 
-void Parser::fail(const std::string& message, size_t offset) const {
+void Parser::fail(const std::string& message, size_t offset,
+                  std::shared_ptr<const SubstitutionError> substitution) const {
     const size_t opener =
         opener_offsets_.empty() ? static_cast<size_t>(-1) : opener_offsets_.back();
     if (in_double_bracket_) {
-        throw FatalSyntaxError(message, offset, {}, opener);
+        throw FatalSyntaxError(message, offset, {}, opener, std::move(substitution));
     }
-    throw SyntaxError(message, offset, {}, opener);
+    throw SyntaxError(message, offset, {}, opener, std::move(substitution));
 }
 
 void Parser::not_available(const std::string& what, size_t offset) const {
@@ -435,9 +436,9 @@ size_t Parser::expect_keyword(std::string_view keyword) {
     return next().span.end;
 }
 
-size_t Parser::expect_operator(std::string_view op) {
+size_t Parser::expect_operator(std::string_view op, Keywords keywords) {
     if (!peek_operator(op)) {
-        unexpected(peek(), "'" + std::string(op) + "'");
+        unexpected(peek(), "'" + std::string(op) + "'", keywords);
     }
     return next().span.end;
 }
@@ -460,6 +461,21 @@ bool Parser::at_list_end() {
     return false;
 }
 
+// Read the descriptor as part of its operator, even where the grammar expects a word.
+int Parser::take_descriptor_prefix() {
+    if (!is_digit(source_[pos_])) {
+        return -1;
+    }
+    const auto op = skip_continuations(pos_ + 1);
+    if (op == source_.size() || (source_[op] != '<' && source_[op] != '>') ||
+        (rules_.process_substitution && paren_at(op + 1) != std::string_view::npos)) {
+        return -1;
+    }
+    const int fd = source_[pos_] - '0';
+    pos_ = op;
+    return fd;
+}
+
 bool Parser::at_redirection() {
     const Token& token = peek();
     if (token.kind == TokenKind::Operator) {
@@ -471,7 +487,7 @@ bool Parser::at_redirection() {
     }
     const std::string_view text = token.text;
     if (is_digits(text)) {
-        return !rules_.single_digit_descriptors || text.size() == 1;
+        return !rules_.single_digit_descriptors;
     }
     if (!rules_.named_descriptor || text.size() <= 2 || text.front() != '{' || text.back() != '}') {
         return false;
@@ -485,8 +501,9 @@ bool Parser::at_redirection() {
     return is_valid_identifier(name);
 }
 
-void Parser::unexpected(const Token& token, const std::string& expected) {
+void Parser::unexpected(const Token& token, const std::string& expected, Keywords keywords) {
     std::string message;
+    UnexpectedToken detail{token.span, {}};
     switch (token.kind) {
         case TokenKind::End:
             message = "unexpected end of file";
@@ -495,9 +512,15 @@ void Parser::unexpected(const Token& token, const std::string& expected) {
             message = "unexpected newline";
             break;
         case TokenKind::Operator:
+            detail.symbol = token.text;
+            detail.redirection = is_redirection_operator(token.text);
             message = "unexpected token '" + std::string(token.text) + "'";
             break;
         case TokenKind::Word: {
+            if (keywords == Keywords::Recognize && token.literal &&
+                is_reserved_word(token.text, rules_)) {
+                detail.symbol = token.text;
+            }
             const std::string_view opener = token.literal ? closing_word_opener(token.text) : "";
             if (!opener.empty() && expected.empty()) {
                 message = "'" + std::string(token.text) + "' without matching '" +
@@ -532,9 +555,9 @@ void Parser::unexpected(const Token& token, const std::string& expected) {
     const size_t opener =
         opener_offsets_.empty() ? static_cast<size_t>(-1) : opener_offsets_.back();
     if (in_double_bracket_) {
-        throw FatalSyntaxError(message, token.span.begin, expected, opener);
+        throw FatalSyntaxError(message, std::move(detail), expected, opener);
     }
-    throw SyntaxError(message, token.span.begin, expected, opener);
+    throw SyntaxError(message, std::move(detail), expected, opener);
 }
 
 List Parser::parse_list(bool top_level) {
@@ -724,6 +747,8 @@ Command Parser::parse_command() {
             case 'i':
                 if (word == "if") {
                     command = parse_if();
+                } else if (rules_.reserve_clause_keywords && word == "in") {
+                    unexpected(token);
                 }
                 break;
             case 'w':
@@ -1082,6 +1107,7 @@ void Parser::parse_trailing_redirections(Command& command) {
 Redirection Parser::parse_redirection() {
     Redirection redirection;
     redirection.span.begin = peek().span.begin;
+    redirection.fd = peek().fd;
     if (peek().kind == TokenKind::Word) {
         const std::string_view text = next().text;
         if (text.front() == '{') {
@@ -1095,6 +1121,7 @@ Redirection Parser::parse_redirection() {
         }
     }
     const Token op = next();
+    redirection.operator_end = op.span.end;
     redirection.op = std::string(op.text);
     const bool document = redirection.op == "<<" || redirection.op == "<<-";
     const RestoreFlag restore{literal_delimiter_, literal_delimiter_};
@@ -1123,7 +1150,7 @@ Command Parser::parse_function(size_t begin, const Token* name, bool keyword,
     const bool parsed_parameters = !keyword && !rules_.diagnose_extensions;
     if (parsed_parameters) {
         expect_operator("(");
-        expect_operator(")");
+        expect_operator(")", Keywords::Ignore);
     }
     Command function;
     function.kind = CommandKind::Function;
@@ -1151,7 +1178,7 @@ Command Parser::parse_function(size_t begin, const Token* name, bool keyword,
             unexpected(peek(), "'()'");
         }
         expect_operator("(");
-        expect_operator(")");
+        expect_operator(")", Keywords::Ignore);
     }
     if (zsh && name && peek_operator(";")) {
         next();
@@ -1621,7 +1648,7 @@ Command Parser::parse_case() {
         }
         for (;;) {
             Token pattern = next();
-            if (rules_.repeat_case_word && pattern.kind == TokenKind::Operator) {
+            if (rules_.repeat_case_word && pattern.kind != TokenKind::Word) {
                 pattern.word.span = last_word_;
                 pattern.word.parts.emplace_back().span = last_word_;
             } else if (pattern.kind != TokenKind::Word) {
@@ -1634,7 +1661,7 @@ Command Parser::parse_case() {
             }
             next();
         }
-        expect_operator(")");
+        expect_operator(")", Keywords::Ignore);
         allow_zsh_glob_word_ = previous_glob;
         item.body = std::make_shared<List>(parse_list(false));
         if (peek_operator(";;") || peek_operator(";&") || peek_operator(";;&")) {

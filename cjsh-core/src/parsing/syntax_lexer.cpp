@@ -385,6 +385,9 @@ Parser::Token Parser::lex() {
         return token;
     }
 
+    if (rules_.single_digit_descriptors) {
+        token.fd = take_descriptor_prefix();
+    }
     const char ch = source_[pos_];
     if (ch == '\n') {
         ++pos_;
@@ -1113,17 +1116,18 @@ std::optional<WordPart> Parser::scan_dollar(bool in_double_quotes) {
         const size_t second = skip_continuations(after + 1);
         if (second < source_.size() && source_[second] == '(') {
             const DepthGuard guard = enter(begin);
-            if (try_arithmetic(begin, second + 1, false,
-                               &std::get<WordPart::Parts>(part.payload))) {
+            const bool closed =
+                try_arithmetic(begin, second + 1, false, &std::get<WordPart::Parts>(part.payload));
+            if (closed || !rules_.arithmetic_fallback) {
+                if (!closed) {
+                    unterminated("unterminated arithmetic expansion: missing '))'", begin);
+                }
                 part.kind = WordPartKind::Arithmetic;
                 part.span = {begin, pos_};
-                record(RegionKind::Arithmetic, part.span);
+                record(RegionKind::Arithmetic, part.span, closed);
                 return part;
             }
 
-            if (!rules_.arithmetic_fallback && scan_ == nullptr) {
-                fail("unterminated arithmetic expansion: missing '))'", begin);
-            }
             // Not arithmetic: read $( ( ... ) ... ) again as a command substitution.
             WordPart substitution =
                 scan_nested_list(begin, after + 1, WordPartKind::CommandSubstitution);
@@ -1388,6 +1392,10 @@ WordPart Parser::scan_braced_parameter(size_t begin, size_t body, bool in_double
 // an enclosing attempt that fails reads the same text again, and without the
 // record each nested level would double the time.
 bool Parser::try_arithmetic(size_t begin, size_t body, bool command, std::vector<WordPart>* parts) {
+    if (!command && !rules_.arithmetic_fallback) {
+        pos_ = body;
+        return scan_arithmetic(parts, true);
+    }
     if (not_arithmetic_.count(begin) != 0) {
         return false;
     }
@@ -1422,12 +1430,13 @@ bool Parser::try_arithmetic(size_t begin, size_t body, bool command, std::vector
 }
 
 bool Parser::scan_arithmetic(std::vector<WordPart>* parts, bool substitution) {
+    const bool can_retry = !substitution || rules_.arithmetic_fallback;
     size_t parens = 0;
     std::vector<WordPart> ignored;
     while (pos_ < source_.size()) {
         const char ch = source_[pos_];
 
-        if (ch == ';' && substitution && rules_.arithmetic_subshell_with_separator) {
+        if (ch == ';' && substitution && can_retry && rules_.arithmetic_subshell_with_separator) {
             return false;
         }
         if (ch == '(') {
@@ -1440,9 +1449,13 @@ bool Parser::scan_arithmetic(std::vector<WordPart>* parts, bool substitution) {
                     pos_ = second + 1;
                     return true;
                 }
-                return false;
+                // Without a fallback, a single ')' belongs to the expression until a later '))'.
+                if (can_retry) {
+                    return false;
+                }
+            } else {
+                --parens;
             }
-            --parens;
             ++pos_;
         } else if (rules_.literal_arithmetic_quotes && (ch == '"' || ch == '\'')) {
             ++pos_;
@@ -1519,12 +1532,17 @@ WordPart Parser::scan_backquote(bool in_double_quotes) {
         auto body = std::make_shared<List>();
         body->span = {0, text.size()};
         Parser inner(text, rules_, interrupted_, depth_ + 1);
-        while (auto command = inner.next_complete_command()) {
-            append_items(*body, std::move(*command));
+        if (rules_.backquote_command_list) {
+            *body = inner.parse_list(false);
+        } else {
+            while (auto command = inner.next_complete_command()) {
+                append_items(*body, std::move(*command));
+            }
         }
         part.payload = WordPart::Substitution{std::move(body), std::move(text)};
     } catch (const SyntaxError& error) {
-        fail(std::string(error.what()) + " in backquote substitution", begin);
+        fail(std::string(error.what()) + " in backquote substitution", begin,
+             std::make_shared<SubstitutionError>(SubstitutionError{std::move(text), error}));
     }
     return part;
 }

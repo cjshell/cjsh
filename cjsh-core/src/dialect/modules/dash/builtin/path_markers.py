@@ -36,6 +36,7 @@ v=original
 BUILTIN = "mkdir p q; ln -s /bin/false p/echo; ln -s /bin/true q/echo; "
 SEARCH = "PATH=p%func:q:/bin; "
 ORDER = "PATH=p:%builtin:/bin; "
+UNSYNCHRONIZED_PIPELINE = FUNCTION + SEARCH + 'echo top | f hi; echo "rc=$?:$v"; hash; type f'
 
 for label, path in (
     ("function", "p%func:q:/bin"),

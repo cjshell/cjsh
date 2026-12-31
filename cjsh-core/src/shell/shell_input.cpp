@@ -575,6 +575,7 @@ int read_commands(std::string_view pending, const cjsh_filesystem::PrivateFd* fi
             // A command can lower the descriptor limit before it changes the input policy.
             reserve_script_input();
         }
+        chunk_lines = config::active_profile().diagnostics.lines(script_content, chunk_lines);
         status = execute();
         if (remainder) {
             remainder->resume();

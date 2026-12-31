@@ -274,12 +274,34 @@ bool should_colorize_output() {
 // Active line tracking runs only on the main execution thread.
 const ActiveLineScope* ActiveLineScope::active_location_ = nullptr;
 
+ActiveLineScope::ActiveLineScope(size_t line, std::string_view source, size_t offset,
+                                 const syntax::Command* command)
+    : ActiveLineScope(command_line(line, source, offset, command), source, offset, line) {
+}
+
+size_t ActiveLineScope::command_line(size_t line, std::string_view source, size_t offset,
+                                     const syntax::Command* command) {
+    const auto& diagnostics = config::active_profile().diagnostics;
+    if (diagnostics.command_offset && command) {
+        const size_t end = diagnostics.command_offset(*command, source);
+        if (end > offset && end <= source.size()) {
+            const auto prefix = source.substr(offset, end - offset);
+            const auto physical =
+                static_cast<size_t>(std::count(prefix.begin(), prefix.end(), '\n'));
+            line += diagnostics.lines(prefix, physical);
+        }
+    }
+    return line;
+}
+
 size_t ActiveLineScope::line_at(std::string_view source, size_t offset) {
     for (auto scope = active_location_; scope; scope = scope->previous_) {
         if (scope->source_.data() == source.data() && scope->offset_ <= offset) {
             const auto prefix = source.substr(scope->offset_, offset - scope->offset_);
-            return scope->line_ +
-                   static_cast<size_t>(std::count(prefix.begin(), prefix.end(), '\n'));
+            const auto physical =
+                static_cast<size_t>(std::count(prefix.begin(), prefix.end(), '\n'));
+            return scope->source_line_ +
+                   config::active_profile().diagnostics.lines(prefix, physical);
         }
     }
     return current_line();
@@ -363,10 +385,14 @@ bool print_dialect_syntax_error(const syntax::SyntaxError& error, std::string_vi
     if (!format) {
         return false;
     }
+    if (const auto* inner = error.substitution();
+        inner && config::dialect_policy().expansion.backquote_line_reset) {
+        return print_dialect_syntax_error(inner->cause, inner->source);
+    }
     const auto prefix = source.substr(0, base + error.offset());
     size_t line =
         first_line + 1 + static_cast<size_t>(std::count(prefix.begin(), prefix.end(), '\n'));
-    const auto message = format(error, source.substr(prefix.size()), line);
+    const auto message = format(error, source, prefix.size(), line);
     const ActiveLineScope location(line);
     print_error({ErrorType::SYNTAX_ERROR, "", message, {}});
     return true;

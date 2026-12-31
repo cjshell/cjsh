@@ -75,6 +75,15 @@ EOF""",
     "words positional star combined pattern": 'IFS=:; set -- a b c; printf "<%s>\\n" "${*#a:b}" "${*%b:c}"',
     "words positional star separate pattern": 'IFS=:; set -- a b c; printf "<%s>\\n" ${*#a:b} ${*%b:c}',
     "words positional empty trim": 'set --; set -- "${@#a}" "${*%b}"; echo "$#:<$1>:<$2>"',
+    "words prefix past quoted bytes": (
+        r"""set -- a:b 0123456789; printf '<%s>\n' "${@##a:bcd}" "${@##a*b?}" "${@##a*bx}" "${@##'a:bcd'}" "${@##abc}" """
+    ),
+    "words suffix past quoted bytes": (
+        r"""set -- :a 'b:*' 0123456789; printf '<%s>\n' "${@%a}" "${@%b}" "${@%*z?}" "${@%*b}" "${@%'*b'}" """
+    ),
+    "words prefix on list": (
+        r"""set -- abc 'b:*' def; printf '<%s>\n' "${@##a}" "${@##ab}" "${@%*z}" "${@%:*}" """
+    ),
     "words positional assignment": 'IFS=:; set -- "a b" "" c; x="$@"; y=$@; z="$*"; echo "<$x><$y><$z>"',
     "words positional empty IFS": 'IFS=; set -- "a b" "" c; printf "<%s>\\n" $* $@ "$*" "$@"',
     "words positional nounset": 'set -u; set --; echo "<$@><$*>:${#@}:${#*}:${1-default}"',

@@ -118,6 +118,7 @@ struct HereDocument {
 
 struct Redirection {
     Span span;
+    size_t operator_end = 0;  // The target can start after whitespace or a line continuation.
     int fd = -1;              // -1 when the operator has no descriptor number
     std::string fd_variable;  // the name in {name}>file or {name[index]}>file
     std::string op;           // <, >, >>, <&, >&, <>, >|, <<, <<-, <<<, &>, &>>

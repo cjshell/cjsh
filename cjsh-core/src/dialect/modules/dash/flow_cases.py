@@ -27,7 +27,12 @@
 
 """Compare control flow, status propagation, and nested evaluation with Dash."""
 
+# The reference can emit a different byte before the second echo on successive runs.
+VARIABLE_TRACE = "set -x\necho 1\nunset PS4\necho 2\n"
+
 CASES = {
+    "trace without prompt before tracing": "unset PS4; set -x; echo one; echo two",
+    "trace without prompt before first echo": "set -x\nunset PS4\necho one\necho two\n",
     "trace paired assignments": 'set -x; x=1 x=2; echo "$x"; readonly x=3',
     "trace paired assignment order": "PS4='+$x:'; set -x; x=1; x=2; echo after",
     "trace paired combined order": "PS4='+$x:'; set -x; x=1 x=2; x=3 echo current; echo after",

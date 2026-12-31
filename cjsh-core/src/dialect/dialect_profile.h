@@ -67,6 +67,7 @@ class VariableManager;
 
 namespace syntax {
 class SyntaxError;
+struct Command;
 struct WordPart;
 }  // namespace syntax
 
@@ -147,7 +148,8 @@ struct RegexRules {
 struct DialectDiagnostics {
     // Return false to use the shared header for this error.
     bool (*header)(std::ostream&, const ErrorInfo&, std::string_view, size_t) = nullptr;
-    std::string (*syntax)(const syntax::SyntaxError&, std::string_view, size_t&) = nullptr;
+    // The source and byte offset identify the error. The formatter can adjust the line number.
+    std::string (*syntax)(const syntax::SyntaxError&, std::string_view, size_t, size_t&) = nullptr;
     std::string (*arithmetic)(std::string_view, std::string_view) = nullptr;
     std::string (*redirection)(std::string_view, bool, int) = nullptr;
     // The descriptor is negative unless the shell failed to move an open script.
@@ -156,6 +158,17 @@ struct DialectDiagnostics {
     // directory.
     int (*command_failure)(const std::string& name, int error, bool replace,
                            std::optional<std::string_view> search_path) = nullptr;
+    // Select the source offset for a diagnostic without moving nested substitutions.
+    size_t (*command_offset)(const syntax::Command&, std::string_view) = nullptr;
+    size_t (*ignored_newlines)(std::string_view) = nullptr;
+
+    size_t lines(std::string_view text, size_t physical) const {
+        if (physical && ignored_newlines) {
+            const auto ignored = ignored_newlines(text);
+            return ignored < physical ? physical - ignored : 0;
+        }
+        return physical;
+    }
 };
 
 struct DialectHooks {

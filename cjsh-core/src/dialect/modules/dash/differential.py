@@ -357,13 +357,21 @@ def main():
     parser.add_argument("--mode", choices=MODES, action="append")
     parser.add_argument("--case", metavar="NAME", action="append")
     parser.add_argument("--list", action="store_true", help="List the available case names.")
-    parser.add_argument("--reference-crashes", action="store_true",
-                        help="Compare inputs that can terminate the reference with a signal.")
+    special = parser.add_mutually_exclusive_group()
+    special.add_argument("--reference-crashes", action="store_true",
+                         help="Compare inputs that can terminate the reference with a signal.")
+    special.add_argument("--reference-variations", action="store_true",
+                         help="Compare inputs that produce different results on repeated reference runs.")
     args = parser.parse_args()
     if args.reference_crashes:
         from builtin.path_markers import REFERENCE_CRASHES
         resource.setrlimit(resource.RLIMIT_CORE, (0, 0))
         cases = REFERENCE_CRASHES
+    elif args.reference_variations:
+        from builtin.path_markers import UNSYNCHRONIZED_PIPELINE
+        from flow_cases import VARIABLE_TRACE
+        cases = {"trace after unset PS4": VARIABLE_TRACE,
+                 "unsynchronized pipeline": UNSYNCHRONIZED_PIPELINE}
     else:
         cases = collect_cases()
     if args.list:

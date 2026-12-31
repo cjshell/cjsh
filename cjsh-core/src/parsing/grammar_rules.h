@@ -44,12 +44,13 @@ struct GrammarFlags {
     bool diagnose_extensions = true;
     bool dollar_single_quotes = true;
     bool case_fallthrough = true;
-    bool require_for_separator = false;  // Treat do as a word until a separator ends the list.
-    bool reserve_clause_keywords = false;
-    bool repeat_case_word = false;  // An operator in pattern position repeats the last word.
+    bool require_for_separator = false;    // Treat do as a word until a separator ends the list.
+    bool reserve_clause_keywords = false;  // Reserve in even outside for and case clauses.
+    bool repeat_case_word = false;         // An operator in pattern position repeats the last word.
     bool simple_function_body = false;
     bool single_digit_descriptors = false;
     bool arithmetic_fallback = true;
+    bool backquote_command_list = false;  // A list terminator can end a backquote body.
     bool literal_arithmetic_quotes = false;
     bool literal_here_delimiter = false;
     bool continued_here_delimiter = true;

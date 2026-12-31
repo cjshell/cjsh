@@ -68,10 +68,31 @@ COMMANDS = {
     'arithmetic exponent': (2, b'', b'dash: 1: arithmetic expression: expecting primary: "2**3"\n', {}),
     'arithmetic expression (1,2)':
         (2, b'', b'dash: 1: arithmetic expression: expecting \')\': "(1,2)"\n', {}),
+    'arithmetic expression 0b': (2, b'', b'dash: 1: arithmetic expression: expecting EOF: "0b"\n', {}),
+    'arithmetic expression 0b12':
+        (2, b'', b'dash: 1: arithmetic expression: expecting EOF: "0b12"\n', {}),
+    'arithmetic expression 0xffffffffffffffff+1': (0, b'-9223372036854775808:7:5\n', b'', {}),
+    'arithmetic expression 18446744073709551616': (0, b'9223372036854775807:7:5\n', b'', {}),
+    'arithmetic expression 1?1:1?3:2': (0, b'1:7:5\n', b'', {}),
+    'arithmetic incomplete nested': (2, b'', b"dash: 2: Syntax error: Missing '))'\n", {}),
     'arithmetic octal digit': (2, b'', b'dash: 1: arithmetic expression: expecting EOF: "08"\n', {}),
     'arithmetic readonly': (2, b'', b'dash: 1: x: is read only\n', {}),
+    'arithmetic separator before substitution': (
+        2, b'', b'dash: 1: arithmetic expression: expecting EOF: "1;2"\n', {'out': (0o100644, b'seen\n')},
+    ),
+    'arithmetic separator in unused branch': (0, b'after\n', b'', {}),
+    'arithmetic unpaired close before end':
+        (2, b'', b'dash: 1: arithmetic expression: expecting EOF: "1)\n+ 2"\n', {}),
     'arithmetic variable': (2, b'', b'dash: 1: Illegal number: 1+2\n', {}),
     'array': (2, b'', b'dash: 1: Syntax error: "(" unexpected\n', {}),
+    'backquote command list after if': (0, b'before\nleft\nafter\n', b'', {}),
+    'backquote command list case terminator': (0, b'before\nleft\nafter\n', b'', {}),
+    'backquote command list closing delimiter': (0, b'before\nleft\nafter\n', b'', {}),
+    'backquote command list empty case': (0, b'before\n\nafter\n', b'', {}),
+    'backquote command list in': (2, b'before\n', b'dash: 1: Syntax error: "in" unexpected\n', {}),
+    'backquote command list two lines': (0, b'before\na b\nafter\n', b'', {}),
+    'backquote command list unfinished quote':
+        (2, b'before\n', b'dash: 1: Syntax error: Unterminated quoted string\n', {}),
     'bad fd': (0, b'2\n', b'dash: 1: 9: Bad file descriptor\n', {}),
     'builtin lookup': (
         0, (
@@ -82,6 +103,12 @@ COMMANDS = {
         b'',
         {},
     ),
+    'case pattern repeat here': (0, b'ok\n', b'', {}),
+    'case pattern repeat missing opening':
+        (2, b'', b'dash: 1: Syntax error: end of file unexpected (expecting ")")\n', {}),
+    'case pattern repeat newline after bar': (0, b'ok\n', b'', {}),
+    'case pattern repeat newline pattern':
+        (2, b'', b'dash: 2: Syntax error: word unexpected (expecting ")")\n', {}),
     'cd exports': (0, b'{cwd}/sub\n{cwd}\n{cwd}/sub\n', b'', {'sub': (0o40755, None)}),
     'cd local exports':
         (0, b'{cwd}/sub:{cwd}\n{cwd}/sub\n{cwd}\n{cwd}:\n{cwd}\n{cwd}/sub\n', b'', {'sub': (0o40755, None)}),
@@ -97,9 +124,30 @@ COMMANDS = {
         (0, b'2:{cwd}:{cwd}\n{cwd}/sub\n', b'dash: 1: cd: PWD: is read only\n', {'sub': (0o40755, None)}),
     'chdir invalid option': (0, b'2\n', b'dash: 1: chdir: Illegal option -x\n', {}),
     'chdir missing': (0, b'2\n', b"dash: 1: chdir: can't cd to nowhere\n", {}),
+    'closed multiline word': (2, b'', b'dash: 2: Syntax error: word unexpected\n', {}),
     'command current path nonexecutable':
         (0, b'127\n', b'dash: 1: foo: Permission denied\n', {'foo': (0o100644, b'')}),
     'command invalid local': (2, b'', b'dash: 1: err+: bad variable name\n', {}),
+    'command line assignment second command': (127, b'', b'dash: 1: missing: not found\n', {}),
+    'command line assignment then expansion': (2, b'', b'dash: 2: x: unset\n', {}),
+    'command line assignment with math':
+        (2, b'', b'dash: 2: arithmetic expression: division by zero: "1/0"\n', {}),
+    'command line builtin continued same prefix': (2, b'', b'dash: 2: set: Illegal option -q\n', {}),
+    'command line command before nested':
+        (127, b'', b'dash: 2: no_command: not found\ndash: 2: missing: not found\n', {}),
+    'command line compound assignment inner':
+        (127, b'', b'dash: 2: missing2: not found\ndash: 2: missing: not found\n', {}),
+    'command line pipe first': (0, b'', b'dash: 2: missing: not found\n', {}),
+    'command line pipe second': (127, b'', b'dash: 2: missing: not found\n', {}),
+    'command line redir before multiline name':
+        (127, b'', b'dash: 1: missing: not found\n', {'out': (0o100644, b'')}),
+    'command line unknown multiline command': (127, b'', b'dash: 3: not_found: not found\n', {}),
+    'continued before delimiter': (2, b'', b'dash: 2: Syntax error: ")" unexpected\n', {}),
+    'continued in inside if': (2, b'', b'dash: 2: Syntax error: "in" unexpected\n', {}),
+    'continued in twice': (2, b'', b'dash: 3: Syntax error: "in" unexpected\n', {}),
+    'continued missing do': (2, b'', b'dash: 2: Syntax error: word unexpected (expecting "do")\n', {}),
+    'continued then': (2, b'', b'dash: 2: Syntax error: "then" unexpected\n', {}),
+    'continued word': (2, b'', b'dash: 2: Syntax error: word unexpected\n', {}),
     'diagnostic arithmetic carriage':
         (2, b'', b'dash: 1: arithmetic expression: expecting primary: " 1 +\r\n2 "\n', {}),
     'diagnostic backquote inner quote':
@@ -108,14 +156,20 @@ COMMANDS = {
         (2, b'', b'dash: 1: Syntax error: ";" unexpected (expecting word)\n', {}),
     'diagnostic case terminator':
         (2, b'', b'dash: 1: Syntax error: ")" unexpected (expecting ";;")\n', {}),
+    'diagnostic closed invalid parameters after backquote':
+        (2, b'', b"dash: 1: Syntax error: Missing '}'\n", {}),
     'diagnostic empty command exec': (126, b'', b'dash: 1: exec: : Permission denied\n', {}),
     'diagnostic for newline': (2, b'', b'dash: 2: Syntax error: Bad for loop variable\n', {}),
     'diagnostic missing paren': (0, b'2\n', b'dash: 1: [: closing paren expected\n', {}),
+    'diagnostic nested backquote two newlines': (2, b'', b"dash: 2: Syntax error: Missing '}'\n", {}),
+    'diagnostic nested quote inside backquote': (2, b'', b"dash: 1: Syntax error: Missing '}'\n", {}),
     'diagnostic parameter colon at': (2, b'', b"dash: 1: Syntax error: Missing '}'\n", {}),
     'diagnostic redirection in dollar command':
         (0, b'first\n\nok\n', b'dash: 1: Syntax error: Bad fd number\n', {}),
     'diagnostic redirection in function':
         (2, b'before\n', b'dash: 4: Syntax error: Bad fd number\n', {}),
+    'diagnostic unclosed parameter inside backquotes':
+        (2, b'', b"dash: 1: Syntax error: Missing '}'\n", {}),
     'diagnostic word after subshell': (2, b'', b'dash: 1: Syntax error: word unexpected\n', {}),
     'echo stop': (0, b'leftend\n', b'', {}),
     'error bad expansion operator': (2, b'', b'dash: 1: Bad substitution\n', {}),
@@ -147,6 +201,10 @@ COMMANDS = {
     'export invalid variable': (2, b'', b'dash: 1: export: bad-name: bad variable name\n', {}),
     'export local unset': (0, b'export v\ninner\na\n', b'', {}),
     'export readonly assignment': (2, b'', b'dash: 1: export: x: is read only\n', {}),
+    'first token backquote assignment': (0, b'\n', b'dash: 2: missing: not found\n', {}),
+    'first token function single': (127, b'', b'dash: 3: a\nb: not found\n', {}),
+    'first token group argument': (127, b'', b'dash: 2: missing: not found\n', {}),
+    'first token substitution substituted': (0, b'\n', b'dash: 2: cjsh_missing_ab: not found\n', {}),
     'flow break numeric explicit plus': (0, b'0\n', b'', {}),
     'flow break numeric signed zero': (2, b'', b'dash: 1: break: Illegal number: -0\n', {}),
     'flow dot directory': (0, b'0\n', b'', {}),
@@ -188,6 +246,15 @@ COMMANDS = {
     'getopts unset index': (2, b'', b'dash: 1: unset: Illegal number: \n', {}),
     'getopts valid export': (0, b'0:3\n', b'', {}),
     'hash after path': (0, b'cat is /bin/cat\n/bin/cat\n', b'', {}),
+    'in after function': (2, b'', b'dash: 1: Syntax error: "in" unexpected\n', {}),
+    'in after semicolon': (2, b'', b'dash: 1: Syntax error: "in" unexpected\n', {}),
+    'in alias substitution': (2, b'', b'dash: 2: Syntax error: "in" unexpected\n', {}),
+    'in as variable': (0, b'1\n', b'', {}),
+    'in assignment before': (127, b'', b'dash: 1: in: not found\n', {}),
+    'in at case body': (2, b'', b'dash: 1: Syntax error: "in" unexpected\n', {}),
+    'in continued': (2, b'', b'dash: 2: Syntax error: "in" unexpected\n', {}),
+    'in redirection before': (127, b'', b'dash: 1: in: not found\n', {}),
+    'in with escaped letter': (127, b'', b'dash: 1: in: not found\n', {}),
     'jobs builtin fg': (0, b'rc=2\n', b'dash: 1: fg: No current job\n', {}),
     'jobs default no control':
         (0, b'2\n[1] + Done(3)                    \n', b'dash: 1: fg: job (null) not created under job control\n', {}),
@@ -225,6 +292,51 @@ COMMANDS = {
     'kill unknown signal': (0, b'rc=2\n', b'dash: 1: kill: invalid signal number or name: BAD\n', {}),
     'kill unsupported EXIT':
         (0, b'rc=2\n', b'dash: 1: kill: invalid signal number or name: EXIT\n', {}),
+    'line offset after here': (127, b'', b'dash: 2: missing: not found\n', {}),
+    'line offset after here dash': (127, b'', b'dash: 1: missing: not found\n', {}),
+    'line offset backquote bad filename':
+        (2, b'', b'dash: 1: Bad substitution\ndash: 1: cannot create : Directory nonexistent\n', {}),
+    'line offset backquote bad first expansion': (0, b'ok\n', b'dash: 1: Bad substitution\n', {}),
+    'line offset bad append continued':
+        (2, b'', b'dash: 1: Syntax error: redirection unexpected\n', {}),
+    'line offset bad descriptor continued':
+        (2, b'', b'dash: 2: Syntax error: redirection unexpected\n', {}),
+    'line offset bad redirect continued':
+        (2, b'', b'dash: 2: Syntax error: redirection unexpected\n', {}),
+    'line offset continued output twice':
+        (127, b'', b'dash: 3: missing: not found\n', {'out': (0o100644, b'')}),
+    'line offset descriptor error write':
+        (127, b'', b'', {'err': (0o100644, b'dash: 2: missing: not found\n')}),
+    'line offset double pipe continued': (2, b'', b'dash: 1: Syntax error: "||" unexpected\n', {}),
+    'line offset leading pipe continued': (2, b'', b'dash: 2: Syntax error: "|" unexpected\n', {}),
+    'line offset multiple before out':
+        (127, b'', b'dash: 3: missing: not found\n', {'out': (0o100644, b'')}),
+    'line offset space after greater':
+        (127, b'', b'dash: 1: missing: not found\n', {'out': (0o100644, b'')}),
+    'line offset space before greater':
+        (127, b'', b'dash: 2: missing: not found\n', {'out': (0o100644, b'')}),
+    'line offset unused after quote': (127, b'', b'dash: 2: missing: not found\n', {}),
+    'line offset unused arithmetic': (127, b'', b'dash: 1: missing: not found\n', {}),
+    'line offset unused at continued after':
+        (2, b'', b'dash: 3: Syntax error: Unterminated quoted string\n', {}),
+    'line offset unused at syntax': (2, b'', b'dash: 1: Syntax error: ")" unexpected\n', {}),
+    'line offset unused before command continued': (127, b'', b'dash: 2: missing: not found\n', {}),
+    'line offset unused before dollar': (0, b'\n', b'dash: 1: missing: not found\n', {}),
+    'line offset unused before next': (127, b'', b'dash: 2: missing: not found\n', {}),
+    'line offset unused before next two': (127, b'', b'dash: 3: missing: not found\n', {}),
+    'line offset unused before runtime': (127, b'', b'dash: 1: missing: not found\n', {}),
+    'line offset unused before syntax': (2, b'', b'dash: 2: Syntax error: ")" unexpected\n', {}),
+    'line offset unused command substitute': (0, b'\n', b'dash: 1: missing: not found\n', {}),
+    'line offset unused function': (127, b'', b'dash: 1: missing: not found\n', {}),
+    'line offset unused inside valid': (127, b'ok\n', b'dash: 2: missing: not found\n', {}),
+    'line offset unused while': (127, b'', b'dash: 1: missing: not found\n', {}),
+    'list boundary assignment pattern once': (0, b'<a:b><c:d><ef>*\n', b'', {}),
+    'list boundary command pattern once': (0, b'<c>ran\n', b'', {'calls': (0o100644, b'ran\n')}),
+    'list boundary trim quoted pattern': (0, b'1:<:a>', b'', {}),
+    'list boundary trim quoted prefix': (0, b'2:<><>', b'', {}),
+    'list boundary trim quoted suffix': (0, b'2:<:a><b:>', b'', {}),
+    'list boundary trim star unset IFS': (0, b'2:<:a><b:>', b'', {}),
+    'list boundary trim unset IFS': (0, b'1:<b:>', b'', {}),
     'local boundary autoload function mixed': (
         0, b'inner\nfunc:inner\nrc=0:caller:updated:\nupdated\nrc=0:outer:updated:\nupdated\n',
         b'',
@@ -251,6 +363,12 @@ COMMANDS = {
     'local command prefix': (0, b'0\nunset\n', b'', {}),
     'local deferred eval':
         (2, b'after\n', b'dash: 1: bad-name: bad variable name\n', {'lib': (0o100644, b':\nlocal bad-name=x\n:\n:\n')}),
+    'local export state export x=one set -a local x; unset x':
+        (0, b":unset\nhidden\nexport x\nset:one\none\nexport x='one'\n", b'', {}),
+    'local export state readonly x set -a local x; g':
+        (0, b':unset\nhidden\nexport x\nreadonly x\n:unset\nhidden\nreadonly x\n:unset\nhidden\nreadonly x\n', b'', {}),
+    'local export state x=one set -a local x; readonly x':
+        (0, b"set:one\nhidden\nreadonly x='one'\nset:one\nhidden\n", b'', {}),
     'local export visibility': (0, b"export a='ok'\n", b'', {}),
     'local invalid early return': (2, b'', b'dash: 1: a-b: bad variable name\n', {}),
     'local invalid name': (2, b'', b'dash: 1: local: bad-name: bad variable name\n', {}),
@@ -275,7 +393,14 @@ COMMANDS = {
         b'',
         {},
     ),
+    'parameter colon newline': (2, b'', b"dash: 2: Syntax error: Missing '}'\n", {}),
     'parameter error': (2, b'', b'dash: 1: x: missing\n', {}),
+    'parameter length newline': (2, b'', b"dash: 3: Syntax error: Missing '}'\n", {}),
+    'parameter missing name newline': (2, b'', b"dash: 2: Syntax error: Missing '}'\n", {}),
+    'parameter name continuation newline': (2, b'', b"dash: 3: Syntax error: Missing '}'\n", {}),
+    'parameter nested incomplete outer': (2, b'', b"dash: 3: Syntax error: Missing '}'\n", {}),
+    'parameter operator newline': (2, b'', b"dash: 2: Syntax error: Missing '}'\n", {}),
+    'parameter value newline': (2, b'', b"dash: 3: Syntax error: Missing '}'\n", {}),
     'path absent diagnostic': (127, b'', b'dash: 1: exec: nonexistent_command: not found\n', {}),
     'path autoload current directory':
         (0, b'loaded\nf is a shell function\n', b'', {'f': (0o100644, b'f() { echo loaded; }\n')}),
@@ -352,6 +477,24 @@ COMMANDS = {
     'read prompt missing': (0, b'2\n', b'dash: 1: read: No arg for -p option\n', {}),
     'readonly closed output': (0, b'1\n', b'dash: 1: readonly: readonly: I/O error\n', {}),
     'readonly listing ignores operands': (0, b'unset\n', b'', {}),
+    'redirection token case after pipe newline':
+        (2, b'', b'dash: 2: Syntax error: end of file unexpected (expecting ")")\n', {}),
+    'redirection token missing case word':
+        (2, b'', b'dash: 1: Syntax error: redirection unexpected (expecting word)\n', {}),
+    'redirection token output followed by descriptor':
+        (2, b'', b'dash: 1: Syntax error: redirection unexpected\n', {}),
+    'redirection token output followed by descriptor continuation':
+        (2, b'', b'dash: 2: Syntax error: redirection unexpected\n', {}),
+    'redirection token output followed by descriptor quote':
+        (0, b'', b'', {'err': (0o100644, b'\n'), '2': (0o100644, b'')}),
+    'redirection token output followed by multi descriptor':
+        (0, b'', b'', {'12': (0o100644, b''), 'err': (0o100644, b'\n')}),
+    'restore local export set -a local -; local x; set +a':
+        (0, b':unset\nhidden\nexport x\n:unset\nhidden\n', b'', {}),
+    'restore local export set -a readonly x':
+        (0, b':unset\nhidden\nexport x\nreadonly x\n:unset\nhidden\nexport x\nreadonly x\n', b'', {}),
+    'restore local export set -a unset x':
+        (0, b':unset\nhidden\nexport x\n:unset\nhidden\nexport x\n', b'', {}),
     'return': (4, b'', b'', {}),
     'set list after noglob': (
         0, (
@@ -386,6 +529,7 @@ COMMANDS = {
         b'dash: 1: Syntax error: end of file unexpected (expecting ")")\n+${x:-$(echo sub)} :\n+sub echo after\n',
         {},
     ),
+    'trace without prompt before tracing': (0, b'one\ntwo\n', b'echo one\necho two\n', {}),
     'trap closed output': (0, b'1\nbye\n', b'dash: 1: trap: trap: I/O error\n', {}),
     'trap empty list': (0, b'0\n', b'', {}),
     'trap implicit exit EXIT direct return': (13, b'', b'', {}),
@@ -401,6 +545,9 @@ COMMANDS = {
         b'',
         {},
     ),
+    'trim region absent command': (0, b'2:<0>:<absent>', b'', {}),
+    'trim region long literal': (0, b'2:::4096', b'', {}),
+    'trim region nested quotes': (0, b'<:a><123456><:a><123456><7890><7890>', b'', {}),
     'ulimit listing': (0, b'rc=0\ncoredump(blocks)     0\n0\n', b'', {}),
     'ulimit soft above hard':
         (0, b'2\n0\n', b'dash: 1: ulimit: error setting limit (Invalid argument)\n', {}),
@@ -416,6 +563,18 @@ COMMANDS = {
     'unalias double dash': (0, b'0\n', b'alias: -- not found\n', {}),
     'unalias option all': (0, b'0\n', b'', {}),
     'unalias removes one': (0, b"x='one'\n0\n", b'', {}),
+    'unexpected token case 22>':
+        (2, b'', b'dash: 1: Syntax error: word unexpected (expecting "in")\n', {}),
+    'unexpected token function if':
+        (2, b'', b'dash: 1: Syntax error: word unexpected (expecting ")")\n', {}),
+    'unexpected token loop 2>':
+        (2, b'', b'dash: 1: Syntax error: redirection unexpected (expecting "do")\n', {}),
+    'unexpected token pattern if':
+        (2, b'', b'dash: 1: Syntax error: word unexpected (expecting ")")\n', {}),
+    'unexpected token subshell fi':
+        (2, b'', b'dash: 1: Syntax error: "fi" unexpected (expecting ")")\n', {}),
+    'unexpected token substitution then':
+        (2, b'', b'dash: 1: Syntax error: "then" unexpected (expecting ")")\n', {}),
     'unset bad name': (2, b'', b'dash: 1: unset: bad-name: bad variable name\n', {}),
     'unset invalid option': (2, b'', b'dash: 1: unset: Illegal option -n\n', {}),
     'unset readonly': (2, b'', b'dash: 1: unset: x: is read only\n', {}),
@@ -427,9 +586,22 @@ COMMANDS = {
     "utility ulimit operand '-f hard'": (0, b'2\n0\n', b'dash: 1: ulimit: bad number\n', {}),
     'utility ulimit option Z': (0, b'2\n', b'dash: 1: ulimit: Illegal option -Z\n', {}),
     'wait missing previous': (0, b'rc=2\n', b'dash: 1: wait: No previous job\n', {}),
+    'unset readonly command prefix': (0, b'2:foo\n', b'dash: 1: unset: y: is read only\n', {}),
     'words positional empty trim': (0, b'2:<>:<>\n', b'', {}),
     'words positional longest edge': (0, b'<>\n<>\n<a>\n<b>\n<c>\n', b'', {}),
     'words positional shortest edge': (0, b'<>\n<b>\n<c>\n<a>\n<b>\n<>\n<a>\n<>\n', b'', {}),
+    'words prefix on list': (
+        0, b'<abc>\n<b:*>\n<def>\n<abc>\n<b:*>\n<def>\n<abc>\n<b:*>\n<def>\n<abc>\n<>\n', b'', {},
+    ),
+    'words prefix past quoted bytes': (
+        0, b'<456789>\n<56789>\n<56789>\n<23456789>\n<a:b>\n<0123456789>\n', b'', {},
+    ),
+    'words suffix past quoted bytes': (
+        0, (
+            b'<:a>\n<b:*>\n<012345678>\n<:a>\n<b:*>\n<012345>\n<:a>\n<b:*>\n<01234>\n'
+            b'<:a>\n<b:*>\n<012345>\n<:a>\n<b:*>\n<012>\n'
+        ), b'', {},
+    ),
 }
 
 

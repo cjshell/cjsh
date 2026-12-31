@@ -45,6 +45,8 @@
 namespace config {
 
 extern const DialectOptions dash_options;
+size_t dash_command_offset(const syntax::Command& command, std::string_view source);
+size_t dash_ignored_newlines(std::string_view text);
 int validate_dash_environment();
 size_t dash_word_ending_operator(std::string_view name, std::string_view rest);
 void trim_dash_positional(std::vector<std::string>&, const PositionalPattern&);
@@ -57,7 +59,7 @@ std::string dash_job_text(const syntax::Command& value, std::string_view source)
 std::string expand_dash_env_path(const std::string& path);
 std::string decode_dash_prompt(std::string text, bool interactive);
 bool append_dash_message(std::ostream&, const ErrorInfo&, std::string_view, size_t);
-std::string dash_syntax_message(const syntax::SyntaxError&, std::string_view, size_t&);
+std::string dash_syntax_message(const syntax::SyntaxError&, std::string_view, size_t, size_t&);
 std::string dash_arithmetic_message(std::string_view, std::string_view);
 std::string dash_redirection_message(std::string_view, bool, int);
 
@@ -72,8 +74,9 @@ constexpr DialectProfile dash_profile(DialectProfile profile) {
     profile.search = &dash_search;
     profile.decode_prompt = decode_dash_prompt;
     profile.expand_env_path = expand_dash_env_path;
-    profile.diagnostics = {append_dash_message,      dash_syntax_message, dash_arithmetic_message,
-                           dash_redirection_message, dash_script_open,    dash_command_failure};
+    profile.diagnostics = {append_dash_message,      dash_syntax_message,  dash_arithmetic_message,
+                           dash_redirection_message, dash_script_open,     dash_command_failure,
+                           dash_command_offset,      dash_ignored_newlines};
 
     profile.use_posix_grammar();
     profile.grammar.diagnose_extensions = false;
@@ -86,6 +89,7 @@ constexpr DialectProfile dash_profile(DialectProfile profile) {
     profile.grammar.simple_function_body = true;
     profile.grammar.single_digit_descriptors = true;
     profile.grammar.arithmetic_fallback = false;
+    profile.grammar.backquote_command_list = true;
     profile.grammar.literal_arithmetic_quotes = true;
     profile.grammar.literal_here_delimiter = true;
     profile.grammar.continued_here_delimiter = false;
