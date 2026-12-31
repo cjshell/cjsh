@@ -28,6 +28,8 @@
 
 #include "cjsh_filesystem.h"
 #include "interactive_path_index.h"
+#include "remote_executable_checks.h"
+#include "remote_path_listings.h"
 
 #include <fcntl.h>
 #include <limits.h>
@@ -409,13 +411,6 @@ std::optional<std::filesystem::path> resolve_executable_token(const std::string&
     return normalize_path(candidate);
 }
 
-bool path_is_executable(const std::filesystem::path& candidate) {
-    std::error_code ec;
-    const auto status = std::filesystem::status(candidate, ec);
-    return !ec && std::filesystem::exists(status) && !std::filesystem::is_directory(status) &&
-           ::access(candidate.c_str(), X_OK) == 0;
-}
-
 // POSIX: an empty PATH entry is the working directory. An empty string has no entries.
 template <typename Callback>
 bool for_each_path_segment(std::string_view path_str, Callback&& callback) {
@@ -441,6 +436,7 @@ enum class CacheUsage : std::uint8_t {
 };
 
 thread_local size_t interactive_path_lookup_depth = 0;
+thread_local bool passive_path_lookup = true;
 // One editor pass sees one working directory. getcwd is slow on macOS, and a
 // relative PATH entry would otherwise call it for every command word.
 thread_local std::optional<std::string> interactive_path_lookup_cwd;
@@ -521,6 +517,17 @@ class PathHashCache {
             }
         }
 
+        bool pending = false;
+        const auto executable = [&](const std::string& path) {
+            if (interactive && passive_path_lookup && remote_.active() &&
+                remote_path_directory(path)) {
+                const auto result = checks_.lookup(path);
+                pending |= !result.has_value();
+                return result.value_or(false);
+            }
+            return path_is_executable(path);
+        };
+
         const bool hashall_enabled = !shell || shell->get_shell_option(ShellOption::Hashall);
         const bool execution = usage == CacheUsage::Execution || usage == CacheUsage::ReadOnly;
         const bool check_hash = config::dialect_policy().execution.check_hash_option;
@@ -529,7 +536,7 @@ class PathHashCache {
             (hashall_enabled || !execution || (it->second.manually_added && !check_hash))) {
             // a valid hash keeps its selected path until invalidated or reset;
             // a missing or no-longer-executable target falls through to a fresh scan.
-            if (entry_is_valid(it->second)) {
+            if (executable(it->second.path)) {
                 if (usage == CacheUsage::Execution) {
                     it->second.hits++;
                 }
@@ -547,7 +554,7 @@ class PathHashCache {
                 // Let the child report the stale path when the parent probes for a spawn.
                 return usage == CacheUsage::Execution ? it->second.path : std::string{};
             }
-            if (usage != CacheUsage::ReadOnly) {
+            if (!pending && usage != CacheUsage::ReadOnly) {
                 note_key_change_locked(name);
                 (void)entries_.erase(it);
             }
@@ -559,7 +566,7 @@ class PathHashCache {
 
         std::string resolved;
         if (interactive && index_.ready()) {
-            resolved = index_.resolve(name, path_is_executable);
+            resolved = index_.resolve(name, executable);
         } else {
             resolved = scan_path_for_command(name, current_path);
         }
@@ -577,7 +584,8 @@ class PathHashCache {
             entries_[name] = std::move(entry);
         }
 
-        if (interactive) {
+        // A pending match can still precede a local command in PATH.
+        if (interactive && !pending) {
             interactive_results_[name] = resolved;
         }
 
@@ -668,24 +676,25 @@ class PathHashCache {
     void reset_interactive(bool prompt) {
         std::lock_guard<std::mutex> lock(mutex_);
         ensure_snapshot_locked(current_path_env_value());
-        ++generation_;
-        interactive_results_.clear();
         if (prompt && !remote_.active()) {
             (void)for_each_path_segment(path_snapshot_, [&](std::string_view path) {
                 remote_.add(path);
                 return false;
             });
         }
-        if (remote_.refresh(prompt) || !index_.current()) {
-            reset_interactive_locked();
-        }
+        reset_interactive_locked(remote_.refresh(prompt) || !index_.current());
+    }
+
+    void start_remote_checks() {
+        std::lock_guard<std::mutex> lock(mutex_);
+        checks_.start();
     }
 
     // the value changes whenever a lookup or the candidate list can change.
     std::uint64_t generation() {
-        const std::string current_path = current_path_env_value();
         std::lock_guard<std::mutex> lock(mutex_);
-        ensure_snapshot_locked(current_path);
+        ensure_snapshot_locked(current_path_env_value());
+        generation_ += checks_.changed() ? 1 : 0;
         return generation_;
     }
 
@@ -744,10 +753,13 @@ class PathHashCache {
     }
 
    private:
-    void reset_interactive_locked() {
+    void reset_interactive_locked(bool reset_index = true) {
         ++generation_;
         interactive_results_.clear();
-        index_.clear();
+        checks_.clear();
+        if (reset_index) {
+            index_.clear();
+        }
     }
 
     void index_interactive_names_locked(const std::string& path_value) {
@@ -765,10 +777,6 @@ class PathHashCache {
         if (!index_.contains(name)) {
             ++generation_;
         }
-    }
-
-    static bool entry_is_valid(const CachedExecutable& entry) {
-        return path_is_executable(entry.path);
     }
 
     // PATH changes invalidate every lookup layer. cwd matters only when a
@@ -862,6 +870,7 @@ class PathHashCache {
     std::unordered_map<std::string, std::string> interactive_results_;
     InteractivePathIndex index_;
     RemotePathListings remote_;
+    RemoteExecutableChecks checks_;
     std::uint64_t generation_{0};
 };
 
@@ -895,13 +904,17 @@ void reset_path_cache_entries() {
 
 // allow nested editor consumers to share query results without enabling that
 // shortcut for execution. the next prompt boundary resets per-read results.
-ScopedInteractivePathLookup::ScopedInteractivePathLookup() {
+ScopedInteractivePathLookup::ScopedInteractivePathLookup(bool passive)
+    : previous_passive_(passive_path_lookup) {
+    passive_path_lookup = passive && previous_passive_;
     ++interactive_path_lookup_depth;
 }
 
 ScopedInteractivePathLookup::~ScopedInteractivePathLookup() {
+    passive_path_lookup = previous_passive_;
     if (--interactive_path_lookup_depth == 0) {
         interactive_path_lookup_cwd.reset();
+        path_hash_cache().start_remote_checks();
     }
 }
 

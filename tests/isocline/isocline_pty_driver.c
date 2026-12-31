@@ -1108,6 +1108,28 @@ static int run_case(const char* scenario) {
             initial_input = "first\nsecond\nthird\nfourth\nfifth\nsixth\nseventh";
             (void)ic_set_multiline_max_line_count(3);
         }
+    } else if (strcmp(scenario, "wide_prompt") == 0 ||
+               strcmp(scenario, "wide_prompt_marker") == 0 ||
+               strcmp(scenario, "wide_prompt_unicode") == 0 ||
+               strcmp(scenario, "wide_prompt_numbers") == 0) {
+        (void)ic_enable_multiline(true);
+        (void)ic_set_status_hint_mode(IC_STATUS_HINT_OFF);
+        (void)ic_set_line_wrap_marker("!");
+        if (strcmp(scenario, "wide_prompt_numbers") == 0) {
+            prompt_text = "header\n[bold]0123456789ab[/]pty> ";
+            prompt_marker = "";
+            initial_input = "one\ntwo";
+        } else if (strcmp(scenario, "wide_prompt_marker") == 0) {
+            prompt_text = "";
+            prompt_marker = "0123456789abpty> ";
+            (void)ic_set_line_wrap_marker("");
+            (void)ic_enable_line_numbers(false);
+        } else {
+            prompt_text =
+                (strcmp(scenario, "wide_prompt_unicode") == 0 ? "[bold]12345678界[/]pty"
+                                                              : "[bold]0123456789ab[/]pty");
+            (void)ic_enable_line_numbers(false);
+        }
     } else if (strncmp(scenario, "line_wrap_marker_", 17) == 0) {
         initial_input = "abcdefghijklmnopqrstuvwxyz0123456789";
         if (strstr(scenario, "_words") != NULL) {

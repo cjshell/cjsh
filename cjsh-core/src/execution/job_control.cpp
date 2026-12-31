@@ -669,6 +669,13 @@ void JobControlJob::record_wait_status(pid_t pid, int wait_status) {
     }
 
     if (remaining_pids.empty()) {
+        if (pipefail) {
+            for (int stage_status : pipeline_statuses) {
+                if (stage_status > 0) {
+                    exit_status = stage_status;
+                }
+            }
+        }
         state.store(termination_signal == 0 ? JobState::DONE : JobState::TERMINATED,
                     std::memory_order_relaxed);
     } else if (stopped_pids.size() >= remaining_pids.size()) {
@@ -691,10 +698,12 @@ std::string JobManager::job_state_text(const JobControlJob& job) {
         case JobState::DONE:
             break;
     }
-    if (job.exit_status == 0) {
+    // As in Bash, the text describes the last stage. pipefail changes only the status of wait.
+    const int last_stage = exec_internal::extract_exit_code(job.last_status);
+    if (last_stage == 0) {
         return "Done";
     }
-    const std::string code = std::to_string(job.exit_status);
+    const std::string code = std::to_string(last_stage);
     return config::is_posix_mode() ? "Done(" + code + ")" : "Exit " + code;
 }
 
