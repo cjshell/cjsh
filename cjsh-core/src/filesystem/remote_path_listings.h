@@ -32,12 +32,13 @@
 #include <dirent.h>
 #ifdef __linux__
 #include <mntent.h>
-#endif
 
 #include <algorithm>
+#include <cstdio>
+#endif
+
 #include <atomic>
 #include <cerrno>
-#include <cstdio>
 #include <memory>
 #include <string>
 #include <string_view>
