@@ -41,8 +41,8 @@ date where available and the tag date otherwise, in the tag's local time zone.
 
 ### Added
 
-- Select which dialects to build with `CJSH_DIALECTS`. Direct CMake configurations include cjsh, POSIX, Bash, Dash, and Zsh.
-  Release presets omit Dash. Set `CJSH_DIALECTS=all` to include it.
+- Select which dialects to build with `CJSH_DIALECTS`. Release builds include cjsh, POSIX, Bash, and Zsh by default.
+  Set `CJSH_DIALECTS=all` to include Dash.
   Use `cjshopt dialect --list` to print the compiled dialect names.
 - Use `--dialect dash` for experimental Dash 0.5.12 support. A Dash function inherits the previous value of a variable when it runs `local NAME`.
 - Add `test_NAME.py` or `test_NAME.cpp` beside the profile. CMake registers the test when the build includes the module.

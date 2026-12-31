@@ -28,7 +28,7 @@
 
 # Language Compatibility Inventory
 
-Source builds include five dialects by default. Release presets include cjsh, POSIX, Bash, and Zsh.
+Release builds include cjsh, POSIX, Bash, and Zsh by default. The Debug and coverage presets also include Dash.
 Set `CJSH_DIALECTS=all` when you configure a release build to include Dash.
 Use `CJSH_DIALECTS` to select a different subset.
 Run `cjsh --help` to see the available dialects. The shell rejects a name that the build omits.
@@ -571,7 +571,7 @@ inherit the ERR trap only when `set -E` (`set -o errtrace`) is on.
 The [script tests](https://github.com/cjshell/cjsh/blob/master/tests/core/test_shell_dialect.py) check results from Zsh 5.9.
 The shared script cases cover command strings, files, standard input, `eval` operands, and sourced files.
 
-The invocation name `sh` selects `posix`. The names `bash`, `dash`, and `zsh` select their corresponding script dialects.
+The invocation name `sh` selects `posix`. The names `bash`, `dash`, and `zsh` select their corresponding dialects when the build includes them.
 An explicit `--dialect NAME` or `--posix` overrides the invocation name. The last selector wins.
 Use `cjshopt dialect --list` to print each compiled dialect name on a separate line.
 The list starts with the default dialect. Use `cjshopt dialect help` to see aliases such as `sh`.
@@ -1137,6 +1137,7 @@ For filename generation, use `BAD_PATTERN`, `CASE_GLOB`, `EXTENDED_GLOB`, `GLOB`
 
 ## Experimental Dash dialect
 
+Release builds omit Dash by default. Configure with `cmake --preset release -DCJSH_DIALECTS=all` to include it.
 Use `cjsh --dialect dash script` for scripts that target Dash 0.5.12.
 The default build starts in native `cjsh` mode. Both `--posix` and the name `sh` still select the POSIX dialect.
 The Dash module uses the cjsh parser and execution engine. You can use the module without a separate Dash installation.
@@ -1166,6 +1167,7 @@ printf '<%s>\n' "$v"
 - Use `echo -n` to omit the newline. Dash interprets backslash escapes without `-e`.
 - Use `$(...)` for command substitution and `$((...))` for arithmetic.
   The reference version treats `$'text'` as a literal dollar sign followed by quoted text.
+- Dash parses a command list inside backquotes. It counts lines from the start of that list for syntax errors.
 - Use `set -o` to list options. Dash rejects `pipefail` and uses the last pipeline command's status.
 - The interactive shell reads the file that `ENV` names. A session switch reads no startup files.
 

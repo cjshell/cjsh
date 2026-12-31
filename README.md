@@ -34,7 +34,7 @@ cjsh combines POSIX shell scripting with fuzzy completion, syntax highlighting, 
 
 ## Why cjsh?
 
-- **Shell dialects.** Release presets include cjsh, POSIX, Bash, and Zsh. Select experimental Dash 0.5.12 with `CJSH_DIALECTS=all`.
+- **Shell dialects.** Release builds include cjsh, POSIX, Bash, and Zsh. Select experimental Dash 0.5.12 with `CJSH_DIALECTS=all`.
 - **Compatibility.** The yash suite tests POSIX behavior. Oils also tests shell extensions. Differential tests compare Bash and Dash scripts with their reference shells.
 - **Performance.** Benchmarks compare native cjsh with Bash, Zsh, and fish across 12 noninteractive tasks. Each ratio includes startup. [See all timings and raw samples](https://cjshell.github.io/cjsh/reference/language-compatibility/#measured-results).
 

@@ -177,6 +177,22 @@ The POSIX module selects its own validation callbacks. Keep strict validation se
 - Choose when the parser expands aliases with `AliasExpansion`.
   Dash uses `CompleteCommand`. A definition on one line affects the next complete command.
   Check a definition and its use on the same line, on successive lines, and in a substitution.
+- Test substitutions with valid input, unfinished input, and an unused branch.
+  Disable `grammar.arithmetic_fallback` if `$((` always starts arithmetic. The scanner then waits for `))`.
+  Set `grammar.backquote_command_list` if a list terminator can end the command inside backquotes.
+  Keep `$(...)` tests separate. Its closing parenthesis still belongs to the surrounding grammar.
+- Use `diagnostics.syntax` to format a syntax error. The callback receives the source, byte offset, and line number.
+  Use `error.token_size()` to locate the end of an unexpected token. A quoted word can span multiple lines.
+  Read `error.token().symbol` for a keyword or operator. It stays empty for an ordinary word.
+  Check `error.token().redirection` for a redirection with or without a descriptor.
+  With `policy.expansion.backquote_line_reset`, the formatter receives the inner source after the parser processes escapes.
+  The inner error retains the expected token. Test a missing keyword on a later line of a substitution.
+- Use `diagnostics.command_offset` when execution errors refer to a different part of the command.
+  Return a byte offset in the parsed source. The interpreter keeps the original offset for nested substitutions.
+  Test a multiline assignment with an error inside its substitution and another in the outer command.
+- Use `diagnostics.ignored_newlines` when the lexer consumes a newline without advancing the line number.
+  Count only those newlines in the supplied source. Test an unused branch followed by another command.
+  Use both `-c` and a file. The script reader can deliver the commands in separate buffers.
 - Use [`DialectSearch`](src/dialect/dialect_profile.h) for special `PATH` entries.
   `directory` can skip a component or return an empty view for the current directory.
   `candidate` builds the path for execution. Use it when an empty component or a trailing slash affects the result.
@@ -240,7 +256,12 @@ Use distinct suite names for [module tests](../tests/CMakeLists.txt). CTest regi
 
 - Put `test_NAME.py` beside the profile. CMake supplies the shell path as the first argument.
   Return 77 if the test requires an unavailable reference shell.
+  When CI sets `CJSH_REQUIRE_DIALECT_REFERENCES=1`, fail the live comparison if its reference is missing.
   CTest sets `CJSH_TEST_SANITIZERS=1` for instrumented builds. Report the count and reason for each skipped group.
+- Split a long Python suite into independent groups with `test_NAME.groups`. Write one group name per line.
+  Use letters, digits, hyphens, or underscores. Give each group a unique name.
+  CTest registers `example.NAME.GROUP` and passes the group as the second argument.
+  Keep a direct run without that argument available. Check that the groups cover each input exactly once.
 - Put `test_NAME.cpp` beside the profile to test a C++ interface.
   CMake builds `cjsh_test_example_NAME` separately from the shell. Build that target before you run the test.
   The [Dash profile test](src/dialect/modules/dash/test_profile.cpp) builds a derivative and checks that the original grammar stays intact.
@@ -253,7 +274,9 @@ It compares status, stdout, stderr, file types, modes, bytes, and symbolic link 
 Use separate temporary directories with the same absolute path. Supply the same environment, argument zero, and file creation mask.
 Print variable values and append events to a file when a case depends on state or execution order.
 Verify that the two executable paths refer to different files. A symbolic link can select the module on both sides.
+Repeat an unexpected result with the reference alone. Keep inputs with variable output available for separate comparisons.
 Give each interactive case a fresh controlling terminal. A previous test can change its foreground process group.
+Check terminal echo and interrupted reads on each host. The terminal driver can echo a control key before the shell handles it.
 
 Test at least one build with this module alone. Then remove it from a disposable source copy and rebuild with `CJSH_DIALECTS=all`.
 A module test that switches dialects must select a compiled target from `cjshopt dialect --list`.
@@ -262,8 +285,11 @@ A module must work without headers, source files, or tests from any other module
 
 ## Selecting or removing dialects
 
-The default `CJSH_DIALECTS=all` includes every module outside the release presets.
-The release presets select cjsh, POSIX, Bash, and Zsh.
+The default `CJSH_DIALECTS=AUTO` discovers modules from their directories.
+Release builds include cjsh, POSIX, Bash, and Zsh. A plain CMake configuration defaults to Release.
+Put a `release-opt-in` file beside the profile to exclude a module from automatic Release builds.
+Generators that offer several configurations share one registry. They use Release defaults if they offer Release.
+Debug and coverage builds with one configuration include every module.
 Use `cmake --preset release -DCJSH_DIALECTS=all` to include Dash in a release build.
 To build only native cjsh and POSIX, configure a separate directory.
 

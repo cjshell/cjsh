@@ -34,7 +34,9 @@ It has no runtime dependency on Dash or another dialect module.
 
 ## Select the dialect
 
-Run these examples from a shell that has `cjsh` on its search path.
+Release builds omit Dash by default. Configure with `cmake --preset release -DCJSH_DIALECTS=all` to include it.
+You can also select a list that includes `dash`. Check the result with `cjsh -c 'cjshopt dialect --list'`.
+Run these examples with the resulting `cjsh` on your search path.
 
 ```sh
 cjsh --dialect dash -c 'echo "$((2 + 3))"'
@@ -47,7 +49,6 @@ The first command prints `5`. The second changes the session and prints `dash`.
 The last two print `ready` and the original dialect name.
 An executable named `dash` also selects this module.
 In the default build, `cjsh` selects the native dialect. The `sh` alias belongs to POSIX.
-Release presets omit Dash unless you configure them with `-DCJSH_DIALECTS=all`.
 
 ## Behavior under test
 
@@ -97,9 +98,12 @@ ctest --preset release -j 2 --output-on-failure -R '^(dash\.|scoped_dialect\.cor
 ```
 
 The [live test](test_differential.py) checks the installed package version.
+CTest schedules each [comparison group](test_differential.groups) separately so the sanitizer jobs can finish each group.
+Use `ctest --preset release -R '^dash\.differential\.stdin$'` to repeat only the standard input comparisons.
 The runner rejects two paths to the same executable, including symbolic links.
 Set `CJSH_DASH_REFERENCE` to select an explicit reference executable.
 CTest reports a skip if it cannot identify a reference and the variable is unset.
+The Ubuntu comparison job sets `CJSH_REQUIRE_DIALECT_REFERENCES=1` so a missing reference fails the job.
 The recorded cases and the portable, profile, isolation, and terminal tests work without a reference executable.
 The [portable suite](test_portable.py) checks exact output and file metadata for scripts from the live suite.
 It uses the host definitions for the stop signal description and the `EMFILE` error text.
@@ -157,6 +161,23 @@ python3 -B "$module/differential.py" "$shell" --reference-crashes
 The syntax checks agree. The execution comparisons fail because cjsh completes each command without a signal.
 The [isolation suite](test_isolation.py) also checks the surviving hash entries and status.
 
+### Inputs with variable results
+
+Use the following command to compare all bytes and statuses for these inputs.
+
+```sh
+python3 -B "$module/differential.py" "$shell" --reference-variations
+```
+
+- In the [trace case](flow_cases.py), Dash prints an extra byte before the second `echo` after `unset PS4`.
+  Across 100 runs in each of five execution modes, the byte varied between `0x05` and `0x06`.
+  Cjsh uses an empty trace prefix. The syntax checks agree.
+- The [pipeline case](builtin/path_markers.py) loads a function through `%func` while the first stage writes to a pipe.
+  The reference produced three output sequences and two pipeline statuses in 1,000 runs.
+  The deterministic suite uses a file to synchronize the two stages.
+
+The runner reports each difference. These cases do not enter the deterministic compatibility rate.
+
 ### Generated comparisons
 
 The [arithmetic tests](arithmetic.py) combine operators, assignments, conditional branches, and prefixes.
@@ -169,6 +190,9 @@ The [read tests](read_fields.py) combine five input fragments at lengths one thr
 They check each of the 3,905 lines with one, two, and three destination variables.
 The [terminal tests](test_interactive.py) use a separate controlling terminal for each session.
 They check variable process IDs by role and preserve the surrounding output.
+The foreground reader checks its process group before and after the shell resumes it.
+The input tests place a comment at the end of the host's standard I/O buffer.
+Ubuntu Dash uses 8,192 bytes. The macOS system Dash uses 1,024 bytes.
 
 ### Verified comparisons
 
@@ -177,17 +201,37 @@ Each rate describes only its named test set.
 
 | Test set | Matching cases | Rate |
 | --- | ---: | ---: |
-| Scripts and input modes | 18,768 / 18,768 | 100.00% |
+| 3,562 scripts in six input modes | 21,372 / 21,372 | 100.00% |
 | Startup invocations | 1,468 / 1,468 | 100.00% |
 | Streaming input | 12 / 12 | 100.00% |
 | Arithmetic expressions | 1,039 / 1,039 | 100.00% |
 | Field splitting combinations | 261,207 / 261,207 | 100.00% |
 | Read inputs and destinations | 11,715 / 11,715 | 100.00% |
-| **Combined non-crashing set** | **294,209 / 294,209** | **100.00%** |
+| **Combined deterministic set** | **296,813 / 296,813** | **100.00%** |
 
 The separate crash set matched 3 of 18 comparisons. Dash terminated with `SIGSEGV` in the other 15.
+One run of the variable inputs matched 7 of 12 comparisons. The five trace executions differed.
+The 412 portable fixtures matched the reference. They overlap the live comparisons and add no cases to the table.
 The 466 Linux isolation checks passed. They test dialect transitions and resource lifetimes, so they do not enter the compatibility rate.
 These results do not measure untested Dash behavior.
+
+### Independent checks
+
+The terminal suite passed all 14 tests with each shell on Ubuntu. Each test starts a fresh terminal session.
+
+The pinned Oils suite at `60bc056a` compared 2,469 scripts with both shells in the `C.UTF-8` locale.
+In one run, stdout and exit status matched for 2,466 scripts. Two scripts printed background output in a different order.
+One script printed file timestamps in a `diff` header. A separate comparison found identical stderr for 2,410 scripts.
+Of the 59 differences, 51 contained different executable paths, four reported resource usage, three interleaved diagnostics, and one traced `unset PS4`.
+All three fields matched for 2,407 scripts. The Oils expectations for other shells do not define Dash behavior.
+
+An earlier run of the pinned yash suite at `46389f6f` produced 10,786 complete pairs.
+The harness assigned the same verdict to 10,782 pairs. Four interrupt tests produced different output.
+The reference also interrupted three cases. The candidate reached 280 additional cases in the signal scripts.
+The [startup suite](startup.py) checks interrupt handling in fresh sessions.
+The reference returned either 2 or 11 for `wait %echo %exit`, depending on when it reported the first job.
+The synchronized job test uses two named pipes to control when the jobs can finish.
+The harness verdicts and incomplete runs do not enter the compatibility rate.
 
 ## Framework findings
 
@@ -205,6 +249,12 @@ The [development guide](../../../../README.md) describes the shared interfaces.
 - The pattern hook receives the parsed parameter and its expanded pattern.
   Dash can measure a suffix across argument boundaries without repeating a substitution.
 - The executor can expand a here-document when it reaches the corresponding redirection.
+- The lexer can read a single descriptor digit with its operator. Dash rejects `echo >2>err` before it creates a file.
+  Quotes change the result. In `echo >'2'>err`, the shell creates both files and writes the newline to `err`.
+- The parser retains the unexpected token and the source of each nested backquote error.
+  Dash reports the line where the first token ends for a simple command. It counts nested substitutions from their own offsets.
+  It consumes a newline in the operator position of a parameter expansion without advancing the line number.
+  This changes later diagnostics even if the shell skips the expansion.
 - The script reader can reserve unread bytes across refills. A delayed child can then read through a duplicate descriptor.
 - The input channel uses four private descriptors while buffered and unbuffered profiles share a stream.
   A relay reports ownership through a separate pipe. The parser can then recover its buffered prefix after a read.
@@ -228,10 +278,6 @@ Use a reproducer to identify that boundary before extending an interface.
 The [recorded cases](cases.txt) form a subset of the live comparisons.
 The isolation tests exercise cjsh extensions for dialect selection and sticky definitions.
 Those tests measure restoration within cjsh and do not contribute to the Dash compatibility percentage.
-
-An unsynchronized `%func` pipeline produced three output sequences and two pipeline statuses in 1,000 reference runs.
-The [path cases](builtin/path_markers.py) use a file handshake to check function loading after both stages complete.
-The compatibility rate does not measure that scheduling race.
 
 The reference version and host determine the available signals, resource limits, utility paths, and terminal behavior.
 The checks do not establish compatibility with other Dash releases, every terminal editor, every locale, or privileged startup.
