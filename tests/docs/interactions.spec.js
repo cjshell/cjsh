@@ -686,67 +686,147 @@ test.describe('normal motion', () => {
     })).toBeLessThan(100)
   })
 
-  test('the playground terminal fades with the page', async ({ page }) => {
+  test('the playground terminal updates inside the theme wave transition', async ({ page }) => {
     await page.goto('playground/')
     const text = page.locator('.playground .xterm-rows span', { hasText: 'Created' }).first()
     const screen = page.locator('.playground .screen')
     await expect(text).toHaveCSS('color', 'rgb(236, 238, 244)', { timeout: 60_000 })
     await expect(screen).toHaveCSS('background-color', 'rgb(24, 27, 36)')
-    // Stop the page and the text at one moment of the fade.
-    const [ink, color] = await page.evaluate(async () => {
-      const stop = fades => {
-        for (const fade of fades) {
-          fade.pause()
-          fade.currentTime = 100
-        }
+    const result = await page.evaluate(async () => {
+      const button = document.querySelector('.md-header__option label:not([hidden])')
+      const rect = button.getBoundingClientRect()
+      const start = document.startViewTransition.bind(document)
+      let transition
+      document.startViewTransition = callback => {
+        transition = start(callback)
+        return transition
       }
-      document.querySelector('.md-header__option label:not([hidden])').click()
-      stop(document.body.getAnimations())
+      button.click()
+      await transition.ready
+      // Let site.js schedule the clip-path wave on transition.ready.
+      await new Promise(resolve => setTimeout(resolve, 0))
       const rows = document.querySelector('.playground .xterm-rows')
-      const text = () => [...rows.querySelectorAll('span')].find(span => span.textContent.includes('Created'))
-      while (!text()?.getAnimations().length) await new Promise(requestAnimationFrame)
-      stop(rows.getAnimations({ subtree: true }))
-      return [getComputedStyle(document.body).getPropertyValue('--ink'), getComputedStyle(text()).color]
-        .map(color => color.match(/[\d.]+/g).map(Number))
+      const span = [...rows.querySelectorAll('span')].find(item => item.textContent.includes('Created'))
+      const wave = document.getAnimations().find(animation => animation.effect?.pseudoElement === '::view-transition-new(root)')
+      const keyframes = wave?.effect.getKeyframes().map(frame => frame.clipPath) ?? []
+      const readyColors = {
+        text: getComputedStyle(span).color,
+        screen: getComputedStyle(document.querySelector('.playground .screen')).backgroundColor,
+      }
+      await transition.finished
+      return {
+        buttonCenter: [rect.left + rect.width / 2, rect.top + rect.height / 2],
+        keyframes,
+        readyColors,
+      }
     })
-    expect(ink[0]).toBeGreaterThan(100)
-    expect(ink[0]).toBeLessThan(160)
-    for (const index of [0, 1, 2]) expect(Math.abs(color[index] - ink[index])).toBeLessThanOrEqual(1)
-    await page.evaluate(() => { for (const fade of document.getAnimations()) if (fade.playState === 'paused') fade.play() })
+    expect(result.readyColors).toEqual({
+      text: 'rgb(27, 30, 39)',
+      screen: 'rgb(237, 238, 241)',
+    })
+    expect(result.keyframes).toHaveLength(2)
+    const startCircle = result.keyframes[0].match(/circle\(([\d.]+)(?:px)? at ([\d.]+)(?:px)? ([\d.]+)(?:px)?\)/)
+    const endCircle = result.keyframes[1].match(/circle\(([\d.]+)(?:px)? at ([\d.]+)(?:px)? ([\d.]+)(?:px)?\)/)
+    expect(startCircle).not.toBeNull()
+    expect(endCircle).not.toBeNull()
+    expect(Number(startCircle[1])).toBe(0)
+    expect(Number(startCircle[2])).toBeCloseTo(result.buttonCenter[0], 0)
+    expect(Number(startCircle[3])).toBeCloseTo(result.buttonCenter[1], 0)
+    expect(Number(endCircle[1])).toBeGreaterThan(800)
     await expect(text).toHaveCSS('color', 'rgb(27, 30, 39)')
     await expect(screen).toHaveCSS('background-color', 'rgb(237, 238, 241)')
   })
 
-  test('all parts of the page fade together when the theme changes', async ({ page }) => {
+  test('the theme transition expands in a circular wave from the theme button', async ({ page }) => {
     for (const path of ['./', 'how-to/quick-start/', 'changelog/']) {
       await page.goto(path)
       await page.evaluate(() => document.fonts.ready)
-      const { changed, others } = await page.evaluate(() => {
-        const visible = [...document.querySelectorAll('body, .md-container *')].filter(element => element.checkVisibility())
-        const colors = () => visible.map(element => {
-          const { color, backgroundColor, borderTopColor, borderBottomColor, fill } = getComputedStyle(element)
-          return [element.className, color, backgroundColor, borderTopColor, borderBottomColor, fill].join()
-        })
-        const before = colors()
-        document.querySelector('.md-header__option label:not([hidden])').click()
-        const fades = document.body.getAnimations()
-        for (const fade of fades) {
-          fade.pause()
-          fade.currentTime = 0
+      if (path === 'changelog/') await page.evaluate(() => window.scrollTo(0, 600))
+      const result = await page.evaluate(async () => {
+        const button = document.querySelector('.md-header__option label:not([hidden])')
+        const rect = button.getBoundingClientRect()
+        const bx = rect.left + rect.width / 2
+        const by = rect.top + rect.height / 2
+        const expectedRadius = Math.hypot(Math.max(bx, innerWidth - bx), Math.max(by, innerHeight - by))
+        const start = document.startViewTransition.bind(document)
+        let transition
+        document.startViewTransition = callback => {
+          transition = start(callback)
+          return transition
         }
-        // At the start of the fade, each part must still have its old colors.
-        const after = colors()
-        const others = document.getAnimations().filter(animation => animation instanceof CSSTransition && animation.effect.target !== document.body)
-        for (const fade of fades) fade.play()
-        return { changed: after.filter((color, index) => color !== before[index]), others: others.length }
+        button.click()
+        await transition.ready
+        await new Promise(resolve => setTimeout(resolve, 0))
+        const wave = document.getAnimations().find(animation => animation.effect?.pseudoElement === '::view-transition-new(root)')
+        const keyframes = wave?.effect.getKeyframes().map(frame => frame.clipPath) ?? []
+        const duration = wave?.effect.getTiming().duration
+        const cssTransitions = document.getAnimations().filter(animation => animation instanceof CSSTransition).length
+        await transition.finished
+        return { bx, by, expectedRadius, keyframes, duration, cssTransitions }
       })
-      expect(changed).toEqual([])
-      expect(others).toBe(0)
+      expect(result.duration).toBe(420)
+      expect(result.cssTransitions).toBe(0)
+      expect(result.keyframes).toHaveLength(2)
+      const startCircle = result.keyframes[0].match(/circle\(([\d.]+)(?:px)? at ([\d.]+)(?:px)? ([\d.]+)(?:px)?\)/)
+      const endCircle = result.keyframes[1].match(/circle\(([\d.]+)(?:px)? at ([\d.]+)(?:px)? ([\d.]+)(?:px)?\)/)
+      expect(startCircle).not.toBeNull()
+      expect(endCircle).not.toBeNull()
+      expect(Number(startCircle[1])).toBe(0)
+      expect(Number(startCircle[2])).toBeCloseTo(result.bx, 0)
+      expect(Number(startCircle[3])).toBeCloseTo(result.by, 0)
+      expect(Number(endCircle[1])).toBeCloseTo(result.expectedRadius, 0)
+      expect(Number(endCircle[2])).toBeCloseTo(result.bx, 0)
+      expect(Number(endCircle[3])).toBeCloseTo(result.by, 0)
       await expect(page.locator('body')).not.toHaveAttribute('data-fading')
       await expect(page.locator('body')).toHaveCSS('background-color', 'rgb(247, 247, 248)')
       // Browsers use the first element. Material adds a second one.
       await expect(page.locator('meta[name="theme-color"]').first()).toHaveAttribute('content', 'rgb(247, 247, 248)')
       await page.evaluate(() => localStorage.clear())
     }
+  })
+
+  test('fast clicks on the theme button work during view transitions', async ({ page }) => {
+    await page.goto('./')
+    await page.locator('.md-header__option label:visible').dblclick()
+    await expect(page.locator('body')).toHaveAttribute('data-md-color-scheme', 'slate')
+    expect(await page.evaluate(() => getSelection().toString())).toBe('')
+    await page.locator('.md-header__option label:visible').click()
+    await expect(page.locator('body')).toHaveAttribute('data-md-color-scheme', 'default')
+  })
+
+  test('all parts of the page fade together when view transitions are unavailable', async ({ page }) => {
+    await page.addInitScript(() => {
+      Object.defineProperty(Document.prototype, 'startViewTransition', {
+        configurable: true,
+        value: undefined,
+      })
+    })
+    await page.goto('./')
+    await page.evaluate(() => document.fonts.ready)
+    const { changed, others } = await page.evaluate(() => {
+      const visible = [...document.querySelectorAll('body, .md-container *')].filter(element => element.checkVisibility())
+      const colors = () => visible.map(element => {
+        const { color, backgroundColor, borderTopColor, borderBottomColor, fill } = getComputedStyle(element)
+        return [element.className, color, backgroundColor, borderTopColor, borderBottomColor, fill].join()
+      })
+      const before = colors()
+      document.querySelector('.md-header__option label:not([hidden])').click()
+      const fades = document.body.getAnimations()
+      for (const fade of fades) {
+        fade.pause()
+        fade.currentTime = 0
+      }
+      // At the start of the fade, each part must still have its old colors.
+      const after = colors()
+      const others = document.getAnimations().filter(animation => animation instanceof CSSTransition && animation.effect.target !== document.body)
+      for (const fade of fades) fade.play()
+      return { changed: after.filter((color, index) => color !== before[index]), others: others.length }
+    })
+    expect(changed).toEqual([])
+    expect(others).toBe(0)
+    await expect(page.locator('body')).not.toHaveAttribute('data-fading')
+    await expect(page.locator('body')).toHaveCSS('background-color', 'rgb(247, 247, 248)')
+    // Browsers use the first element. Material adds a second one.
+    await expect(page.locator('meta[name="theme-color"]').first()).toHaveAttribute('content', 'rgb(247, 247, 248)')
   })
 })
