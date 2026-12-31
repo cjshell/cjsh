@@ -97,6 +97,7 @@ date where available and the tag date otherwise, in the tag's local time zone.
 - List all builtins in the `help` overview. Show `-P` and `-T` in the help for `cjsh` and `set`, and `on` in the usage of `completion-preview` and `history-preview`.
 - Show the word movement keys that work on macOS in the `F1` help.
 - Describe the `-C` and `-c` options in the help for `mapfile` and `readarray`.
+- Expand a word that mixes quoted text and many brace ranges such as `{1..1}` in one pass. Each range no longer causes a new scan of the word.
 
 ### Security
 

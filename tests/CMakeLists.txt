@@ -368,9 +368,10 @@ set_tests_properties(shell.test_script_control_flow PROPERTIES PROCESSORS 4)
 # Normally about 35 seconds; each cjsh in it also has a 120-second watchdog.
 set_tests_properties(shell.test_tree_execution PROPERTIES TIMEOUT 600)
 
-# Sanitizer runtimes add memory overhead unrelated to the release RSS budget.
+# Sanitizer runtimes add memory and time overhead unrelated to the release budgets.
 set_property(
-    TEST shell.test_performance_advanced APPEND PROPERTY ENVIRONMENT
+    TEST shell.test_performance_advanced shell.test_expansion_performance
+    APPEND PROPERTY ENVIRONMENT
     "CJSH_TEST_SANITIZERS=$<OR:$<CONFIG:Debug>,$<BOOL:${CJSH_ENABLE_UBSAN}>>"
 )
 
@@ -486,6 +487,10 @@ if(Python3_Interpreter_FOUND)
     cjsh_add_test(NAME time_test_dialect_tests
         COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/core/test_time_test_binaries.py"
                 $<TARGET_FILE:cjsh>)
+    set_property(
+        TEST time_test_dialect_tests APPEND PROPERTY ENVIRONMENT
+        "CJSH_TEST_SANITIZERS=$<OR:$<CONFIG:Debug>,$<BOOL:${CJSH_ENABLE_UBSAN}>>"
+    )
     cjsh_add_test(NAME syntax_regression_tests
         COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/core/test_syntax_regressions.py"
                 $<TARGET_FILE:cjsh> $<TARGET_FILE:syntax_validation_probe>)

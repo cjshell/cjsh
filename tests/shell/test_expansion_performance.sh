@@ -150,9 +150,14 @@ else
     fi
 fi
 
+# Sanitizers slow each case, and CI runs other tests at the same time.
+TIME_LIMIT=5
+if [ "${CJSH_TEST_SANITIZERS:-0}" = 1 ]; then
+    TIME_LIMIT=30
+fi
 BRACE_TMP=$(mktemp -d "${TMPDIR:-/tmp}/cjsh-brace-rec.XXXXXX") || exit 1
 python3 -c 'print("set -- " + "{a," * 128 + "b" + "}" * 128 + "; echo $# $1 ${@: -1}")' > "$BRACE_TMP/nested128.sh"
-OUT=$(perl -e 'alarm 5; exec @ARGV' "$CJSH_PATH" --no-config "$BRACE_TMP/nested128.sh" 2>&1)
+OUT=$(perl -e 'alarm shift; exec @ARGV' "$TIME_LIMIT" "$CJSH_PATH" --no-config "$BRACE_TMP/nested128.sh" 2>&1)
 STATUS=$?
 if [ "$STATUS" -eq 0 ] && [ "$OUT" = "129 a b" ]; then
     pass_test "nested braces expand at 128 levels"
@@ -161,7 +166,7 @@ else
 fi
 
 python3 -c 'print("set -- " + "{a," * 129 + "b" + "}" * 129 + "; echo $#")' > "$BRACE_TMP/nested129.sh"
-OUT=$(perl -e 'alarm 5; exec @ARGV' "$CJSH_PATH" --no-config "$BRACE_TMP/nested129.sh" 2>&1)
+OUT=$(perl -e 'alarm shift; exec @ARGV' "$TIME_LIMIT" "$CJSH_PATH" --no-config "$BRACE_TMP/nested129.sh" 2>&1)
 STATUS=$?
 if [ "$STATUS" -eq 0 ] && [ "$OUT" = "1" ]; then
     pass_test "nested braces stay literal at 129 levels"
@@ -170,7 +175,7 @@ else
 fi
 
 python3 -c 'print("set -- \"p\"" + "{a," * 128 + "b" + "}" * 128 + "; echo $# $1 ${@: -1}")' > "$BRACE_TMP/mixed128.sh"
-OUT=$(perl -e 'alarm 5; exec @ARGV' "$CJSH_PATH" --no-config "$BRACE_TMP/mixed128.sh" 2>&1)
+OUT=$(perl -e 'alarm shift; exec @ARGV' "$TIME_LIMIT" "$CJSH_PATH" --no-config "$BRACE_TMP/mixed128.sh" 2>&1)
 STATUS=$?
 if [ "$STATUS" -eq 0 ] && [ "$OUT" = "129 pa pb" ]; then
     pass_test "mixed quoted braces expand at 128 levels"
@@ -179,7 +184,7 @@ else
 fi
 
 python3 -c 'print("set -- \"p\"" + "{a," * 129 + "b" + "}" * 129 + "; echo $#")' > "$BRACE_TMP/mixed129.sh"
-OUT=$(perl -e 'alarm 5; exec @ARGV' "$CJSH_PATH" --no-config "$BRACE_TMP/mixed129.sh" 2>&1)
+OUT=$(perl -e 'alarm shift; exec @ARGV' "$TIME_LIMIT" "$CJSH_PATH" --no-config "$BRACE_TMP/mixed129.sh" 2>&1)
 STATUS=$?
 if [ "$STATUS" -eq 0 ] && [ "$OUT" = "1" ]; then
     pass_test "mixed quoted braces stay literal at 129 levels"
@@ -188,7 +193,7 @@ else
 fi
 
 EXP_PATTERN="{a,b}{a,b}{a,b}{a,b}{a,b}{a,b}{a,b}{a,b}{a,b}{a,b}{a,b}{a,b}{a,b}{a,b}{a,b}{a,b}{a,b}{a,b}{a,b}{a,b}{a,b}{a,b}{a,b}{a,b}{a,b}"
-OUT=$(perl -e 'alarm 5; exec @ARGV' "$CJSH_PATH" --no-config -c "echo $EXP_PATTERN" 2>&1)
+OUT=$(perl -e 'alarm shift; exec @ARGV' "$TIME_LIMIT" "$CJSH_PATH" --no-config -c "echo $EXP_PATTERN" 2>&1)
 STATUS=$?
 if [ "$STATUS" -eq 0 ] && [ "$OUT" = "$EXP_PATTERN" ]; then
     pass_test "exponential brace product returns literal past size limit"
@@ -196,7 +201,7 @@ else
     fail_test "exponential brace product failed (status: $STATUS, got: '$OUT')"
 fi
 
-OUT=$(perl -e 'alarm 5; exec @ARGV' "$CJSH_PATH" --no-config -c "set -- \"p\"$EXP_PATTERN; echo \$#" 2>&1)
+OUT=$(perl -e 'alarm shift; exec @ARGV' "$TIME_LIMIT" "$CJSH_PATH" --no-config -c "set -- \"p\"$EXP_PATTERN; echo \$#" 2>&1)
 STATUS=$?
 if [ "$STATUS" -eq 0 ] && [ "$OUT" = "1" ]; then
     pass_test "mixed quoted exponential brace product returns literal past size limit"
@@ -204,7 +209,7 @@ else
     fail_test "mixed quoted exponential brace product failed (status: $STATUS, got: '$OUT')"
 fi
 
-OUT=$(perl -e 'alarm 5; exec @ARGV' "$CJSH_PATH" --no-config -c 'echo {1..5000000}{1..3}' 2>&1)
+OUT=$(perl -e 'alarm shift; exec @ARGV' "$TIME_LIMIT" "$CJSH_PATH" --no-config -c 'echo {1..5000000}{1..3}' 2>&1)
 STATUS=$?
 if [ "$STATUS" -eq 0 ] && [ "$OUT" = "{1..5000000}{1..3}" ]; then
     pass_test "range product preserves 10M per-range ceiling"
@@ -213,7 +218,7 @@ else
 fi
 
 python3 -c 'print("echo " + "{1..1}" * 5000)' > "$BRACE_TMP/unit5000.sh"
-OUT=$(perl -e 'alarm 5; exec @ARGV' "$CJSH_PATH" --no-config "$BRACE_TMP/unit5000.sh" 2>&1)
+OUT=$(perl -e 'alarm shift; exec @ARGV' "$TIME_LIMIT" "$CJSH_PATH" --no-config "$BRACE_TMP/unit5000.sh" 2>&1)
 STATUS=$?
 EXPECTED_UNIT=$(python3 -c 'print("1" * 5000)')
 if [ "$STATUS" -eq 0 ] && [ "$OUT" = "$EXPECTED_UNIT" ]; then
@@ -223,13 +228,24 @@ else
 fi
 
 python3 -c 'print("echo \"p\"" + "{1..1}" * 2000)' > "$BRACE_TMP/mixed_unit2000.sh"
-OUT=$(perl -e 'alarm 5; exec @ARGV' "$CJSH_PATH" --no-config "$BRACE_TMP/mixed_unit2000.sh" 2>&1)
+OUT=$(perl -e 'alarm shift; exec @ARGV' "$TIME_LIMIT" "$CJSH_PATH" --no-config "$BRACE_TMP/mixed_unit2000.sh" 2>&1)
 STATUS=$?
 EXPECTED_MIXED_UNIT=$(python3 -c 'print("p" + "1" * 2000)')
 if [ "$STATUS" -eq 0 ] && [ "$OUT" = "$EXPECTED_MIXED_UNIT" ]; then
     pass_test "2000 mixed single-item brace ranges expand iteratively"
 else
     fail_test "2000 mixed single-item brace ranges failed (status: $STATUS, len: ${#OUT})"
+fi
+
+# If each range causes a new scan of the word, this case exceeds the time limit.
+python3 -c 'print("echo \"p\"" + "{1..1}" * 40000)' > "$BRACE_TMP/mixed_unit40000.sh"
+OUT=$(perl -e 'alarm shift; exec @ARGV' "$TIME_LIMIT" "$CJSH_PATH" --no-config "$BRACE_TMP/mixed_unit40000.sh" 2>&1)
+STATUS=$?
+EXPECTED_MIXED_UNIT=$(python3 -c 'print("p" + "1" * 40000)')
+if [ "$STATUS" -eq 0 ] && [ "$OUT" = "$EXPECTED_MIXED_UNIT" ]; then
+    pass_test "40000 mixed single-item brace ranges expand in one pass"
+else
+    fail_test "40000 mixed single-item brace ranges failed (status: $STATUS, len: ${#OUT})"
 fi
 rm -rf "$BRACE_TMP"
 
