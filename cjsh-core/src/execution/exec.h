@@ -185,11 +185,6 @@ struct CommandOutput {
 // The most bytes that cjsh keeps from each output stream of an executor.
 inline constexpr size_t kMaxExecutorOutput = size_t{4} * 1024 * 1024;
 
-// Run one builtin in this process with stdout captured, instead of in a forked child.
-// The caller must know that the builtin writes only a small, bounded amount of output
-// and changes no shell state. Returns nullopt, with nothing run, when capture fails.
-std::optional<CommandOutput> run_builtin_with_stdout_capture(const std::vector<std::string>& args);
-
 // Spawn one external command directly with stdout captured into a pipe.
 // Returns nullopt without running the command when the fork path is needed.
 std::optional<CommandOutput> spawn_external_with_stdout_capture(

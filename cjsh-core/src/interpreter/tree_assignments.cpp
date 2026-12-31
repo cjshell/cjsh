@@ -126,6 +126,45 @@ bool part_runs_command(const syntax::WordPart& part, std::string_view source) {
     }
 }
 
+// For name="$name..." only expand the suffix if no other part can change the variable.
+const syntax::WordPart* self_append_parameter(const syntax::Word& word, std::string_view source,
+                                              size_t value_begin, std::string_view name) {
+    if (word.parts.size() < 2 || word.parts[1].span.begin != value_begin ||
+        (word.parts[1].kind != syntax::WordPartKind::Parameter &&
+         word.parts[1].kind != syntax::WordPartKind::DoubleQuoted)) {
+        return nullptr;
+    }
+    const auto* first = &word.parts[1];
+    if (first->kind == syntax::WordPartKind::DoubleQuoted && !first->parts().empty() &&
+        first->parts().front().span.begin == first->span.begin + 1) {
+        first = &first->parts().front();
+    }
+    std::string_view parameter;
+    if (!extract_plain_param_name(*first, source, parameter) || parameter != name) {
+        return nullptr;
+    }
+    const auto can_change_value = [&](const auto& self, const syntax::WordPart& part) -> bool {
+        switch (part.kind) {
+            case syntax::WordPartKind::Parameter:
+                return &part != first && !is_plain_parameter(parameter_name(source.substr(
+                                             part.span.begin, part.span.end - part.span.begin)));
+            case syntax::WordPartKind::Arithmetic:
+            case syntax::WordPartKind::CommandSubstitution:
+            case syntax::WordPartKind::Backquote:
+                return true;
+            default:
+                return std::any_of(part.parts().begin(), part.parts().end(),
+                                   [&](const auto& child) { return self(self, child); });
+        }
+    };
+    for (const auto& part : word.parts) {
+        if (can_change_value(can_change_value, part)) {
+            return nullptr;
+        }
+    }
+    return first;
+}
+
 }  // namespace
 
 std::optional<int> ShellScriptInterpreter::try_tree_assignments(
@@ -169,9 +208,10 @@ std::optional<int> ShellScriptInterpreter::try_tree_assignments(
             }
         }
     }
-    // One NAME=value whose name is plain literal text runs without the general setup.
-    // name="$name..." keeps the general path, which appends in place.
-    if (!prefix_scope && command.assignments.size() == 1 && !xtrace_enabled) {
+    // A single NAME=value or NAME+=value needs no list of assignment targets.
+    const bool command_trace =
+        xtrace_enabled && config::dialect_policy().execution.trace_redirections;
+    if (!prefix_scope && command.assignments.size() == 1 && !command_trace) {
         const syntax::Word& word = command.assignments.front();
         const auto literal = source.substr(word.span.begin, word.span.end - word.span.begin);
         const size_t equals = literal.find('=');
@@ -179,35 +219,52 @@ std::optional<int> ShellScriptInterpreter::try_tree_assignments(
         if (equals != std::string_view::npos && equals > 0 && head != nullptr &&
             head->kind == syntax::WordPartKind::Literal && head->generated_text().empty() &&
             head->span.begin == word.span.begin && head->span.end > word.span.begin + equals) {
-            const std::string name(literal.substr(0, equals));
+            const bool append = literal[equals - 1] == '+' &&
+                                config::dialect_policy().variables.extended_assignments;
+            const std::string name(literal.substr(0, append ? equals - 1 : equals));
             const size_t value_begin = word.span.begin + equals + 1;
-            const syntax::WordPart* first = nullptr;
-            for (const auto& part : word.parts) {
-                if (part.span.end > value_begin) {
-                    first = &part;
-                    break;
+            const auto* first =
+                append ? nullptr : self_append_parameter(word, source, value_begin, name);
+            if (first && !readonly_manager_is(name)) {
+                pending_assignment_exit_status.reset();
+                // The parameter that the append keeps is still checked for set -u.
+                check_parameter_set(name);
+                std::string suffix;
+                // An expansion error throws, so a guard clears the skipped part.
+                struct SkipScope {
+                    const syntax::WordPart*& part;
+                    ~SkipScope() {
+                        part = nullptr;
+                    }
+                } skip_scope{skipped_part_};
+                skipped_part_ = first;
+                const bool expanded = expand_word_value(word, source, value_begin, suffix);
+                if (!expanded || parameter_expansion_failed()) {
+                    return set_last_status(1);
                 }
+                // A child that SIGINT ended can make this shell end by SIGINT too.
+                if (auto signal =
+                        shell_script_interpreter::detail::collect_expansion_signal_exit_code()) {
+                    return set_last_status(*signal);
+                }
+                if (!variable_manager.assign_variable(name, suffix, true)) {
+                    return set_last_status(1);
+                }
+                if (shell && shell->get_shell_option(ShellOption::Xtrace)) {
+                    const std::string new_value = variable_manager.get_variable_value(name);
+                    prompt::write_trace_line(name + '=' +
+                                             (new_value.empty()
+                                                  ? std::string()
+                                                  : cjsh_env::quote_trace_value(new_value)));
+                }
+                const int status = pending_assignment_exit_status.value_or(default_status);
+                pending_assignment_exit_status.reset();
+                return set_last_status(status);
             }
-            if (first != nullptr && first->kind == syntax::WordPartKind::DoubleQuoted &&
-                !first->parts().empty()) {
-                first = &first->parts().front();
-            }
-            const auto names_target = [&](const syntax::WordPart* part) {
-                if (part == nullptr || part->kind != syntax::WordPartKind::Parameter) {
-                    return false;
-                }
-                std::string_view text =
-                    source.substr(part->span.begin, part->span.end - part->span.begin);
-                if (text.size() > 3 && text[1] == '{') {
-                    text = text.substr(2, text.size() - 3);
-                } else {
-                    text.remove_prefix(1);
-                }
-                return text == name;
-            };
-            if (is_valid_identifier(name) && !names_target(first)) {
-                if (!config::dialect_policy().variables.dense_arrays && word.parts.size() == 2 &&
-                    word.parts[0].span.end == value_begin &&
+            if (!xtrace_enabled && is_valid_identifier(name) &&
+                word.parts.back().kind != syntax::WordPartKind::ArrayLiteral) {
+                if (!append && !config::dialect_policy().variables.dense_arrays &&
+                    word.parts.size() == 2 && word.parts[0].span.end == value_begin &&
                     word.parts[1].kind == syntax::WordPartKind::Arithmetic &&
                     word.parts[1].span.begin == value_begin &&
                     word.parts[1].span.end == word.span.end && !readonly_manager_is(name) &&
@@ -244,14 +301,16 @@ std::optional<int> ShellScriptInterpreter::try_tree_assignments(
                                    (variable_manager.is_nameref(name) &&
                                     readonly_manager_is(variable_manager.write_target_name(name)));
                 if (is_ro) {
-                    const int status = handle_env_assignment({name + "=" + value});
+                    const int status =
+                        handle_env_assignment({name + (append ? "+=" : "=") + value});
                     if (config::dialect_policy().execution.assignment_failure_aborts_list &&
                         status != 0) {
                         list_abort_ = true;
                     }
                     return set_last_status(status);
                 }
-                if (!variable_manager.assign_variable(name, value, false)) {
+                if (!variable_manager.assign_variable(
+                        name, value, append, !config::dialect_policy().variables.dense_arrays)) {
                     if (config::dialect_policy().execution.assignment_failure_aborts_list) {
                         list_abort_ = true;
                     }
@@ -265,7 +324,6 @@ std::optional<int> ShellScriptInterpreter::try_tree_assignments(
     std::vector<size_t> value_offsets;
     std::vector<bool> append_targets;
     std::vector<bool> dynamic_targets;
-    bool extended_target = false;
     auto find_assignment_equals = [](std::string_view text, bool allow_indexed) -> size_t {
         if (text.empty() || !is_valid_identifier_start(text[0])) {
             return text.find('=');
@@ -337,7 +395,6 @@ std::optional<int> ShellScriptInterpreter::try_tree_assignments(
         if (!is_valid_identifier(base_name) && !config::is_numeric_positional(base_name)) {
             return std::nullopt;
         }
-        extended_target = extended_target || append || target.find('[') != std::string::npos;
         assignments.push_back(std::move(prefix));
         value_offsets.push_back(equals_offset + 1);
         append_targets.push_back(append);
@@ -345,85 +402,6 @@ std::optional<int> ShellScriptInterpreter::try_tree_assignments(
     }
     // The status of the last command substitution becomes the status of the command.
     pending_assignment_exit_status.reset();
-    // name="$name..." appends the rest of the value. A long value then grows in place.
-    const bool command_trace =
-        xtrace_enabled && config::dialect_policy().execution.trace_redirections;
-    if (!prefix_scope && assignments.size() == 1 && !extended_target && !command_trace) {
-        const syntax::Word& word = command.assignments.front();
-        const std::string name = assignments.front().substr(0, assignments.front().size() - 1);
-        const size_t value_begin = value_offsets.front();
-        const syntax::WordPart* first = nullptr;
-        for (const auto& part : word.parts) {
-            if (part.span.end > value_begin) {
-                first = &part;
-                break;
-            }
-        }
-        if (first != nullptr && first->span.begin == value_begin &&
-            first->kind == syntax::WordPartKind::DoubleQuoted && !first->parts().empty() &&
-            first->parts().front().span.begin == first->span.begin + 1) {
-            first = &first->parts().front();
-        }
-        const std::string_view first_text =
-            first == nullptr
-                ? std::string_view()
-                : source.substr(first->span.begin, first->span.end - first->span.begin);
-        const auto can_change_value = [&](const auto& self, const syntax::WordPart& part) -> bool {
-            switch (part.kind) {
-                case syntax::WordPartKind::Parameter:
-                    return &part != first &&
-                           !is_plain_parameter(parameter_name(
-                               source.substr(part.span.begin, part.span.end - part.span.begin)));
-                case syntax::WordPartKind::Arithmetic:
-                case syntax::WordPartKind::CommandSubstitution:
-                case syntax::WordPartKind::Backquote:
-                    return true;
-                default:
-                    return std::any_of(part.parts().begin(), part.parts().end(),
-                                       [&](const auto& child) { return self(self, child); });
-            }
-        };
-        if (first != nullptr && first->kind == syntax::WordPartKind::Parameter &&
-            first->span.begin <= value_begin + 1 &&
-            (first_text == "$" + name || first_text == "${" + name + "}") &&
-            !readonly_manager_is(name) &&
-            std::none_of(word.parts.begin(), word.parts.end(), [&](const auto& part) {
-                return can_change_value(can_change_value, part);
-            })) {
-            // The parameter that the append keeps is still checked for set -u.
-            check_parameter_set(name);
-            std::string suffix;
-            // An expansion error throws, so a guard clears the skipped part.
-            struct SkipScope {
-                const syntax::WordPart*& part;
-                ~SkipScope() {
-                    part = nullptr;
-                }
-            } skip_scope{skipped_part_};
-            skipped_part_ = first;
-            const bool expanded = expand_word_value(word, source, value_begin, suffix);
-            if (!expanded || parameter_expansion_failed()) {
-                return set_last_status(1);
-            }
-            // A child that SIGINT ended can make this shell end by SIGINT too.
-            if (auto signal =
-                    shell_script_interpreter::detail::collect_expansion_signal_exit_code()) {
-                return set_last_status(*signal);
-            }
-            if (!variable_manager.append_to_variable(name, suffix)) {
-                return set_last_status(1);
-            }
-            if (shell && shell->get_shell_option(ShellOption::Xtrace)) {
-                const std::string new_value = variable_manager.get_variable_value(name);
-                prompt::write_trace_line(
-                    name + '=' +
-                    (new_value.empty() ? std::string() : cjsh_env::quote_trace_value(new_value)));
-            }
-            const int status = pending_assignment_exit_status.value_or(default_status);
-            pending_assignment_exit_status.reset();
-            return set_last_status(status);
-        }
-    }
     // Each assignment expands and takes effect before the next one, as POSIX and
     // bash 5.3 do: x=a y=$x sets y to a.
     const auto trace_xtrace_value = [](const std::string& val) -> std::string {

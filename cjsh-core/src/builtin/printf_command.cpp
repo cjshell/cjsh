@@ -63,7 +63,7 @@ namespace {
 
 static int exit_status = 0;
 static bool output_stopped = false;
-// The string that receives the output of `printf -v`, or null for standard output.
+// Capture output for a variable or command substitution. A null pointer selects standard output.
 static std::string* capture = nullptr;
 
 class ScopedPrintfCapture {
@@ -578,7 +578,33 @@ static void get_curr_arg(int pos, arg_cursor& ac) {
     }
 }
 
-static int print_formatted(const std::string& format, int argc, const std::string* argv) {
+constexpr int kNeedsSubshell = -2;
+
+// The numeric parser treats a leading quote as a character constant.
+bool literal_printf_number(std::string_view text) {
+    if (text.empty() || text.front() == '\'' || text.front() == '"') {
+        return true;
+    }
+    if (text.front() == '-' || text.front() == '+') {
+        text.remove_prefix(1);
+    }
+    // A later argument can require a child. Do not emit a diagnostic before that decision.
+    if (text.empty() || text.size() > 18) {
+        return false;
+    }
+    bool point = false;
+    for (char c : text) {
+        if (c == '.' && !point && text.size() > 1) {
+            point = true;
+        } else if (c < '0' || c > '9') {
+            return false;
+        }
+    }
+    return true;
+}
+
+static int print_formatted(const std::string& format, int argc, const std::string* argv,
+                           bool literal_numbers_only) {
     const char* const end = format.data() + format.size();
     arg_cursor ac;
     ac.curr_arg = ac.curr_s_arg = ac.end_arg = ac.direc_arg = -1;
@@ -788,6 +814,11 @@ static int print_formatted(const std::string& format, int argc, const std::strin
                 const std::string escaped = argument ? shell_escape(*argument) : shell_escape("");
                 print_text(escaped, 'q', flags, field_width.value_or(0), precision);
             } else {
+                // Zsh evaluates numeric arguments as arithmetic. Expressions can assign variables.
+                if (literal_numbers_only && argument && conversion != 's' && conversion != 'c' &&
+                    !literal_printf_number(*argument)) {
+                    return kNeedsSubshell;
+                }
                 print_direc(flags, conversion, field_width, precision, argument);
             }
 
@@ -803,6 +834,54 @@ static int print_formatted(const std::string& format, int argc, const std::strin
     }
 
     return ac.end_arg + 1;
+}
+
+bool printf_format_width_bounded(std::string_view format) {
+    if (format.find('*') != std::string_view::npos) {
+        return false;
+    }
+    size_t current = 0;
+    for (const char ch : format) {
+        if (ch >= '0' && ch <= '9') {
+            current = current * 10 + static_cast<size_t>(ch - '0');
+            if (current > 64) {
+                return false;
+            }
+        } else {
+            current = 0;
+        }
+    }
+    return true;
+}
+
+int format_output(const std::vector<std::string>& args, size_t format_index,
+                  bool literal_numbers_only = false) {
+    exit_status = 0;
+    output_stopped = false;
+    const std::string& format = args[format_index];
+    const size_t operand_count = args.size() - (format_index + 1);
+    const std::string* argv = args.data() + format_index + 1;
+    int argc = static_cast<int>(operand_count);
+    int args_used;
+    do {
+        args_used = print_formatted(format, argc, argv, literal_numbers_only);
+        if (args_used == kNeedsSubshell) {
+            return kNeedsSubshell;
+        }
+        if (args_used < 0) {
+            return 1;
+        }
+        // Missing operands count as format slots, but do not advance past argv.
+        if (output_stopped || args_used >= argc) {
+            break;
+        }
+        argc -= args_used;
+        argv += args_used;
+    } while (args_used > 0 && argc > 0);
+    if (capture == nullptr) {
+        (void)fflush(stdout);
+    }
+    return exit_status;
 }
 
 }  // namespace
@@ -827,6 +906,25 @@ std::optional<std::string> format_local_time(std::time_t epoch, const std::strin
         capacity *= 2;
     }
     return std::nullopt;
+}
+
+bool try_capture_printf(const std::vector<std::string>& args, std::string& output, int& status) {
+    // Leave options, assignments and unbounded formats to the child.
+    if (args.size() < 2 || (args[1].size() > 1 && args[1].front() == '-' && args[1] != "--")) {
+        return false;
+    }
+    const size_t format = args[1] == "--" ? 2 : 1;
+    if (format >= args.size() || !printf_format_width_bounded(args[format])) {
+        return false;
+    }
+    output.clear();
+    const ScopedPrintfCapture scoped_capture(output);
+    status = format_output(args, format, config::dialect_policy().builtin.multibyte_printf);
+    if (status == kNeedsSubshell) {
+        output.clear();
+        return false;
+    }
+    return true;
 }
 
 int printf_command(const std::vector<std::string>& args) {
@@ -914,41 +1012,15 @@ int printf_command(const std::vector<std::string>& args) {
         return config::dialect_policy().builtin.multibyte_printf ? 1 : 2;
     }
 
-    const auto format_output = [&] {
-        exit_status = 0;
-        output_stopped = false;
-        const std::string& format = args[format_index];
-        const size_t operand_count = args.size() - (format_index + 1);
-        const std::string* argv = args.data() + format_index + 1;
-        int argc = static_cast<int>(operand_count);
-        int args_used;
-        do {
-            args_used = print_formatted(format, argc, argv);
-            if (args_used < 0) {
-                return 1;
-            }
-            // Missing operands count as format slots, but do not advance past argv.
-            if (output_stopped || args_used >= argc) {
-                break;
-            }
-            argc -= args_used;
-            argv += args_used;
-        } while (args_used > 0 && argc > 0);
-        if (capture == nullptr) {
-            (void)fflush(stdout);
-        }
-        return exit_status;
-    };
-
     if (variable.empty()) {
-        return format_output();
+        return format_output(args, format_index);
     }
 
     int status = 1;
     std::string value;
     try {
         const ScopedPrintfCapture scoped_capture(value);
-        status = format_output();
+        status = format_output(args, format_index);
     } catch (const std::bad_alloc&) {
         // Release the partial value first, because the error report allocates memory.
         value = std::string();

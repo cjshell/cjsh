@@ -33,7 +33,6 @@
 #include <cstdint>
 #include <cstdlib>
 #include <cwchar>
-#include <functional>
 #include <iterator>
 #include <memory>
 #include <optional>
@@ -826,6 +825,28 @@ bool ShellScriptInterpreter::expand_single_part_word(const syntax::Word& word,
             return true;
         }
     }
+    if (config::active_profile().expansion) {
+        // A plain scalar needs no array operations when the shell keeps it as one field.
+        const bool quoted = part.kind == syntax::WordPartKind::DoubleQuoted &&
+                            part.parts().size() == 1 &&
+                            part.parts().front().span.begin == part.span.begin + 1 &&
+                            part.parts().front().span.end + 1 == part.span.end;
+        const auto& parameter = quoted ? part.parts().front() : part;
+        const auto& policy = config::dialect_policy().expansion;
+        if (pathnames != Pathnames::ArrayElement &&
+            !shell->get_shell_option(ShellOption::RcExpandParam) &&
+            (quoted || (!policy.default_word_split && policy.qualified_globs &&
+                        !shell->get_shell_option(ShellOption::ShWordSplit) &&
+                        !shell->get_shell_option(ShellOption::GlobSubst)))) {
+            if (const auto* value = plain_parameter_value(variable_manager, parameter, source)) {
+                if (quoted || !value->empty()) {
+                    out.push_back(*value);
+                }
+                return true;
+            }
+        }
+        return false;
+    }
     if (config::dialect_policy().expansion.extended_patterns) {
         return false;
     }
@@ -836,9 +857,8 @@ bool ShellScriptInterpreter::expand_single_part_word(const syntax::Word& word,
         if (inner.kind == syntax::WordPartKind::Parameter && inner.parts().empty() &&
             inner.span.begin == part.span.begin + 1 && inner.span.end + 1 == part.span.end &&
             inner_text.size() > 1 && inner_text.front() == '$' &&
-            inner_text.find('\\') == std::string_view::npos &&
-            parameter_open_brace(inner_text) == std::string_view::npos) {
-            const std::string_view name = inner_text.substr(1);
+            inner_text.find('\\') == std::string_view::npos) {
+            const std::string_view name = parameter_name(inner_text);
             if (name == "@") {
                 const auto& params = flags::get_positional_parameters();
                 out.insert(out.end(), params.begin(), params.end());
@@ -852,6 +872,9 @@ bool ShellScriptInterpreter::expand_single_part_word(const syntax::Word& word,
             if (is_valid_identifier(name) && !is_dynamic_parameter(name)) {
                 const std::string var_name(name);
                 const auto lookup = variable_manager.find_plain_scalar_ptr(var_name);
+                if (inner_text[1] == '{' && !lookup.value) {
+                    return false;
+                }
                 if (lookup.resolved) {
                     if (lookup.value == nullptr) {
                         if (shell->get_shell_option(ShellOption::Nounset)) {
@@ -876,9 +899,8 @@ bool ShellScriptInterpreter::expand_single_part_word(const syntax::Word& word,
     // An unquoted $name gives no field when empty, and splits directly when
     // pathname expansion cannot change its value.
     if (part.kind == syntax::WordPartKind::Parameter && part.parts().empty() && text.size() > 1 &&
-        text.front() == '$' && text.find('\\') == std::string_view::npos &&
-        parameter_open_brace(text) == std::string_view::npos) {
-        const std::string_view name = text.substr(1);
+        text.front() == '$' && text.find('\\') == std::string_view::npos) {
+        const std::string_view name = parameter_name(text);
         if (is_valid_identifier(name) && !is_dynamic_parameter(name) &&
             !nameref_array_fields(variable_manager, name)) {
             static constexpr auto kExpandFlags = [] {
@@ -897,6 +919,9 @@ bool ShellScriptInterpreter::expand_single_part_word(const syntax::Word& word,
             std::string value_storage;
             std::string_view value_view;
             const auto lookup = variable_manager.find_plain_scalar_ptr(var_name);
+            if (text[1] == '{' && !lookup.value) {
+                return false;
+            }
             if (lookup.resolved) {
                 if (lookup.value == nullptr) {
                     if (shell->get_shell_option(ShellOption::Nounset)) {
@@ -984,38 +1009,11 @@ void ShellScriptInterpreter::expand_word_fields(const syntax::Word& word, std::s
                                                 std::vector<ProcessSubstitution>* substitutions,
                                                 Pathnames pathnames) {
     // The fast paths stay out of expand_complex_word, because its stack frame is large.
-    bool zsh_split_parameter = false;
-    const auto has_zsh_split_parameter = [&](const auto& self,
-                                             const syntax::WordPart& part) -> bool {
-        if (part.kind == syntax::WordPartKind::Parameter) {
-            const auto text = source.substr(part.span.begin, part.span.end - part.span.begin);
-            const auto joined = joined_parameter_source(text);
-            const auto logical_text = joined ? std::string_view(joined->text) : text;
-            if (expansion_prefix(parameter_name(logical_text)).size ||
-                shell->get_shell_option(ShellOption::RcExpandParam)) {
-                return true;
-            }
-            std::optional<IndirectParameter> indirect;
-            if (const auto array = parameter_array(part, source, logical_text, indirect)) {
-                if (array->split_enabled) {
-                    return true;
-                }
-            }
-        }
-        return std::any_of(part.parts().begin(), part.parts().end(),
-                           [&](const syntax::WordPart& child) { return self(self, child); });
-    };
-    if (config::active_profile().expansion) {
-        zsh_split_parameter =
-            std::any_of(word.parts.begin(), word.parts.end(), [&](const syntax::WordPart& part) {
-                return has_zsh_split_parameter(has_zsh_split_parameter, part);
-            });
-    }
     const bool colon_prefix =
         pathnames == Pathnames::ArrayElement &&
         source.substr(word.span.begin, word.span.end - word.span.begin).find(':') !=
             std::string_view::npos;
-    if (!zsh_split_parameter && !colon_prefix && word.parts.size() == 1 &&
+    if (!colon_prefix && word.parts.size() == 1 &&
         (word.parts.front().kind == syntax::WordPartKind::Literal
              ? append_plain_literal(word, source, out)
              : expand_single_part_word(word, source, out, pathnames))) {
@@ -1029,11 +1027,12 @@ void ShellScriptInterpreter::expand_complex_word(const syntax::Word& word, std::
                                                  std::vector<ProcessSubstitution>* substitutions,
                                                  Pathnames pathnames) {
     // Zsh expands substitutions once before it generates brace alternatives.
-    syntax::Word current_word = word;
-    const bool late_braces = config::dialect_policy().expansion.late_braces &&
-                             !word_has_process_substitution(current_word);
-    if (!late_braces && mixed_brace_within_limits(current_word, source)) {
+    std::optional<syntax::Word> replacement;
+    const bool late_braces =
+        config::dialect_policy().expansion.late_braces && !word_has_process_substitution(word);
+    if (!late_braces && mixed_brace_within_limits(word, source)) {
         for (;;) {
+            const auto& current_word = replacement ? *replacement : word;
             const auto choices = mixed_brace_choices(current_word, source);
             const auto range = mixed_brace_range(current_word, source);
             if (range && (!choices || range->open < choices->open)) {
@@ -1052,7 +1051,7 @@ void ShellScriptInterpreter::expand_complex_word(const syntax::Word& word, std::
                             ? syntax::Span{current_word.span.begin, current_word.span.begin}
                             : syntax::Span{selected.parts.front().span.begin,
                                            selected.parts.back().span.end};
-                    current_word = std::move(selected);
+                    replacement = std::move(selected);
                     continue;
                 }
                 for (const auto& value : range->values) {
@@ -1098,7 +1097,7 @@ void ShellScriptInterpreter::expand_complex_word(const syntax::Word& word, std::
             break;
         }
     }
-    const syntax::Word& expanded_word = current_word;
+    const syntax::Word& expanded_word = replacement ? *replacement : word;
     std::string ifs_storage;
     const std::string_view ifs = cjsh_env::get_ifs_delimiters_view(ifs_storage);
     if (expanded_word.parts.size() == 1 &&
@@ -1123,8 +1122,8 @@ void ShellScriptInterpreter::expand_complex_word(const syntax::Word& word, std::
         return out;
     };
 
-    std::function<void(const syntax::WordPart&, bool)> expand_part;
-    expand_part = [&](const syntax::WordPart& part, bool quoted) {
+    const auto expand_part = [&](const auto& self, const syntax::WordPart& part,
+                                 bool quoted) -> void {
         const std::string_view text =
             !part.generated_text().empty()
                 ? part.generated_text()
@@ -1172,7 +1171,7 @@ void ShellScriptInterpreter::expand_complex_word(const syntax::Word& word, std::
                         if (inner.span.begin > cursor) {
                             fields.literal(source.substr(cursor, inner.span.begin - cursor));
                         }
-                        expand_part(inner, false);
+                        self(self, inner, false);
                         cursor = inner.span.end;
                     }
                     const size_t end = part.span.end - 1;
@@ -1222,7 +1221,7 @@ void ShellScriptInterpreter::expand_complex_word(const syntax::Word& word, std::
                 while (pos < end) {
                     if (next_part < children.size() && children[next_part].span.begin == pos) {
                         flush();
-                        expand_part(children[next_part], true);
+                        self(self, children[next_part], true);
                         pos = children[next_part++].span.end;
                         continue;
                     }
@@ -1243,6 +1242,16 @@ void ShellScriptInterpreter::expand_complex_word(const syntax::Word& word, std::
                 break;
             }
             case syntax::WordPartKind::Parameter: {
+                if (const auto* value = plain_parameter_value(variable_manager, part, source)) {
+                    if (quoted) {
+                        fields.quoted(*value);
+                    } else {
+                        fields.expansion(*value,
+                                         config::dialect_policy().expansion.default_word_split ||
+                                             shell->get_shell_option(ShellOption::ShWordSplit));
+                    }
+                    break;
+                }
                 const auto continued_parameter = joined_parameter_source(text);
                 const std::string_view logical_text =
                     continued_parameter ? std::string_view(continued_parameter->text) : text;
@@ -1279,7 +1288,7 @@ void ShellScriptInterpreter::expand_complex_word(const syntax::Word& word, std::
                             }
                             fields.expansion(literal, split_fields, prefix.glob);
                         } else {
-                            expand_part(inner, quoted);
+                            self(self, inner, quoted);
                         }
                     }
                 };
@@ -1453,12 +1462,12 @@ void ShellScriptInterpreter::expand_complex_word(const syntax::Word& word, std::
                 const syntax::Word rest = word_after_tilde_prefix(expanded_word, *tilde);
                 fields.quoted(*home);
                 for (const auto& suffix : rest.parts) {
-                    expand_part(suffix, false);
+                    expand_part(expand_part, suffix, false);
                 }
                 break;
             }
         }
-        expand_part(part, false);
+        expand_part(expand_part, part, false);
     }
 
     for (auto& field : fields.done()) {

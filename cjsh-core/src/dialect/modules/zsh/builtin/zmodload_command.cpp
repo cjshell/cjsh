@@ -29,6 +29,7 @@
 #include "dialect/modules/zsh/shell/zsh_modules.h"
 #include "dialect/modules/zsh/zsh_dialect.h"
 
+#include <algorithm>
 #include <cstddef>
 #include <iostream>
 #include <map>
@@ -224,6 +225,17 @@ bool ZshModules::enabled(std::string_view module, std::string_view feature) cons
 }
 
 ZshModules::Parameter ZshModules::parameter(std::string_view name, bool autoload) {
+    // Most scalar names are shorter than any module parameter.
+    static constexpr size_t shortest = [] {
+        size_t length = parameters[0].feature.size();
+        for (const auto& entry : parameters) {
+            length = std::min(length, entry.feature.size());
+        }
+        return length - 2;
+    }();
+    if (name.size() < shortest) {
+        return Parameter::None;
+    }
     for (const auto& entry : parameters) {
         if (entry.feature.substr(2) != name) {
             continue;

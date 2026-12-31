@@ -79,6 +79,9 @@ void config::initialize_zsh_environment(const char* user) {
 }
 
 config::ParameterTie config::zsh_parameter_tie(std::string_view name) {
+    if (name.size() < std::string_view("PATH").size()) {
+        return {};
+    }
     for (const auto& [scalar, array] : {std::pair{"PATH", "path"},
                                         {"CDPATH", "cdpath"},
                                         {"FPATH", "fpath"},

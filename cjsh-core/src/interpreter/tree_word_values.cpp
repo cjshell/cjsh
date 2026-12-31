@@ -835,6 +835,10 @@ bool ShellScriptInterpreter::expand_parameter_value(
     const syntax::WordPart& part, std::string_view source, bool quoted,
     const std::function<void(const syntax::Word&, const std::optional<std::string>&)>& emit_default,
     std::string& out) {
+    if (const auto* value = plain_parameter_value(variable_manager, part, source)) {
+        out += *value;
+        return !parameter_expansion_failed();
+    }
     const std::string_view text = source.substr(part.span.begin, part.span.end - part.span.begin);
     const auto joined = joined_parameter_source(text);
     const std::string_view logical_text = joined ? std::string_view(joined->text) : text;
@@ -1209,6 +1213,12 @@ bool ShellScriptInterpreter::expand_word_value(const syntax::Word& word, std::st
     // also when the part before it gave no text: a=${empty}~ keeps the tilde.
     bool literal_before = true;
     const auto append_literal = [&](std::string_view text, bool last_part) {
+        if (!command_start && text.find('~') == std::string_view::npos &&
+            (!config::dialect_policy().expansion.equals_expansion ||
+             text.find('=') == std::string_view::npos)) {
+            out.append(text);
+            return;
+        }
         for (size_t i = 0; i < text.size();) {
             const bool after_colon = i > 0
                                          ? text[i - 1] == ':'
