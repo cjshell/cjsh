@@ -84,9 +84,12 @@ def assert_waiting_shimmer(output: bytes, command: bytes) -> None:
             index += 1
     text.extend(output[end:])
     colors.extend([foreground] * (len(output) - end))
-    frames = list(re.finditer(rb"Running \[0s\]: " + re.escape(command), text))
-    profiles = {tuple(colors[frame.start() : frame.start() + 13]) for frame in frames}
-    if len(profiles) < 4:
+    # The light reaches the command near the end of the first second, so check the frames of every second.
+    frames = list(re.finditer(rb"Running \[(\d)s\]: " + re.escape(command), text))
+    profiles: dict[bytes, set[tuple[tuple[int, ...] | None, ...]]] = {}
+    for frame in frames:
+        profiles.setdefault(frame[1], set()).add(tuple(colors[frame.start() : frame.start() + 13]))
+    if max(map(len, profiles.values()), default=0) < 4:
         raise AssertionError("waiting label did not animate between elapsed-second updates")
     for frame in frames:
         line_colors = colors[frame.start() : frame.end()]
