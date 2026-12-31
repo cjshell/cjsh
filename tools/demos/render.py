@@ -220,16 +220,17 @@ def render(data, out_path):
     animate("cursor", [f"{round(f['cx'] * CW, 2)}px,{f['cy'] * LH}px" if f["cur"] else f"0,{-2 * LH}px" for f in frames])
     reels.append(f'<rect class="reel cursor" width="{CW}" height="{LH}"/>')
     for r in range(h):
-        contents, offsets = {}, []
+        # Compare what each row draws, because different escape sequences can draw the same row.
+        drawn, contents, offsets = {"": ""}, {}, []
         for f in frames:
             row = f["rows"][r] if r < len(f["rows"]) else ""
-            if not SGR.sub("", row).strip() and "48" not in row and "7m" not in row:
-                row = ""
-            offsets.append(f"0,{-contents.setdefault(row, len(contents)) * step}px")
+            if row not in drawn:
+                drawn[row] = render_row(row)
+            offsets.append(f"0,{-contents.setdefault(drawn[row], len(contents)) * step}px")
         if not any(contents):
             continue
-        film = "".join(f'<g transform="translate(0 {i * step + LH / 2:g})">{render_row(row)}</g>'
-                       for row, i in contents.items() if row)
+        film = "".join(f'<g transform="translate(0 {i * step + LH / 2:g})">{content}</g>'
+                       for content, i in contents.items() if content)
         if len(contents) > 1:
             animate(f"row{r}", offsets)
             film = f'<g class="reel row{r}">{film}</g>'

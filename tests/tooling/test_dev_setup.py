@@ -596,6 +596,15 @@ class DemoRenderTests(unittest.TestCase):
             root = ET.fromstring(svg_text)
             self.assertTrue(root.tag.endswith("svg"))
 
+    def test_render_draws_equal_rows_once(self) -> None:
+        # Terminals can describe the same visible row with different escape sequences.
+        rows = ["\x1b[32mrow\x1b[0m", "other", "\x1b[1m\x1b[0m\x1b[32mrow\x1b[39m \x1b[0m"]
+        frames = [{"t": float(t), "rows": [row], "cur": False, "cx": 0, "cy": 0} for t, row in enumerate(rows)]
+        with tempfile.TemporaryDirectory(prefix="cjsh-demo-svg-") as directory:
+            out_path = Path(directory) / "sample.svg"
+            self.render_mod.render({"w": 20, "h": 1, "end": 3.0, "frames": frames}, str(out_path))
+            self.assertEqual(out_path.read_text(encoding="utf-8").count(">row</text>"), 1)
+
     def test_recordings_match_their_scenes(self) -> None:
         spec = importlib.util.spec_from_file_location("cjsh_demo_scenes", ROOT / "tools/demos/scenes.py")
         assert spec is not None and spec.loader is not None
@@ -607,6 +616,7 @@ class DemoRenderTests(unittest.TestCase):
 
         for name, scene in module.SCENES.items():
             with self.subTest(scene=name):
+                self.assertNotIn("agent-mode", scene.get("rc", ""), "show the agent setup in the recording")
                 titles: list[str] = []
                 scene["run"](typ=ignore, key=ignore, wait=ignore, wait_for=ignore, part=titles.append)
                 # The tour shows many features briefly. Every other scene covers one feature in depth.
