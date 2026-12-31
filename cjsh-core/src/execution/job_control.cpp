@@ -316,12 +316,15 @@ std::shared_ptr<JobControlJob> resolve_job_argument(const std::vector<std::strin
         }
     }
 
-    if (!job_spec.empty() && job_spec[0] == '?') {
+    const auto* rules = config::active_profile().jobs;
+    const auto matches = rules ? rules->matches : nullptr;
+    if (matches || (!job_spec.empty() && job_spec[0] == '?')) {
         const std::string needle = job_spec.substr(1);
         std::shared_ptr<JobControlJob> match;
-        if (!needle.empty()) {
+        if (matches || !needle.empty()) {
             for (const auto& candidate : job_manager.get_all_jobs()) {
-                if (candidate->display_command().find(needle) == std::string::npos) {
+                if (matches ? !matches(*candidate, job_spec)
+                            : candidate->display_command().find(needle) == std::string::npos) {
                     continue;
                 }
                 if (match) {
@@ -341,7 +344,7 @@ std::shared_ptr<JobControlJob> resolve_job_argument(const std::vector<std::strin
     }
 
     bool ambiguous = false;
-    auto job = find_job_by_command(job_spec, job_manager, ambiguous);
+    auto job = matches ? nullptr : find_job_by_command(job_spec, job_manager, ambiguous);
     if (job) {
         job_id_out = job->job_id;
         return job;

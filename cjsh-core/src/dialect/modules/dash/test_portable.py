@@ -255,6 +255,9 @@ COMMANDS = {
     'in continued': (2, b'', b'dash: 2: Syntax error: "in" unexpected\n', {}),
     'in redirection before': (127, b'', b'dash: 1: in: not found\n', {}),
     'in with escaped letter': (127, b'', b'dash: 1: in: not found\n', {}),
+    'job name without control ambiguous': (0, b'2\n', b'dash: 1: wait: %?: ambiguous\n', {}),
+    'job name without control empty substring': (0, b'11\n', b'', {}),
+    'job name without control word': (0, b'2\n', b'dash: 1: wait: No such job: %exit\n', {}),
     'jobs builtin fg': (0, b'rc=2\n', b'dash: 1: fg: No current job\n', {}),
     'jobs default no control':
         (0, b'2\n[1] + Done(3)                    \n', b'dash: 1: fg: job (null) not created under job control\n', {}),
@@ -722,6 +725,9 @@ STARTUP = {
     ),
     'pending return assignment -sc': (0, b'', b'', {}),
     'pending return calls -sc': (0, b'first\nfirst\nsecond\nextra\ntail\n', b'', {}),
+    'job name -m ambiguous': (0, b'2\n', b'dash: 1: wait: %true: ambiguous\n', {}),
+    'job name -m later stage': (0, b'2\n', b'dash: 1: wait: No such job: %?exit\n', {}),
+    'job name -m words': (0, b'11\n', b'', {}),
     'recover assignment nounset trap': (2, b'exit:0:ok\n', b'dash: 1: u: parameter not set\n', {}),
     'recover assignment parameter command':
         (0, b'recovered=good\ndone\n', b"dash: 0: can't access tty; job control turned off\ndash: 1: u: bad\n$ $ $ \n", {}),

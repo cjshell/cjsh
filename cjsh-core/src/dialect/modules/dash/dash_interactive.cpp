@@ -34,6 +34,7 @@
 #include <iostream>
 #include <stdexcept>
 #include <string>
+#include <string_view>
 #include <utility>
 
 #include "dialect_jobs.h"
@@ -89,6 +90,22 @@ std::string job_line(const JobManager& manager, const JobControlJob& job, bool l
         }
     }
     return text + "\n";
+}
+
+// Dash compares a name with the first stage.
+// It keeps no text for a job that starts without job control.
+bool match_job(const JobControlJob& job, std::string_view name) {
+    std::string_view command;
+    if (job.process_group) {
+        command = job.display_command();
+        if (!job.has_custom_name() && !job.stage_offsets.empty()) {
+            command = command.substr(0, job.stage_offsets.front() - 3);
+        }
+    }
+    if (name.front() == '?') {
+        return command.find(name.substr(1)) != std::string_view::npos;
+    }
+    return command.substr(0, name.size()) == name;
 }
 
 void report_signal(int status) {
@@ -157,6 +174,7 @@ constexpr DialectJobs config::dash_jobs = [] {
     jobs.trap_foreground_interrupt = true;
     jobs.negate_in_background = true;
     jobs.report_signal = report_signal;
+    jobs.matches = match_job;
     return jobs;
 }();
 

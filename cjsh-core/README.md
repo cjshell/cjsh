@@ -218,6 +218,7 @@ The POSIX module selects its own validation callbacks. Keep strict validation se
   Repeat the test with a command that reuses that job number.
   In a subshell, check the first job number before and after a switch.
   A profile can reserve a slot for the subshell itself. Other profiles can use that number for a real job.
+  Use `matches` to compare a job with a name such as `%sleep`. Test a pipeline, two matching jobs, and a job from before `set -m`.
 - Use `expand_env_path` to expand the interactive startup path.
   Check a shell that has a controlling terminal and receives commands through a pipe.
 - Choose `policy.startup.buffer_script_input` if the parser owns the bytes that it reads beyond a command.

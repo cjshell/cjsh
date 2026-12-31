@@ -555,6 +555,19 @@ for options in (("-m",), ("-im",), ("-i", "+m"), ("+m",)):
         CASES[f"terminal jobs {label} {name}"] = Invocation(options, (script + "\n").encode(),
                                                            terminal=True)
 
+    # A name selects the first stage of a job that starts under job control.
+    for name, script in (
+        ("words", "exit 11& wait '%exit 1'; echo $?"),
+        ("empty substring", "exit 11& wait '%?'; echo $?"),
+        ("first stage", "true | exit 11& wait '%?rue'; echo $?"),
+        ("later stage", "true | exit 11& wait '%?exit'; echo $?"),
+        ("whole pipeline", "true | exit 11& wait '%true | exit'; echo $?"),
+        ("ambiguous", "true& true x& wait %true; echo $?"),
+        ("control enabled later", "set +m; exit 11& set -m; wait %exit; echo $?"),
+        ("control disabled later", "set -m; exit 11& set +m; wait %exit; echo $?"),
+    ):
+        CASES[f"job name {label} {name}"] = Invocation((*options, "-c", script), terminal=True)
+
 
 # Keep both named jobs available until wait can inspect them.
 CASES["wait for two named jobs after separate prompts"] = Invocation(

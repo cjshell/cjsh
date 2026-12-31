@@ -62,6 +62,8 @@ struct DialectJobs {
     bool negate_in_background = false;
     std::string (*command)(const syntax::Command&, std::string_view) = nullptr;
     void (*report_signal)(int wait_status) = nullptr;
+    // Compares a job with a name. The name omits the leading percent sign.
+    bool (*matches)(const JobControlJob&, std::string_view name) = nullptr;
 };
 
 #endif  // CJSH_CORE_SRC_DIALECT_DIALECT_JOBS_H
