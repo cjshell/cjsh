@@ -47,6 +47,7 @@
 #include "shell.h"
 #include "shell_dialect.h"
 #include "shell_env.h"
+#include "syntax_parser.h"
 
 namespace {
 
@@ -75,7 +76,8 @@ std::string expand_log_path(const char* raw_path) {
     return home + path.substr(1);
 }
 
-void append_error_header(std::ostream& out, const ErrorInfo& error) {
+bool append_error_header(std::ostream& out, const ErrorInfo& error,
+                         const ErrorInfo* system_error = nullptr) {
     const size_t line = ActiveLineScope::current_line();
     ShellScriptInterpreter* interpreter = line > 0 && error.type != ErrorType::SYNTAX_ERROR && shell
                                               ? shell->get_interpreter()
@@ -83,10 +85,9 @@ void append_error_header(std::ostream& out, const ErrorInfo& error) {
     const std::string source = error.type != ErrorType::SYNTAX_ERROR && line > 0 && interpreter
                                    ? interpreter->get_error_source()
                                    : std::string{};
-    if (const auto format = config::active_profile().format_error;
-        format && error.type == ErrorType::UNKNOWN_ERROR) {
-        format(out, error, source, line);
-        return;
+    if (const auto format = config::active_profile().diagnostics.header;
+        format && format(out, system_error ? *system_error : error, source, line)) {
+        return true;
     }
     const bool add_line = error.type != ErrorType::SYNTAX_ERROR && line > 0 &&
                           (!config::interactive_mode || !source.empty());
@@ -150,6 +151,7 @@ void append_error_header(std::ostream& out, const ErrorInfo& error) {
         }
         out << prompt::caret_notation(error.message, true);
     }
+    return false;
 }
 
 const char* diagnostic_separator(const ErrorInfo& error) {
@@ -272,12 +274,34 @@ bool should_colorize_output() {
 // Active line tracking runs only on the main execution thread.
 const ActiveLineScope* ActiveLineScope::active_location_ = nullptr;
 
+ActiveLineScope::ActiveLineScope(size_t line, std::string_view source, size_t offset,
+                                 const syntax::Command* command)
+    : ActiveLineScope(command_line(line, source, offset, command), source, offset, line) {
+}
+
+size_t ActiveLineScope::command_line(size_t line, std::string_view source, size_t offset,
+                                     const syntax::Command* command) {
+    const auto& diagnostics = config::active_profile().diagnostics;
+    if (diagnostics.command_offset && command) {
+        const size_t end = diagnostics.command_offset(*command, source);
+        if (end > offset && end <= source.size()) {
+            const auto prefix = source.substr(offset, end - offset);
+            const auto physical =
+                static_cast<size_t>(std::count(prefix.begin(), prefix.end(), '\n'));
+            line += diagnostics.lines(prefix, physical);
+        }
+    }
+    return line;
+}
+
 size_t ActiveLineScope::line_at(std::string_view source, size_t offset) {
     for (auto scope = active_location_; scope; scope = scope->previous_) {
         if (scope->source_.data() == source.data() && scope->offset_ <= offset) {
             const auto prefix = source.substr(scope->offset_, offset - scope->offset_);
-            return scope->line_ +
-                   static_cast<size_t>(std::count(prefix.begin(), prefix.end(), '\n'));
+            const auto physical =
+                static_cast<size_t>(std::count(prefix.begin(), prefix.end(), '\n'));
+            return scope->source_line_ +
+                   config::active_profile().diagnostics.lines(prefix, physical);
         }
     }
     return current_line();
@@ -320,6 +344,58 @@ ErrorSeverity ErrorInfo::get_default_severity(ErrorType type) {
         default:
             return ErrorSeverity::ERROR;
     }
+}
+
+std::string script_syntax_message(const syntax::SyntaxError& error, std::string_view source,
+                                  size_t base, size_t first_line, const std::string& path) {
+    const size_t offset = base + error.offset();
+    const auto prefix = source.substr(0, std::min(offset, source.size()));
+    const size_t error_line =
+        first_line + 1 + static_cast<size_t>(std::count(prefix.begin(), prefix.end(), '\n'));
+    std::string message = "line " + std::to_string(error_line) + ": " + error.what();
+    if (error.expected() == "'in'" && error.opener_offset() != static_cast<size_t>(-1)) {
+        const size_t opener = std::min(base + error.opener_offset(), source.size());
+        if (source.substr(opener, 4) == "case") {
+            message += "; missing 'in' keyword";
+        }
+    }
+    if (error.expected() == "'do'" && error.opener_offset() != static_cast<size_t>(-1)) {
+        const size_t opener = std::min(base + error.opener_offset(), source.size());
+        if (source.substr(opener, 3) == "for") {
+            message += "; expected 'in' before the loop list";
+        }
+    }
+    if (!path.empty()) {
+        size_t opener_line = error_line;
+        if (error.opener_offset() != static_cast<size_t>(-1)) {
+            const size_t opener = std::min(base + error.opener_offset(), source.size());
+            const auto opener_prefix = source.substr(0, opener);
+            opener_line =
+                first_line + 1 +
+                static_cast<size_t>(std::count(opener_prefix.begin(), opener_prefix.end(), '\n'));
+        }
+        message += " (line " + std::to_string(opener_line) + ", source " + path + ")";
+    }
+    return message;
+}
+
+bool print_dialect_syntax_error(const syntax::SyntaxError& error, std::string_view source,
+                                size_t base, size_t first_line) {
+    const auto format = config::active_profile().diagnostics.syntax;
+    if (!format) {
+        return false;
+    }
+    if (const auto* inner = error.substitution();
+        inner && config::dialect_policy().expansion.backquote_line_reset) {
+        return print_dialect_syntax_error(inner->cause, inner->source);
+    }
+    const auto prefix = source.substr(0, base + error.offset());
+    size_t line =
+        first_line + 1 + static_cast<size_t>(std::count(prefix.begin(), prefix.end(), '\n'));
+    const auto message = format(error, source, prefix.size(), line);
+    const ActiveLineScope location(line);
+    print_error({ErrorType::SYNTAX_ERROR, "", message, {}});
+    return true;
 }
 
 void print_error(const ErrorInfo& error) {
@@ -369,9 +445,13 @@ void print_error_errno(const ErrorInfo& error) {
     }
 
     std::ostringstream prefix;
-    append_error_header(prefix, error);
-    errno = saved_errno;
-    std::perror(prefix.str().c_str());
+    // A dialect formatter needs the system message before it selects the final wording.
+    if (append_error_header(prefix, error, &logged_error)) {
+        std::cerr << prefix.str() << '\n';
+    } else {
+        errno = saved_errno;
+        std::perror(prefix.str().c_str());
+    }
     append_error_suggestions(std::cerr, error);
 
     if (colorize_output) {

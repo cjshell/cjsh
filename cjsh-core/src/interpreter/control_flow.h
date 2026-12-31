@@ -58,6 +58,29 @@ class ControlFlowState {
         levels_ = 0;
     }
 
+    // The next input source can delay a pending return until its first command ends.
+    bool defer_return() {
+        if (kind_ != ControlFlowKind::Return) {
+            return false;
+        }
+        kind_ = ControlFlowKind::None;
+        deferred_ = true;
+        return true;
+    }
+
+    bool return_deferred() const {
+        return deferred_;
+    }
+
+    void finish_command(int status) {
+        if (deferred_) {
+            deferred_ = false;
+            if (!pending()) {
+                request_return(status);
+            }
+        }
+    }
+
     void request_loop(ControlFlowKind kind, int levels, int status = 0) {
         kind_ = kind;
         status_ = status;
@@ -91,6 +114,7 @@ class ControlFlowState {
     ControlFlowKind kind_ = ControlFlowKind::None;
     int status_ = 0;
     int levels_ = 0;
+    bool deferred_ = false;
 };
 
 #endif  // CJSH_CORE_SRC_INTERPRETER_CONTROL_FLOW_H

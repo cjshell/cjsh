@@ -30,6 +30,7 @@
 
 #include <unistd.h>
 #include <cstddef>
+#include <optional>
 
 #include <cstdlib>
 #include <exception>
@@ -40,6 +41,7 @@
 #include <system_error>
 #include <vector>
 
+#include "builtin.h"
 #include "builtin_help.h"
 #include "cjsh_filesystem.h"
 #include "directory_stack_commands.h"
@@ -66,12 +68,12 @@ bool operand_names_directory(const std::string& operand) {
            (config::is_posix_mode() || config::dialect_policy().builtin.reject_dash_paths);
 }
 
+}  // namespace
+
 std::filesystem::path find_cdpath_target(const std::string& directory,
-                                         const std::string& current_directory, bool from_home) {
+                                         const std::string& current_directory, bool append_slash) {
     const auto first_component = std::string_view(directory).substr(0, directory.find('/'));
-    if (directory.empty() || directory.front() == '/' || first_component == "." ||
-        first_component == ".." ||
-        (!from_home && first_component == "-" && !operand_names_directory(directory))) {
+    if (directory.rfind('/', 0) == 0 || first_component == "." || first_component == "..") {
         return {};
     }
 
@@ -82,8 +84,15 @@ std::filesystem::path find_cdpath_target(const std::string& directory,
 
     for (size_t start = 0;;) {
         const size_t end = cdpath.find(':', start);
-        const std::string entry = cdpath.substr(start, end - start);
-        auto candidate = std::filesystem::path(current_directory) / entry / directory;
+        std::string entry = cdpath.substr(start, end - start);
+        // A literal slash after the root creates a distinct logical path that starts with //.
+        const auto base = std::filesystem::path(current_directory);
+        const bool literal = append_slash && !entry.empty();
+        if (literal) {
+            entry += '/';
+            entry += directory;
+        }
+        const auto candidate = literal ? base / entry : base / entry / directory;
         std::error_code error;
         if (std::filesystem::is_directory(candidate, error)) {
             return entry.empty() ? std::filesystem::path{} : candidate;
@@ -94,8 +103,6 @@ std::filesystem::path find_cdpath_target(const std::string& directory,
         start = end + 1;
     }
 }
-
-}  // namespace
 
 int cd_command(const std::vector<std::string>& args, std::string& current_directory,
                std::string& previous_directory, Shell* shell) {
@@ -226,8 +233,12 @@ int cd_command(const std::vector<std::string>& args, std::string& current_direct
     }
     const bool from_home = args.size() == operand_index && cjsh_env::shell_variable_is_set("HOME");
     const auto directory = from_home ? cjsh_env::get_shell_variable_value("HOME") : operand;
-    const auto cdpath_target =
-        find_cdpath_target(directory, logical_mode ? current_directory : ".", from_home);
+    std::filesystem::path cdpath_target;
+    const bool previous = !from_home && (directory == "-" || directory.rfind("-/", 0) == 0) &&
+                          !operand_names_directory(directory);
+    if (!directory.empty() && !previous) {
+        cdpath_target = find_cdpath_target(directory, logical_mode ? current_directory : ".");
+    }
     std::string target = cdpath_target.empty() ? directory : cdpath_target.string();
     if (from_home && cdpath_target.empty()) {
         // HOME can contain a relative path named "-" or "~".
@@ -284,8 +295,6 @@ int cd_command(const std::vector<std::string>& args, std::string& current_direct
     return 0;
 }
 
-namespace {
-
 std::string normalize_logical_directory(const std::filesystem::path& path) {
     std::string normalized = path.lexically_normal().string();
     while (normalized.size() > 1 && normalized.back() == '/') {
@@ -299,6 +308,32 @@ std::string normalize_logical_directory(const std::filesystem::path& path) {
     }
     return normalized;
 }
+
+std::optional<int> run_directory_hooks(Shell* shell, bool changed) {
+    if (shell && (config::dialect_policy().builtin.directory_stack_options ||
+                  (!config::is_session_posix_mode() && changed))) {
+        shell->execute_hooks(HookType::Chpwd);
+        const auto* interpreter = shell->get_interpreter();
+        if (cjsh_env::exit_requested() || (interpreter && interpreter->line_stopped())) {
+            return pipeline_status_utils::last_status();
+        }
+    }
+    return std::nullopt;
+}
+
+bool enter_directory(const std::filesystem::path& path, bool logical_mode,
+                     std::string& next_directory, std::error_code& physical_path_error) {
+    if (chdir(path.c_str()) != 0) {
+        return false;
+    }
+    cjsh_filesystem::recheck_path_hash_after_cd();
+    physical_path_error.clear();
+    next_directory =
+        logical_mode ? path.string() : std::filesystem::current_path(physical_path_error).string();
+    return true;
+}
+
+namespace {
 
 bool logical_components_exist(const std::filesystem::path& path) {
     if (path.native().find("..") == std::string::npos) {
@@ -417,24 +452,21 @@ int change_directory(const std::string& dir, std::string& current_directory,
 
         std::string old_directory = current_directory;
 
-        if (chdir(dir_path.c_str()) != 0) {
+        std::string next_directory;
+        std::error_code error;
+        if (!enter_directory(dir_path, logical_mode, next_directory, error)) {
             print_error_errno({ErrorType::UNKNOWN_ERROR, "cd", requested_dir, {}});
             return 1;
         }
-
-        std::string next_directory;
-        if (logical_mode) {
-            next_directory = dir_path.string();
-        } else {
-            std::error_code error;
-            next_directory = std::filesystem::current_path(error).string();
-            if (physical_path_error != nullptr) {
-                *physical_path_error = error;
-            }
-            if (error) {
-                next_directory =
-                    normalize_logical_directory(std::filesystem::path(old_directory) / dir_path);
-            }
+        if (shell && shell->get_builtins()) {
+            shell->get_builtins()->physical_directory_cache().clear();
+        }
+        if (!logical_mode && physical_path_error != nullptr) {
+            *physical_path_error = error;
+        }
+        if (error) {
+            next_directory =
+                normalize_logical_directory(std::filesystem::path(old_directory) / dir_path);
         }
 
         current_directory = next_directory;
@@ -445,14 +477,9 @@ int change_directory(const std::string& dir, std::string& current_directory,
 
         previous_directory = old_directory;
 
-        if (!quiet && shell != nullptr &&
-            (config::dialect_policy().builtin.directory_stack_options ||
-             (!config::is_session_posix_mode() && old_directory != current_directory))) {
-            shell->execute_hooks(HookType::Chpwd);
-            const auto* interpreter = shell->get_interpreter();
-            if (cjsh_env::exit_requested() ||
-                (interpreter != nullptr && interpreter->line_stopped())) {
-                return pipeline_status_utils::last_status();
+        if (!quiet) {
+            if (auto status = run_directory_hooks(shell, old_directory != current_directory)) {
+                return *status;
             }
         }
 

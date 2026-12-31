@@ -116,7 +116,9 @@ bool parse_octal_mode(const std::string& str, mode_t& result) {
     return true;
 }
 
-bool parse_symbolic_mode(const std::string& str, mode_t current_mask, mode_t& result) {
+}  // namespace
+
+bool parse_symbolic_umask(const std::string& str, mode_t current_mask, mode_t& result) {
     mode_t new_perms = (~current_mask) & 0777;
     constexpr std::string_view copy_sources = "ogu";
 
@@ -201,8 +203,6 @@ bool parse_symbolic_mode(const std::string& str, mode_t current_mask, mode_t& re
     return true;
 }
 
-}  // namespace
-
 int umask_command(const std::vector<std::string>& args) {
     if (builtin_handle_help(
             args,
@@ -268,7 +268,7 @@ int umask_command(const std::vector<std::string>& args) {
     mode_t new_mask;
 
     if (mode_str.find_first_of("=+-") != std::string::npos) {
-        if (!parse_symbolic_mode(mode_str, current_mask, new_mask)) {
+        if (!parse_symbolic_umask(mode_str, current_mask, new_mask)) {
             print_error(
                 {ErrorType::INVALID_ARGUMENT, "umask", "invalid symbolic mode: " + mode_str, {}});
             return 1;

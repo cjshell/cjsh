@@ -59,17 +59,40 @@ std::optional<ArrayElementKey> array_element_key(const Word& element, std::strin
 // Copy the word parts before the source offset. Gaps between parts contain line continuations.
 std::string join_word_prefix(const Word& word, std::string_view source, size_t end);
 
+struct SubstitutionError;
+
+struct UnexpectedToken {
+    Span span;
+    std::string symbol;  // The normalized operator or keyword. Ordinary words have no symbol.
+    bool redirection = false;
+};
+
 class SyntaxError : public std::runtime_error {
    public:
     SyntaxError(const std::string& message, size_t offset, const std::string& expected = {},
-                size_t opener_offset = static_cast<size_t>(-1))
+                size_t opener_offset = static_cast<size_t>(-1),
+                std::shared_ptr<const SubstitutionError> substitution = {})
         : std::runtime_error(message),
-          offset_(offset),
+          token_{{offset, offset}, {}},
+          expected_(expected),
+          opener_offset_(opener_offset),
+          substitution_(std::move(substitution)) {
+    }
+    SyntaxError(const std::string& message, UnexpectedToken token, const std::string& expected,
+                size_t opener_offset)
+        : std::runtime_error(message),
+          token_(std::move(token)),
           expected_(expected),
           opener_offset_(opener_offset) {
     }
     size_t offset() const {
-        return offset_;
+        return token_.span.begin;
+    }
+    size_t token_size() const {
+        return token_.span.end - token_.span.begin;
+    }
+    const UnexpectedToken& token() const {
+        return token_;
     }
     const std::string& expected() const {
         return expected_;
@@ -77,11 +100,21 @@ class SyntaxError : public std::runtime_error {
     size_t opener_offset() const {
         return opener_offset_;
     }
+    const SubstitutionError* substitution() const {
+        return substitution_.get();
+    }
 
    private:
-    size_t offset_;
+    UnexpectedToken token_;
     std::string expected_;
     size_t opener_offset_;
+    std::shared_ptr<const SubstitutionError> substitution_;
+};
+
+// A backquote has its own input. Escapes can change both the bytes and the line numbers.
+struct SubstitutionError {
+    std::string source;
+    SyntaxError cause;
 };
 
 // The grammar rejected the input. The text executor must not reinterpret it.
@@ -218,6 +251,7 @@ class Parser {
 
     struct Token {
         TokenKind kind = TokenKind::End;
+        int fd = -1;
         Span span;
         std::string_view text;  // the operator, or the text of a word without quotes
         bool literal = false;   // the word has only unquoted characters
@@ -241,12 +275,14 @@ class Parser {
     const Token& peek();
     Token next();
     Token lex();
+    int take_descriptor_prefix();
     void tick();
     void check_interrupt();
     void skip_blanks();
     size_t skip_continuations(size_t pos) const;
     size_t paren_at(size_t pos) const;
     std::string_view match_operator(size_t& end);
+    void finish_word(Word& word) const;
     Word scan_word();
     size_t compact_literal_end(size_t begin, size_t& braces) const;
     void scan_word_discard_ast(Token& token);
@@ -319,11 +355,17 @@ class Parser {
     bool peek_keyword(std::string_view keyword);
     bool peek_operator(std::string_view op);
     size_t expect_keyword(std::string_view keyword);
-    size_t expect_operator(std::string_view op);
+    enum class Keywords : std::uint8_t {
+        Recognize,
+        Ignore
+    };
+    size_t expect_operator(std::string_view op, Keywords keywords = Keywords::Recognize);
     bool at_list_end();
     bool at_redirection();
-    [[noreturn]] void unexpected(const Token& token, const std::string& expected = {});
-    [[noreturn]] void fail(const std::string& message, size_t offset) const;
+    [[noreturn]] void unexpected(const Token& token, const std::string& expected = {},
+                                 Keywords keywords = Keywords::Recognize);
+    [[noreturn]] void fail(const std::string& message, size_t offset,
+                           std::shared_ptr<const SubstitutionError> substitution = {}) const;
     [[noreturn]] void not_available(const std::string& what, size_t offset) const;
     void check_posix_parameter(size_t begin, size_t body) const;
     DepthGuard enter(size_t offset);
@@ -345,6 +387,7 @@ class Parser {
     bool allow_zsh_glob_word_ = false;
     bool in_regex_group_ = false;  // # is text inside the parentheses of a regular expression
     bool allow_assignment_subscript_spaces_ = false;
+    bool literal_delimiter_ = false;
     bool array_element_ = false;  // the next word is an element of an array literal
     bool compact_function_brace_body_ = false;
     bool nofork_body_ = false;  // the tokens are in the body of a ${ list; } substitution
@@ -360,6 +403,7 @@ class Parser {
     size_t ticks_ = 0;
     size_t interrupt_checks_ = 0;
     std::optional<Token> peeked_;
+    Span last_word_;
     PendingDocuments pending_here_documents_;
     std::unordered_set<size_t> not_arithmetic_;  // offsets of (( that are not arithmetic
     // A tolerant scan records regions here. A strict parse leaves it null.

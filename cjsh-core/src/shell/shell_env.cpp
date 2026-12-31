@@ -62,7 +62,6 @@ extern "C" char** environ;
 #include <cwctype>
 #include <filesystem>
 #include <fstream>
-#include <iostream>
 #include <memory>
 #include <optional>
 #include <string>
@@ -73,10 +72,8 @@ extern "C" char** environ;
 #include "builtin.h"
 #include "cjsh_filesystem.h"
 #include "dialect_prefixes.h"
-#include "error_out.h"
-#include "grammar_rules.h"
+#include "flags.h"
 #include "interpreter.h"
-#include "interpreter_utils.h"
 #include "numeric_utils.h"
 #include "parser_utils.h"
 #include "pipeline_status_utils.h"
@@ -86,7 +83,6 @@ extern "C" char** environ;
 #include "shell.h"
 #include "signal_handler.h"
 #include "string_utils.h"
-#include "syntax_parser.h"
 #include "version_command.h"
 #include "word_scanner.h"
 
@@ -304,11 +300,14 @@ std::string g_inherited_ps0;
 }  // namespace
 
 namespace detail {
-bool g_exit_flag = false;
+ExitReason g_exit_reason = ExitReason::None;
 std::uint64_t g_special_var_epoch = 1;
 }  // namespace detail
 
 void set_underscore_variable(std::string_view value) {
+    if (!config::dialect_policy().variables.track_last_argument) {
+        return;
+    }
     static std::uint64_t cached_epoch = 0;
     static std::string* cached_slot = nullptr;
     const std::uint64_t epoch = detail::g_special_var_epoch;
@@ -331,81 +330,82 @@ void setup_environment_variables(const char* argv0) {
     const char* ps0 = getenv("PS0");
     g_inherited_ps0 = ps0 ? ps0 : "";
 
-    std::string shell_value = "cjsh";
-    std::string existing_shell_value;
-    // raw getenv here: bootstrap from process env before shell vars exist.
-    if (const char* existing_shell_env = getenv("SHELL");
-        existing_shell_env != nullptr && existing_shell_env[0] != '\0') {
-        existing_shell_value = existing_shell_env;
-        shell_value = existing_shell_value;
-    }
-
     (void)unset_process_env("0");
     (void)unset_process_env("?");
     (void)unset_process_env("!");
     env_vars().insert_or_assign("0", argv0 != nullptr ? argv0 : "cjsh");
 
-    // a usable inherited SHELL describes the caller's chosen shell and wins over
-    // our executable candidate. repair only missing or placeholder values.
-    const bool existing_invalid = existing_shell_value.empty() ||
-                                  existing_shell_value.front() == '-' || shell_value == "cjsh";
-    if (existing_invalid) {
-        std::string candidate_shell;
+    if (config::dialect_policy().startup.identity_defaults) {
+        std::string shell_value = "cjsh";
+        std::string existing_shell_value;
+        // raw getenv here: bootstrap from process env before shell vars exist.
+        if (const char* existing_shell_env = getenv("SHELL");
+            existing_shell_env != nullptr && existing_shell_env[0] != '\0') {
+            existing_shell_value = existing_shell_env;
+            shell_value = existing_shell_value;
+        }
 
-        // $0 preserves the supplied invocation name. SHELL gets a separate candidate
-        // with any login prefix removed and relative executable paths resolved now.
-        if (argv0 != nullptr) {
-            std::string argv0_str(argv0);
-            if (!argv0_str.empty() && argv0_str.front() == '-') {
-                (void)argv0_str.erase(argv0_str.begin());
-            }
-            if (!argv0_str.empty()) {
-                if (argv0_str.find('/') != std::string::npos) {
-                    // without a current directory, a relative path names no fixed file.
-                    std::error_code absolute_error;
-                    const std::filesystem::path path_candidate =
-                        std::filesystem::absolute(argv0_str, absolute_error);
-                    if (!absolute_error) {
-                        candidate_shell = path_candidate.lexically_normal().string();
-                    }
-                } else {
-                    std::string resolved_shell =
-                        cjsh_filesystem::find_executable_in_path(argv0_str);
-                    if (!resolved_shell.empty()) {
-                        candidate_shell = resolved_shell;
+        // a usable inherited SHELL describes the caller's chosen shell and wins over
+        // our executable candidate. repair only missing or placeholder values.
+        const bool existing_invalid = existing_shell_value.empty() ||
+                                      existing_shell_value.front() == '-' || shell_value == "cjsh";
+        if (existing_invalid) {
+            std::string candidate_shell;
+
+            // $0 preserves the supplied invocation name. SHELL gets a separate candidate
+            // with any login prefix removed and relative executable paths resolved now.
+            if (argv0 != nullptr) {
+                std::string argv0_str(argv0);
+                if (!argv0_str.empty() && argv0_str.front() == '-') {
+                    (void)argv0_str.erase(argv0_str.begin());
+                }
+                if (!argv0_str.empty()) {
+                    if (argv0_str.find('/') != std::string::npos) {
+                        // without a current directory, a relative path names no fixed file.
+                        std::error_code absolute_error;
+                        const std::filesystem::path path_candidate =
+                            std::filesystem::absolute(argv0_str, absolute_error);
+                        if (!absolute_error) {
+                            candidate_shell = path_candidate.lexically_normal().string();
+                        }
                     } else {
-                        candidate_shell = argv0_str;
+                        std::string resolved_shell =
+                            cjsh_filesystem::find_executable_in_path(argv0_str);
+                        if (!resolved_shell.empty()) {
+                            candidate_shell = resolved_shell;
+                        } else {
+                            candidate_shell = argv0_str;
+                        }
                     }
                 }
             }
+
+            if (candidate_shell.empty() && !existing_shell_value.empty() &&
+                existing_shell_value.front() == '-') {
+                candidate_shell = existing_shell_value.substr(1);
+            }
+
+            if (!candidate_shell.empty()) {
+                shell_value = candidate_shell;
+            }
         }
 
-        if (candidate_shell.empty() && !existing_shell_value.empty() &&
-            existing_shell_value.front() == '-') {
-            candidate_shell = existing_shell_value.substr(1);
+        if (!shell_value.empty() && shell_value.front() == '-') {
+            (void)shell_value.erase(shell_value.begin());
+        }
+        if (shell_value.empty()) {
+            shell_value = "cjsh";
         }
 
-        if (!candidate_shell.empty()) {
-            shell_value = candidate_shell;
+        (void)cjsh_env::set_process_env("SHELL", shell_value.c_str(), 1);
+        if (config::dialect_policy().execution.try_blocks) {
+            env_vars().insert_or_assign("_", "");
+            env_vars().insert_or_assign("TRY_BLOCK_ERROR", "-1");
+            env_vars().insert_or_assign("TRY_BLOCK_INTERRUPT", "-1");
+        } else {
+            (void)cjsh_env::set_process_env("_", shell_value.c_str(), 1);
         }
     }
-
-    if (!shell_value.empty() && shell_value.front() == '-') {
-        (void)shell_value.erase(shell_value.begin());
-    }
-    if (shell_value.empty()) {
-        shell_value = "cjsh";
-    }
-
-    (void)cjsh_env::set_process_env("SHELL", shell_value.c_str(), 1);
-    if (config::dialect_policy().execution.try_blocks) {
-        env_vars().insert_or_assign("_", "");
-        env_vars().insert_or_assign("TRY_BLOCK_ERROR", "-1");
-        env_vars().insert_or_assign("TRY_BLOCK_INTERRUPT", "-1");
-    } else {
-        (void)cjsh_env::set_process_env("_", shell_value.c_str(), 1);
-    }
-
     const std::string parent_pid = std::to_string(getppid());
     if (getenv("PPID") != nullptr) {
         (void)cjsh_env::set_process_env("PPID", parent_pid.c_str(), 1);
@@ -458,7 +458,8 @@ void setup_environment_variables(const char* argv0) {
     // A shell that starts without PATH searches the default path of the system, as Bash does.
     // The value is a shell variable, so commands do not inherit it.
     if (getenv("PATH") == nullptr) {
-        env_vars().insert_or_assign("PATH", cjsh_filesystem::default_utility_path());
+        const auto* path = config::dialect_policy().startup.default_path;
+        env_vars().insert_or_assign("PATH", path ? path : cjsh_filesystem::default_utility_path());
     }
     if (config::dialect_policy().builtin.local_getopts && getenv("OPTARG") == nullptr) {
         env_vars().insert_or_assign("OPTARG", "");
@@ -474,9 +475,9 @@ void setup_environment_variables(const char* argv0) {
     const char* inherited_home = getenv("HOME");
     const bool synthesize_home = config::dialect_policy().startup.home_from_passwd &&
                                  (inherited_home == nullptr || inherited_home[0] == '\0');
-    const bool needs_account = (config::active_profile().initialize_environment != nullptr) ||
-                               getenv("USER") == nullptr || getenv("LOGNAME") == nullptr ||
-                               synthesize_home;
+    const bool needs_account = config::active_profile().initialize_environment || synthesize_home ||
+                               (config::dialect_policy().startup.identity_defaults &&
+                                (getenv("USER") == nullptr || getenv("LOGNAME") == nullptr));
     const struct passwd* pw = needs_account ? getpwuid(getuid()) : nullptr;
 
     // Only account defaults require a passwd entry. A container UID can lack one.
@@ -633,7 +634,7 @@ bool unset_shell_variable_value(const std::string& name) {
     if (name == "PATH") {
         cjsh_filesystem::reset_path_hash();
     }
-    if (name == "OPTIND") {
+    if (name == "OPTIND" && !config::active_profile().parse_optind) {
         (void)set_shell_variable_value("GETOPTS_POS", "1");
     }
     if (name == "PIPESTATUS" || name == "_") {
@@ -678,6 +679,9 @@ std::vector<std::string> exported_variable_names() {
 // produce reusable shell text: literal quotes require ending the single-quoted
 // segment, emitting an escaped quote, and reopening the segment.
 std::string quote_shell_value(const std::string& value) {
+    if (const auto quote = config::active_profile().quote_value) {
+        return quote(value);
+    }
     std::string result = "'";
     for (const char c : value) {
         if (c == '\'') {
@@ -876,6 +880,9 @@ std::string quote_reusable_value(std::string_view value) {
 }
 
 std::string quote_trace_value(std::string_view value) {
+    if (!config::dialect_policy().execution.quote_trace) {
+        return std::string(value);
+    }
     if (!config::is_posix_mode()) {
         return quote_reusable_value(value);
     }
@@ -1117,10 +1124,12 @@ std::vector<std::pair<std::string, std::string>> setup_user_system_vars(
     }
 
     // a truncated name need not end in a zero byte, so keep one in reserve.
+    const bool identity = config::dialect_policy().startup.identity_defaults;
     char hostname[256] = {0};
     const char* host_name =
         config::dialect_policy().variables.short_machine_names ? "HOST" : "HOSTNAME";
-    if (getenv(host_name) == nullptr && gethostname(hostname, sizeof(hostname) - 1) == 0) {
+    if (identity && getenv(host_name) == nullptr &&
+        gethostname(hostname, sizeof(hostname) - 1) == 0) {
         cjsh_env::env_vars().insert_or_assign(host_name, hostname);
     }
 
@@ -1130,13 +1139,16 @@ std::vector<std::pair<std::string, std::string>> setup_user_system_vars(
     // a logical PWD only if it is a logical path of the actual cwd.
     if (const char* inherited_pwd = getenv("PWD");
         directory.empty() && inherited_pwd &&
-        cjsh_filesystem::names_current_directory(inherited_pwd)) {
+        cjsh_filesystem::names_current_directory(
+            inherited_pwd, config::dialect_policy().startup.allow_pwd_dot_segments)) {
         current_path = inherited_pwd;
     }
 
     (void)cjsh_env::set_process_env("PWD", current_path.c_str(), 1);
     // Like Bash, OLDPWD has the export attribute before its first value.
-    cjsh_env::mark_exported("OLDPWD");
+    if (identity) {
+        cjsh_env::mark_exported("OLDPWD");
+    }
     if (config::dialect_policy().variables.terminal_parameters) {
         for (const auto* name : {"LINES", "COLUMNS"}) {
             if (getenv(name) == nullptr) {
@@ -1151,29 +1163,29 @@ std::vector<std::pair<std::string, std::string>> setup_user_system_vars(
         cjsh_env::env_vars().insert_or_assign("IFS", ifs);
     }
 
-    int shlvl = 1;
-    // raw getenv here: each new shell increments the inherited nesting level;
-    // a missing or unparsable value starts at one.
-    if (const char* current_shlvl = getenv("SHLVL");
-        current_shlvl != nullptr && numeric_utils::parse_int_strict(current_shlvl, shlvl) &&
-        shlvl < INT_MAX) {
-        shlvl = shlvl < 0 ? 1 : shlvl + 1;
-    } else {
-        shlvl = 1;
-    }
-    std::string shlvl_str = std::to_string(shlvl);
-    (void)cjsh_env::set_process_env("SHLVL", shlvl_str.c_str(), 1);
-
     pipeline_status_utils::set_last_status_env(0);
+    if (identity) {
+        int shlvl = 1;
+        // raw getenv here: each new shell increments the inherited nesting level;
+        // a missing or unparsable value starts at one.
+        if (const char* current_shlvl = getenv("SHLVL");
+            current_shlvl != nullptr && numeric_utils::parse_int_strict(current_shlvl, shlvl) &&
+            shlvl < INT_MAX) {
+            shlvl = shlvl < 0 ? 1 : shlvl + 1;
+        } else {
+            shlvl = 1;
+        }
+        std::string shlvl_str = std::to_string(shlvl);
+        (void)cjsh_env::set_process_env("SHLVL", shlvl_str.c_str(), 1);
 
-    auto version_str = get_version();
-    if (getenv("CJSH_VERSION") != nullptr) {
-        (void)env_vars.emplace_back("CJSH_VERSION", version_str);
-    } else {
-        cjsh_env::env_vars().insert_or_assign("CJSH_VERSION", version_str);
+        auto version_str = get_version();
+        if (getenv("CJSH_VERSION") != nullptr) {
+            (void)env_vars.emplace_back("CJSH_VERSION", version_str);
+        } else {
+            cjsh_env::env_vars().insert_or_assign("CJSH_VERSION", version_str);
+        }
     }
-
-    if (config::is_posix_mode()) {
+    if (config::posix_selector == config::shell_dialect()) {
         if (getenv("POSIXLY_CORRECT") != nullptr) {
             (void)env_vars.emplace_back("POSIXLY_CORRECT", "1");
         } else {
@@ -1232,6 +1244,11 @@ std::string_view get_ifs_delimiters_view(std::string& storage) {
     return value != nullptr ? std::string_view(value) : default_ifs();
 }
 
+std::string_view ifs_separator(std::string_view ifs) {
+    return config::dialect_policy().expansion.byte_strings ? ifs.substr(0, 1)
+                                                           : string_utils::first_character(ifs);
+}
+
 std::string get_ifs_delimiters() {
     std::string storage;
     const std::string_view view = get_ifs_delimiters_view(storage);
@@ -1258,6 +1275,17 @@ size_t collect_env_assignments(const std::vector<std::string>& args,
         break;
     }
     return cmd_start_idx;
+}
+
+std::optional<std::string_view> find_path_assignment_override(
+    const std::vector<std::pair<std::string, std::string>>& env_assignments) {
+    std::optional<std::string_view> override_path;
+    for (const auto& [name, value] : env_assignments) {
+        if (name == "PATH") {
+            override_path = value;
+        }
+    }
+    return override_path;
 }
 
 void PreparedCommand::set_args(std::vector<std::string> words, size_t assignment_count) {
@@ -1450,8 +1478,22 @@ TemporaryEnvAssignmentScope::TemporaryEnvAssignmentScope(
     bool mirror_process_env)
     : shell_(shell),
       mirror_process_env_(mirror_process_env),
+      profile_(config::active_profile()),
       depth_(function_depth()),
-      outer_(std::exchange(active_, this)) {
+      outer_(active_) {
+    // Validate a prefix before it can hide bindings or install a new active scope.
+    if (const auto parse = profile_.parse_optind) {
+        std::optional<size_t> index;
+        for (const auto& [name, value] : assignments) {
+            if (name == "OPTIND") {
+                index = parse(value, false);
+            }
+        }
+        if (index) {
+            flags::positional_getopts() = {*index, 1};
+        }
+    }
+    active_ = this;
     if (!shell_) {
         return;
     }
@@ -1477,6 +1519,11 @@ TemporaryEnvAssignmentScope::TemporaryEnvAssignmentScope(
                 }
             }
             Backup backup{name, std::nullopt, std::nullopt};
+            backup.masked = config::hidden_dialect_binding(name) != nullptr;
+            if (profile_.policy.variables.scope_prefix_attributes) {
+                backup.exported = is_marked_exported(name);
+                backup.readonly = readonly_manager_is_declared(name);
+            }
             if (mirror_process_env_ && process_env_may_have(name)) {
                 if (const char* process_value = getenv(name.c_str())) {
                     backup.process_value = process_value;
@@ -1502,6 +1549,11 @@ TemporaryEnvAssignmentScope::TemporaryEnvAssignmentScope(
                 }
                 continue;
             }
+        }
+        if (persist && profile_.policy.variables.scope_prefix_attributes && variables != nullptr) {
+            // A persistent prefix retains the visible binding and its export attribute.
+            (void)variables->assign_variable(name, value);
+            continue;
         }
         if (persist && variables != nullptr && variables->is_local_variable(name)) {
             (void)variables->assign_variable(name, value);
@@ -1531,6 +1583,28 @@ TemporaryEnvAssignmentScope::~TemporaryEnvAssignmentScope() {
 }
 
 void TemporaryEnvAssignmentScope::restore(Backup& backup) {
+    auto* hidden = config::hidden_dialect_binding(backup.name);
+    // The executor can supply PIPESTATUS even when no ordinary binding preceded it.
+    const bool expired_status = backup.name == "PIPESTATUS" &&
+                                profile_.policy.variables.supplies_pipestatus &&
+                                !config::dialect_policy().variables.supplies_pipestatus;
+    if (!expired_status && (hidden != nullptr) == backup.masked) {
+        restore_visible(backup);
+        return;
+    }
+    // A session switch can replace a variable while the command prefix is active.
+    // Restore the original binding without changing the new dialect's value.
+    // If the prefix belonged to a computed variable, its old binding has expired.
+    VariableManager::DialectBinding expired;
+    auto& original = hidden ? *hidden : expired;
+    VariableManager::swap_dialect_binding(backup.name, original, true);
+    restore_visible(backup);
+    VariableManager::swap_dialect_binding(backup.name, original, true);
+    // An exported local can contain the previous dialect's ordinary value.
+    shell_->sync_exported_options();
+}
+
+void TemporaryEnvAssignmentScope::restore_visible(Backup& backup) {
     if (mirror_process_env_) {
         if (backup.process_value) {
             (void)cjsh_env::set_process_env(backup.name.c_str(), backup.process_value->c_str(), 1);
@@ -1551,8 +1625,27 @@ void TemporaryEnvAssignmentScope::restore(Backup& backup) {
         variables.restore_hiding_bindings(backup.name, std::move(backup.hiding));
         variables.correct_saved_export(backup.name, saved_exports_, backup.process_value);
     }
+    if (profile_.policy.variables.scope_prefix_attributes) {
+        if (backup.exported) {
+            mark_exported(backup.name);
+        } else {
+            forget_exported(backup.name);
+        }
+        if (!backup.readonly && readonly_manager_is_declared(backup.name)) {
+            readonly_manager_clear(backup.name);
+        }
+    }
     if (backup.kept_value) {
         keep_after_restore(backup);
+    }
+    if (backup.name == "OPTIND") {
+        if (const auto parse = profile_.parse_optind) {
+            flags::positional_getopts() = {parse(get_shell_variable_value("OPTIND"), true), 1};
+        }
+    }
+    if (backup.name == "PATH" && profile_.search && profile_.search->reset_prefix_hash &&
+        profile_.id == config::shell_dialect()) {
+        cjsh_filesystem::reset_path_hash();
     }
     variable_changed(backup.name);
 }
@@ -1574,8 +1667,11 @@ TemporaryEnvAssignmentScope::Backup* TemporaryEnvAssignmentScope::find(const std
 bool TemporaryEnvAssignmentScope::keep(const std::string& name,
                                        const std::optional<std::string>& value,
                                        bool make_readonly) {
-    Backup* backup =
-        active_ == nullptr || active_->depth_ != function_depth() ? nullptr : active_->find(name);
+    Backup* backup = active_ == nullptr ||
+                             active_->profile_.policy.variables.scope_prefix_attributes ||
+                             active_->depth_ != function_depth()
+                         ? nullptr
+                         : active_->find(name);
     if (backup == nullptr) {
         return false;
     }
@@ -1606,6 +1702,24 @@ bool TemporaryEnvAssignmentScope::remove(const std::string& name) {
         }
     }
     return false;
+}
+
+bool TemporaryEnvAssignmentScope::exported_before_prefix(const std::string& name,
+                                                         std::optional<bool> hidden_export) {
+    bool exported = hidden_export.value_or(std::getenv(name.c_str()) != nullptr);
+    for (auto* scope = active_; scope != nullptr; scope = scope->outer_) {
+        const auto* backup = scope->find(name);
+        if (!backup || backup->masked || !scope->mirror_process_env_) {
+            continue;
+        }
+        // An exported local keeps the global export in a separate slot.
+        // Only a prefix outside that local can replace the saved global value.
+        if (!hidden_export || backup->hiding.empty() ||
+            backup->hiding.front().frame >= scope->depth_) {
+            exported = backup->process_value.has_value();
+        }
+    }
+    return exported;
 }
 
 std::optional<std::string> TemporaryEnvAssignmentScope::value_for_local(const std::string& name) {
@@ -1651,11 +1765,11 @@ std::optional<int> g_exit_code;
 }  // namespace
 
 void request_exit() {
-    detail::g_exit_flag = true;
+    detail::g_exit_reason = detail::ExitReason::Requested;
 }
 
 void clear_exit_request() {
-    detail::g_exit_flag = false;
+    detail::g_exit_reason = detail::ExitReason::None;
     g_exit_code.reset();
 }
 
@@ -1677,7 +1791,10 @@ void clear_exit_code() {
 int script_error_exit(int status) {
     if (status != 0 && (!config::interactive_mode || SignalHandler::is_forked_child())) {
         set_exit_code(status);
-        request_exit();
+        detail::g_exit_reason = detail::ExitReason::ScriptError;
+    } else if (status != 0 && config::dialect_policy().startup.recover_interactive_input && shell &&
+               shell->get_interpreter()) {
+        shell->get_interpreter()->abandon_line();
     }
     return status;
 }
@@ -1781,7 +1898,7 @@ void increment_command_sequence() {
 void reset_shell_state() {
     read_command_flush_buffer();
     exported_names.clear();
-    detail::g_exit_flag = false;
+    detail::g_exit_reason = detail::ExitReason::None;
     g_exit_code.reset();
     invalidate_special_var_cache();
     g_startup_active = true;
@@ -1789,172 +1906,3 @@ void reset_shell_state() {
 }
 
 }  // namespace cjsh_env
-
-void remove_null_bytes(std::string& text) {
-    (void)text.erase(std::remove(text.begin(), text.end(), '\0'), text.end());
-}
-
-namespace {
-// Like Bash, take a file with a NUL byte in its first line as a program. After a #! line, the
-// second line decides.
-bool starts_like_binary(std::string_view text) {
-    size_t end = text.find('\n');
-    if (text.substr(0, 2) == "#!" && end != std::string_view::npos) {
-        end = text.find('\n', end + 1);
-    }
-    return text.substr(0, end).find('\0') != std::string_view::npos;
-}
-}  // namespace
-
-// execute a named script or standard input without entering the prompt loop.
-// interactive -i invocations can still use this path. stdin streaming differs
-// from whole-file execution because commands may consume their own input bytes.
-int handle_non_interactive_mode(const std::string& script_file) {
-    std::string script_content;
-
-    if (!script_file.empty()) {
-        auto read_result = cjsh_filesystem::read_file_content(script_file);
-        if (!read_result.is_ok() && shell && SignalHandler::input_must_stop()) {
-            (void)shell->process_pending_signals();
-            return read_exit_code_or(128 + SIGINT);
-        }
-        if (!read_result.is_ok()) {
-            // distinguish a missing script from one that cannot be read or is a
-            // directory, using the conventional 127 and 126 invocation statuses.
-            ErrorType error_type = ErrorType::FILE_NOT_FOUND;
-            int exit_code = 127;
-
-            std::error_code status_ec;
-            auto status = std::filesystem::status(script_file, status_ec);
-            const bool is_directory = !status_ec && std::filesystem::is_directory(status);
-            const bool permission_denied =
-                read_result.error().find("Permission denied") != std::string::npos;
-
-            if (permission_denied) {
-                error_type = ErrorType::PERMISSION_DENIED;
-                exit_code = 126;
-            } else if (is_directory ||
-                       read_result.error().find("Is a directory") != std::string::npos) {
-                error_type = ErrorType::RUNTIME_ERROR;
-                exit_code = 126;
-            }
-
-            print_error({error_type,
-                         script_file,
-                         read_result.error(),
-                         {"Check file path and permissions"}});
-            return exit_code;
-        }
-
-        script_content = read_result.value();
-        if (!config::is_posix_mode() && starts_like_binary(script_content)) {
-            print_error({ErrorType::UNKNOWN_ERROR, script_file, "cannot execute binary file", {}});
-            return 126;
-        }
-        remove_null_bytes(script_content);
-    } else if (shell) {
-        int status = 0;
-        char buffer[4096];
-        syntax::CompletenessCheck completeness;
-        size_t line_offset = 0;
-        size_t chunk_lines = 0;
-        const InputWait input(SignalHandler::has_pending_termination_signal);
-        for (;;) {
-            (void)shell->process_pending_signals();
-            if (cjsh_env::exit_requested()) {
-                return read_exit_code_or(status);
-            }
-            // Executed commands can read the next byte from standard input.
-            read_command_flush_buffer();
-            const bool syntax_only = shell->get_shell_option(ShellOption::Noexec);
-            const ssize_t count =
-                input.read(STDIN_FILENO, buffer, syntax_only ? sizeof(buffer) : 1);
-            if (count < 0) {
-                if (errno == EINTR || cjsh_filesystem::retry_blocking_read(STDIN_FILENO)) {
-                    continue;
-                }
-                print_error_errno({ErrorType::RUNTIME_ERROR, "read", "standard input", {}});
-                return 1;
-            }
-            if (count == 0) {
-                break;
-            }
-            if (syntax_only) {
-                script_content.append(buffer, static_cast<size_t>(count));
-                continue;
-            }
-            if (buffer[0] == '\0') {
-                continue;
-            }
-            script_content += buffer[0];
-            if (buffer[0] != '\n') {
-                continue;
-            }
-            ++chunk_lines;
-            // comment-only and blank input should not replace the last command's
-            // status with the success result of executing an empty block.
-            // An alias can leave a command open, or close it. The expanded text decides
-            // where the command ends.
-            if (shell->get_parser()->has_aliases() &&
-                (config::is_posix_mode() || shell->get_shell_option(ShellOption::ExpandAliases))) {
-                completeness.reset();
-                if (!completeness.complete(shell->get_parser()->expand_aliases(script_content),
-                                           syntax::current_grammar_rules())) {
-                    continue;
-                }
-            } else if (!completeness.complete(script_content, syntax::current_grammar_rules())) {
-                continue;
-            }
-            const bool empty = completeness.empty();
-            completeness.reset();
-            if (empty) {
-                // set -v also writes a line that has no command.
-                if (shell->get_shell_option(ShellOption::Verbose)) {
-                    std::cerr << script_content;
-                }
-                line_offset += chunk_lines;
-                chunk_lines = 0;
-                script_content.clear();
-                continue;
-            }
-            status = shell->execute_commands(script_content, line_offset);
-            line_offset += chunk_lines;
-            chunk_lines = 0;
-            if (shell_script_interpreter::detail::is_terminating_signal_exit_code(status)) {
-                if (!config::interactive_mode) {
-                    return read_exit_code_or(status);
-                }
-                shell_script_interpreter::detail::clear_shell_interrupt();
-            }
-            script_content.clear();
-        }
-        // submit a final unterminated line at EOF too. the interpreter owns any
-        // syntax error for an incomplete construct left in the final buffer.
-        if (!script_content.empty()) {
-            status = shell->execute_commands(script_content, line_offset);
-        }
-        return read_exit_code_or(status);
-    }
-
-    // An explicit exit in a script file takes precedence over the last command status.
-    if (!script_content.empty()) {
-        int code = 1;
-        if (shell) {
-            auto* interpreter = shell->get_interpreter();
-            std::string previous_error_source;
-            if (interpreter != nullptr && !script_file.empty()) {
-                previous_error_source = interpreter->get_error_source();
-                interpreter->set_error_source(script_file);
-                interpreter->push_call_frame("main", script_file, 0);
-            }
-            code = shell->execute_commands(script_content);
-            if (interpreter != nullptr && !script_file.empty()) {
-                interpreter->pop_call_frame();
-                interpreter->set_error_source(previous_error_source);
-            }
-        }
-        return read_exit_code_or(code);
-    }
-
-    return 0;
-}

@@ -29,11 +29,15 @@
 #ifndef CJSH_CORE_SRC_BUILTIN_BUILTIN_H
 #define CJSH_CORE_SRC_BUILTIN_BUILTIN_H
 
+#include <array>
+#include <cstddef>
 #include <optional>
 #include <string>
 #include <unordered_set>
 #include <utility>
 #include <vector>
+
+#include "dialect.h"
 
 class Shell;
 
@@ -44,8 +48,8 @@ int posix_special_builtin_error(int status);
 // non-interactive POSIX shell.
 bool special_builtin_error_is_fatal();
 bool command_prefix_invokes_builtin();
-// A syntax error in the text of eval or dot. It does not end a POSIX shell while the
-// command builtin runs a special builtin at any depth, as in Bash.
+// A syntax error in eval or dot can stop the current input or every input up to a
+// regular builtin. The dialect selects the recovery point.
 int posix_eval_syntax_error(int status);
 
 // `command` removes special-builtin error behavior from its immediate operand.
@@ -72,6 +76,14 @@ class Built_ins {
     std::string get_current_directory() const;
     std::string get_previous_directory() const;
     void set_current_directory();
+    void record_directory_change(const std::string& path) {
+        previous_directory = current_directory;
+        current_directory = path;
+        physical_directory.clear();
+    }
+    std::string& physical_directory_cache() {
+        return physical_directory;
+    }
 
     int builtin_command(const std::vector<std::string>& args);
     int is_builtin_command(const std::string& cmd) const;
@@ -90,9 +102,11 @@ class Built_ins {
    private:
     friend struct BuiltinDispatch;
     std::optional<int> try_builtin_command(const std::vector<std::string>& args);
-    std::unordered_set<std::string> disabled_builtins;
+    using DisabledBuiltins = std::unordered_set<std::string>;
+    std::array<DisabledBuiltins, static_cast<size_t>(config::ShellDialect::Count)> disabled_;
     std::string current_directory;
     std::string previous_directory;
+    std::string physical_directory;
     Shell* shell;
 };
 

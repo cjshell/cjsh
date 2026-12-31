@@ -46,7 +46,6 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
-#include <exception>
 #include <filesystem>
 #include <mutex>
 #include <optional>
@@ -69,9 +68,6 @@
 #include <mach-o/dyld.h>
 #endif
 
-// centralize shell paths, executable lookup, descriptor helpers, and startup-file
-// loading. cjsh.cpp chooses lifecycle stages; this layer enforces storage, dialect,
-// and file-access policy without turning optional resources into startup failures.
 namespace cjsh_filesystem {
 
 namespace {
@@ -130,17 +126,6 @@ bool path_exists(const std::filesystem::path& path) {
 bool path_is_directory(const std::filesystem::path& path) {
     std::error_code ec;
     return std::filesystem::is_directory(path, ec) && !ec;
-}
-
-bool path_is_regular_file(const std::filesystem::path& path) {
-    std::error_code ec;
-    return std::filesystem::is_regular_file(path, ec) && !ec;
-}
-
-void close_fd_if_valid(int fd) {
-    if (fd >= 0) {
-        (void)::close(fd);
-    }
 }
 
 }  // namespace
@@ -413,11 +398,16 @@ std::optional<std::filesystem::path> resolve_executable_token(const std::string&
 
 // POSIX: an empty PATH entry is the working directory. An empty string has no entries.
 template <typename Callback>
-bool for_each_path_segment(std::string_view path_str, Callback&& callback) {
-    for (size_t begin = 0; !path_str.empty() && begin <= path_str.size();) {
+bool for_each_path_segment(std::string_view path_str, Callback&& callback, bool raw_names = false) {
+    for (size_t begin = 0; (raw_names || !path_str.empty()) && begin <= path_str.size();) {
         const size_t end = std::min(path_str.find(':', begin), path_str.size());
-        const std::string_view segment = path_str.substr(begin, end - begin);
-        if (callback(segment.empty() ? std::string_view(".") : segment)) {
+        const auto raw = path_str.substr(begin, end - begin);
+        const auto* search = config::active_profile().search;
+        const auto segment = search && search->directory
+                                 ? search->directory(raw, config::SearchKind::Executable)
+                                 : std::optional<std::string_view>(raw);
+        if (segment &&
+            callback(!raw_names && segment->empty() ? std::string_view(".") : *segment)) {
             return true;
         }
         begin = end + 1;
@@ -455,12 +445,18 @@ struct CachedExecutable {
     std::string path;
     std::uint64_t hits{0};
     bool manually_added{false};
+    bool needs_recheck{false};
+    std::uint64_t sequence{0};
 };
 
 // The result is empty only when PATH is unset. The value "" names the working directory.
-std::string current_path_env_value() {
+std::string current_path_env_value(bool* empty_component = nullptr) {
     std::string value = cjsh_env::get_shell_variable_value("PATH");
-    return value.empty() && cjsh_env::shell_variable_is_set("PATH") ? "." : value;
+    const bool empty = value.empty() && cjsh_env::shell_variable_is_set("PATH");
+    if (empty_component) {
+        *empty_component = empty;
+    }
+    return empty ? "." : value;
 }
 
 bool is_cacheable_command(const std::string& name) {
@@ -468,16 +464,42 @@ bool is_cacheable_command(const std::string& name) {
 }
 
 // preserve PATH order and stop at the first executable candidate.
-std::string scan_path_for_command(const std::string& name, std::string_view path_value) {
+std::string scan_path_for_command(const std::string& name, std::string_view path_value,
+                                  std::string_view after = {}, std::string_view recheck = {}) {
     std::string resolved;
-    (void)for_each_path_segment(path_value, [&](std::string_view raw_segment) {
-        const auto candidate = std::filesystem::path(raw_segment) / name;
-        if (path_is_executable(candidate)) {
-            resolved = candidate.string();
-            return true;
-        }
-        return false;
-    });
+    const auto* search = config::active_profile().search;
+    const auto join = search ? search->candidate : nullptr;
+    (void)for_each_path_segment(
+        path_value,
+        [&](std::string_view raw_segment) {
+            const auto candidate = join ? std::filesystem::path(join(raw_segment, name))
+                                        : std::filesystem::path(raw_segment) / name;
+            if (!after.empty()) {
+                if (candidate.native() == after) {
+                    after = {};
+                }
+                return false;
+            }
+            if (!recheck.empty()) {
+                const bool previous = candidate.native() == recheck;
+                if (previous) {
+                    recheck = {};
+                }
+                // Only relative directories can select a different program after cd.
+                if (candidate.is_absolute()) {
+                    if (previous) {
+                        resolved = candidate.string();
+                    }
+                    return previous;
+                }
+            }
+            if (path_is_executable(candidate)) {
+                resolved = candidate.string();
+                return true;
+            }
+            return false;
+        },
+        join != nullptr);
     return resolved;
 }
 
@@ -500,9 +522,15 @@ std::string resolve_explicit_command(const std::string& name,
 class PathHashCache {
    public:
     std::string resolve(const std::string& name, CacheUsage usage) {
-        std::string current_path = current_path_env_value();
+        bool empty = false;
+        const auto key = current_path_env_value(&empty);
+        std::string_view current_path = key;
+        if (empty && config::active_profile().search &&
+            config::active_profile().search->candidate) {
+            current_path = {};
+        }
         std::lock_guard<std::mutex> lock(mutex_);
-        ensure_snapshot_locked(current_path);
+        ensure_snapshot_locked(key);
 
         // only explicit editor lookup scopes reuse per-read results. execution and
         // manual hashing must still check the candidate's current executability.
@@ -530,13 +558,29 @@ class PathHashCache {
 
         const bool hashall_enabled = !shell || shell->get_shell_option(ShellOption::Hashall);
         const bool execution = usage == CacheUsage::Execution || usage == CacheUsage::ReadOnly;
-        const bool check_hash = config::dialect_policy().execution.check_hash_option;
+        const auto stale = config::dialect_policy().execution.stale_hash;
+        const bool check_hash = stale == config::StaleHash::CheckOption;
         auto it = entries_.find(name);
         if (it != entries_.end() &&
             (hashall_enabled || !execution || (it->second.manually_added && !check_hash))) {
+            if (it->second.needs_recheck && stale == config::StaleHash::ResumeSearch) {
+                const auto checked = scan_path_for_command(name, current_path, {}, it->second.path);
+                if (usage == CacheUsage::ReadOnly) {
+                    return checked.empty() || path_is_executable(checked)
+                               ? checked
+                               : scan_path_for_command(name, current_path, checked);
+                }
+                if (checked.empty()) {
+                    note_key_change_locked(name);
+                    (void)entries_.erase(it);
+                    return {};
+                }
+                it->second.path = checked;
+                it->second.needs_recheck = false;
+            }
             // a valid hash keeps its selected path until invalidated or reset;
             // a missing or no-longer-executable target falls through to a fresh scan.
-            if (executable(it->second.path)) {
+            if (!it->second.needs_recheck && executable(it->second.path)) {
                 if (usage == CacheUsage::Execution) {
                     it->second.hits++;
                 }
@@ -548,8 +592,13 @@ class PathHashCache {
                 }
                 return it->second.path;
             }
+            if (!it->second.needs_recheck && execution &&
+                stale == config::StaleHash::ResumeSearch) {
+                // Only this invocation tries later directories. The cached position stays valid.
+                return scan_path_for_command(name, current_path, it->second.path);
+            }
             // Without checkhash, an unavailable cached path causes the command to fail.
-            if (execution && check_hash && shell &&
+            if (!it->second.needs_recheck && execution && check_hash && shell &&
                 !shell->get_shell_option(ShellOption::Checkhash)) {
                 // Let the child report the stale path when the parent probes for a spawn.
                 return usage == CacheUsage::Execution ? it->second.path : std::string{};
@@ -560,7 +609,7 @@ class PathHashCache {
             }
         }
 
-        if (current_path.empty()) {
+        if (key.empty()) {
             return {};
         }
 
@@ -576,6 +625,7 @@ class PathHashCache {
             (hashall_enabled || usage == CacheUsage::Manual)) {
             CachedExecutable entry;
             entry.path = resolved;
+            entry.sequence = ++sequence_;
             entry.hits = (usage == CacheUsage::Execution) ? 1 : 0;
             entry.manually_added = (usage == CacheUsage::Manual);
             if (entries_.find(name) == entries_.end()) {
@@ -620,7 +670,8 @@ class PathHashCache {
         std::vector<PathHashEntry> snapshot;
         snapshot.reserve(entries_.size());
         for (const auto& [command, entry] : entries_) {
-            snapshot.push_back({command, entry.path, entry.hits, entry.manually_added});
+            snapshot.push_back({command, entry.path, entry.hits, entry.manually_added,
+                                entry.needs_recheck, entry.sequence});
         }
 
         std::sort(snapshot.begin(), snapshot.end(),
@@ -632,6 +683,18 @@ class PathHashCache {
                   });
 
         return snapshot;
+    }
+
+    void mark_after_cd() {
+        std::lock_guard<std::mutex> lock(mutex_);
+        if (relative_path_) {
+            cwd_snapshot_ = path_lookup_current_directory();
+            seeded_ = false;
+            reset_interactive_locked();
+        }
+        for (auto& entry : entries_) {
+            entry.second.needs_recheck = true;
+        }
     }
 
     void reset() {
@@ -651,6 +714,7 @@ class PathHashCache {
         ensure_snapshot_locked(current_path_env_value());
         CachedExecutable entry;
         entry.path = path;
+        entry.sequence = ++sequence_;
         entry.hits = 0;
         entry.manually_added = true;
         entries_[name] = std::move(entry);
@@ -663,11 +727,11 @@ class PathHashCache {
         return entries_.erase(name) > 0;
     }
 
-    std::optional<std::string> get_entry_path(const std::string& name) {
+    std::optional<std::string> get_entry_path(const std::string& name, bool current_only) {
         std::lock_guard<std::mutex> lock(mutex_);
         ensure_snapshot_locked(current_path_env_value());
         auto it = entries_.find(name);
-        if (it == entries_.end()) {
+        if (it == entries_.end() || (current_only && it->second.needs_recheck)) {
             return std::nullopt;
         }
         return it->second.path;
@@ -762,7 +826,7 @@ class PathHashCache {
         }
     }
 
-    void index_interactive_names_locked(const std::string& path_value) {
+    void index_interactive_names_locked(std::string_view path_value) {
         if (!index_.ready()) {
             (void)for_each_path_segment(path_value, [&](std::string_view segment) {
                 index_.add_directory(std::string(segment), remote_);
@@ -850,8 +914,9 @@ class PathHashCache {
                     continue;
                 }
 
-                (void)entries_.emplace(std::move(command),
-                                       CachedExecutable{entry.path().string(), 0, false});
+                (void)entries_.emplace(
+                    std::move(command),
+                    CachedExecutable{entry.path().string(), 0, false, false, ++sequence_});
             }
 
             return false;
@@ -863,6 +928,7 @@ class PathHashCache {
 
     std::mutex mutex_;
     std::unordered_map<std::string, CachedExecutable> entries_;
+    std::uint64_t sequence_ = 0;
     std::string path_snapshot_;
     std::string cwd_snapshot_;
     bool relative_path_{false};
@@ -874,10 +940,9 @@ class PathHashCache {
     std::uint64_t generation_{0};
 };
 
-PathHashCache g_path_hash_cache;
-
-PathHashCache& path_hash_cache() {
-    return g_path_hash_cache;
+PathHashCache& path_hash_cache(config::ShellDialect dialect = config::shell_dialect()) {
+    static std::array<PathHashCache, static_cast<size_t>(config::ShellDialect::Count)> caches;
+    return caches[static_cast<size_t>(dialect)];
 }
 
 std::string resolve_command_with_cache(const std::string& name, CacheUsage usage) {
@@ -939,17 +1004,19 @@ std::vector<std::string> get_path_completion_candidates_with_prefix(std::string_
     return path_hash_cache().completion_candidates_with_prefix(prefix, case_sensitive);
 }
 
-bool names_current_directory(const std::string& path) {
+bool names_current_directory(const std::string& path, bool allow_dot_segments) {
     if (path.empty() || path[0] != '/') {
         return false;
     }
 
-    const char* p = path.c_str();
-    while ((p = std::strstr(p, "/."))) {
-        if (!p[2] || p[2] == '/' || (p[2] == '.' && (!p[3] || p[3] == '/'))) {
-            return false;
+    if (!allow_dot_segments) {
+        const char* p = path.c_str();
+        while ((p = std::strstr(p, "/."))) {
+            if (!p[2] || p[2] == '/' || (p[2] == '.' && (!p[3] || p[3] == '/'))) {
+                return false;
+            }
+            ++p;
         }
-        p++;
     }
 
     struct stat logical{};
@@ -1040,49 +1107,6 @@ Result<int> safe_open(const std::string& path, int flags, mode_t mode) {
     return Result<int>::ok(fd);
 }
 
-Result<void> move_fd(int fd, int target) {
-    if (fd == target) {
-        if (fcntl(fd, F_SETFD, 0) == -1) {
-            return Result<void>::error("Failed to clear close-on-exec on file descriptor " +
-                                       std::to_string(fd) + ": " + describe_errno(errno));
-        }
-        return Result<void>::ok();
-    }
-    auto result = safe_dup2(fd, target);
-    safe_close(fd);
-    return result;
-}
-
-int dup_cloexec(int fd, int min_fd) {
-#ifdef F_DUPFD_CLOEXEC
-    // Older kernels can reject a command that the SDK defines.
-    const int atomic_copy = ::fcntl(fd, F_DUPFD_CLOEXEC, min_fd);
-    if (atomic_copy != -1 || errno != EINVAL) {
-        return atomic_copy;
-    }
-#endif
-    const int copy = ::fcntl(fd, F_DUPFD, min_fd);
-    if (copy != -1 && ::fcntl(copy, F_SETFD, FD_CLOEXEC) == -1) {
-        const int saved_errno = errno;
-        safe_close(copy);
-        errno = saved_errno;
-        return -1;
-    }
-    return copy;
-}
-
-Result<void> safe_dup2(int oldfd, int newfd) {
-    if (::dup2(oldfd, newfd) == -1) {
-        return Result<void>::error("Failed to duplicate file descriptor " + std::to_string(oldfd) +
-                                   " to " + std::to_string(newfd) + ": " + describe_errno(errno));
-    }
-    return Result<void>::ok();
-}
-
-void safe_close(int fd) {
-    close_fd_if_valid(fd);
-}
-
 static bool protected_by_noclobber(const struct stat& file) {
     return S_ISREG(file.st_mode) &&
            !(file.st_size == 0 && config::dialect_policy().execution.allow_clobber_empty && shell &&
@@ -1090,7 +1114,8 @@ static bool protected_by_noclobber(const struct stat& file) {
 }
 
 // The caller restores the previous target after the command.
-Result<void> redirect_fd(const std::string& file, int target_fd, int flags, bool force_overwrite) {
+Result<void> redirect_fd(const std::string& file, int target_fd, int flags, bool force_overwrite,
+                         const SaveDescriptor& save) {
     const bool noclobber = !force_overwrite && (flags & O_TRUNC) && shell &&
                            shell->get_shell_option(ShellOption::Noclobber);
     // under noclobber, inspect an existing target without truncating it. if absent,
@@ -1108,80 +1133,38 @@ Result<void> redirect_fd(const std::string& file, int target_fd, int flags, bool
         }
     }
     if (fd < 0) {
+        if (const auto format = config::active_profile().diagnostics.redirection) {
+            return Result<void>::error(format(file, (flags & O_CREAT) != 0, errno));
+        }
         return Result<void>::error(file + ": " + describe_errno(errno));
     }
-
     ScopedFd file_fd(fd);
-    // open may reuse a closed target slot. transfer that fd instead of allowing
-    // the temporary owner to close the newly installed redirection on return.
+    if (save) {
+        auto result = save(target_fd, fd == target_fd);
+        if (result.is_error()) {
+            return result;
+        }
+    }
+    // Keep a target descriptor that open reused.
     if (file_fd.get() == target_fd) {
         (void)file_fd.release();
         return Result<void>::ok();
     }
 
-    auto dup_result = safe_dup2(file_fd.get(), target_fd);
-    if (dup_result.is_error()) {
-        return dup_result;
+    auto result = safe_dup2(file_fd.get(), target_fd);
+    // A file can open successfully even when the numbered destination exceeds the limit.
+    if (result.is_error() && config::dialect_policy().execution.ignore_file_fd_limit &&
+        target_fd > STDERR_FILENO) {
+        const auto limit = sysconf(_SC_OPEN_MAX);
+        if (limit >= 0 && target_fd >= limit) {
+            return Result<void>::ok();
+        }
     }
-
-    return Result<void>::ok();
+    return result;
 }
 
-// preserve existing descriptor flags while preventing inheritance through exec.
-// the descriptor remains usable by the shell and by forked children before exec.
-Result<void> set_close_on_exec(int fd) {
-    int flags = ::fcntl(fd, F_GETFD);
-    if (flags == -1) {
-        return Result<void>::error("failed to get file descriptor flags for fd " +
-                                   std::to_string(fd) + ": " + describe_errno(errno));
-    }
-
-    if (::fcntl(fd, F_SETFD, flags | FD_CLOEXEC) == -1) {
-        return Result<void>::error("failed to set close-on-exec on fd " + std::to_string(fd) +
-                                   ": " + describe_errno(errno));
-    }
-
-    return Result<void>::ok();
-}
-
-// retain ownership of both ends until both close-on-exec updates succeed. errors
-// close the pair; only a successful return gives the caller live descriptors.
-Result<void> create_pipe_cloexec(int pipe_fds[2]) {
-    if (::pipe(pipe_fds) == -1) {
-        return Result<void>::error("failed to create pipe: " + describe_errno(errno));
-    }
-
-    ScopedFd read_end(pipe_fds[0]);
-    ScopedFd write_end(pipe_fds[1]);
-
-    auto read_result = set_close_on_exec(read_end.get());
-    if (read_result.is_error()) {
-        return Result<void>::error("failed to secure pipe read end: " + read_result.error());
-    }
-
-    auto write_result = set_close_on_exec(write_end.get());
-    if (write_result.is_error()) {
-        return Result<void>::error("failed to secure pipe write end: " + write_result.error());
-    }
-
-    pipe_fds[0] = read_end.release();
-    pipe_fds[1] = write_end.release();
-
-    return Result<void>::ok();
-}
-
-void close_pipe(int pipe_fds[2]) {
-    safe_close(pipe_fds[0]);
-    safe_close(pipe_fds[1]);
-    pipe_fds[0] = -1;
-    pipe_fds[1] = -1;
-}
-
-namespace {
-// create owner-only files and optionally correct permissions on existing files
-// too. this truncates in place; it is not an atomic temporary-file replacement.
-Result<void> write_content_with_permissions(const std::string& path, std::string_view content,
-                                            bool enforce_secure_permissions) {
+// Configuration files have owner-only permissions, including files that already exist.
+Result<void> write_file_content(const std::string& path, std::string_view content) {
     auto open_result = safe_open(path, O_WRONLY | O_CREAT | O_TRUNC, 0600);
     if (open_result.is_error()) {
         return Result<void>::error(open_result.error());
@@ -1189,7 +1172,7 @@ Result<void> write_content_with_permissions(const std::string& path, std::string
 
     ScopedFd fd(open_result.value());
 
-    if (enforce_secure_permissions && (::fchmod(fd.get(), S_IRUSR | S_IWUSR) == -1)) {
+    if (::fchmod(fd.get(), S_IRUSR | S_IWUSR) == -1) {
         std::string error_message =
             "Failed to set secure permissions on '" + path + "': " + describe_errno(errno);
         return Result<void>::error(error_message);
@@ -1203,11 +1186,6 @@ Result<void> write_content_with_permissions(const std::string& path, std::string
 
     return Result<void>::ok();
 }
-Result<void> write_file_content(const std::string& path, const std::string& content) {
-    return write_content_with_permissions(path, std::string_view{content}, true);
-}
-
-}  // namespace
 
 bool retry_blocking_read(int fd) {
     if (errno != EAGAIN && errno != EWOULDBLOCK) {
@@ -1672,7 +1650,8 @@ std::string find_executable_in_default_path(const std::string& name) {
 }
 
 std::string find_executable_in_path_string(const std::string& name, std::string_view path_value) {
-    const auto path = path_value.empty() ? "." : path_value;
+    const auto* search = config::active_profile().search;
+    const auto path = path_value.empty() && !(search && search->candidate) ? "." : path_value;
     return is_cacheable_command(name) ? scan_path_for_command(name, path)
                                       : resolve_explicit_command(name, path);
 }
@@ -1685,15 +1664,17 @@ std::string resolve_executable_readonly(const std::string& name) {
     return resolve_command_with_cache(name, CacheUsage::ReadOnly);
 }
 
+std::string running_executable_path() {
+    const auto path = resolve_running_executable_path();
+    return path ? normalize_path(*path).string() : std::string{};
+}
+
 // prefer the running image, then invocation identity, shell variables, and finally
 // PATH. $0 can become a script name and SHELL can be inherited from another shell,
 // so neither should outrank the platform's executable path.
 std::string resolve_cjsh_executable_path(const std::vector<std::string>& startup_args) {
-    if (auto executable_path = resolve_running_executable_path(); executable_path.has_value()) {
-        std::filesystem::path normalized = normalize_path(*executable_path);
-        if (!normalized.empty()) {
-            return normalized.string();
-        }
+    if (auto path = running_executable_path(); !path.empty()) {
+        return path;
     }
 
     if (!startup_args.empty()) {
@@ -1772,229 +1753,25 @@ bool remove_path_hash_entry(const std::string& name) {
     return path_hash_cache().remove_entry(name);
 }
 
-std::optional<std::string> get_path_hash_entry(const std::string& name) {
-    return path_hash_cache().get_entry_path(name);
+std::optional<std::string> get_path_hash_entry(const std::string& name, bool current_only) {
+    return path_hash_cache().get_entry_path(name, current_only);
 }
 
 std::vector<PathHashEntry> get_path_hash_entries() {
     return get_entries_from_path_cache();
 }
 
+void recheck_path_hash_after_cd() {
+    // The working directory belongs to the process. Each profile owns its hash entries.
+    for (const auto& profile : config::dialects) {
+        if (profile.policy.execution.stale_hash == config::StaleHash::ResumeSearch) {
+            path_hash_cache(profile.id).mark_after_cd();
+        }
+    }
+}
+
 void reset_path_hash() {
     reset_path_cache_entries();
-}
-
-namespace {
-bool write_configuration_file(const std::filesystem::path& target_path,
-                              const std::string& content) {
-    if (!target_path.parent_path().empty()) {
-        std::error_code dir_error;
-        (void)std::filesystem::create_directories(target_path.parent_path(), dir_error);
-        if (dir_error) {
-            print_error({ErrorType::RUNTIME_ERROR,
-                         target_path.parent_path().string(),
-                         "Failed to prepare configuration directory: " + dir_error.message(),
-                         {"Check file permissions"}});
-            return false;
-        }
-    }
-
-    auto write_result = write_file_content(target_path.string(), content);
-
-    if (!write_result.is_ok()) {
-        print_error(
-            {ErrorType::RUNTIME_ERROR, "", write_result.error(), {"Check file permissions"}});
-        return false;
-    }
-
-    return true;
-}
-
-// return whether a file was loaded and submitted, not whether its commands
-// succeeded. optional mode suppresses read diagnostics; missing candidates are
-// skipped in either mode, and interruption prevents execution.
-bool execute_startup_file_if_present(const std::filesystem::path& path, bool optional_mode,
-                                     bool require_regular_file = true) {
-    if (SignalHandler::startup_interrupted()) {
-        return false;
-    }
-    if (require_regular_file) {
-        if (!path_is_regular_file(path)) {
-            return false;
-        }
-    } else {
-        struct stat st{};
-        if (stat(path.c_str(), &st) != 0 || S_ISDIR(st.st_mode)) {
-            return false;
-        }
-    }
-
-    // validate and read the same descriptor. a FIFO swapped in after the path
-    // check must not block startup, and regular-file symlinks remain supported.
-    auto content = read_file_content(path.string(), require_regular_file);
-    if (content.is_error()) {
-        if (!optional_mode && !SignalHandler::input_must_stop()) {
-            print_error({ErrorType::RUNTIME_ERROR, "source", content.error(), {}});
-        }
-        return false;
-    }
-    if (SignalHandler::startup_interrupted()) {
-        return false;
-    }
-    // capture the diagnostic path before sourced commands can change cwd. the
-    // shell's source-content entry point supplies nested source and return context.
-    std::error_code ec;
-    auto source_path = std::filesystem::absolute(path, ec);
-    if (ec) {
-        source_path = path;
-    }
-    (void)shell->execute_script_content(content.value(), source_path.lexically_normal().string());
-    return true;
-}
-
-// source at most one candidate. a command failure in a loaded primary is not a
-// reason to source the alternate; only failure to load/submit reaches the fallback.
-bool process_startup_file_with_fallback(const std::filesystem::path& primary,
-                                        const std::filesystem::path& alternate,
-                                        bool optional_mode) {
-    return execute_startup_file_if_present(primary, optional_mode) ||
-           execute_startup_file_if_present(alternate, optional_mode);
-}
-
-bool create_default_startup_file(const std::filesystem::path& target_path,
-                                 std::string_view file_label, std::string_view load_description) {
-    std::string content;
-    content.reserve(128 + file_label.size() + load_description.size());
-    (void)content.append("#!/usr/bin/env cjsh\n");
-    (void)content.append("# cjsh ");
-    (void)content.append(file_label);
-    (void)content.append("\n# ");
-    (void)content.append(load_description);
-    content.push_back('\n');
-
-    return write_configuration_file(target_path, content);
-}
-
-// apply the shared execution gate at each startup stage. -n must avoid executing
-// configuration too, and an interrupted startup must not resume at a later file.
-bool startup_files_disabled() {
-    return config::secure_mode || config::no_config || config::no_exec ||
-           (!config::is_posix_mode() && g_user_home_path().empty()) ||
-           SignalHandler::startup_interrupted();
-}
-}  // namespace
-
-bool create_profile_file(const std::filesystem::path& target_path) {
-    return create_default_startup_file(target_path, "Configuration File",
-                                       "this file is sourced when the shell starts in login mode");
-}
-
-bool create_env_file(const std::filesystem::path& target_path) {
-    return create_default_startup_file(
-        target_path, "Environment File",
-        "this file is sourced for every shell start before login/interactive setup");
-}
-
-bool create_source_file(const std::filesystem::path& target_path) {
-    return create_default_startup_file(
-        target_path, "Source File",
-        "this file is sourced when the shell starts in interactive mode");
-}
-
-bool create_logout_file(const std::filesystem::path& target_path) {
-    return create_default_startup_file(
-        target_path, "Logout File",
-        "this file is sourced when the shell exits from a login session");
-}
-
-bool is_first_boot() {
-    return config::cache_persistence_enabled && !file_exists(g_cjsh_first_boot_path());
-}
-
-// the caller selects login invocations. POSIX profiles run system then user code;
-// native mode uses one primary-or-alternate profile instead of both locations.
-void process_profile_files() {
-    if (startup_files_disabled()) {
-        return;
-    }
-
-    if (config::is_posix_mode()) {
-        (void)execute_startup_file_if_present("/etc/profile", true);
-        if (!cjsh_env::exit_requested() && !g_user_home_path().empty()) {
-            (void)execute_startup_file_if_present(g_user_home_path() / ".profile", true);
-        }
-        return;
-    }
-    (void)process_startup_file_with_fallback(g_cjsh_profile_path(), g_cjsh_profile_alt_path(),
-                                             true);
-}
-
-// native environment files precede login and interactive configuration. a nonempty
-// CJSH_ENV selects only that file, even if it cannot be loaded; an empty override
-// leaves the ordinary primary-or-alternate search in place.
-void process_env_files() {
-    if (startup_files_disabled() || config::is_posix_mode()) {
-        return;
-    }
-
-    if (cjsh_env::shell_variable_is_set("CJSH_ENV")) {
-        std::string env_override = cjsh_env::get_shell_variable_value("CJSH_ENV");
-        if (!env_override.empty()) {
-            std::filesystem::path override_path = normalize_override_path(env_override);
-
-            (void)execute_startup_file_if_present(override_path, true);
-            return;
-        }
-    }
-
-    (void)process_startup_file_with_fallback(g_cjsh_env_path(), g_cjsh_env_alt_path(), true);
-}
-
-// interactive POSIX startup uses ENV after any login profiles. keep the identity
-// check here too so this entry point never loads ENV under mismatched privileges.
-void process_posix_env_file() {
-    if (!config::is_posix_mode() || !config::interactive_mode || startup_files_disabled() ||
-        getuid() != geteuid() || getgid() != getegid()) {
-        return;
-    }
-    std::string path = cjsh_env::get_shell_variable_value("ENV");
-    if (path.empty()) {
-        return;
-    }
-    // expand parameters without splitting, globbing, tilde expansion, PATH
-    // search, or evaluating ENV as a command string. catch expansion errors so
-    // malformed ENV values cannot abort interactive startup.
-    try {
-        shell->get_parser()->expand_env_vars(path);
-    } catch (const std::exception& error) {
-        print_error({ErrorType::RUNTIME_ERROR, "ENV", error.what(), {}});
-        return;
-    }
-    const std::filesystem::path startup_path(path);
-    if (!startup_path.empty() && !cjsh_env::exit_requested() &&
-        (startup_path.is_absolute() || !g_user_home_path().empty())) {
-        (void)execute_startup_file_if_present(startup_path, true, false);
-    }
-}
-
-// the shell's exit sequence selects login sessions and runs this after exit hooks.
-// retain the native configuration gates rather than sourcing a logout file in POSIX mode.
-void process_logout_file() {
-    if (startup_files_disabled() || config::is_posix_mode()) {
-        return;
-    }
-
-    (void)process_startup_file_with_fallback(g_cjsh_logout_path(), g_cjsh_logout_alt_path(), true);
-}
-
-// the caller selects interactive startup, including -i with a command or script.
-// --no-source suppresses this native rc stage without disabling all startup files.
-void process_source_files() {
-    if (!config::source_enabled || startup_files_disabled() || config::is_posix_mode()) {
-        return;
-    }
-
-    (void)process_startup_file_with_fallback(g_cjsh_source_path(), g_cjsh_source_alt_path(), false);
 }
 
 }  // namespace cjsh_filesystem

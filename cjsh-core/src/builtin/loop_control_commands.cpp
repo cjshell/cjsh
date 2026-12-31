@@ -185,7 +185,12 @@ int return_command(const std::vector<std::string>& args) {
         exit_code = *parsed_status;
     }
 
-    if (!can_return) {
+    return return_with_status(exit_code);
+}
+
+int return_with_status(int exit_code) {
+    auto& interpreter = *shell->get_interpreter();
+    if (!interpreter.in_function_call() && !interpreter.in_source_scope()) {
         if (!config::interactive_mode) {
             cjsh_env::set_exit_code(exit_code);
             cjsh_env::request_exit();

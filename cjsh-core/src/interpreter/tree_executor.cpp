@@ -50,6 +50,7 @@
 #include "cjsh_filesystem.h"
 #include "control_flow.h"
 #include "dialect_builtins.h"
+#include "dialect_jobs.h"
 #include "dialect_prefixes.h"
 #include "dialect_syntax.h"
 #include "error_out.h"
@@ -60,6 +61,7 @@
 #include "interpreter.h"
 #include "interpreter_error.h"
 #include "interpreter_utils.h"
+#include "job_control.h"
 #include "numeric_utils.h"
 #include "parser.h"
 #include "parser_utils.h"
@@ -82,59 +84,32 @@ using namespace cjsh::tree_detail;
 
 namespace {
 
-bool only_trailing_comments(std::string_view text) {
-    size_t pos = 0;
-    while ((pos = text.find_first_not_of(" \t\n", pos)) != text.npos) {
-        if (text[pos] != '#') {
-            return false;
-        }
-        pos = text.find('\n', pos);
-        if (pos == text.npos) {
-            break;
-        }
-    }
-    return true;
-}
-
 // These commands apply errexit and ERR while executing their bodies.
 bool body_checks_status(syntax::CommandKind kind) {
     return kind != syntax::CommandKind::Simple && kind != syntax::CommandKind::Subshell &&
            kind != syntax::CommandKind::Test && kind != syntax::CommandKind::Arithmetic;
 }
 
-// Return the alias of an unquoted command name.
-const std::string* command_alias(const syntax::Command& command, std::string_view source) {
-    const auto& aliases = shell->get_aliases();
-    if (aliases.empty() || command.kind != syntax::CommandKind::Simple || command.words.empty()) {
-        return nullptr;
+std::string literal_command_name(const syntax::Command& command, std::string_view source) {
+    if (command.kind != syntax::CommandKind::Simple || command.words.empty()) {
+        return {};
     }
     // Line continuations split a literal word into parts. A word with a quote is
     // never an alias name.
     std::string name;
     for (const auto& part : command.words.front().parts) {
         if (part.kind != syntax::WordPartKind::Literal) {
-            return nullptr;
+            return {};
         }
         name.append(source.substr(part.span.begin, part.span.end - part.span.begin));
     }
-    const auto alias = aliases.find(name);
-    return alias == aliases.end() ? nullptr : &alias->second;
+    return name;
 }
 
-bool pipeline_has_process_substitution(const syntax::Pipeline& pipeline) {
-    for (const auto& command : pipeline.commands) {
-        if (std::any_of(command.assignments.begin(), command.assignments.end(),
-                        word_has_process_substitution) ||
-            std::any_of(command.words.begin(), command.words.end(),
-                        word_has_process_substitution) ||
-            std::any_of(command.redirections.begin(), command.redirections.end(),
-                        [](const syntax::Redirection& redirection) {
-                            return word_has_process_substitution(redirection.target);
-                        })) {
-            return true;
-        }
-    }
-    return false;
+const std::string* command_alias(const syntax::Command& command, std::string_view source) {
+    const auto& aliases = shell->get_aliases();
+    const auto alias = aliases.find(literal_command_name(command, source));
+    return alias == aliases.end() ? nullptr : &alias->second;
 }
 
 }  // namespace
@@ -178,8 +153,10 @@ int ShellScriptInterpreter::execute_tree_list(
         const bool background_pipeline_with_process_substitution =
             item.background && item.and_or.pipelines.size() == 1 &&
             pipeline_has_process_substitution(item.and_or.pipelines.front());
+        const auto* jobs = config::active_profile().jobs;
         if (!item_terminator.empty() && !zsh_list &&
             (item.and_or.pipelines.size() > 1 || item.and_or.pipelines.front().timed ||
+             (jobs && jobs->negate_in_background && item.and_or.pipelines.front().negated) ||
              background_pipeline_with_process_substitution)) {
             auto& pipeline = background.emplace().pipelines.emplace_back();
             pipeline.span = item.and_or.span;
@@ -237,7 +214,10 @@ int ShellScriptInterpreter::execute_tree_list(
                 continue;
             }
             const size_t pipeline_line = line_at(pipeline.span.begin);
-            ActiveLineScope pipeline_line_scope(pipeline_line + 1, source, pipeline.span.begin);
+            const auto* first = pipeline.commands.empty() ? nullptr : &pipeline.commands.front();
+            ActiveLineScope pipeline_line_scope(pipeline_line + 1, source, pipeline.span.begin,
+                                                first);
+            last_pipeline_line_ = pipeline_line + 1;
             if ((i == 0 || !config::dialect_policy().execution.scoped_traps) &&
                 !announce_pipeline(pipeline, source, terminator, pipeline_line)) {
                 continue;
@@ -253,6 +233,7 @@ int ShellScriptInterpreter::execute_tree_list(
                 if (const auto status = try_tree_assignments(pipeline.commands.front(), source)) {
                     cjsh_env::set_underscore_variable("");
                     last_code = *status;
+                    control_flow.finish_command(last_code);
                     if (config::dialect_policy().variables.pipestatus_array) {
                         shell->executor->set_last_single_pipeline_status(last_code);
                         (void)set_last_status(last_code);
@@ -281,6 +262,7 @@ int ShellScriptInterpreter::execute_tree_list(
                 compound_header_failed_ = false;
                 last_code =
                     set_last_status(execute_compound(command, source, line_at(command.span.begin)));
+                control_flow.finish_command(last_code);
                 const bool header_failed = std::exchange(compound_header_failed_, false);
                 tail_context_ = TailContext::None;
                 if (header_failed && last_code != 0 && !control_flow.pending() &&
@@ -830,8 +812,7 @@ std::optional<int> ShellScriptInterpreter::try_alias_pipeline(const syntax::Pipe
                                                               std::string_view source,
                                                               std::string_view terminator,
                                                               size_t line) {
-    // Only the native dialect expands aliases when each pipeline runs.
-    if (!config::dialect_policy().expansion.expand_command_aliases ||
+    if (config::dialect_policy().expansion.aliases != config::AliasExpansion::Pipeline ||
         source.data() == expanded_alias_source || shell->get_aliases().empty() ||
         !shell->get_shell_option(ShellOption::ExpandAliases)) {
         return std::nullopt;
@@ -890,6 +871,9 @@ int ShellScriptInterpreter::execute_expanded_pipeline(const syntax::Pipeline& pi
                                                       std::string_view terminator,
                                                       size_t pipeline_line) {
     const auto tail = std::exchange(tail_context_, TailContext::None);
+    const bool reuse_child = tail == TailContext::Subshell &&
+                             config::dialect_policy().execution.reuse_tail_subshell &&
+                             !trap_manager_has_active_traps_for_current_pid();
     if (pipeline.commands.empty()) {
         return 0;
     }
@@ -899,6 +883,18 @@ int ShellScriptInterpreter::execute_expanded_pipeline(const syntax::Pipeline& pi
     }
     const bool background = terminator == "&" || terminator == "&|";
     const size_t stage_count = pipeline.commands.size();
+    const auto* search = config::active_profile().search;
+    if (stage_count > 1 && search && search->prepare_pipeline_name) {
+        for (const auto& stage : pipeline.commands) {
+            const auto name = literal_command_name(stage, source);
+            if (!name.empty()) {
+                if (const int status = search->prepare_pipeline_name(name);
+                    status != 0 || cjsh_env::exit_requested() || control_flow.pending()) {
+                    return status;
+                }
+            }
+        }
+    }
     // The descriptors that a stage keeps open for its command. See pin_command_redirections.
     struct KeptDescriptors {
         std::vector<int> fds;
@@ -914,15 +910,14 @@ int ShellScriptInterpreter::execute_expanded_pipeline(const syntax::Pipeline& pi
     const auto prepare_stage = [&](Command& prepared, size_t i, size_t stage_line,
                                    Command::ConnectPipes connect) -> int {
         const auto& stage = pipeline.commands[i];
-        ActiveLineScope line_scope(stage_line + 1, source, stage.span.begin);
+        ActiveLineScope line_scope(prepared.source_line, source, stage.span.begin, stage_line + 1);
         if (tracks_command_text_ && stage_count > 1 && stage.kind == syntax::CommandKind::Simple &&
             !trap_manager_action_running()) {
             variable_manager.set_command_text(syntax::print_command(stage, source));
         }
         pending_assignment_exit_status.reset();
         try {
-            prepared.trace_simple_command = config::dialect_policy().execution.trace_redirections &&
-                                            stage.kind == syntax::CommandKind::Simple;
+            prepared.simple_command = stage.kind == syntax::CommandKind::Simple;
             const bool words_first =
                 config::dialect_policy().execution.pipeline_words_first && stage_count > 1;
             if (!words_first) {
@@ -937,12 +932,9 @@ int ShellScriptInterpreter::execute_expanded_pipeline(const syntax::Pipeline& pi
             if (stage.kind == syntax::CommandKind::Subshell) {
                 prepared.original_text =
                     source.substr(stage.span.begin, stage.span.end - stage.span.begin);
-                // A subshell with redirections also runs in a child of the executor. That child
-                // does the redirections, as in Bash and Zsh. A copy of a replaced
-                // descriptor in this process would stay open in each background command of
-                // the subshell.
-                prepared.subshell_job =
-                    shell->is_job_control_enabled() || !stage.redirections.empty();
+                // Apply redirects in the child. A final subshell can already own that process.
+                prepared.subshell_job = !reuse_child && (shell->is_job_control_enabled() ||
+                                                         !stage.redirections.empty());
                 prepared.subshell_stage = true;
                 const bool final_group =
                     config::dialect_policy().execution.tail_exec_groups &&
@@ -950,7 +942,7 @@ int ShellScriptInterpreter::execute_expanded_pipeline(const syntax::Pipeline& pi
                     (tail == TailContext::ZshCommand ||
                      (tail == TailContext::Subshell && shell->dialect_state.update_job_marks));
                 prepared.tree_action = [this, &stage, source, stage_line, final_group,
-                                        job = prepared.subshell_job](Command&) {
+                                        job = prepared.subshell_job || reuse_child](Command&) {
                     return execute_subshell_body(
                         [&] {
                             if (config::dialect_policy().execution.implicit_redirect_command) {
@@ -1080,8 +1072,7 @@ int ShellScriptInterpreter::execute_expanded_pipeline(const syntax::Pipeline& pi
                 }
             };
             auto allocate_named_fd = [&]() -> int {
-                int candidate = 10;
-                while (candidate < 1024) {
+                for (int candidate = 10; candidate < 1024; ++candidate) {
                     const bool used_here =
                         std::find(allocated_named_fds.begin(), allocated_named_fds.end(),
                                   candidate) != allocated_named_fds.end() ||
@@ -1090,10 +1081,10 @@ int ShellScriptInterpreter::execute_expanded_pipeline(const syntax::Pipeline& pi
                         allocated_named_fds.push_back(candidate);
                         return candidate;
                     }
-                    ++candidate;
                 }
                 throw InterpreterError("unable to allocate file descriptor");
             };
+            bool pin_documents = false;
             for (const auto& redirect : stage.redirections) {
                 auto type = tree_redirection_type(redirect);
                 std::string value;
@@ -1122,6 +1113,17 @@ int ShellScriptInterpreter::execute_expanded_pipeline(const syntax::Pipeline& pi
                     value = expand_redirection_target(redirect.target, source, redirect.op);
                 }
                 if (redirect.here_document && !redirect.here_document->quoted) {
+                    if (config::dialect_policy().execution.incremental_redirections) {
+                        // The subshell applies its own redirections after the fork.
+                        pin_documents = !prepared.subshell_job;
+                        prepared.add_redirection(type, {}, redirect.fd);
+                        prepared.redirection_order.back().expand_document =
+                            [this, source, body = std::move(value)]() mutable {
+                                expand_here_document(body, source);
+                                return std::move(body);
+                            };
+                        continue;
+                    }
                     expand_here_document(value, source);
                     if (parameter_expansion_failed()) {
                         restore_named_fds();
@@ -1172,6 +1174,10 @@ int ShellScriptInterpreter::execute_expanded_pipeline(const syntax::Pipeline& pi
                     if (fd < 0) {
                         fd = redirect.op == ">&" ? STDOUT_FILENO : STDIN_FILENO;
                     }
+                    if (config::active_profile().grammar.single_digit_descriptors &&
+                        value.size() != 1) {
+                        throw InterpreterError("invalid file descriptor: " + value);
+                    }
                     const bool move = value.size() > 1 && value.back() == '-';
                     const auto number =
                         std::string_view(value).substr(0, value.size() - (move ? 1 : 0));
@@ -1211,6 +1217,10 @@ int ShellScriptInterpreter::execute_expanded_pipeline(const syntax::Pipeline& pi
                     prepared.add_redirection(CommandRedirectionType::Duplicate, "", STDERR_FILENO,
                                              fd < 0 ? STDOUT_FILENO : fd);
                 }
+            }
+            if (!prepared.redirection_order.empty() &&
+                !cjsh_filesystem::PrivateFd::preserve(prepared)) {
+                throw InterpreterError("cannot preserve a private file descriptor");
             }
             prepared.named_fds = allocated_named_fds;
             if (!saved_named_fds->empty()) {
@@ -1269,12 +1279,15 @@ int ShellScriptInterpreter::execute_expanded_pipeline(const syntax::Pipeline& pi
                     }
                     return dispatch_arguments(std::move(command));
                 };
-            } else if (redirections_first) {
+            } else if (redirections_first || pin_documents) {
                 bool invoked = false;
                 bool readonly_name = false;
                 const int status = shell->executor->pin_command_redirections(
                     prepared,
                     [&] {
+                        if (!redirections_first) {
+                            return 0;
+                        }
                         expand_arguments(stage, source, prepared, ArgumentPhase::Assignments);
                         // Report a readonly name while the redirections of the command apply.
                         std::vector<std::pair<std::string, std::string>> assignments;
@@ -1289,6 +1302,7 @@ int ShellScriptInterpreter::execute_expanded_pipeline(const syntax::Pipeline& pi
                 if (!invoked || readonly_name) {
                     // A redirection or an assignment failed. The stage starts no command and
                     // gives the status, so the pipeline applies its negation to it.
+                    deferred_node.reset();
                     prepared.redirection_order.clear();
                     prepared.tree_action = [status](Command&) { return status; };
                 } else if (status != 0) {
@@ -1300,7 +1314,7 @@ int ShellScriptInterpreter::execute_expanded_pipeline(const syntax::Pipeline& pi
                 std::exchange(pending_assignment_exit_status, std::nullopt).value_or(0);
             if (deferred_node) {
                 deferred_node->empty_command_status = prepared.empty_command_status;
-                prepared.tree_action = [this, node = *deferred_node](Command&) {
+                prepared.tree_action = [this, node = *deferred_node, reuse_child](Command&) {
                     if (node.command->kind == syntax::CommandKind::Simple &&
                         !node.command->words.empty()) {
                         syntax::Command assignments;
@@ -1309,6 +1323,9 @@ int ShellScriptInterpreter::execute_expanded_pipeline(const syntax::Pipeline& pi
                         auto bare = node;
                         bare.command = &assignments;
                         return run_tree_node(bare);
+                    }
+                    if (reuse_child && node.command->kind != syntax::CommandKind::Simple) {
+                        tail_context_ = TailContext::Subshell;
                     }
                     return run_tree_node(node);
                 };
@@ -1325,11 +1342,15 @@ int ShellScriptInterpreter::execute_expanded_pipeline(const syntax::Pipeline& pi
                         return status;
                     };
                 }
-            } else if (!prepared.traced && !prepared.tree_action &&
-                       (!prepared.command_trace || prepared.redirection_order.empty()) &&
-                       prepared.process_substitutions.empty() &&
-                       (stage_count != 1 || pipeline.negated || !terminator.empty() ||
-                        !prepared.redirection_order.empty())) {
+            } else if (search && search->prepare_command && !prepared.tree_action &&
+                       !prepared.args.empty()) {
+                search->prepare_command(prepared);
+            }
+            if (!prepared.traced && !prepared.tree_action &&
+                (!prepared.command_trace || prepared.redirection_order.empty()) &&
+                prepared.process_substitutions.empty() &&
+                (stage_count != 1 || pipeline.negated || !terminator.empty() ||
+                 !prepared.redirection_order.empty())) {
                 // Direct dispatch traces its own command. Zsh waits for redirections.
                 // Process substitutions need the final path before they can trace.
                 shell->trace_command(prepared);
@@ -1359,10 +1380,7 @@ int ShellScriptInterpreter::execute_expanded_pipeline(const syntax::Pipeline& pi
         if (lookup.value == nullptr) {
             return allow_unset && !nounset;
         }
-        if (!quoted && lookup.value->find_first_of("*?[\\({") != std::string::npos) {
-            return false;
-        }
-        return true;
+        return quoted || lookup.value->find_first_of("*?[\\({") == std::string::npos;
     };
     auto word_is_side_effect_free_literal = [&](const syntax::Word& word,
                                                 bool allow_unset_param) -> bool {
@@ -1413,10 +1431,7 @@ int ShellScriptInterpreter::execute_expanded_pipeline(const syntax::Pipeline& pi
         return true;
     };
     auto redirection_can_prepare_in_parent = [&](const syntax::Redirection& redirect) -> bool {
-        if (redirect.here_document || !redirect.fd_variable.empty()) {
-            return false;
-        }
-        if (redirect.op == "<<<") {
+        if (redirect.here_document || !redirect.fd_variable.empty() || redirect.op == "<<<") {
             return false;
         }
         if (redirect.op == ">&" || redirect.op == "<&") {
@@ -1441,10 +1456,7 @@ int ShellScriptInterpreter::execute_expanded_pipeline(const syntax::Pipeline& pi
     };
     auto stage_can_prepare_in_parent = [&](const syntax::Command& stage) -> bool {
         if (stage.kind != syntax::CommandKind::Simple || !stage.assignments.empty() ||
-            stage.words.empty()) {
-            return false;
-        }
-        if (shell && shell->get_shell_option(ShellOption::Xtrace)) {
+            stage.words.empty() || (shell && shell->get_shell_option(ShellOption::Xtrace))) {
             return false;
         }
         for (size_t word_idx = 0; word_idx < stage.words.size(); ++word_idx) {
@@ -1459,22 +1471,24 @@ int ShellScriptInterpreter::execute_expanded_pipeline(const syntax::Pipeline& pi
     size_t stage_line = pipeline_line;
     for (size_t i = 0; i < stage_count; ++i) {
         const auto& stage = pipeline.commands[i];
-        stage_line += static_cast<size_t>(
-            std::count(source.begin() + static_cast<std::ptrdiff_t>(stage_counted),
-                       source.begin() + static_cast<std::ptrdiff_t>(stage.span.begin), '\n'));
+        stage_line += count_lines(source, stage_counted, stage.span.begin);
         stage_counted = stage.span.begin;
         Command& stage_cmd = stage_count == 1 ? single_stage : pipeline_stages[i];
-        stage_cmd.source_line = stage_line + 1;
-        // POSIX: jobs prints the command that the user gave, as Bash, yash, and zsh do. Bash
-        // also prints the text of each here-document. yash prints one line.
-        if ((stage.kind == syntax::CommandKind::Simple || config::active_profile().jobs) &&
-            (background || shell->is_job_control_enabled())) {
-            stage_cmd.job_text = config::dialect_policy().execution.print_job_syntax
-                                     ? syntax::print_command(stage, source)
-                                     : syntax::print_command_line(stage, source);
-            if (config::active_profile().jobs && i < pipeline.operators.size() &&
+        stage_cmd.source_line =
+            i == 0 && stage.span.begin == pipeline.span.begin
+                ? ActiveLineScope::current_line()
+                : ActiveLineScope::command_line(stage_line + 1, source, stage.span.begin, &stage);
+        if (background || shell->is_job_control_enabled()) {
+            if (const auto* jobs = config::active_profile().jobs; jobs && jobs->command) {
+                stage_cmd.job_text = jobs->command(stage, source);
+            } else if (stage.kind == syntax::CommandKind::Simple || config::uses_job_slots()) {
+                stage_cmd.job_text = config::dialect_policy().execution.print_job_syntax
+                                         ? syntax::print_command(stage, source)
+                                         : syntax::print_command_line(stage, source);
+            }
+            if (config::uses_job_slots() && i < pipeline.operators.size() &&
                 pipeline.operators[i] == "|&") {
-                stage_cmd.job_text += " 2>&1";
+                *stage_cmd.job_text += " 2>&1";
             }
         }
         // Expansions of a background command must not change the parent shell.
@@ -1498,7 +1512,6 @@ int ShellScriptInterpreter::execute_expanded_pipeline(const syntax::Pipeline& pi
         const size_t first = single_stage.assignment_word_count;
         if (single_stage.args.size() > first) {
             last_argument = single_stage.args.back();
-
         } else {
             last_argument.emplace();
         }
@@ -1514,7 +1527,8 @@ int ShellScriptInterpreter::execute_expanded_pipeline(const syntax::Pipeline& pi
                         terminator.empty() && !single_stage.tree_action &&
                         single_stage.redirection_order.empty() &&
                         single_stage.process_substitutions.empty();
-    stages[0].negate_pipeline = pipeline.negated && !(background && config::active_profile().jobs);
+    stages[0].negate_pipeline = pipeline.negated && !control_flow.return_deferred() &&
+                                !(background && config::uses_job_slots());
     auto& last_stage = stages[stage_count - 1];
     last_stage.background = background;
     last_stage.disowned = terminator == "&|";
@@ -1577,16 +1591,25 @@ int ShellScriptInterpreter::execute_source(const std::string& source, size_t fir
         int previous_depth;
         pid_t previous_pid;
         bool previous_file;
+        size_t previous_line;
+        bool previous_eof;
         ~InputScope() {
             self.active_input_depth_ = previous_depth;
             self.input_pid_ = previous_pid;
             self.input_from_file_ = previous_file;
+            self.input_line_ = previous_line;
+            self.input_eof_ = previous_eof;
             if (file) {
                 --self.sourced_file_depth;
             }
         }
-    } input_scope{*this, sourced_file, std::exchange(active_input_depth_, block_depth() + 1),
-                  input_pid_, input_from_file_};
+    } input_scope{*this,
+                  sourced_file,
+                  std::exchange(active_input_depth_, block_depth() + 1),
+                  input_pid_,
+                  input_from_file_,
+                  std::exchange(input_line_, 0),
+                  std::exchange(input_eof_, false)};
     if (sourced_file) {
         ++sourced_file_depth;
     }
@@ -1618,14 +1641,15 @@ int ShellScriptInterpreter::execute_source(const std::string& source, size_t fir
             return;
         }
         const size_t from = std::exchange(echoed, to);
-        if (!input_text || !shell->get_shell_option(ShellOption::Verbose)) {
+        const bool verbatim = config::dialect_policy().execution.verbose_input_verbatim;
+        if (!input_text || !shell->get_shell_option(ShellOption::Verbose) ||
+            (!sourced_file && config::execute_command && verbatim)) {
             return;
         }
-        std::string lines = source.substr(from, to - from);
-        if (lines.back() != '\n') {
-            lines.push_back('\n');
+        std::cerr << std::string_view(source).substr(from, to - from);
+        if (!verbatim && source[to - 1] != '\n') {
+            std::cerr << '\n';
         }
-        std::cerr << lines;
     };
     // The shell read the line of OFFSET to its end. A syntax error is in that line.
     const auto echo_line = [&](size_t offset) {
@@ -1636,37 +1660,6 @@ int ShellScriptInterpreter::execute_source(const std::string& source, size_t fir
     const auto echo_error = [&](size_t offset) {
         echo_line(std::max(offset, base + tree->offset()));
     };
-    const auto parse_error_message = [&](const syntax::SyntaxError& error, size_t offset) {
-        const auto prefix = std::string_view(source).substr(0, std::min(offset, source.size()));
-        const size_t error_line =
-            first_line + 1 + static_cast<size_t>(std::count(prefix.begin(), prefix.end(), '\n'));
-        std::string message = "line " + std::to_string(error_line) + ": " + error.what();
-        if (error.expected() == "'in'" && error.opener_offset() != static_cast<size_t>(-1)) {
-            const size_t opener = std::min(base + error.opener_offset(), source.size());
-            if (source.substr(opener, 4) == "case") {
-                message += "; missing 'in' keyword";
-            }
-        }
-        if (error.expected() == "'do'" && error.opener_offset() != static_cast<size_t>(-1)) {
-            const size_t opener = std::min(base + error.opener_offset(), source.size());
-            if (source.substr(opener, 3) == "for") {
-                message += "; expected 'in' before the loop list";
-            }
-        }
-        if (!get_error_source().empty()) {
-            size_t opener_line = error_line;
-            if (error.opener_offset() != static_cast<size_t>(-1)) {
-                const size_t opener = std::min(base + error.opener_offset(), source.size());
-                const auto opener_prefix = std::string_view(source).substr(0, opener);
-                opener_line = first_line + 1 +
-                              static_cast<size_t>(
-                                  std::count(opener_prefix.begin(), opener_prefix.end(), '\n'));
-            }
-            message +=
-                " (line " + std::to_string(opener_line) + ", source " + get_error_source() + ")";
-        }
-        return message;
-    };
     for (;;) {
         std::optional<syntax::List> command;
         size_t end = 0;
@@ -1675,10 +1668,13 @@ int ShellScriptInterpreter::execute_source(const std::string& source, size_t fir
             end = base + tree->offset();
         } catch (const syntax::FatalSyntaxError& error) {
             echo_error(base + error.offset());
-            print_error({ErrorType::SYNTAX_ERROR,
-                         "",
-                         parse_error_message(error, base + error.offset()),
-                         {}});
+            if (!print_dialect_syntax_error(error, source, base, first_line)) {
+                print_error(
+                    {ErrorType::SYNTAX_ERROR,
+                     "",
+                     script_syntax_message(error, source, base, first_line, get_error_source()),
+                     {}});
+            }
             return config::syntax_error_status(sourced_file);
         } catch (const syntax::SyntaxError& error) {
             const size_t failed = base + error.offset();
@@ -1719,15 +1715,19 @@ int ShellScriptInterpreter::execute_source(const std::string& source, size_t fir
                         return 1;
                     }
                 }
-                bool parses = expanded != text;
-                try {
-                    syntax::Parser probe(expanded, syntax::with_runtime_extensions(rules));
-                    while (parses && probe.next_complete_command()) {
+                bool use_expansion = expanded != text;
+                // When aliases belong to the complete command, diagnose the expanded input too.
+                if (use_expansion && config::dialect_policy().expansion.aliases !=
+                                         config::AliasExpansion::CompleteCommand) {
+                    try {
+                        syntax::Parser probe(expanded, syntax::with_runtime_extensions(rules));
+                        while (probe.next_complete_command()) {
+                        }
+                    } catch (const syntax::SyntaxError&) {
+                        use_expansion = false;
                     }
-                } catch (const syntax::SyntaxError&) {
-                    parses = false;
                 }
-                if (parses) {
+                if (use_expansion) {
                     echo_line(stop);
                     status = execute_source(expanded, line, true, skip_validation);
                     if (control_flow.pending() || cjsh_env::exit_requested() ||
@@ -1736,7 +1736,7 @@ int ShellScriptInterpreter::execute_source(const std::string& source, size_t fir
                         parameter_expansion_failed() || stop == source.size()) {
                         return status;
                     }
-                    line += static_cast<size_t>(std::count(text.begin(), text.end(), '\n'));
+                    line += count_lines(text, 0, text.size());
                     begin = stop;
                     base = begin;
                     tree.emplace(std::string_view(source).substr(base),
@@ -1745,8 +1745,9 @@ int ShellScriptInterpreter::execute_source(const std::string& source, size_t fir
                 }
             }
             // No part of the complete command that has the error runs, as in Bash.
-            if (config::is_posix_mode() && !get_error_source().empty() && missing_if_condition &&
-                error.opener_offset() != static_cast<size_t>(-1)) {
+            const bool reported = print_dialect_syntax_error(error, source, base, first_line);
+            if (!reported && config::is_posix_mode() && !get_error_source().empty() &&
+                missing_if_condition && error.opener_offset() != static_cast<size_t>(-1)) {
                 const auto opener_prefix = std::string_view(source).substr(0, opener);
                 const size_t opener_line = first_line + 1 +
                                            static_cast<size_t>(std::count(
@@ -1758,8 +1759,12 @@ int ShellScriptInterpreter::execute_source(const std::string& source, size_t fir
                      "",
                      "[SYN004] 'if' statement missing condition and 'then' keyword" + location,
                      {}});
-            } else {
-                print_error({ErrorType::SYNTAX_ERROR, "", parse_error_message(error, failed), {}});
+            } else if (!reported) {
+                print_error(
+                    {ErrorType::SYNTAX_ERROR,
+                     "",
+                     script_syntax_message(error, source, base, first_line, get_error_source()),
+                     {}});
             }
             const bool eval_or_dot = eval_execution_depth != 0 || sourced_file_depth != 0;
             const int syntax_status = config::syntax_error_status(sourced_file);
@@ -1788,18 +1793,17 @@ int ShellScriptInterpreter::execute_source(const std::string& source, size_t fir
         }
         const std::string_view view = std::string_view(source).substr(base);
         const size_t text_line = line;
-        line += static_cast<size_t>(std::count(source.begin() + static_cast<std::ptrdiff_t>(begin),
-                                               source.begin() + static_cast<std::ptrdiff_t>(end),
-                                               '\n'));
+        line += count_lines(source, begin, end);
         input_stop_depth = 0;
         auto text = std::string_view(source).substr(begin, end - begin);
         // An alias that a command defines first applies to the next complete command.
         std::string expanded;
         const bool preexpand_aliases =
             config::is_posix_mode() ||
-            (!config::dialect_policy().expansion.expand_command_aliases &&
+            (config::dialect_policy().expansion.aliases != config::AliasExpansion::Pipeline &&
              shell->get_shell_option(ShellOption::ExpandAliases));
-        if (!aliases_expanded && preexpand_aliases && parser->has_aliases()) {
+        const bool expand = !aliases_expanded && preexpand_aliases && parser->has_aliases();
+        if (expand) {
             if (!expand_aliases(std::string(text), expanded)) {
                 return 1;
             }
@@ -1818,9 +1822,7 @@ int ShellScriptInterpreter::execute_source(const std::string& source, size_t fir
                     break;
                 }
                 const size_t next_end = base + tree->offset();
-                line += static_cast<size_t>(
-                    std::count(source.begin() + static_cast<std::ptrdiff_t>(end),
-                               source.begin() + static_cast<std::ptrdiff_t>(next_end), '\n'));
+                line += count_lines(source, end, next_end);
                 end = next_end;
                 text = std::string_view(source).substr(begin, end - begin);
                 if (!expand_aliases(std::string(text), expanded)) {
@@ -1830,7 +1832,9 @@ int ShellScriptInterpreter::execute_source(const std::string& source, size_t fir
             }
         }
         echo_input(end);
-        if (!expanded.empty() && expanded != text) {
+        input_line_ = line + 1;
+        input_eof_ = end == source.size() && !source.empty() && source.back() != '\n';
+        if (expand && expanded != text) {
             status = execute_source(expanded, text_line, true);
         } else {
             const auto previous_source =
@@ -1838,7 +1842,7 @@ int ShellScriptInterpreter::execute_source(const std::string& source, size_t fir
 
             list_abort_ = false;
             if (config::dialect_policy().execution.tail_exec_groups && config::execute_command &&
-                shell->dialect_state.evaluations.empty() &&
+                shell->dialect_state.evaluations().empty() &&
                 only_trailing_comments(std::string_view(source).substr(end))) {
                 tail_context_ = TailContext::ZshCommand;
             }
@@ -1852,6 +1856,10 @@ int ShellScriptInterpreter::execute_source(const std::string& source, size_t fir
             shell_script_interpreter::detail::is_terminating_signal_exit_code(status) ||
             parameter_expansion_failed()) {
             return status;
+        }
+        if (input_text && (sourced_file || (!config::execute_command && !eval_execution_depth)) &&
+            JobManager::monitored_notices()) {
+            JobManager::instance().cleanup_finished_jobs(true);
         }
         // cjshopt dialect and shopt can change the grammar for the next command.
         const syntax::GrammarRules current = input_rules();
@@ -1955,7 +1963,7 @@ bool ShellScriptInterpreter::announce_pipeline(const syntax::Pipeline& pipeline,
 }
 
 int ShellScriptInterpreter::run_tree_node(const TreeNode& node) {
-    ActiveLineScope line_scope(node.line + 1, node.source, node.command->span.begin);
+    ActiveLineScope line_scope(node.line + 1, node.source, node.command->span.begin, node.command);
     if (node.command->kind == syntax::CommandKind::Simple && node.command->words.empty()) {
         if (!node.command->assignments.empty()) {
             if (node.pipeline_size > 1) {

@@ -75,8 +75,8 @@ constexpr DialectProfile bash_profile(DialectProfile profile) {
     policy.builtin.verbose_eval = true;
     policy.errors.parameter_error_127 = true;
     policy.execution.assignment_failure_aborts_list = true;
-    policy.execution.check_hash_option = true;
-    policy.execution.clear_substitution_errexit = true;
+    policy.execution.stale_hash = StaleHash::CheckOption;
+    policy.execution.substitution_errexit = SubstitutionErrexit::ClearUnlessRequested;
     policy.execution.eval_caller_line = true;
     policy.execution.fatal_assignment_errors = true;
     policy.execution.inherit_substitution_traps = true;

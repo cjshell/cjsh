@@ -38,6 +38,7 @@
 #include <string_view>
 #include <system_error>
 #include <utility>
+#include <variant>
 #include <vector>
 
 #include "arithmetic_evaluator.h"
@@ -48,6 +49,7 @@
 #include "grammar_rules.h"
 #include "interpreter.h"
 #include "interpreter_error.h"
+#include "parameter_expansion_evaluator.h"
 #include "parameter_utils.h"
 #include "parser_utils.h"
 #include "pattern_matcher.h"
@@ -518,7 +520,8 @@ std::optional<ArrayFields> nameref_array_fields(const VariableManager& variables
 // POSIX mode expands a test of $@ or $*, such as ${@-word}, as one text. That text cannot
 // give one field for each of two or more positional parameters, as Bash does.
 std::optional<ArrayFields> posix_positional_test_fields(std::string_view text) {
-    if (!config::is_posix_mode() || flags::get_positional_parameter_count() < 2 ||
+    const size_t minimum = config::dialect_policy().expansion.split_positional_separately ? 1 : 2;
+    if (!config::is_posix_mode() || flags::get_positional_parameter_count() < minimum ||
         parameter_open_brace(text) == std::string_view::npos) {
         return std::nullopt;
     }
@@ -553,12 +556,11 @@ bool is_array_slice(std::string_view operation) {
     return true;
 }
 
-// With set -u, an unset parameter is an error that ends a non-interactive shell.
-void check_parameter_set(std::string_view name) {
-    if (!shell->get_shell_option(ShellOption::Nounset) || name == "@" || name == "*" ||
+bool parameter_is_set(std::string_view name) {
+    if (name == "@" || name == "*" ||
         name.size() == 1 &&
             std::string_view("?#$-0").find(name.front()) != std::string_view::npos) {
-        return;
+        return true;
     }
     bool set = false;
     if (name == "!") {
@@ -574,15 +576,17 @@ void check_parameter_set(std::string_view name) {
     } else {
         set = cjsh_env::shell_variable_is_set(std::string(name));
     }
-    if (set) {
-        return;
-    }
     // The variable manager knows if PPID, OPTIND, or LINENO is set.
-    if (name != "PPID" && name != "OPTIND" && name != "LINENO" && is_dynamic_parameter(name)) {
-        return;
+    return set ||
+           (name != "PPID" && name != "OPTIND" && name != "LINENO" && is_dynamic_parameter(name));
+}
+
+// With set -u, an unset parameter is an error that ends a non-interactive shell.
+void check_parameter_set(std::string_view name) {
+    if (shell->get_shell_option(ShellOption::Nounset) && !parameter_is_set(name)) {
+        throw InterpreterError(std::string(name) + ": parameter not set",
+                               InterpreterError::Kind::Nounset);
     }
-    throw InterpreterError(std::string(name) + ": parameter not set",
-                           InterpreterError::Kind::Nounset);
 }
 
 }  // namespace cjsh::tree_detail
@@ -604,6 +608,14 @@ std::string ShellScriptInterpreter::expand_tree_parameter(
     const auto raw_offset = [&](size_t logical_offset) {
         return part.span.begin + (joined ? joined->raw_offset(logical_offset) : logical_offset);
     };
+
+    if (const auto* terminal = std::get_if<syntax::WordPart::TerminalParameter>(&part.payload)) {
+        const auto name = terminal->name;
+        auto value = expand_parameter_expression(
+            std::string(source.substr(name.begin, name.end - name.begin)));
+        value += expand_parameter_operand(part, source, quoted, terminal->operand, {});
+        return value;
+    }
 
     if (config::active_profile().expansion && !expr.empty()) {
         if (expr.front() == '+' && expr.size() > 1) {
@@ -737,11 +749,26 @@ std::string ShellScriptInterpreter::expand_tree_parameter(
                 }
                 return "0";
             }
-            const size_t length = string_utils::character_count(*lookup.value);
+            const size_t length = config::dialect_policy().expansion.byte_strings
+                                      ? lookup.value->size()
+                                      : string_utils::character_count(*lookup.value);
             char buffer[32];
             const auto [ptr, ec] = std::to_chars(buffer, buffer + sizeof(buffer), length);
             return ec == std::errc{} ? std::string(buffer, static_cast<size_t>(ptr - buffer))
                                      : std::to_string(length);
+        }
+    }
+    // A missing parameter can suppress both the pattern and its split region.
+    if (config::dialect_policy().expansion.skip_unset_patterns && elements == nullptr &&
+        brace != std::string_view::npos) {
+        const auto end = operation_offset(part, source, logical_text);
+        if (end < expr.size() && (expr[end] == '#' || expr[end] == '%') &&
+            !parameter_is_set(expr.substr(0, end))) {
+            check_parameter_set(expr.substr(0, end));
+            if (!quoted && emit_default) {
+                emit_default({}, std::nullopt);
+            }
+            return {};
         }
     }
     // Fast path for simple prefix/suffix strip and literal global/first substitution
@@ -1294,7 +1321,7 @@ std::optional<ArrayFields> ShellScriptInterpreter::parameter_array(
 // operation selects it in place of the values, as ${array[@]-word} does.
 std::optional<syntax::Span> ShellScriptInterpreter::apply_array_operation(
     const syntax::WordPart& part, std::string_view source, bool quoted, const ArrayFields& array,
-    const IndirectParameter* parameter, std::vector<std::string>& values) {
+    const IndirectParameter* parameter, std::vector<std::string>& values, bool scalar) {
     auto operation = array.operation;
     bool array_element = false;
     bool nested_array = false;
@@ -1635,6 +1662,29 @@ std::optional<syntax::Span> ShellScriptInterpreter::apply_array_operation(
         return std::nullopt;
     }
     if (is_array_transform(operation)) {
+        if (const auto trim = config::active_profile().trim_positional;
+            trim && (array.name == "@" || array.name == "*") &&
+            (operation.front() == '#' || operation.front() == '%')) {
+            const bool separate = config::dialect_policy().expansion.split_positional_separately;
+            if (separate &&
+                (scalar || (quoted ? array.star : !cjsh_env::shell_variable_is_set("IFS")))) {
+                values.assign(1, join_array(values, array, true));
+            }
+            const bool prefix = operation.front() == '#';
+            const bool longest = operation.size() > 1 && operation[0] == operation[1];
+            const auto span = operand_span(part, source, operation.size() - (longest ? 2 : 1));
+            const auto pattern = expand_parameter_operand(part, source, false, span, {}, true);
+            auto& evaluator = parameter_evaluator();
+            const auto trim_field = [&](const std::string& field) -> std::optional<std::string> {
+                auto rest = evaluator.remove_pattern(field, pattern, prefix, longest);
+                if (rest.size() == field.size() && !match_pattern("", pattern)) {
+                    return std::nullopt;
+                }
+                return rest;
+            };
+            trim(values, {part, pattern_matcher, pattern, quoted, prefix, longest, trim_field});
+            return std::nullopt;
+        }
         ArrayFields transformed_array = array;
         transformed_array.operation = operation;
         transform_array_fields(part, source, quoted, transformed_array, parameter, values);
@@ -1653,11 +1703,14 @@ std::optional<syntax::Span> ShellScriptInterpreter::apply_array_operation(
     const bool zsh_array = (config::active_profile().expansion != nullptr) && !array_element &&
                            (positional || variable_manager.is_indexed_array(array.name) ||
                             variable_manager.is_associative_array(array.name));
+    const bool test_joined =
+        (quoted && array.star) || (positional && symbol == '+' && !scalar &&
+                                   config::dialect_policy().expansion.joined_positional_length);
     const bool null =
         zsh_array
             ? (values.empty() || (quoted && array.star && join_array(values, array, true).empty()))
-        : (quoted && array.star) ? join_array(values, array, quoted).empty()
-                                 : values.size() == 1 && values.front().empty();
+        : test_joined ? join_array(values, array, quoted).empty()
+                      : values.size() == 1 && values.front().empty();
     const bool present = (zsh_array || !values.empty()) && !(check_null && null);
     if (symbol == '+') {
         if (present) {

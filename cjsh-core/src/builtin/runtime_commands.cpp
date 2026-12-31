@@ -37,7 +37,8 @@
 namespace runtime_commands {
 
 bool is_runtime_command_name(std::string_view command_name) {
-    return command_name == "[[" && config::is_posix_mode();
+    return command_name == "[[" && config::is_posix_mode() &&
+           config::active_profile().grammar.diagnose_extensions;
 }
 
 int execute_runtime_command(const std::vector<std::string>& command_args, Shell*) {
@@ -45,7 +46,7 @@ int execute_runtime_command(const std::vector<std::string>& command_args, Shell*
         return 1;
     }
 
-    if (command_args[0] == "[[" && config::is_posix_mode()) {
+    if (is_runtime_command_name(command_args[0])) {
         // The word is no keyword here, so it names a command that does not exist.
         print_error({ErrorType::INVALID_ARGUMENT, "[[", "'[[' is disabled in POSIX mode", {}});
         return 127;

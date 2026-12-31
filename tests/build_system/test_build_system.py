@@ -47,6 +47,7 @@ from pathlib import Path
 from typing import Mapping
 
 
+SOURCE_DIR = Path(__file__).resolve().parents[2]
 TIMESTAMP_PATTERN = re.compile(r"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$")
 
 METADATA_DEFINITION_KEYS = (
@@ -272,7 +273,7 @@ def configure_cmake(
 
 
 class BuildSystemConfigurationTests(unittest.TestCase):
-    source_dir: Path = Path()
+    source_dir: Path = SOURCE_DIR
     _release_tree_lock = threading.Lock()
     _release_tree: Path | None = None
 
@@ -559,6 +560,51 @@ exec {shlex.quote(real_compiler)} "$@"
     def has_mixed_fixtures(self) -> bool:
         return {"cjsh", "posix", "bash", "zsh"} <= self.available_dialects()
 
+    def test_release_preset_omits_dash_by_default(self) -> None:
+        available = self.available_dialects()
+        if "dash" not in available:
+            self.skipTest("Dash module is absent")
+        modules = self.source_dir / "cjsh-core/src/dialect/modules"
+        defaults = {name for name in available if not (modules / name / "release-opt-in").exists()}
+        self.assertNotIn("dash", defaults)
+        self.assertLessEqual(available & {"cjsh", "posix", "bash", "zsh"}, defaults)
+        with tempfile.TemporaryDirectory(prefix="cjsh-release-dialects-") as directory:
+            def configure(name, *options):
+                build = Path(directory) / name
+                subprocess.run(["cmake", *options, "-S", str(self.source_dir), "-B", str(build),
+                                "-DCJSH_BUILD_TESTS=OFF", "-DCJSH_REQUIRE_CONFORMANCE=OFF"],
+                               check=True, capture_output=True, timeout=60)
+                profiles = build / "modules/cjsh-core/include/dialect_profiles.inc"
+                return set(re.findall(r'module_profile\(\w+, "(\w+)"\)', profiles.read_text()))
+
+            self.assertEqual(configure("plain", *generator_args()), defaults)
+            self.assertEqual(configure("plain", "-DCMAKE_BUILD_TYPE=Debug"), available)
+            self.assertEqual(configure("plain", "-DCMAKE_BUILD_TYPE=Release"), defaults)
+            self.assertEqual(configure("artifact", "--preset", "release-artifact"), defaults)
+            self.assertEqual(configure("release", "--preset", "release"), defaults)
+            entries = load_compile_commands_entries(Path(directory) / "release")
+            self.assertFalse(any("/dialect/modules/dash/" in str(item["file"])
+                                 for item in entries))
+            self.assertEqual(configure("release", "--preset", "release", "-DCJSH_DIALECTS=all"),
+                             available)
+            self.assertEqual(configure("release", "--preset", "release"), defaults)
+            if shutil.which("ninja"):
+                self.assertEqual(configure("multi", "-G", "Ninja Multi-Config"), defaults)
+                self.assertEqual(configure("multi", "-DCMAKE_CONFIGURATION_TYPES=Debug"), available)
+                self.assertEqual(configure("multi", "-DCMAKE_CONFIGURATION_TYPES=Debug;RELEASE"), defaults)
+
+    def test_dialect_workloads_run_in_isolation(self) -> None:
+        if not self.has_mixed_fixtures():
+            self.skipTest("The benchmark uses all four original dialects.")
+        build = self.configure_project([*generator_args(), "-DCJSH_BUILD_TESTS=ON",
+                                        "-DBUILD_TESTING=ON", f"-DPython3_EXECUTABLE={sys.executable}"])
+        command = ["ctest", "--test-dir", str(build), "--show-only=json-v1",
+                   "-R", "^time_test_dialect_tests$"]
+        tests = json.loads(subprocess.check_output(command, timeout=60))["tests"]
+        self.assertEqual(len(tests), 1)
+        properties = {item["name"]: item["value"] for item in tests[0]["properties"]}
+        self.assertTrue(properties.get("RUN_SERIAL"))
+
     def test_dialect_groups(self) -> None:
         build, _, _ = self.release_tree_definitions()
         result = subprocess.check_output(
@@ -589,19 +635,16 @@ exec {shlex.quote(real_compiler)} "$@"
 
     def test_dialect_sources_follow_selection(self) -> None:
         source = self.source_dir / "cjsh-core/src/dialect/modules"
-        for name in ("bash", "zsh"):
-            if not (source / name).exists():
-                continue
+        for name in sorted(self.available_dialects()):
             with self.subTest(name=name):
                 build_dir = self.configure_project(
                     [*generator_args(), "-DCJSH_BUILD_TESTS=OFF", f"-DCJSH_DIALECTS={name}"]
                 )
                 entries = load_compile_commands_entries(build_dir)
-                sources = [Path(str(entry["file"])) for entry in entries]
-                self.assertTrue(any(path.is_relative_to(source / name) for path in sources))
-                for path in sources:
-                    if path.is_relative_to(source):
-                        self.assertTrue(path.is_relative_to(source / name), str(path))
+                module = source / name
+                expected = set(module.rglob("*.cpp")) - set(module.glob("test_*.cpp"))
+                sources = {Path(str(entry["file"])) for entry in entries}
+                self.assertEqual({path for path in sources if path.is_relative_to(source)}, expected)
                 for arg in load_cpp_compile_arguments(build_dir):
                     self.assertFalse(Path(arg.removeprefix("-I")).is_relative_to(source), arg)
 
@@ -652,7 +695,14 @@ exec {shlex.quote(real_compiler)} "$@"
                 f'static_assert(config::dialect_profile(config::{selector}).id == config::{selector});\n',
                 encoding="utf-8",
             )
+            probe = module / "test_probe.cpp"
+            probe.write_text("int main() { return 0; }\n", encoding="utf-8")
+            (module / "test_script.py").write_text("raise SystemExit(0)\n", encoding="utf-8")
+            (module / "test_modes.py").write_text("raise SystemExit(0)\n", encoding="utf-8")
+            groups = ("COMMAND", "source", "NAME")
+            (module / "test_modes.groups").write_text("\n".join(groups) + "\n", encoding="utf-8")
             build = configure_cmake(source, [*generator_args(), "-DCJSH_BUILD_TESTS=OFF"], parent_dir=root)
+            self.assertNotIn(str(probe), [item["file"] for item in load_compile_commands_entries(build)])
             registry = build / "modules/cjsh-core/include/dialect_profiles.inc"
             self.assertIn(f"{profile},", registry.read_text())
             commands = [entry for entry in load_compile_commands_entries(build)
@@ -667,11 +717,39 @@ exec {shlex.quote(real_compiler)} "$@"
             invalid = subprocess.run(parse_compile_arguments(command), cwd=command["directory"],
                                      capture_output=True, timeout=90)
             self.assertNotEqual(invalid.returncode, 0)
+            header.write_text(valid, encoding="utf-8")
+
+            def registered_tests() -> dict[str, list[str]]:
+                result = subprocess.run(["ctest", "--test-dir", str(build), "--show-only=json-v1"],
+                                        text=True, capture_output=True, check=True, timeout=60)
+                return {test["name"]: test["command"] for test in json.loads(result.stdout)["tests"]
+                        if test["name"].startswith(name + ".")}
+
+            shutil.copytree(self.source_dir / "tests", source / "tests")
+            subprocess.run(["cmake", "-S", str(source), "-B", str(build),
+                            "-DCJSH_BUILD_TESTS=ON", "-DBUILD_TESTING=ON",
+                            f"-DPython3_EXECUTABLE={sys.executable}"],
+                           check=True, capture_output=True, timeout=60)
+            subprocess.run(["cmake", "--build", str(build), "--target", "cjsh_test_runner",
+                            "--parallel", "1"], check=True, capture_output=True, timeout=60)
+            registered = registered_tests()
+            grouped = {name + ".modes." + group: group for group in groups}
+            self.assertEqual(set(registered), {name + ".probe", name + ".script", *grouped})
+            for test, group in grouped.items():
+                self.assertEqual(registered[test][-1], group)
+            probes = [entry for entry in load_compile_commands_entries(build)
+                      if entry["file"] == str(probe)]
+            self.assertEqual(len(probes), 1)
+            self.assertIn(f"cjsh_test_{name}_probe.dir", " ".join(parse_compile_arguments(probes[0])))
+
             shutil.rmtree(module)
             subprocess.run(["cmake", "-S", str(source), "-B", str(build)],
                            check=True, capture_output=True, timeout=60)
             self.assertNotIn(f"{profile},", registry.read_text())
-            self.assertNotIn(str(implementation), [item["file"] for item in load_compile_commands_entries(build)])
+            sources = {entry["file"] for entry in load_compile_commands_entries(build)}
+            self.assertNotIn(str(implementation), sources)
+            self.assertNotIn(str(probe), sources)
+            self.assertEqual(registered_tests(), {})
 
     def test_reject_empty_dialect_selection(self) -> None:
         with tempfile.TemporaryDirectory(prefix="cjsh-dialects-") as directory:
@@ -1140,7 +1218,7 @@ exec {shlex.quote(real_compiler)} "$@"
 def resolve_source_dir(argv: list[str]) -> Path:
     if len(argv) >= 2:
         return Path(argv[1]).resolve()
-    return Path(__file__).resolve().parents[2]
+    return SOURCE_DIR
 
 
 class ConcurrentSuite(unittest.TestSuite):

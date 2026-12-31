@@ -85,6 +85,7 @@ constexpr int kOptNoHistoryExpansion = 276;
 std::vector<std::string> positional_parameters;
 std::size_t positional_offset = 0;
 bool positional_assigned = false;
+GetoptsCursor getopts_cursor;
 // retain the launcher's leading-dash identity separately from mutable login mode.
 bool login_shell_invocation = false;
 bool sh_invocation = false;
@@ -188,8 +189,24 @@ ParseResult parse_arguments(int argc, char* argv[]) {
             config::no_config = true;
         }
     };
-    bool read_stdin = false;
     bool has_c_option = false;
+    const auto add_mapped_option = [&](const DialectOption& entry, bool enabled) {
+        if (entry.option == ShellOption::Count) {
+            if (entry.flag == 'i') {
+                result.interactive = enabled;
+                config::force_interactive = enabled;
+            } else if (entry.flag == 's') {
+                result.read_stdin = enabled;
+            } else {
+                result.shell_options.emplace_back(entry.name, enabled);
+            }
+            return;
+        }
+        if (enabled && entry.excludes != ShellOption::Count) {
+            add_option(entry.excludes, false);
+        }
+        add_option(entry.option, enabled != entry.inverted);
+    };
 
     static struct option long_options[] = {
         {"login", no_argument, nullptr, 'l'},
@@ -233,7 +250,9 @@ ParseResult parse_arguments(int argc, char* argv[]) {
         if (optind < argc) {
             const std::string arg(argv[optind]);
             // POSIX sh: a lone '-' ends option processing.
-            if (arg == "-") {
+            const auto& profile = config::dialect_profile(selected_dialect);
+            const auto& startup = profile.policy.startup;
+            if (arg == "-" || (arg == "+" && startup.plus_invocation)) {
                 ++optind;
                 break;
             }
@@ -244,13 +263,13 @@ ParseResult parse_arguments(int argc, char* argv[]) {
                 const bool enable = arg[0] == '-';
                 for (std::size_t j = 1; j < arg.size(); ++j) {
                     const char flag = arg[j];
-                    const auto* mapping = config::dialect_profile(selected_dialect).options;
+                    const auto* mapping = profile.options;
 
                     const auto mapped = mapping ? mapping->by_flag(flag) : std::nullopt;
                     if (mapped) {
-                        add_option(mapped->option, enable != mapped->inverted);
+                        add_mapped_option(*mapped, enable);
                     } else if (flag == 'c') {
-                        if (!enable) {
+                        if (!enable && !startup.plus_invocation) {
                             parse_error({ErrorType::INVALID_ARGUMENT,
                                          "startup",
                                          "invalid option: +c",
@@ -263,15 +282,22 @@ ParseResult parse_arguments(int argc, char* argv[]) {
                         // POSIX sh: -c is a boolean option; its command string is the
                         // first operand after all options and any '--' or '-' terminator.
                         has_c_option = true;
-                    } else if (flag == 'o' || flag == 'O') {
-                        std::string operand = arg.substr(j + 1);
+                    } else if (flag == 'o' || (flag == 'O' && (!mapping || !mapping->exclusive))) {
+                        std::string operand = mapping && mapping->separate_arguments
+                                                  ? std::string{}
+                                                  : arg.substr(j + 1);
                         // with no attached name and no following operand, defer
                         // an option listing. + requests the reusable command form.
                         const bool next_is_listing_boundary =
                             optind >= argc ||
                             (flag == 'O' && (argv[optind][0] == '-' || argv[optind][0] == '+'));
                         if (operand.empty() && next_is_listing_boundary) {
-                            result.option_queries.emplace_back(flag == 'O', !enable);
+                            if (mapping && mapping->startup_query) {
+                                mapping->startup_query(result, !enable);
+                                continue;
+                            } else {
+                                result.option_queries.emplace_back(flag == 'O', !enable);
+                            }
                             break;
                         }
                         if (operand.empty() && optind < argc) {
@@ -286,14 +312,16 @@ ParseResult parse_arguments(int argc, char* argv[]) {
                             result.exit_code = 2;
                             return result;
                         }
-                        bool value = enable;
                         std::optional<ShellOption> option;
                         if (flag == 'O') {
                             option = parse_shopt_option(operand);
                         } else if (mapping) {
                             if (auto entry = mapping->by_name(operand)) {
-                                option = entry->option;
-                                value = enable != entry->inverted;
+                                add_mapped_option(*entry, enable);
+                                if (mapping && mapping->separate_arguments) {
+                                    continue;
+                                }
+                                break;
                             }
                         } else {
                             option = parse_shell_option(operand);
@@ -304,10 +332,13 @@ ParseResult parse_arguments(int argc, char* argv[]) {
                                          "invalid shell option: " + operand,
                                          {}});
                             result.should_exit = true;
-                            result.exit_code = mapping ? 1 : 2;
+                            result.exit_code = profile.features[static_cast<size_t>(
+                                                   config::DialectFeature::EmulationOptions)]
+                                                   ? 1
+                                                   : 2;
                             return result;
                         }
-                        add_option(*option, value);
+                        add_option(*option, enable);
                         break;
                     } else if (flag == 'i') {
                         config::force_interactive = enable;
@@ -323,10 +354,18 @@ ParseResult parse_arguments(int argc, char* argv[]) {
                             return result;
                         }
                         if (flag == 's') {
-                            read_stdin = true;
+                            result.read_stdin = true;
                         } else {
                             config::login_mode = true;
                         }
+                    } else if (mapping && mapping->exclusive) {
+                        parse_error({ErrorType::INVALID_ARGUMENT,
+                                     "startup",
+                                     "invalid option: -" + std::string(1, flag),
+                                     {}});
+                        result.should_exit = true;
+                        result.exit_code = profile.policy.errors.invocation_error_status;
+                        return result;
                     } else if (auto option = parse_shell_option_short(flag); option) {
                         add_option(*option, enable);
                     } else if (flag == 'L') {
@@ -521,6 +560,7 @@ ParseResult parse_arguments(int argc, char* argv[]) {
     // -s makes remaining operands positional parameters, not a script filename.
     // -c takes precedence: its first remaining operand supplies $0 through the
     // same script_file field that ordinary script invocation uses for its path.
+    const bool read_stdin = result.read_stdin.value_or(false);
     if (read_stdin && !config::execute_command) {
         for (int i = optind; i < argc; ++i) {
             result.script_args.emplace_back(argv[i]);
@@ -534,7 +574,9 @@ ParseResult parse_arguments(int argc, char* argv[]) {
         }
     }
 
-    config::commands_from_stdin = !config::execute_command && !result.script_file;
+    config::commands_from_stdin =
+        (!config::execute_command && !result.script_file) ||
+        (read_stdin && config::dialect_policy(selected_dialect).startup.read_after_command);
 
     // --secure disables history expansion in either argument order.
     if (config::secure_mode) {
@@ -549,7 +591,8 @@ ParseResult parse_arguments(int argc, char* argv[]) {
     // input source and interactive behavior are separate decisions. redirected
     // stdin or stderr disables automatic interactivity, but -i overrides that decision
     // even for a supplied command or script; cjsh.cpp later decides whether to prompt.
-    if (!config::force_interactive && (isatty(STDIN_FILENO) == 0 || isatty(STDERR_FILENO) == 0)) {
+    if (!config::force_interactive &&
+        (result.interactive == false || isatty(STDIN_FILENO) == 0 || isatty(STDERR_FILENO) == 0)) {
         config::interactive_mode = false;
         config::history_expansion_enabled = false;
     }
@@ -624,10 +667,15 @@ void compact_positional_parameters() {
 
 }  // namespace
 
+GetoptsCursor& positional_getopts() {
+    return getopts_cursor;
+}
+
 void set_positional_parameters(const std::vector<std::string>& params) {
     positional_parameters = params;
     positional_offset = 0;
     positional_assigned = true;
+    getopts_cursor = {};
 }
 
 ScopedParameterZero::ScopedParameterZero(const std::string& name, bool replace) {
@@ -645,7 +693,8 @@ ScopedParameterZero::~ScopedParameterZero() {
 ScopedPositionalParameters::ScopedPositionalParameters(std::vector<std::string> params)
     : saved_(std::move(params)),
       saved_offset_(positional_offset),
-      saved_assigned_(positional_assigned) {
+      saved_assigned_(positional_assigned),
+      saved_getopts_(std::exchange(getopts_cursor, GetoptsCursor{})) {
     positional_parameters.swap(saved_);
     positional_offset = 0;
     positional_assigned = false;
@@ -663,6 +712,7 @@ ScopedPositionalParameters::~ScopedPositionalParameters() {
     positional_parameters.swap(saved_);
     positional_offset = saved_offset_;
     positional_assigned = saved_assigned_;
+    getopts_cursor = saved_getopts_;
 }
 
 // Reject invalid counts before changing the arguments.
@@ -671,6 +721,7 @@ int shift_positional_parameters(size_t count, bool from_end) {
     if (count > available) {
         return 1;
     }
+    getopts_cursor = {};
     if (count == available) {
         positional_parameters.clear();
         positional_offset = 0;

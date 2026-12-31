@@ -40,6 +40,7 @@
 
 #include "dialect_registry.h"
 #include "interpreter.h"
+#include "job_control.h"
 #include "pipeline_status_utils.h"
 #include "shell.h"
 #include "shell_env.h"
@@ -58,7 +59,23 @@ std::atomic<ShellDialect> pre_posix_dialect{default_dialect};
 std::array<bool, 5> saved_native_settings{};
 
 using SavedBinding = std::shared_ptr<VariableManager::DialectBinding>;
-SavedBinding saved_posixly_correct;
+// Save ordinary variables that a dialect temporarily replaces with a computed value.
+struct MaskedVariable {
+    const char* name;
+    SavedBinding hidden;
+    std::optional<bool> computed_export = std::nullopt;
+};
+
+struct BindingSnapshot {
+    SavedBinding caller;
+    SavedBinding hidden;
+    std::optional<bool> computed_export = std::nullopt;
+};
+
+MaskedVariable posixly_correct{"POSIXLY_CORRECT", {}};
+MaskedVariable shellopts{"SHELLOPTS", {}};
+MaskedVariable bashopts{"BASHOPTS", {}};
+MaskedVariable pipestatus{"PIPESTATUS", {}};
 
 struct DialectSelection {
     StickyDialectPtr context;
@@ -83,11 +100,13 @@ struct DialectFrame {
     ShellDialect previous_pre_posix = default_dialect;
     std::array<bool, 5> previous_posix_settings{};
     std::array<bool, 5> previous_saved_native_settings{};
-    SavedBinding previous_saved_posixly_correct;
     std::optional<Shell::OptionSnapshot> previous_options;
-    SavedBinding previous_posixly_correct;
-    std::optional<VariableManager::DialectBinding> saved_pipestatus;
+    BindingSnapshot posix;
+    BindingSnapshot set_options;
+    BindingSnapshot shopt_options;
+    BindingSnapshot pipeline;
     DialectSelection selection;
+    std::shared_ptr<bool> keep_options;
     bool is_session_restore = false;
 };
 
@@ -118,32 +137,63 @@ void enforce_mode_invariants() {
     }
 }
 
-void transition_variables(ShellDialect target, DialectFrame* frame) {
-    if (frame && !supplies_pipestatus(frame->previous_dialect) && supplies_pipestatus(target) &&
-        !frame->saved_pipestatus) {
-        VariableManager::swap_dialect_binding("PIPESTATUS", frame->saved_pipestatus.emplace());
-    }
-    if (static_cast<bool>(saved_posixly_correct) == uses_posix_grammar(target)) {
+void select_binding(MaskedVariable& variable, bool enabled, const char* value,
+                    BindingSnapshot* snapshot, bool computed = false) {
+    if (static_cast<bool>(variable.hidden) == enabled) {
         return;
     }
     auto state = std::make_shared<VariableManager::DialectBinding>();
-    if (uses_posix_grammar(target)) {
-        state->scalar = "1";
-        if (std::getenv("POSIXLY_CORRECT") || cjsh_env::is_marked_exported("POSIXLY_CORRECT") ||
-            (shell && shell->get_shell_option(ShellOption::Allexport))) {
-            state->exported = true;
-            state->process_value = "1";
+    if (enabled) {
+        if (value) {
+            state->scalar = value;
         }
-    } else if (saved_posixly_correct) {
-        *state = *saved_posixly_correct;
+        if (variable.computed_export.value_or(VariableManager::global_exported(variable.name)) ||
+            (value && shell && shell->get_shell_option(ShellOption::Allexport))) {
+            state->exported = true;
+            // The shell computes dynamic option strings after it selects the profile.
+            state->process_value = value ? value : "";
+        }
+    } else {
+        *state = *variable.hidden;
     }
-    VariableManager::swap_dialect_binding("POSIXLY_CORRECT", *state);
-    // A script can cross the POSIX boundary several times inside one scope.
-    if (frame && !frame->previous_posixly_correct) {
-        frame->previous_posixly_correct = state;
-        frame->previous_saved_posixly_correct = saved_posixly_correct;
+    VariableManager::swap_dialect_binding(variable.name, *state);
+    // A script can cross the same boundary several times in one block.
+    if (snapshot && !snapshot->caller) {
+        *snapshot = {state, variable.hidden, variable.computed_export};
     }
-    saved_posixly_correct = uses_posix_grammar(target) ? std::move(state) : nullptr;
+    if (!enabled && computed) {
+        // Restore the export attribute when the shell computes the option list again.
+        variable.computed_export = state->exported || state->process_value.has_value();
+    }
+    variable.hidden = enabled ? std::move(state) : nullptr;
+}
+
+void restore_binding(MaskedVariable& variable, BindingSnapshot& snapshot) {
+    if (snapshot.caller) {
+        VariableManager::swap_dialect_binding(variable.name, *snapshot.caller, true);
+        variable.hidden = std::move(snapshot.hidden);
+        variable.computed_export = snapshot.computed_export;
+    }
+}
+
+void transition_variables(ShellDialect target, DialectFrame* frame) {
+    // A scope always protects an ordinary PIPESTATUS. Session switches follow the
+    // originating profile until the shell can expose the ordinary value again.
+    if (pipestatus.hidden || (!supplies_pipestatus(shell_dialect()) &&
+                              (frame || dialect_policy().variables.preserve_pipeline_binding))) {
+        select_binding(pipestatus, supplies_pipestatus(target), nullptr,
+                       frame ? &frame->pipeline : nullptr);
+        if (pipestatus.hidden) {
+            // A declaration such as export can set an ordinary value without a scalar write.
+            pipestatus.hidden->from_executor = false;
+        }
+    }
+    select_binding(posixly_correct, posix_selector == target, "1", frame ? &frame->posix : nullptr);
+    if (shell && shell->get_interpreter()) {
+        const bool computed = dialect_policy(target).variables.shell_option_variables;
+        select_binding(shellopts, computed, nullptr, frame ? &frame->set_options : nullptr, true);
+        select_binding(bashopts, computed, nullptr, frame ? &frame->shopt_options : nullptr, true);
+    }
 }
 
 void sync_pipestatus_for_transition(ShellDialect previous, ShellDialect next) {
@@ -189,9 +239,9 @@ void set_posix_mode(bool enabled) {
         if (posix_selector) {
             set_shell_dialect(*posix_selector);
         }
-    } else if (is_posix_mode()) {
+    } else if (posix_selector == shell_dialect()) {
         const ShellDialect target = pre_posix_dialect.load(std::memory_order_relaxed);
-        set_shell_dialect(uses_posix_grammar(target) ? default_dialect : target);
+        set_shell_dialect(posix_selector == target ? default_dialect : target);
     }
 }
 
@@ -242,6 +292,10 @@ const char* shell_dialect_name() {
     return shell_dialect_name(shell_dialect());
 }
 
+size_t dialect_scope_depth() {
+    return dialect_stack().size();
+}
+
 bool in_scoped_dialect() {
     const auto& stack = dialect_stack();
     return !stack.empty() && !stack.back().is_session_restore;
@@ -256,22 +310,45 @@ StickyDialectPtr sticky_dialect_for_definitions() {
     return selection.stamp_definitions ? selection.context : nullptr;
 }
 
+VariableManager::DialectBinding* hidden_dialect_binding(std::string_view name) {
+    for (const auto* variable : {&posixly_correct, &shellopts, &bashopts, &pipestatus}) {
+        if (variable->hidden && variable->name == name) {
+            return variable->hidden.get();
+        }
+    }
+    return nullptr;
+}
+
+void initialize_dialect_bindings() {
+    transition_variables(shell_dialect(), nullptr);
+    shell->sync_exported_options();
+}
+
 void set_shell_dialect(ShellDialect dialect, bool sticky) {
     const bool scoped = !dialect_stack().empty();
     // Selecting the same dialect can start or end a set of sticky definitions.
     auto& selection = active_selection();
+    if (scoped && selection.pending_options) {
+        // A later failure can discard these options. Keep one flag per scope
+        // so repeated switches do not retain obsolete definitions.
+        auto& keep = dialect_stack().back().keep_options;
+        if (!keep) {
+            keep = std::make_shared<bool>(true);
+        }
+        selection.pending_options->keep_options = keep;
+    }
     selection.capture_options();
     selection = sticky ? new_selection(dialect, true, true) : DialectSelection{};
     const ShellDialect previous = shell_dialect();
     // The initial selection must also apply defaults in a single-dialect build.
-    const bool initial_posix = uses_posix_grammar(previous) && !saved_posixly_correct;
+    const bool initial_posix = !shell && uses_posix_grammar(previous);
     if (dialect == previous && !initial_posix) {
         if (!scoped) {
             detail::session_dialect.store(dialect, std::memory_order_relaxed);
         }
         return;
     }
-    if (uses_posix_grammar(dialect) && !uses_posix_grammar(previous)) {
+    if (posix_selector == dialect && posix_selector != previous) {
         pre_posix_dialect.store(previous, std::memory_order_relaxed);
     }
     const auto settings = posix_settings();
@@ -293,6 +370,7 @@ void set_shell_dialect(ShellDialect dialect, bool sticky) {
         extglob_enabled = shell ? shell->dialect_option(glob_option, dialect)
                                 : target.option_default(glob_option);
     }
+    JobManager::instance().select_waited_jobs(dialect);
     transition_variables(dialect, scoped ? &dialect_stack().back() : nullptr);
     detail::current_dialect.store(dialect, std::memory_order_relaxed);
     if (!scoped) {
@@ -300,6 +378,9 @@ void set_shell_dialect(ShellDialect dialect, bool sticky) {
         if (shell != nullptr) {
             shell->apply_abbreviations_to_line_editor();
         }
+    }
+    if (shell) {
+        shell->sync_exported_options();
     }
     sync_pipestatus_for_transition(previous, dialect);
 }
@@ -320,6 +401,9 @@ void push_scoped_frame(ShellDialect target, DialectSelection selection, bool res
     frame.selection = std::move(selection);
     frame.is_session_restore = restore_session;
 
+    if (frame.previous_dialect != target) {
+        JobManager::instance().select_waited_jobs(target);
+    }
     transition_variables(target, &frame);
 
     auto& stack = dialect_stack();
@@ -350,10 +434,15 @@ void push_scoped_frame(ShellDialect target, DialectSelection selection, bool res
             enforce_mode_invariants();
         }
         if (shell != nullptr) {
-            shell->apply_scoped_dialect_options(target, stack.back().selection.context);
+            const auto& context = stack.back().selection.context;
+            const bool discard = context && context->keep_options && !*context->keep_options;
+            shell->apply_scoped_dialect_options(target, discard ? nullptr : context);
         }
     }
 
+    if (shell) {
+        shell->sync_exported_options();
+    }
     sync_pipestatus_for_transition(previous, target);
 }
 }  // namespace
@@ -405,11 +494,16 @@ ScopedDialect::~ScopedDialect() {
     }
     if (!discard_options_) {
         stack.back().selection.capture_options();
+    } else if (stack.back().keep_options) {
+        *stack.back().keep_options = false;
     }
     DialectFrame frame = std::move(stack.back());
     stack.pop_back();
 
     const ShellDialect leaving = shell_dialect();
+    if (leaving != frame.previous_dialect) {
+        JobManager::instance().select_waited_jobs(frame.previous_dialect);
+    }
     const auto settings = posix_settings();
     for (size_t i = 0; i < settings.size(); ++i) {
         *settings[i] = frame.previous_posix_settings[i];
@@ -420,16 +514,17 @@ ScopedDialect::~ScopedDialect() {
     if (!uses_posix_grammar(frame.previous_dialect)) {
         enforce_mode_invariants();
     }
-    if (frame.previous_posixly_correct) {
-        VariableManager::swap_dialect_binding("POSIXLY_CORRECT", *frame.previous_posixly_correct,
-                                              true);
-        saved_posixly_correct = std::move(frame.previous_saved_posixly_correct);
-    }
+    restore_binding(posixly_correct, frame.posix);
+    restore_binding(shellopts, frame.set_options);
+    restore_binding(bashopts, frame.shopt_options);
     pre_posix_dialect.store(frame.previous_pre_posix, std::memory_order_relaxed);
     saved_native_settings = frame.previous_saved_native_settings;
     detail::current_dialect.store(frame.previous_dialect, std::memory_order_relaxed);
-    if (frame.saved_pipestatus) {
-        VariableManager::swap_dialect_binding("PIPESTATUS", *frame.saved_pipestatus, true);
+    if (shell) {
+        shell->sync_exported_options();
+    }
+    if (frame.pipeline.caller) {
+        restore_binding(pipestatus, frame.pipeline);
     } else {
         sync_pipestatus_for_transition(leaving, frame.previous_dialect);
     }

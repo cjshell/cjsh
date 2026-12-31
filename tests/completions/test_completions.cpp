@@ -4713,10 +4713,12 @@ static bool test_builtin_docs() {
             }
         }
     }
-    EXPECT_TRUE(dialect_doc->entries.size() == selectors + 6, test_name,
-                "Expected each selector, five operations and one option");
+    EXPECT_TRUE(dialect_doc->entries.size() == selectors + 7, test_name,
+                "Expected each selector, five operations and two options");
     EXPECT_TRUE(has_entry(dialect_doc, "--sticky", builtin_completions::EntryKind::Option),
                 test_name, "cjshopt dialect should offer --sticky");
+    EXPECT_TRUE(has_entry(dialect_doc, "--list", builtin_completions::EntryKind::Option), test_name,
+                "cjshopt dialect should offer --list");
     for (const char* name : {"status", "eval", "source", "run", "functions"}) {
         EXPECT_TRUE(has_entry(dialect_doc, name, subcommand), test_name, name);
     }

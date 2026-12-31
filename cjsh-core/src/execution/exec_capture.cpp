@@ -61,6 +61,7 @@
 #include "cjsh_filesystem.h"
 #include "error_out.h"
 #include "exec_internal.h"
+#include "interpreter_error.h"
 #include "job_control.h"
 #include "parser.h"
 #include "read_command.h"
@@ -163,6 +164,10 @@ CommandOutput execute_with_stdout_capture_impl(const std::function<int()>& child
     int pipefd[2];
     auto pipe_result = cjsh_filesystem::create_pipe_cloexec(pipefd);
     if (pipe_result.is_error()) {
+        if (const auto* message = config::dialect_policy().errors.fatal_pipe_error;
+            message && !suppress_stderr) {
+            throw InterpreterError(message);
+        }
         report_failure(pipe_result.error());
         return result;
     }

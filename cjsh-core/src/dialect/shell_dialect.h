@@ -29,9 +29,11 @@
 #ifndef CJSH_CORE_SRC_DIALECT_SHELL_DIALECT_H
 #define CJSH_CORE_SRC_DIALECT_SHELL_DIALECT_H
 
+#include <array>
 #include <atomic>
 #include <cstddef>
 #include <cstdint>
+#include <map>
 #include <memory>
 #include <optional>
 #include <string>
@@ -39,7 +41,8 @@
 #include <utility>
 #include <vector>
 
-#include "dialect.h"           // IWYU pragma: export
+#include "dialect.h"  // IWYU pragma: export
+#include "dialect_jobs.h"
 #include "dialect_profile.h"   // IWYU pragma: export
 #include "dialect_registry.h"  // IWYU pragma: export
 #include "shell_option.h"      // IWYU pragma: export
@@ -49,8 +52,20 @@ struct DialectEmulation;
 namespace config {
 
 struct DialectOptionState {
+    // The option snapshots also own flags that have no shared ShellOption.
+    using LocalFlags = std::map<std::pair<ShellDialect, std::string>, bool>;
+    LocalFlags local_flags;
     std::string_view emulation;
     std::shared_ptr<const ::DialectEmulation> sticky;
+};
+
+struct OptionSnapshot {
+    std::array<bool, static_cast<size_t>(ShellOption::Count)> values{};
+    std::array<bool, static_cast<size_t>(ShellOption::Count)> explicit_flags{};
+    DialectOptionState emulation_options;
+    std::optional<bool> extglob_override;
+    bool extglob = false;
+    bool history_expansion = false;
 };
 
 // Definitions from one sticky switch or scope share the dialect and script options.
@@ -59,6 +74,8 @@ struct StickyDialectContext {
     std::vector<std::pair<::ShellOption, bool>> option_overrides;
     std::optional<bool> extglob_override;
     DialectOptionState emulation_options;
+    // Earlier selections in a scope share this flag until the scope returns.
+    std::shared_ptr<const bool> keep_options;
 };
 
 using StickyDialectPtr = std::shared_ptr<const StickyDialectContext>;
@@ -76,6 +93,8 @@ inline ShellDialect session_dialect() {
     return detail::session_dialect.load(std::memory_order_relaxed);
 }
 
+// Call once after the interpreter imports the initial environment.
+void initialize_dialect_bindings();
 void set_shell_dialect(ShellDialect dialect, bool sticky = false);
 void set_posix_mode(bool enabled);
 constexpr std::optional<ShellDialect> parse_shell_dialect(std::string_view name) {
@@ -100,6 +119,7 @@ const char* shell_dialect_name(ShellDialect dialect);
 const char* shell_dialect_name();
 int syntax_error_status(bool sourced_file = false);
 
+size_t dialect_scope_depth();
 bool in_scoped_dialect();
 StickyDialectPtr active_sticky_dialect();
 StickyDialectPtr sticky_dialect_for_definitions();
@@ -147,6 +167,11 @@ constexpr const DialectPolicy& dialect_policy(ShellDialect dialect = shell_diale
 inline bool supports(DialectFeature feature) {
     return feature == DialectFeature::Shared ||
            dialect_profile(shell_dialect()).features[static_cast<size_t>(feature)];
+}
+
+inline bool uses_job_slots() {
+    const auto* jobs = active_profile().jobs;
+    return jobs && jobs->use_slots;
 }
 
 bool uses_one_based_arrays();

@@ -1,0 +1,280 @@
+# probes.py
+#
+# This file is part of cjsh, CJ's Shell
+#
+# MIT License
+#
+# Copyright (c) 2026 Caden Finley
+#
+# Permission is hereby granted, free of charge, to any person obtaining a copy
+# of this software and associated documentation files (the "Software"), to deal
+# in the Software without restriction, including without limitation the rights
+# to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+# copies of the Software, and to permit persons to whom the Software is
+# furnished to do so, subject to the following conditions:
+#
+# The above copyright notice and this permission notice shall be included in all
+# copies or substantial portions of the Software.
+#
+# THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+# IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+# FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+# AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+# LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+# OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+# SOFTWARE.
+
+
+"""Compare declaration scope, option lifetimes and output bytes with Dash."""
+
+CASES = {
+    "test missing argument": 'test x =; echo "$?"',
+    "test trailing operand": 'test a = a r; echo "$?"',
+    "test invalid tty": 'test -t x; echo "$?"',
+    "test lone tty": 'test -t; echo "$?"',
+    "test missing logical operand": 'test x -a; echo "$?"; test x -o; echo "$?"',
+    "test unknown option": 'test -o abc; echo "$?"',
+    "test timestamp missing left": 'test missing -ot .; echo "$?"; [ missing -nt . ]; echo "$?"',
+    "test timestamp missing right": '[ . -nt missing ]; echo "$?"; test . -ot missing; echo "$?"',
+    "test timestamp missing both": 'test missing -ot other; echo "$?"; [ missing -nt other ]; echo "$?"',
+    "test timestamp existing files": 'touch -t 200001010000 old; touch -t 200101010000 new; [ old -ot new ]; echo "$?"; test new -nt old; echo "$?"',
+    "test negation unary word": 'test ! -n; echo "$?"; [ ! ! -n ]; echo "$?"',
+    "test negation double unary": 'test ! ! -n ""; echo "$?"; [ ! ! -n 1 ]; echo "$?"',
+    "test negation triple": '[ ! ! ! "" ]; echo "$?"; test ! ! ! 1; echo "$?"',
+    "test negation repeated": 'test ! ! !; echo "$?"; [ ! ! ! ! ]; echo "$?"; test ! ! ! ! !; echo "$?"',
+    "test negation equality": 'test ! ! = x; echo "$?"; [ ! ! = ! ]; echo "$?"',
+    "test negation comparison error": 'test ! ! -eq 0; echo "$?"',
+    "test negation logical": 'test ! x -o x; echo "$?"; [ ! x -a "" ]; echo "$?"',
+    "test negation empty group": 'test "(" ")"; echo "$?"; [ ! "(" ")" ]; echo "$?"',
+    "test negation longer expression": 'test ! ! -n x -a y; echo "$?"; [ ! ! ! -n "" ]; echo "$?"',
+    "test negation parenthesized literal": 'test "(" -n ")"; echo "$?"; [ "(" ! -z ")" ]; echo "$?"',
+    "test negation parenthesized binary": 'test "(" = ")"; echo "$?"; [ ! "(" = ")" ]; echo "$?"',
+    "test negation parenthesized expression": 'test "(" -a x ")"; echo "$?"; [ "(" -n = ")" ]; echo "$?"',
+    "test negation last operand": 'test x -a -n; echo "$?"; [ x -a ! ]; echo "$?"; test x -a "("; echo "$?"',
+    "test negation empty operator": 'test ! ! "" x; echo "$?"; [ -n "" x ]; echo "$?"',
+    "test negation alone": 'test !; echo "$?"',
+    "test mixed operators": 'test -n "" -a y -o z; echo "$?"',
+    "test literal unary as binary": 'test -a = -a; echo "$?"',
+    "test file ownership": 'test -O .; echo "$?"; test -G .; echo "$?"',
+    "last word parameter": 'echo "${_-unset}"; : foo; echo "${_-unset}"; _=abc; : hi; echo "${_-unset}"',
+    "startup level": 'echo "$SHLVL:$CJSH_VERSION:$BASH_VERSION"',
+    "startup environment": 'export -p',
+
+    "echo options": r"echo -n -n hi; echo -e '\t'; echo -E; echo -ne; echo --",
+    "echo spaces": r"""echo; echo '' a '' b ''; echo -n; echo done""",
+    "echo stop": r"echo 'left\cright' skipped; echo end",
+    "echo control escapes": r"echo '\a\b\e\E\f\n\r\t\v\\\q\'; echo done",
+    "echo byte escapes": r"echo '\0101\101\77\0x2\0-3\8\9\7777\x41\u0041\U00000041'",
+    "echo pipeline": r"echo -n -n hi | cat; echo 'A\cB' | cat",
+    "echo substitution": r'''printf '<%s>\n' "$(echo -n -n hi)" "$(echo '\x41\101')"''',
+    "printf byte escapes": r"printf '%b\n' '\x41\u0061\123\0123\e\E'; printf '\x41\u0061\123\0123\e\E\n'",
+    "local nested": (
+        'x=outer; g() { local x; echo "$x"; x=g; }; '
+        'f() { local x; x=f; g; echo "$x"; }; f; echo "$x"'
+    ),
+    "local repeated": 'f() { local a=v; local; local a b=one a=two a; echo "$a:$b"; }; f',
+    "local unset": 'f() { local v; echo "${v-unset}"; v=; echo "${v-unset}"; }; f; echo "${v-unset}"',
+    "local assignment": """s='a b *'; f() { local x=$s; echo "<$x>"; }; f""",
+    "local command result": 'f() { local x=$(false); echo "$?:$x"; }; f',
+    "local prefix": 'x=old; f() { local x; echo "$x"; }; x=temporary f; echo "$x"',
+    "local export": (
+        "export v=old; f() { local v; v=new; env | grep '^v='; }; f; env | grep '^v='"
+    ),
+    "local options": (
+        'f() { local -; set -f; local -; set -u; return 7; }; f; echo "$?"; '
+        'case $- in *u*|*f*) echo leaked ;; *) echo -e restored ;; esac'
+    ),
+    "local readonly": 'readonly x=old; f() { local x; echo "$x"; }; f; echo "$x"',
+    "local readonly assignment": 'readonly x=old; f() { local x=new; echo bad; }; f; echo after',
+    "local function option": 'f() { local -f x=1; echo bad; }; f; echo after',
+    "local invalid option": 'f() { local -r x; echo bad; }; f; echo after',
+    "local invalid name": 'f() { local bad-name; echo bad; }; f; echo after',
+    "local outside function": 'local x || echo bad; echo after',
+    "local command prefix": 'command local x; echo "$?"; f() { command local x=1; echo "${x-unset}"; }; f',
+    "echo literal option text": r"echo -n -- -e; echo -en 'a\t'; echo -nn 'b\t'; echo --help",
+    "echo empty and NUL": r"""echo -n '' one '' '\000a\c' trailing; echo ok""",
+    "echo slash at end": r"""echo 'ab\' cd; echo 'x\\c' y; echo a 'b\c' c""",
+    "echo length of escapes": r"echo '\19\199\0777\07777\0734\0888\888\999'",
+    "echo bypass function": r"echo() { printf 'wrapper'; }; echo hey; command echo -n -n hey",
+    "local options and nested call": 'f() { local -; set -f; g; echo "$-"; }; g() { local -; set -u; echo "$-"; }; f; echo "$-"',
+    "local initialized twice": 'x=outer; f() { local x=one y=$x; local z=$x; echo "$x:$y:$z"; }; f; echo "$x"',
+    "local unset nested": 'x=outer; f() { local x; g; echo "${x-unset}"; }; g() { unset x; echo "${x-unset}"; }; f; echo "$x"',
+    "local readonly in function": 'x=outer; f() { local x=inner; readonly x; echo "$x"; }; f; x=new; echo "$x"',
+    "local export nested": 'x=outer; f() { local x; export x=inner; printenv x; }; f; printenv x || echo hidden; echo "$x"',
+    "local temporary assignment": 'x=outer; f() { x=new local x; echo "$x"; }; f; echo "$x"',
+    "local unset and reassign in child": 'v=global; f() { local v=inner; g; echo "${v-unset}"; }; g() { unset v; v=new; }; f; echo "$v"',
+    "local exported unset": 'export var=outer; f() { local var=inner; unset var; printenv var || echo hidden; }; f; echo "$var"',
+    "local bad assignment": 'f() { local x+=foo; echo inner; }; f; echo outer',
+    "local bad array": 'f() { local arr[1]=a; echo inner; }; f; echo outer',
+    "local double dash": 'f() { local -- x; echo inner; }; f; echo outer',
+    "local optional dash": 'f() { local x=2 -; set -f; echo "$x:$-"; }; f; echo "$-"',
+    "local special IFS": "IFS=:; f() { local IFS; echo \"$*\"; IFS=+; echo \"$*\"; }; set -- a b; f a b; echo \"$*\"",
+    "read no argument": 'read </dev/null; echo "$?:${REPLY-unset}"',
+    "read no variable": 'echo text | { read; echo "$?:${REPLY-unset}"; }',
+    "read invalid name": 'echo text | { read bad-name; echo "$?"; }; echo "$?"',
+    "read unknown option": 'read -q v </dev/null; echo "$?"',
+    "read timeout option": 'read -t 1 value </dev/null; echo "$?"',
+    "read prompt input": 'echo text | { read -p "prompt: " v; echo "$?:$v"; }',
+    "read attached prompt": 'echo hi | { read -rpprompt v; echo "$?:$v"; }',
+    "read missing variable keeps input": 'echo hi | { read -r; echo "$?"; read v; echo "$?:$v"; }',
+    "read invalid variable consumes input": 'echo hi | { read good bad-name; echo "$?:$good"; read v; echo "$?:$v"; }',
+    "read unsupported delimiter": 'echo hi | { read -d . v; echo "$?:$v"; }',
+    "read quiet option": 'echo hi | { read -s v; echo "$?:$v"; }',
+    "read descriptor": 'echo hi | { read -u 0 v; echo "$?:$v"; }',
+    "read max digits": 'echo hi | { read -n 1 v; echo "$?:$v"; }',
+    "read prompt missing": 'read -p </dev/null; echo "$?"',
+    "read dash dash": 'echo text | { read -- v; echo "$?:$v"; }',
+    "read empty line": r"""printf '\n' | { a=x; b=y; read a b; echo "$?:<$a>:<$b>"; }""",
+    "read EOF with data": r"""printf ' a b ' | { a=x; b=y; read a b; echo "$?:<$a>:<$b>"; }""",
+    "read EOF empty": r"""a=x; b=y; read a b </dev/null; echo "$?:<$a>:<$b>""" + '"',
+    "read backslash newline": r"""printf 'left\\\nright\n' | { read a; echo "$?:<$a>"; }""",
+    "read ignored escaped delimiter": r"""printf 'a\\:b:c:d:\n' | { IFS=: read a b; echo "$?:<$a>:<$b>"; }""",
+    "read whitespace and colon": r"""printf '  :xx :yy: \n' | { IFS=' :' read a b; echo "$?:<$a>:<$b>"; }""",
+    "read single variable": r"""printf 'a:b: \n' | { IFS=' :' read a; echo "$?:<$a>"; }""",
+    "read no delimiters": r"""printf '  ab cd  \n' | { IFS= read -r a b; echo "$?:<$a>:<$b>"; }""",
+    "read two lines": r"""printf 'a\nb\n' | { read a; read b; echo "$?:<$a>:<$b>"; }""",
+    "read readonly": 'readonly v=old; read v </dev/null; echo "$?:$v"',
+    "printf missing format": 'printf; echo "$?"',
+    "printf literal hyphen": r"""printf '--%s\n' hello; echo "$?" """,
+    "printf dash dash": r"""printf -- '-%s\n' hello; echo "$?" """,
+    "printf unknown option": 'printf -Q word; echo "$?"',
+    "printf hex escapes": r"""printf '\x41\u0041\U00000041\q\e\E\"\n'; echo "$?" """,
+    "printf terminate b": r"""printf 'before<%b>after\n' 'a\cb' c; echo "$?" """,
+    "printf percent b width": r"""printf '<%5.2b>\n' 'abc'; echo "$?" """,
+    "printf unknown format": r"""printf 'begin %k end\n' hello; echo "$?" """,
+    "printf q": r"""printf '%q\n' 'hello world'; echo "$?" """,
+    "printf n": r"""printf 'abc%n\n' count; echo "$?:${count-unset}" """,
+    "printf trailing percent": r"""printf 'oops%'; echo "$?" """,
+    "printf integer suffix": r"""printf '%d:%d\n' 123abc 5; echo "$?" """,
+    "printf octal": r"""printf '%d:%d:%d\n' 08 017 0xff; echo "$?" """,
+    "printf character integer": r"""printf '%d:%d\n' "'a" '"A'; echo "$?" """,
+    "printf dynamic width": r"""printf '<%*.*s>\n' 5 2 abc -6 3 xyz; echo "$?" """,
+    "printf floating": r"""printf '%.1f %.2e %.3g\n' 1.25 3 1.234; echo "$?" """,
+    "printf no argument": r"""printf 'c[%c] d[%d] s[%s] b[%b]\n'; echo "$?" """,
+    "printf long modifier": r"""printf '%ld' 7; echo "$?" """,
+    "printf hex floating": 'printf "%a %A" 1 1; echo "$?"',
+    "printf invalid number": 'printf "%d" abc; echo "$?"',
+    "printf invalid width": 'printf "%*s" xx abc; echo "$?"',
+    "printf integer range": 'printf "%d" 9223372036854775808; echo "$?"',
+    "printf invalid directive width": 'printf "%5q" ab; echo "$?"',
+    "printf abbreviated modifier": 'printf "%hhu" 255; echo "$?"',
+    "printf command substitution": r"""x=$(printf 'x\000y'); echo "$?:<$x>" """,
+    "command missing": 'command -v no_such_builtin; echo "$?"',
+    "command verbose missing": 'command -V no_such_builtin; echo "$?"',
+    "command multiple": 'command -v echo printf true; echo "$?"',
+    "command multiple failure": 'command -v no_such_builtin echo; echo "$?"',
+    "command both modes": 'command -vV echo; command -Vv echo; echo "$?"',
+    "command keyword": 'command -v if; command -V then; command -v !; command -v function; echo "$?"',
+    "command function": 'f() { :; }; command -v f; command -V f; echo "$?"',
+    "command resets special": 'x=old; x=new command :; echo "$x"',
+    "command disables functions": 'echo() { printf function; }; echo ok; command echo builtin; command -v echo',
+    "command unsupported": 'command -X echo test; echo "$?"',
+    "command no args": 'command; echo "$?"; command -v; echo "$?"',
+    "type missing": 'type no_such_builtin; echo "$?"',
+    "type multiple": 'type no_such_builtin echo nonexistent_other true; echo "$?"',
+    "type functions": 'f() { :; }; type f; echo "$?"',
+    "type alias": "alias hi='echo hello'; type hi; command -v hi; command -V hi",
+    "type unsupported": 'type -t echo; echo "$?"',
+    "type double dash": 'type -- echo; echo "$?"',
+    "type path": 'type /bin/sh; command -v /bin/sh; command -V /bin/sh',
+    "type special": 'type : . break continue eval exec exit export readonly return set shift times trap unset local',
+    "type regular": 'type [ alias bg cd command echo false fg getopts hash jobs kill printf pwd read test true type ulimit umask unalias wait',
+    "type unavailable": 'type builtin declare typeset disown let history source help shopt; echo "$?"',
+    "getopts builtin empty": 'set --; getopts ab: flag; echo "$?:$OPTIND:${flag-unset}:${OPTARG-unset}"',
+    "getopts builtin unknown": 'set -- -z; getopts ab: flag; echo "$?:$OPTIND:$flag:${OPTARG-unset}"',
+    "getopts builtin unknown silent": 'set -- -z; getopts :ab: flag; echo "$?:$OPTIND:$flag:${OPTARG-unset}"',
+    "getopts builtin missing": 'set -- -b; getopts ab: flag; echo "$?:$OPTIND:$flag:${OPTARG-unset}"',
+    "getopts builtin missing silent": 'set -- -b; getopts :ab: flag; echo "$?:$OPTIND:$flag:${OPTARG-unset}"',
+    "getopts builtin clustered": 'set -- -aabarg tail; while getopts ab: flag; do echo "$OPTIND:$flag:${OPTARG-unset}"; done; echo "$OPTIND:$flag:${OPTARG-unset}"',
+    "getopts builtin double dash": 'set -- -a -- -a tail; while getopts a flag; do echo "$OPTIND:$flag"; done; echo "$OPTIND:$flag:${OPTARG-unset}"',
+    "getopts builtin reset": 'set -- -ab; getopts ab flag; echo "$flag:$OPTIND"; OPTIND=1; getopts ab flag; echo "$flag:$OPTIND"',
+    "getopts builtin explicit list": 'set -- -z; getopts ab: flag -b val; echo "$?:$flag:$OPTIND:$OPTARG:$1"',
+    "getopts builtin function": 'set -- -a; f() { local OPTIND=1; getopts b flag; echo "$flag:$OPTIND"; }; f -b; getopts a flag; echo "$flag:$OPTIND"',
+    "getopts builtin no arguments preserves OPTARG": 'set --; OPTARG=old; getopts a o; echo "$?:$o:$OPTIND:${OPTARG-unset}"',
+    "getopts builtin suspend cluster in function": 'set -- -ab; getopts ab opt; echo "$opt:$OPTIND"; f(){ getopts a o -a; echo "$o:$OPTIND"; }; f; getopts ab opt; echo "$?:$opt:$OPTIND"',
+    "getopts builtin after set": 'set -- -a; getopts a opt; echo "$opt:$OPTIND"; set -- -b; getopts b opt; echo "$?:$opt:$OPTIND"',
+    "getopts builtin index outside argument list": 'set -- -a -b; OPTIND=4; getopts ab o; echo "$?:$o:$OPTIND"',
+    "getopts builtin index negative": 'OPTIND=-1; echo after',
+    "getopts builtin index invalid": 'OPTIND=x; echo after',
+    "getopts builtin bad name": 'getopts a bad-name -a; echo "$?"',
+    "getopts builtin no args": 'getopts; echo "$?"',
+    "export attribute": 'unset var; export var; echo "${var-unset}"; var=shown; printenv var; unset var; var=hidden; printenv var; echo "$?"',
+    "export list": "export extra_dash_name='with spaces'; export -p | grep extra_dash_name",
+    "export bare list": "export extra_dash_name='with spaces'; export | grep extra_dash_name",
+    "export quote": """export extra_dash_name="a'b"; export -p | grep extra_dash_name""",
+    "export no value": 'unset extra_dash_name; export extra_dash_name; export -p | grep extra_dash_name; echo "$?"',
+    "export invalid variable": 'export bad-name=1; echo status=$?',
+    "export bad flag": 'export -n var; echo status=$?',
+    "export append": 'var=1; export var+=2; echo "$?:$var"',
+    "export listing ignores operands": 'export -p newvar=1 >/dev/null; echo "${newvar-unset}"',
+    "readonly listing ignores operands": 'readonly -p newvar=1; echo "${newvar-unset}"',
+    "export readonly assignment": 'readonly x=old; export x=new; echo after',
+    "export special assignment": 'var=old; var=temporary export var; printenv var; echo "$var"',
+    "readonly list": "readonly extra_dash_name='with spaces'; readonly -p | grep extra_dash_name",
+    "readonly bare list": 'readonly extra_dash_name=1; readonly | grep extra_dash_name',
+    "readonly no value": 'unset extra_dash_name; readonly extra_dash_name; readonly -p | grep extra_dash_name; echo "$?:${extra_dash_name-unset}"',
+    "readonly assign": 'readonly x; x=value; echo after',
+    "readonly missing": 'readonly -x x; echo status=$?',
+    "readonly invalid variable": 'readonly bad-name=1; echo status=$?',
+    "readonly variable export": 'readonly x=hello; export x; printenv x',
+    "readonly no reassignment": 'readonly x=hello; readonly x=again; echo after',
+    "unset unknown": 'unset no_such_name; echo "$?"; unset -f no_such_name; echo "$?"',
+    "unset fallback": 'f() { echo function; }; unset f; f; echo "$?"',
+    "unset function": 'f=hello; f() { echo function; }; unset -f f; echo "$f"; command -v f; echo "$?"',
+    "unset variable": 'f=hello; f() { echo function; }; unset -v f; echo "${f-unset}"; f',
+    "unset both flags": 'f=hello; f() { :; }; unset -fv f; echo "$?:${f-unset}"; command -v f; echo "$?"',
+    "unset invalid option": 'unset -n x; echo status=$?',
+    "unset bad name": 'unset bad-name; echo status=$?',
+    "unset readonly": 'readonly x=1; unset x; echo status=$?',
+    "unset readonly command prefix": 'readonly y=foo; command unset y; echo "$?:$y"',
+    "unset parameter": 'set -- hi; unset 1; echo "$?:$1"',
+    "test operator equality": 'test a == a; echo "$?"',
+    "test file extension": '[ -a / ]; echo "$?"',
+    "test variable operator": 'x=a; [ -v x ]; echo "$?"',
+    "test unknown unary": 'test -X abc; echo "$?"',
+    "test unknown binary": 'test foo xx bar; echo "$?"',
+    "test unknown regex": '[ abc =~ def ]; echo "$?"',
+    "test multiple terms": '[ 1 = 1 -a 0 = 1 -o 2 = 2 ]; echo "$?"',
+    "test grouping": '[ "(" 1 = 1 ")" -a ! -z text ]; echo "$?"',
+    "test string ordering": 'test a "<" b; echo "$?"; test b ">" a; echo "$?"',
+    "test decimal": '[ 08 -eq 8 ]; echo "$?"; test " +12 " -gt 0; echo "$?"',
+    "test invalid integer": '[ 3a -eq 4 ]; echo "$?"',
+    "test missing bracket": '[ x; echo "$?"',
+    "test empty operator": 'test -n; echo "$?"; test !; echo "$?"; test =; echo "$?"',
+    "test not binary": 'test ! foo == bar; echo "$?"',
+    "test empty bracket": '[ ]; echo "$?"; [ ! ]; echo "$?"; [ -n ]; echo "$?"',
+    "test newer file": 'test -N ./missing; echo "$?"',
+    "test short circuit": 'test x -o 1 -eq bad; echo "$?"',
+    "shift zero": 'set -- a b; shift 0; echo "$?:$#:$1"',
+    "shift negative": 'set -- a b; shift -1; echo after',
+    "shift too many operands": 'set -- a b c; shift 1 2; echo "$?:$#:$1"',
+    "shift bad number": 'set -- a b; shift x; echo after',
+    "shift plus": 'set -- a b; shift +1; echo "$?:$#:$1"',
+    "shift double dash": 'set -- a b; shift -- 1; echo "$?:$#:$1"',
+    "shift command prefix": 'set -- a b; command shift 3; echo "$?:$#:$1"',
+    "shift whitespace": 'set -- 1 2 3; shift " 1 "; echo "$?:$#:$1"',
+    "shift empty": 'set -- a b; shift ""; echo "$?:$#:$1"',
+    "shift hex string": 'set -- a b; shift 0x1; echo "$?:$#:$1"',
+    "shift octal looking": 'set -- a b; shift 02; echo "$?:$#"',
+}
+
+
+# Compare the export attribute and the process environment separately.
+STATE = ('echo "${x+set}:${x-unset}"; printenv x || echo hidden; '
+         'export -p | grep "^export x"; readonly -p | grep "^readonly x"; :')
+for initial in ("unset x", "x=one", "export x", "export x=one", "readonly x", "readonly x=one"):
+    for option in ("set -a", "set +a"):
+        for action in ("local x", "local x; export x", "local x; g", "local x; unset x",
+                       "local x; readonly x", "local x; set +a; unset x; x=new"):
+            CASES[f"local export state {initial} {option} {action}"] = (
+                f"{initial}; {option}; g() {{ local x; export x; {STATE}; }}; "
+                f"f() {{ {action}; {STATE}; }}; f; {STATE}"
+            )
+for action in ("unset x", "readonly x", "local x=two", "local x; set -a", "local x; set +a",
+               "local -; local x; set -a", "local x; local -; set -a",
+               "local -; local x; set +a", "local x; local -; set +a",
+               "local -; set -a; local x; local -; set +a"):
+    for option in ("set -a", "set +a"):
+        CASES[f"restore local export {option} {action}"] = (
+            f"unset x; {option}; f() {{ {action}; {STATE}; }}; f; {STATE}"
+        )

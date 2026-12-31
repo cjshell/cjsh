@@ -35,8 +35,8 @@
 namespace script_dispatch {
 
 // Replace the process with the command in `args`. Use `cached_path` as the file when it is not
-// empty. A text file that the kernel cannot execute (ENOEXEC) runs as a script of /bin/sh. A binary
-// file does not run. Return only on failure, with errno set.
+// empty. On ENOEXEC, run text files with the interpreter that the profile selects.
+// Reject binary files. Return only on failure, with errno set.
 // `name` replaces the argument zero that the command gets.
 void exec_command_file(const std::vector<std::string>& args, const char* cached_path = nullptr,
                        const std::string* name = nullptr);

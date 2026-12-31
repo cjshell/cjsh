@@ -94,9 +94,11 @@ class ArithmeticEvaluator {
         int literal_base = 0;
     };
     static long long integer(double value);
+    static long long integer_operand(std::string_view text);
     static std::optional<unsigned long long> zsh_literal(std::string_view digits, int base,
                                                          bool unsigned_value);
-    long long evaluate(std::string_view expr, FloatingPoint* floating = nullptr);
+    long long evaluate(std::string_view expr, FloatingPoint* floating = nullptr,
+                       bool extended = true);
 
    private:
     enum class Op : std::uint8_t {
@@ -165,6 +167,7 @@ class ArithmeticEvaluator {
     FastTargetResolver fast_target_resolver_ = nullptr;
     // A later subscript must not invalidate an earlier assignment target.
     std::forward_list<std::string> resolved_names_;
+    bool extended_ = true;
     std::string_view text_;
     size_t pos_ = 0;
     size_t peek_pos_ = std::string_view::npos;
@@ -172,7 +175,8 @@ class ArithmeticEvaluator {
     OpToken peek_tok_{};
     int skip_ = 0;  // above 0 inside an operand that &&, ||, or ?: does not use
 
-    static OpToken scan_op(std::string_view text, size_t at);
+    static OpToken scan_op(std::string_view text, size_t at, bool extended = true);
+    long long evaluate_expression();
     OpToken peek_op();
     bool accept(Op op);
     void skip_spaces();

@@ -123,7 +123,7 @@ void cleanup_resources() {
     SignalHandler::finish_shutdown();
 }
 
-void initialize_shell(int argc, char* argv[], const flags::ParseResult& parse_result) {
+void initialize_shell(char* argv[], const flags::ParseResult& parse_result) {
     // register before construction so explicit exit() calls during initialization
     // reach cleanup. failure is reported, but ordinary returns still clean up in main.
     if (std::atexit(cleanup_resources) != 0) {
@@ -157,9 +157,9 @@ void initialize_shell(int argc, char* argv[], const flags::ParseResult& parse_re
     }
 
     cjsh_env::setup_environment_variables(argv[0]);
-    flags::save_startup_arguments(argc, argv);
     shell->dialect_state.process_argv = argv;
     cjsh_env::sync_env_vars_from_system(*shell);
+    config::initialize_dialect_bindings();
     // Preserve the initial home for tilde expansion after unset HOME.
     (void)cjsh_filesystem::g_user_home_path();
 
@@ -234,7 +234,16 @@ int run_command_or_script(const std::string& script_file, bool startup_interrupt
     completion_history::apply_pending_history_limit();
 
     if (config::execute_command) {
-        return read_exit_code_or(shell->execute_commands(config::cmd_to_execute));
+        const int status = shell->execute_commands(config::cmd_to_execute);
+        const bool recover = recover_interactive_input(status);
+        if ((!config::commands_from_stdin && !recover) || cjsh_env::exit_requested()) {
+            return read_exit_code_or(status);
+        }
+        config::execute_command = false;
+        if (recover) {
+            pipeline_status_utils::set_last_status_env(status);
+        }
+        return handle_non_interactive_mode({}, status);
     }
 
     return handle_non_interactive_mode(script_file);
@@ -246,7 +255,10 @@ int run_interactive_session(const std::string& script_file) {
     flags::warn_if_invoked_via_sh();
 
     shell->set_interactive_mode(true);
-    (void)cjsh_filesystem::initialize_cjsh_directories();
+    const bool editor_storage = config::dialect_policy().startup.interactive_editor_defaults;
+    if (editor_storage) {
+        (void)cjsh_filesystem::initialize_cjsh_directories();
+    }
 
     prompt::initialize_colors();
     if (!config::dialect_policy().variables.terminal_parameters) {
@@ -257,7 +269,7 @@ int run_interactive_session(const std::string& script_file) {
 
     // wait until interactive configuration has chosen the history path and enabled
     // features before creating storage. an exit from that configuration skips creation.
-    if (!cjsh_env::exit_requested()) {
+    if (editor_storage && !cjsh_env::exit_requested()) {
         cjsh_filesystem::initialize_history_storage();
     }
 
@@ -315,6 +327,7 @@ int run_cjsh(int argc, char* argv[]) {
     startup_begin_time() = std::chrono::steady_clock::now();
     cjsh_env::reset_shell_state();
 
+    flags::save_startup_arguments(argc, argv);
     const flags::ParseResult parse_result = flags::parse_arguments(argc, argv);
     if (parse_result.should_exit) {
         return parse_result.exit_code;
@@ -335,7 +348,22 @@ int run_cjsh(int argc, char* argv[]) {
     for (const int category : {LC_CTYPE, LC_COLLATE, LC_NUMERIC, LC_TIME}) {
         (void)std::setlocale(category, "");
     }
-    initialize_shell(argc, argv, parse_result);
+    if (const auto validate = config::active_profile().validate_environment) {
+        if (int status = validate()) {
+            return status;
+        }
+    }
+    initialize_shell(argv, parse_result);
+    if (const auto* jobs = config::active_profile().jobs;
+        jobs && jobs->terminal_warning && shell->is_job_control_enabled() &&
+        !SignalHandler::has_controlling_terminal()) {
+        (void)shell->set_job_control_enabled(false);
+        print_error({ErrorType::UNKNOWN_ERROR,
+                     ErrorSeverity::WARNING,
+                     "monitor",
+                     jobs->terminal_warning,
+                     {}});
+    }
     process_startup_files();
 
     if (cjsh_env::exit_requested()) {

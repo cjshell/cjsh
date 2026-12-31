@@ -226,6 +226,7 @@ std::optional<TildePrefix> tilde_prefix(const syntax::Word& word, std::string_vi
 syntax::Word word_after_tilde_prefix(const syntax::Word& word, const TildePrefix& prefix);
 std::optional<std::string> tilde_home(std::string_view prefix, bool slash_follows = false);
 std::optional<std::string> tilde_home(const TildePrefix& prefix, std::string_view source);
+bool parameter_is_set(std::string_view name);
 void check_parameter_set(std::string_view name);
 
 inline bool scalar_special_parameter(std::string_view name) {
@@ -308,7 +309,9 @@ inline size_t count_lines(std::string_view source, size_t begin, size_t end) {
         ++count;
         ptr = static_cast<const char*>(nl) + 1;
     }
-    return count;
+    return count ? config::active_profile().diagnostics.lines(source.substr(begin, end - begin),
+                                                              count)
+                 : 0;
 }
 
 struct JoinedParameterSource {
@@ -359,6 +362,36 @@ inline std::string_view background_terminator(const syntax::ListItem& item,
         }
     }
     return {};
+}
+
+inline bool only_trailing_comments(std::string_view text) {
+    size_t pos = 0;
+    while ((pos = text.find_first_not_of(" \t\n", pos)) != text.npos) {
+        if (text[pos] != '#') {
+            return false;
+        }
+        pos = text.find('\n', pos);
+        if (pos == text.npos) {
+            break;
+        }
+    }
+    return true;
+}
+
+inline bool pipeline_has_process_substitution(const syntax::Pipeline& pipeline) {
+    for (const auto& command : pipeline.commands) {
+        if (std::any_of(command.assignments.begin(), command.assignments.end(),
+                        word_has_process_substitution) ||
+            std::any_of(command.words.begin(), command.words.end(),
+                        word_has_process_substitution) ||
+            std::any_of(command.redirections.begin(), command.redirections.end(),
+                        [](const syntax::Redirection& redirection) {
+                            return word_has_process_substitution(redirection.target);
+                        })) {
+            return true;
+        }
+    }
+    return false;
 }
 
 }  // namespace cjsh::tree_detail

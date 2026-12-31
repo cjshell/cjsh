@@ -190,7 +190,7 @@ jobs:
         run: python3 -m unittest discover -s tests/tooling -p 'test_*.py' -v
 
       - name: Configure compilation database
-        run: cmake --preset release
+        run: cmake --preset release -DCJSH_DIALECTS=all
 
       - name: Check formatting and static analysis
         run: |
@@ -370,7 +370,7 @@ jobs:
       - name: Configure
         env:
           CONFORMANCE_LOCALE: ${{ matrix.locale }}
-        run: cmake --preset release -DCJSH_CONFORMANCE_LOCALE="$CONFORMANCE_LOCALE"
+        run: cmake --preset release -DCJSH_DIALECTS=all -DCJSH_CONFORMANCE_LOCALE="$CONFORMANCE_LOCALE"
 
       - name: Build
         run: cmake --build --preset release --parallel
@@ -403,6 +403,12 @@ jobs:
             fi
             printf '```\n'
           } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Compare dialects with reference shells without sanitizers
+        if: matrix.dialect == 'native'
+        env:
+          CJSH_REQUIRE_DIALECT_REFERENCES: '1'
+        run: ctest --preset release --parallel 2 -R '\.differential(\.|$)' --output-on-failure
 
   # Static names let GitHub report skipped required checks without a runner.
   build-macos:
@@ -714,7 +720,7 @@ jobs:
         run: |
           # Older macOS headers lack this command. Exercise the fallback in this build.
           printf '#include <fcntl.h>\n#undef F_DUPFD_CLOEXEC\n' > "$RUNNER_TEMP/legacy-fcntl.h"
-          cmake --preset minimal -DCMAKE_CXX_FLAGS="-include $RUNNER_TEMP/legacy-fcntl.h"
+          cmake --preset minimal -DCJSH_DIALECTS=all -DCMAKE_CXX_FLAGS="-include $RUNNER_TEMP/legacy-fcntl.h"
 
       - name: Build
         run: cmake --build --preset minimal --parallel

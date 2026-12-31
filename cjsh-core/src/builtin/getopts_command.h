@@ -29,10 +29,44 @@
 #ifndef CJSH_CORE_SRC_BUILTIN_GETOPTS_COMMAND_H
 #define CJSH_CORE_SRC_BUILTIN_GETOPTS_COMMAND_H
 
+#include <cstdint>
 #include <string>
 #include <vector>
 
 class Shell;
+
+namespace flags {
+struct GetoptsCursor;
+}
+
+enum class GetoptsKind : std::uint8_t {
+    End,
+    Flag,
+    Argument,
+    Unknown,
+    Missing
+};
+
+struct GetoptsResult {
+    GetoptsKind kind;
+    std::string option;
+    std::string argument;
+};
+
+struct GetoptsRules {
+    enum class Advance : std::uint8_t {
+        GroupStart,
+        GroupEnd,
+        NextCall
+    };
+    Advance advance = Advance::GroupEnd;
+    bool plus_options = false;
+    bool colon_option = false;
+};
+
+// Read one option without assigning shell variables or printing diagnostics.
+GetoptsResult scan_getopts(const std::vector<std::string>& args, flags::GetoptsCursor& cursor,
+                           GetoptsRules rules);
 
 int getopts_command(const std::vector<std::string>& args, Shell* shell);
 

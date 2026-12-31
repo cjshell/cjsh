@@ -52,8 +52,8 @@ bool VariableManager::is_assignable_dynamic_scalar(std::string_view name) const 
 
 // unset removes the special meaning of LINENO, as in Bash and yash.
 bool VariableManager::is_line_number(std::string_view name) const {
-    return name == "LINENO" && unset_dynamic_scalars_.count(name) == 0 &&
-           !hides_special_parameter(name);
+    return name == "LINENO" && config::dialect_policy().variables.dynamic_lineno &&
+           unset_dynamic_scalars_.count(name) == 0 && !hides_special_parameter(name);
 }
 
 void VariableManager::enter_subshell() {

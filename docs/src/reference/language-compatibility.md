@@ -28,8 +28,9 @@
 
 # Language Compatibility Inventory
 
-The default build includes four dialects. Each uses the cjsh parser, executor, and builtins.
-A custom build can select a subset with the CMake setting `CJSH_DIALECTS`.
+Release builds include cjsh, POSIX, Bash, and Zsh by default. The Debug and coverage presets also include Dash.
+Set `CJSH_DIALECTS=all` when you configure a release build to include Dash.
+Use `CJSH_DIALECTS` to select a different subset.
 Run `cjsh --help` to see the available dialects. The shell rejects a name that the build omits.
 
 | Dialect | Run a script | When to use it |
@@ -37,6 +38,7 @@ Run `cjsh --help` to see the available dialects. The shell rejects a name that t
 | [Native (cjsh)](compatibility/cjsh.md) | `cjsh script.sh` | Use cjsh extensions such as arrays and `[[ … ]]`. |
 | [POSIX](compatibility/posix.md) | `cjsh --posix script.sh` | Check portable `sh` scripts with native extensions such as `[[ … ]]` disabled. |
 | [Bash (experimental)](compatibility/bash.md) | `cjsh --dialect bash script.sh` | Test scripts that use GNU Bash 5.3 features. |
+| [Dash (experimental)](compatibility/dash.md) | `cjsh --dialect dash script.sh` | Run scripts that use Dash 0.5.12 behavior, including inherited local values. |
 | [Zsh (experimental)](compatibility/zsh.md) | `cjsh --dialect zsh script.zsh` | Run scripts with Zsh word splitting, array indexes, and glob qualifiers. |
 
 Each dialect page documents its supported features, error rules, variable scope, and limits. cjsh does not claim POSIX certification or full compatibility with another shell.
@@ -117,13 +119,15 @@ It reports the average, standard deviation, and range for each cjsh binary it fi
 The [script tests](https://github.com/cjshell/cjsh/blob/master/tests/core/test_shell_dialect.py) check results from Zsh 5.9.
 The shared script cases cover command strings, files, standard input, `eval` operands, and sourced files.
 
-The invocation name `sh` selects `posix`. The names `bash` and `zsh` select the corresponding script dialect.
+The invocation name `sh` selects `posix`. The names `bash`, `dash`, and `zsh` select their corresponding dialects when the build includes them.
 An explicit `--dialect NAME` or `--posix` overrides the invocation name. The last selector wins.
+Use `cjshopt dialect --list` to print each compiled dialect name on a separate line.
+The list starts with the default dialect. Use `cjshopt dialect help` to see aliases such as `sh`.
 Use `cjshopt dialect status` to print the active dialect name.
 Use `cjshopt dialect NAME` to change the session dialect for subsequent commands. The switch preserves explicit options and reads no startup files.
 Subshells and command substitutions inherit the mode. Their changes stay local.
 
-All dialects initialize shell defaults such as `PWD`, `SHLVL`, and `IFS` even when the user ID has no account entry.
+All dialects initialize `PWD` and `IFS` even when the user ID has no account entry. Dash preserves an inherited `SHLVL` and leaves an absent one unset.
 In POSIX mode, cjsh also sets `POSIXLY_CORRECT` to `1`.
 
 Read the dedicated reference for each dialect:
@@ -131,6 +135,7 @@ Read the dedicated reference for each dialect:
 - [Native (cjsh)](compatibility/cjsh.md) — feature support table, syntax, builtins, error rules, `ERR` trap, and dynamic `local` scope.
 - [POSIX](compatibility/posix.md) — disabled extensions, POSIX.1-2024 rules, pre-parse aliases, and strict error handling.
 - [Bash](compatibility/bash.md) — GNU Bash 5.3 differences, `shopt` options, dynamic variables, and prompt tools.
+- [Dash](compatibility/dash.md) — inherited local values, options, syntax, and the tested version.
 - [Zsh](compatibility/zsh.md) — tested plugins, Zsh aliases, ZLE and completion, parameter flags, glob qualifiers, and `emulate`.
 
 ### Scoped and sticky dialects
@@ -160,7 +165,10 @@ cjshopt dialect bash {
 }
 ```
 
+Start the block with the literal words `cjshopt dialect`.
 Write a literal dialect name so the parser can use its grammar for the body.
+Place redirections after the closing brace. A leading assignment or redirection prevents the parser from recognizing the block.
+For a temporary assignment, use `tag=temporary cjshopt dialect eval posix 'echo "$tag"'`.
 The block runs in the current shell. Its variables and definitions remain available.
 The block returns the status of the last command, or zero for an empty block.
 Each nested block restores the enclosing dialect and sticky selection, including on `return`, `break`, or `continue`.
@@ -199,7 +207,7 @@ When the outer session invokes one later, cjsh enters its sticky dialect and res
 - After a scope enters or leaves POSIX mode, cjsh restores the caller's `POSIXLY_CORRECT` on return.
 - In `zsh`, a script can use `PIPESTATUS` as an ordinary variable. A scoped call that uses it for pipeline results restores the caller's variable.
 - When cjsh restores either variable, it preserves array keys, name references, numeric attributes, export settings, and readonly declarations.
-- Unstamped native hooks such as `chpwd` run in the session dialect even when a sticky `posix` or `bash` function calls `cd`.
+- Unstamped native hooks such as `chpwd` run in the session dialect even when a sticky `posix`, `dash`, or `bash` function calls `cd`.
 - A sticky Zsh function calls `chpwd` after a successful `cd` in any session. Use `cd -q` to skip it.
 - Assign a prompt variable outside a scope with sticky mode off (for example, `PS1='\S \p \g'`) to clear its dialect tag.
 

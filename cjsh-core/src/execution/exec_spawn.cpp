@@ -52,10 +52,12 @@
 #include <utility>
 #include <vector>
 
+#include "cjsh_filesystem.h"
 #include "dialect_redirections.h"
 #include "error_out.h"
 #include "exec_internal.h"
 #include "interpreter.h"
+#include "job_control.h"
 #include "parser.h"
 #include "read_command.h"
 #include "script_dispatch.h"
@@ -73,6 +75,26 @@ using cjsh_env::TemporaryEnvAssignmentScope;
 using exec_internal::g_command_not_found_handler_depth;
 
 namespace {
+
+bool open_pipeline_pipe(std::array<int, 2>& ends) {
+    if (pipe(ends.data()) == -1) {
+        return false;
+    }
+    // Closing the original pipe ends must leave the stage's standard descriptors intact.
+    // Mark pipe ends close-on-exec so posix_spawn stages inherit only dup2 targets.
+    for (int& fd : ends) {
+        if (fd <= STDERR_FILENO) {
+            const int moved = cjsh_filesystem::dup_cloexec(fd, STDERR_FILENO + 1);
+            if (moved == -1) {
+                return false;
+            }
+            cjsh_filesystem::safe_close(std::exchange(fd, moved));
+        } else if (cjsh_filesystem::set_close_on_exec(fd).is_error()) {
+            return false;
+        }
+    }
+    return true;
+}
 
 bool special_handlers_enabled() {
     return !config::minimal_mode && !config::secure_mode && !config::is_posix_mode();
@@ -158,12 +180,33 @@ bool path_holds_file(const std::string& name) {
 
 bool descriptor_available(int fd) {
     const int flags = fcntl(fd, F_GETFD);
-    return flags >= 0;
+    return flags >= 0 && !cjsh_filesystem::PrivateFd::contains(fd);
 }
 
 }  // namespace
 
 namespace exec_internal {
+
+size_t PipelineDescriptors::prepare_stage(size_t stage) const {
+    const bool incremental = config::dialect_policy().execution.incremental_pipes;
+    if (!incremental && stage > 0) {
+        return 0;
+    }
+    if (stage > 0) {
+        // Only the reader for this stage still belongs to the parent.
+        cjsh_filesystem::safe_close(std::exchange(pipes[stage - 1][1], -1));
+        if (stage > 1) {
+            cjsh_filesystem::safe_close(std::exchange(pipes[stage - 2][0], -1));
+        }
+    }
+    const size_t end = incremental ? std::min(stage + 1, pipes.size()) : pipes.size();
+    for (size_t i = stage; i < end; ++i) {
+        if (!open_pipeline_pipe(pipes[i])) {
+            return i + 1;
+        }
+    }
+    return 0;
+}
 
 pid_t fork_command_child(bool background) {
     // a signal can arrive before fork finishes restoring the child's runtime.
@@ -195,8 +238,12 @@ pid_t fork_command_child(bool background) {
 // classify exec failure in the child using errno captured before diagnostics.
 // explicit missing paths are file errors; bare names may use the native handler.
 // all paths terminate here instead of returning into parent-side launch logic.
-[[noreturn]] void report_exec_failure(const std::vector<std::string>& args, int saved_errno) {
+[[noreturn]] void report_exec_failure(const std::vector<std::string>& args, int saved_errno,
+                                      std::optional<std::string_view> search_path) {
     const std::string command_name = args.empty() ? std::string{} : args[0];
+    if (const auto report = config::active_profile().diagnostics.command_failure) {
+        _exit(report(command_name, saved_errno, false, search_path));
+    }
 
     // A directory of PATH with the name of the command is not a command. The search gives
     // "not found" for it, as in Bash and yash.
@@ -275,6 +322,10 @@ pid_t spawn_external_command_with_actions(
     const std::vector<CommandRedirection>& redirections,
     const std::vector<std::array<int, 2>>* forbidden_dup_pipes, bool separate_process_group) {
     if (config::dialect_policy().execution.argv0 && std::getenv("ARGV0") != nullptr) {
+        return -1;
+    }
+    if (!redirections.empty() && config::dialect_policy().execution.incremental_redirections) {
+        // File actions cannot save descriptors after each successful open.
         return -1;
     }
     if (uses_multiple_redirections() && !redirections.empty() &&
@@ -446,7 +497,12 @@ pid_t spawn_external_command_with_actions(
         }
     }
 
+    JobManager::instance().prepare_job_slot();
     read_command_flush_buffer();
+    // The child must apply user redirects before it selects aliases of the input.
+    if (script_input_needs_binding()) {
+        return -1;
+    }
     auto argv = cjsh_env::build_exec_argv(args);
     posix_spawnattr_t attributes;
     if (posix_spawnattr_init(&attributes) != 0) {
@@ -521,6 +577,9 @@ pid_t spawn_external_command_with_actions(
 
 [[noreturn]] void exec_external_child(const std::vector<std::string>& args,
                                       const char* cached_path) {
+    if (!share_script_input()) {
+        child_exit_with_error(ErrorType::RUNTIME_ERROR, "", "cannot share standard input", 1);
+    }
     script_dispatch::exec_command_file(args, cached_path);
     int saved_errno = errno;
     // As in bash, a script whose interpreter does not exist is found but cannot start.

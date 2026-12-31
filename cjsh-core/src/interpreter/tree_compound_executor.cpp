@@ -42,6 +42,7 @@
 #include <vector>
 
 #include "arithmetic_evaluator.h"
+#include "cjsh_filesystem.h"
 #include "control_flow.h"
 #include "coproc_command.h"
 #include "dialect_syntax.h"
@@ -845,8 +846,9 @@ int ShellScriptInterpreter::execute_compound(const syntax::Command& command,
                 if (item.terminator == ";;&") {
                     own_subject();
                 }
-                if (item.body && compound_tail == TailContext::ZshCommand &&
-                    item.terminator != ";&" && item.terminator != ";;&") {
+                if (item.body && item.terminator != ";&" && item.terminator != ";;&" &&
+                    (compound_tail == TailContext::ZshCommand ||
+                     config::dialect_policy().execution.reuse_tail_subshell)) {
                     tail_context_ = compound_tail;
                 }
                 status = item.body ? run(*item.body) : 0;
@@ -895,7 +897,7 @@ int ShellScriptInterpreter::execute_compound(const syntax::Command& command,
             list.items.back().and_or.pipelines.back().commands.push_back(body);
             shift_spans(list, begin);
             definition->tree_list = std::make_shared<const syntax::List>(std::move(list));
-            if (config::active_profile().options) {
+            if (config::supports(config::DialectFeature::EmulationOptions)) {
                 definition->emulation = shell->dialect_state.options.sticky;
             }
             definition->header_lines = count_lines(source, command.span.begin, begin);
@@ -922,6 +924,9 @@ int ShellScriptInterpreter::execute_compound(const syntax::Command& command,
             }
             for (const auto& name : names) {
                 functions[name] = definition;
+                if (config::dialect_policy().execution.functions_replace_hash) {
+                    (void)cjsh_filesystem::remove_path_hash_entry(name);
+                }
                 if (exported_function_manager_is(name) ||
                     (config::dialect_policy().execution.allexport_functions &&
                      shell->get_shell_option(ShellOption::Allexport))) {

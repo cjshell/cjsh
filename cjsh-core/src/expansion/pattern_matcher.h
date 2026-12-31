@@ -45,6 +45,7 @@ class PatternMatcher {
     PatternMatcher(PatternMatcher&&) = default;
     PatternMatcher& operator=(PatternMatcher&&) = default;
 
+    static bool negates_bracket(char first);
     static bool can_match_substitution(const std::string& pattern);
     struct Captures {
         bool whole = false;

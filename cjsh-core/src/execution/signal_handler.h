@@ -152,7 +152,8 @@ class SignalHandler {
     static void enter_subshell();
 
     static void set_signal_disposition(int signum, SignalDisposition disp);
-    static void ignore_signal(int signum);
+    static void ignore_signal(int signum, bool inherited = false);
+    static void monitor_changed(bool enabled);
     static void restore_signal_disposition(int signum, const struct sigaction& action);
     static bool inherited_ignored(int signum);
     static bool child_ignored(int signum);
@@ -164,6 +165,8 @@ class SignalHandler {
    private:
     void signal_unblock_all();
     friend void reset_child_signals();
+    friend class ExecSignalGuard;
+    static bool remember_disposition(int signum);
     static void observe_signal(int signum);
     static void unobserve_signal(int signum);
     static bool is_signal_observed(int signum);

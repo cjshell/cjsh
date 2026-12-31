@@ -51,7 +51,7 @@ std::string decode_zsh_prompt(std::string text, bool use_options);
 
 namespace config {
 
-void append_zsh_message(std::ostream& out, const ErrorInfo& error, std::string_view source,
+bool append_zsh_message(std::ostream& out, const ErrorInfo& error, std::string_view source,
                         size_t line);
 void store_zsh_match(VariableManager& variables, const std::vector<std::string>& captures,
                      const std::string& text, size_t begin, size_t end);
@@ -150,7 +150,7 @@ constexpr DialectProfile zsh_profile(DialectProfile profile) {
     policy.execution.tail_exec_groups = true;
     policy.execution.trace_redirections = true;
     policy.execution.try_blocks = true;
-    policy.execution.validate_descriptors = true;
+    policy.execution.validate_descriptors = DescriptorValidation::All;
     policy.expansion.array_conditions = true;
     policy.expansion.default_word_split = false;
     policy.expansion.equals_expansion = true;
@@ -165,7 +165,7 @@ constexpr DialectProfile zsh_profile(DialectProfile profile) {
     policy.expansion.nul_ifs = true;
     policy.expansion.qualified_globs = true;
     policy.expansion.retain_empty_fields = true;
-    policy.expansion.retain_nul = true;
+    policy.expansion.substitution_nul = SubstitutionNul::Retain;
     policy.startup.home_from_passwd = true;
     policy.variables.dense_arrays = true;
     policy.variables.dynamic_random = true;
@@ -176,12 +176,13 @@ constexpr DialectProfile zsh_profile(DialectProfile profile) {
     policy.variables.supplies_pipestatus = false;
     policy.variables.terminal_parameters = true;
     policy.variables.typeset_attributes = true;
+    policy.variables.keep_local_shadow = true;
     profile.regex.store_match = store_zsh_match;
     profile.regex.case_option = ShellOption::CaseMatch;
     profile.regex.expand_tilde = false;
     profile.regex.literal_quotes = false;
     profile.regex.error_status = 1;
-    profile.format_error = append_zsh_message;
+    profile.diagnostics.header = append_zsh_message;
 
     auto& grammar = profile.grammar;
     grammar.background_separator = true;
@@ -191,6 +192,7 @@ constexpr DialectProfile zsh_profile(DialectProfile profile) {
     grammar.zsh_groups = true;
     grammar.zsh_background = true;
     grammar.zsh_functions = true;
+    grammar.simple_function_body = true;
     grammar.parameter_syntax = &zsh_parameter_syntax;
     grammar.zsh_assignments = true;
     grammar.pattern_syntax = &zsh_pattern_syntax;

@@ -11024,9 +11024,10 @@ SCRIPT_CASES = {
 }
 
 
-def runtime(cjsh, check):
-    dialects = {"cjsh": "cjsh", "posix": "posix", "sh": "posix", "bash": "bash",
-                "zsh": "zsh"}
+def runtime(cjsh, check, configured):
+    modules = Path(__file__).resolve().parents[2] / "cjsh-core/src/dialect/modules"
+    if not configured:
+        configured = run(cjsh, ["--no-config"], "cjshopt dialect --list")[1].splitlines()
 
     def native(name, script, stdout, status=0, flags=()):
         result = run(cjsh, ["--no-config", *flags], script)
@@ -11348,6 +11349,21 @@ g'''
                 check(f"Zsh reference readonly partner {protected} in {source}",
                       (code, out, protected in err), (expected, "", True))
     usage = run(cjsh, ["--no-config"], "cjshopt dialect --help")[1].splitlines()
+    # Resolve each extra selector. Each alias follows its primary selector in both help lists.
+    selectors = usage[0].split("<", 1)[1].split(">", 1)[0].split("|")
+    check("configured dialects", [s for s in selectors if s in configured], configured)
+    dialects = {}
+    for selector in selectors:
+        if selector in configured:
+            dialects[selector] = selector
+            continue
+        status, text, errors = run(cjsh, ["--no-config", "--dialect", selector],
+                                   "cjshopt dialect status")
+        primary = text.strip()
+        check("registered alias " + selector,
+              (status, errors, primary in configured, list(dialects)[-1:]), (0, "", True, [primary]))
+        dialects[selector] = primary
+    check("POSIX alias", dialects.get("sh"), "posix")
     check("runtime dialects", [line.strip() for line in usage[:3]],
           [f"Usage: cjshopt dialect <{'|'.join(dialects)}> [--sticky]",
            "cjshopt dialect <dialect> { COMMANDS; }", "cjshopt dialect status"])
@@ -11358,7 +11374,10 @@ g'''
     choices[-1] = "or " + choices[-1]
     check("startup dialects", [line.split("NAME")[-1].strip() for line in help_text.splitlines()
                                if "--dialect NAME" in line], ["Select " + ", ".join(choices)])
-    for name in ("dash", "ksh93", "typo"):
+    invalid = {"missing-dialect", "dash", "ksh93", "typo"}
+    invalid.update(path.name for path in modules.iterdir()
+                   if (path / f"{path.name}_dialect.h").is_file() and path.name not in configured)
+    for name in sorted(invalid):
         if name in dialects:
             continue
         for args in (["--dialect", name], ["--dialect=" + name]):
@@ -11539,11 +11558,13 @@ g'''
         native(dialect + " -e", 'false; echo bad', "", 1, (*flags, "-e"))
         native(dialect + " -C", 'echo one > artifact; echo two > artifact; cat artifact', "one\n", flags=(*flags, "-C"))
         native(dialect + " -v", 'echo yes', "yes\n", flags=(*flags, "-v"))
-        native(dialect + " -h", 'echo yes', "yes\n", flags=(*flags, "-h"))
+        if dialect in {"cjsh", "posix", "sh", "bash", "zsh"}:
+            native(dialect + " -h", 'echo yes', "yes\n", flags=(*flags, "-h"))
         native(dialect + " +i cancels -i", 'case $- in *i*) exit 1;; esac', "", flags=(*flags, "-i", "+i"))
     native("invocation shopt", 'shopt -q globstar', "", flags=("-O", "globstar"))
     native("command payload is data", 'printf "%s\\n" --bash', "--bash\n")
-    for dialect in dialects:
+    # These four dialects read a line at a time. Buffered profiles test their own input policy.
+    for dialect in ("cjsh", "posix", "sh", "bash", "zsh"):
         result = run(cjsh, ["--no-config", "--dialect", dialect],
                      'read -r value\ninput line\nprintf "%s\\n" "$value"\n', "stdin", ("-s",))
         check(dialect + " stdin shares read input", result[:2], (0, "input line\n"))
@@ -12155,7 +12176,7 @@ g'''
     native("Zsh glob qualifiers", ': > a; : > b; chmod +x b; print -l -- *(.) *(/) *(*)', "a\nb\nnested\nb\n", flags=zsh)
     for target, canonical in dialects.items():
         probe = 'cjshopt dialect status; echo "${POSIXLY_CORRECT-unset}"'
-        if canonical != "posix":
+        if canonical in {"cjsh", "bash", "zsh"}:
             probe += "; cjshopt smart-cd status"
             if canonical == "zsh":
                 probe += '; whence print; command -v shopt; echo "$?"'
@@ -12529,6 +12550,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("cjsh", type=Path)
     parser.add_argument("group", nargs="?", choices=("runtime", *sources))
+    parser.add_argument("dialects", nargs="*")
     args = parser.parse_args()
     cjsh = str(args.cjsh.resolve())
     failures = total = 0
@@ -12541,7 +12563,7 @@ def main():
             print(f"FAIL {name}: {actual!r}; expected {expected!r}")
 
     if args.group in (None, "runtime"):
-        runtime(cjsh, check)
+        runtime(cjsh, check, args.dialects)
     if args.group is not None:
         sources = () if args.group == "runtime" else (args.group,)
 

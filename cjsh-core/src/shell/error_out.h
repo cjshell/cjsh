@@ -72,12 +72,24 @@ struct ErrorInfo {
     static ErrorSeverity get_default_severity(ErrorType type);
 };
 
+namespace syntax {
+struct Command;
+class SyntaxError;
+}  // namespace syntax
+
 class ActiveLineScope {
    public:
-    explicit ActiveLineScope(size_t line, std::string_view source = {}, size_t offset = 0)
-        : previous_(active_location_), line_(line), source_(source), offset_(offset) {
+    explicit ActiveLineScope(size_t line, std::string_view source = {}, size_t offset = 0,
+                             size_t source_line = 0)
+        : previous_(active_location_),
+          line_(line),
+          source_line_(source_line ? source_line : line),
+          source_(source),
+          offset_(offset) {
         active_location_ = this;
     }
+    ActiveLineScope(size_t line, std::string_view source, size_t offset,
+                    const syntax::Command* command);
     ~ActiveLineScope() {
         active_location_ = previous_;
     }
@@ -88,15 +100,22 @@ class ActiveLineScope {
         return active_location_ != nullptr ? active_location_->line_ : 0;
     }
     static size_t line_at(std::string_view source, size_t offset);
+    static size_t command_line(size_t line, std::string_view source, size_t offset,
+                               const syntax::Command* command);
 
    private:
     static const ActiveLineScope* active_location_;
     const ActiveLineScope* previous_;
     size_t line_;
+    size_t source_line_;  // Nested substitutions count from the source offset.
     std::string_view source_;
     size_t offset_;
 };
 
+std::string script_syntax_message(const syntax::SyntaxError& error, std::string_view source,
+                                  size_t base, size_t first_line, const std::string& path);
+bool print_dialect_syntax_error(const syntax::SyntaxError& error, std::string_view source,
+                                size_t base = 0, size_t first_line = 0);
 void print_error(const ErrorInfo& error);
 void print_error_errno(const ErrorInfo& error);
 

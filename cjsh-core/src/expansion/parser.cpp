@@ -69,7 +69,8 @@ size_t Command::collect_env_assignments(
 // Preserve every redirection in source order.
 void Command::add_redirection(CommandRedirectionType type, std::string value, int fd,
                               int target_fd) {
-    redirection_order.push_back(CommandRedirection{type, fd, target_fd, std::move(value)});
+    redirection_order.push_back(
+        CommandRedirection{type, fd, target_fd, std::move(value), false, {}});
 }
 
 int CommandRedirection::destination_fd() const {
@@ -449,6 +450,9 @@ const std::string* AliasExpander::word(std::string_view raw, std::string* name) 
             break;
         default:
             break;
+    }
+    if (by_position && rules_.reserve_clause_keywords && at != Slot::Command) {
+        reserved = reserved || syntax::is_reserved_word(*name, rules_);
     }
     if ((zsh_ || (!quoted && !reserved)) && (by_position || checked)) {
         const auto alias = aliases_.find(*name);
@@ -951,9 +955,9 @@ std::string Parser::expand_aliases(const std::string& source, bool require_optio
         (require_option && shell && !shell->get_shell_option(ShellOption::ExpandAliases))) {
         return source;
     }
-    // The compatibility dialects read aliases in substitutions when the body runs.
-    return AliasExpander(aliases, syntax::current_grammar_rules(),
-                         config::dialect_policy().expansion.expand_command_aliases,
+    const bool substitutions =
+        config::dialect_policy().expansion.aliases != config::AliasExpansion::SeparateSubstitutions;
+    return AliasExpander(aliases, syntax::current_grammar_rules(), substitutions,
                          shell && config::dialect_policy().builtin.extended_aliases
                              ? &shell->dialect_state
                              : nullptr,

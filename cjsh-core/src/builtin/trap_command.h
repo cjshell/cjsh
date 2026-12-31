@@ -33,6 +33,7 @@
 #include <cstdint>
 #include <optional>
 #include <string>
+#include <utility>
 #include <vector>
 
 #include "shell_dialect.h"
@@ -86,6 +87,7 @@ void trap_manager_set_shell(Shell* shell);
 void trap_manager_execute_exit_trap();
 // True while a trap action runs.
 bool trap_manager_action_running();
+bool trap_manager_in_exit_trap();
 int trap_manager_execute_debug_trap();
 bool trap_manager_execute_err_trap(int status);
 void trap_manager_execute_return_trap(int status, bool from_source = false,
@@ -99,6 +101,13 @@ struct ScopedDebugTrapSuppression {
     ScopedDebugTrapSuppression& operator=(const ScopedDebugTrapSuppression&) = delete;
 };
 
+enum class TrapListing : std::uint8_t {
+    Inherited,
+    Active
+};
+std::vector<std::pair<int, std::string>> trap_manager_list_traps(
+    TrapListing listing = TrapListing::Inherited);
+void trap_manager_update(int signal, const std::string& action);
 int trap_command(const std::vector<std::string>& args);
 
 #endif  // CJSH_CORE_SRC_BUILTIN_TRAP_COMMAND_H

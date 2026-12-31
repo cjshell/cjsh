@@ -127,7 +127,7 @@ std::vector<std::string> read_array(const VariableManager&, std::string_view nam
     }
     if (config::is_command_trace_array(name)) {
         std::vector<std::string> result;
-        const auto& frames = shell->dialect_state.evaluations;
+        const auto& frames = shell->dialect_state.evaluations();
         for (auto it = frames.rbegin(); it != frames.rend(); ++it) {
             if (it->name.empty()) {
                 continue;
@@ -146,7 +146,7 @@ std::vector<std::string> read_array(const VariableManager&, std::string_view nam
     }
     if (name == "zsh_eval_context") {
         std::vector<std::string> result{config::execute_command ? "cmdarg" : "toplevel"};
-        for (const auto& frame : shell->dialect_state.evaluations) {
+        for (const auto& frame : shell->dialect_state.evaluations()) {
             result.emplace_back(frame.context);
         }
         return result;

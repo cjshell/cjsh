@@ -38,9 +38,17 @@ int fg_command(const std::vector<std::string>& args);
 int suspend_command(const std::vector<std::string>& args);
 int jobname_command(const std::vector<std::string>& args);
 int jobs_command(const std::vector<std::string>& args);
+// Return 1 for a delivery failure or 2 for an unknown job.
+int send_kill_target(int signal, const std::string& target, bool require_group = false);
 int kill_command(const std::vector<std::string>& args);
 // The numbered signal table of Bash, with five signals per line.
 std::string kill_signal_table_text();
-int wait_command(const std::vector<std::string>& args);
+struct WaitRules {
+    bool extended_options = true;
+    bool stop_on_invalid_job = false;
+    bool retain_completed = false;
+    bool last_known_status = false;
+};
+int wait_command(const std::vector<std::string>& args, WaitRules rules = {});
 
 #endif  // CJSH_CORE_SRC_BUILTIN_JOB_CONTROL_COMMANDS_H

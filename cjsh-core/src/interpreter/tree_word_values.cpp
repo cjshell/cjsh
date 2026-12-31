@@ -57,6 +57,7 @@
 #include "grammar_rules.h"
 #include "interpreter.h"
 #include "interpreter_error.h"
+#include "job_control.h"
 #include "numeric_utils.h"
 #include "parameter_utils.h"
 #include "parser.h"
@@ -242,6 +243,9 @@ std::optional<std::string> home_of_prefix(std::string_view prefix) {
         if (cjsh_env::shell_variable_is_set("HOME")) {
             return cjsh_env::get_shell_variable_value("HOME");
         }
+        if (config::dialect_policy().expansion.literal_home) {
+            return std::nullopt;
+        }
         const auto& home = cjsh_filesystem::g_user_home_path();
         return home.empty() ? std::nullopt : std::optional<std::string>(home.string());
     }
@@ -318,7 +322,7 @@ std::string join_array(const std::vector<std::string>& values, const ArrayFields
         space = plain || (by_quotes && !quoted);
     }
     const std::string ifs = cjsh_env::get_ifs_delimiters();
-    return string_utils::join_strings(values, space ? " " : string_utils::first_character(ifs));
+    return string_utils::join_strings(values, space ? " " : cjsh_env::ifs_separator(ifs));
 }
 
 std::vector<std::string> array_values(const VariableManager& variables, const ArrayFields& array) {
@@ -402,7 +406,8 @@ std::string here_document_body(std::string_view source, const syntax::HereDocume
         }
         body.append(line);
         // Bash also terminates the last body line at EOF unless a backslash escapes the newline.
-        if (backslashes % 2 == 0) {
+        if (backslashes % 2 == 0 &&
+            (has_newline || config::active_profile().grammar.terminate_here_line)) {
             body.push_back('\n');
         }
     }
@@ -537,7 +542,8 @@ syntax::Word word_after_tilde_prefix(const syntax::Word& word, const TildePrefix
 // POSIX.1-2024: before a slash, a home that ends with a slash loses that slash.
 std::optional<std::string> tilde_home(std::string_view prefix, bool slash_follows) {
     auto home = home_of_prefix(prefix);
-    if (home && slash_follows && config::is_posix_mode() && !home->empty() && home->back() == '/') {
+    if (home && slash_follows && config::is_posix_mode() &&
+        !config::dialect_policy().expansion.literal_home && !home->empty() && home->back() == '/') {
         home->pop_back();
     }
     return home;
@@ -555,13 +561,19 @@ std::string ShellScriptInterpreter::expand_substitutions(std::string text) {
     return text;
 }
 
-std::string ShellScriptInterpreter::expand_zsh_prompt(std::string text) {
+std::string ShellScriptInterpreter::expand_prompt_substitutions(std::string text, bool diagnose) {
     const auto saved = pending_assignment_exit_status;
     const pipeline_status_utils::ScopedStatus status;
     try {
         expand_here_document(text);
-    } catch (const std::runtime_error&) {
-        // Keep incomplete syntax visible while the user corrects the prompt.
+    } catch (const syntax::SyntaxError& error) {
+        if (diagnose) {
+            (void)print_dialect_syntax_error(error, text);
+        }
+    } catch (const std::runtime_error& error) {
+        if (diagnose) {
+            print_error({ErrorType::RUNTIME_ERROR, "", error.what(), {}});
+        }
     }
     pending_assignment_exit_status = saved;
     return text;
@@ -849,7 +861,8 @@ bool ShellScriptInterpreter::expand_parameter_value(
     if (array) {
         auto values = is_array_slice(array->operation) ? std::vector<std::string>{}
                                                        : array_values(variable_manager, *array);
-        const auto operand = apply_array_operation(part, source, quoted, *array, parameter, values);
+        const auto operand =
+            apply_array_operation(part, source, quoted, *array, parameter, values, true);
         out += operand ? expand_parameter_operand(part, source, quoted, *operand, emit_default)
                        : join_array(values, *array, quoted);
         return !parameter_expansion_failed();
@@ -988,7 +1001,10 @@ bool ShellScriptInterpreter::expand_value_part(const syntax::WordPart& part,
             const ExpandedAliasCopy copy(expanded_alias_source, source,
                                          backquote ? body_source : std::string_view());
             const size_t body_begin = backquote ? 0 : part.span.begin;
-            const size_t active_line = ActiveLineScope::line_at(source, part.span.begin);
+            const size_t active_line =
+                backquote && config::dialect_policy().expansion.backquote_line_reset
+                    ? 1
+                    : ActiveLineScope::line_at(source, part.span.begin);
             const std::string_view body_text = substitution_text(part, source);
             const SubstitutionRead body_read = substitution_read(*substitution->body, body_text);
             const auto run_body = [&] {
@@ -1004,6 +1020,8 @@ bool ShellScriptInterpreter::expand_value_part(const syntax::WordPart& part,
                 out += value;
                 return true;
             }
+            // A substitution can run inline even when the language requires a subshell.
+            JobManager::instance().prepare_job_slot();
             exec_utils::CommandOutput captured{"", -1, false, ""};
             const bool parsed = body_read == SubstitutionRead::Tree;
             if (parsed && try_input_redirection_substitution(*substitution->body, body_source,
@@ -1021,7 +1039,14 @@ bool ShellScriptInterpreter::expand_value_part(const syntax::WordPart& part,
                 captured = exec_utils::execute_with_stdout_capture(
                     [&] {
                         shell->set_shell_option(ShellOption::Verbose, false);
-                        if (config::dialect_policy().execution.clear_substitution_errexit &&
+                        const auto handling =
+                            config::dialect_policy().execution.substitution_errexit;
+                        using Mode = Shell::ErrexitScope::Mode;
+                        Shell::ErrexitScope errors(
+                            shell.get(), handling == config::SubstitutionErrexit::Independent
+                                             ? Mode::Independent
+                                             : Mode::Inherit);
+                        if (handling == config::SubstitutionErrexit::ClearUnlessRequested &&
                             !shell->get_shell_option(ShellOption::InheritErrexit)) {
                             shell->set_shell_option(ShellOption::Errexit, false);
                         }

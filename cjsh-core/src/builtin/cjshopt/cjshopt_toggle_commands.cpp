@@ -479,12 +479,14 @@ int dialect_command(const std::vector<std::string>& args) {
         "Usage: cjshopt dialect " + dialect_arguments(),
         "       cjshopt dialect <dialect> { COMMANDS; }",
         "       cjshopt dialect status",
+        "       cjshopt dialect --list",
         "       cjshopt dialect eval <dialect> [--] STRING [STRING ...]",
         "       cjshopt dialect source <dialect> [-p PATH] [--] FILE [ARG ...]",
         "       cjshopt dialect run <dialect> [--] COMMAND [ARG ...]",
         "       cjshopt dialect functions",
         "Examples:",
         "  cjshopt dialect status                         Show the active dialect",
+        "  cjshopt dialect --list                         List the compiled dialect names",
         "  cjshopt dialect " + example,
         "  cjshopt dialect " + example + " --sticky",
         "  cjshopt dialect " + example + " { . ./init.sh; }",
@@ -503,11 +505,17 @@ int dialect_command(const std::vector<std::string>& args) {
         }
         return 0;
     }
-    if (args[1] == "functions") {
+    if (args[1] == "--list" || args[1] == "functions") {
         if (args.size() != 2) {
             print_error({ErrorType::INVALID_ARGUMENT, "cjshopt dialect",
-                         "functions does not accept additional arguments", usage_lines});
+                         args[1] + " does not accept additional arguments", usage_lines});
             return 2;
+        }
+        if (args[1] == "--list") {
+            for (const auto& profile : config::dialects) {
+                std::cout << profile.name << '\n';
+            }
+            return 0;
         }
         if (shell && shell->get_interpreter()) {
             for (const auto& [name, dialect] :

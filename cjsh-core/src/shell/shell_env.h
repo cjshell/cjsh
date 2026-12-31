@@ -44,6 +44,9 @@ struct passwd;
 class Shell;
 
 namespace config {
+struct DialectProfile;
+// Return the ordinary global binding while the selected dialect supplies its own value.
+VariableManager::DialectBinding* hidden_dialect_binding(std::string_view name);
 enum class ExitConfirmationMode : std::uint8_t {
     Smart,
     Always,
@@ -148,12 +151,21 @@ std::string quote_trace_value(std::string_view value);
 std::string quote_backslash_value(std::string_view value);
 
 namespace detail {
-extern bool g_exit_flag;
+enum class ExitReason : std::uint8_t {
+    None,
+    Requested,
+    ScriptError
+};
+extern ExitReason g_exit_reason;
 extern std::uint64_t g_special_var_epoch;
 }  // namespace detail
 
 inline bool exit_requested() {
-    return detail::g_exit_flag;
+    return detail::g_exit_reason != detail::ExitReason::None;
+}
+
+inline bool script_error_requested() {
+    return detail::g_exit_reason == detail::ExitReason::ScriptError;
 }
 
 inline std::uint64_t special_var_epoch() {
@@ -196,6 +208,9 @@ void increment_command_sequence();
 
 void reset_shell_state();
 
+std::optional<std::string_view> find_path_assignment_override(
+    const std::vector<std::pair<std::string, std::string>>& env_assignments);
+
 struct PreparedCommand {
     std::vector<std::string> args;
     std::vector<std::pair<std::string, std::string>> assignments;
@@ -205,8 +220,8 @@ struct PreparedCommand {
     bool default_path = false;
     // The caller wrote the xtrace line. The `command` builtin sets this for the command it runs.
     bool traced = false;
-    // The command as the user gave it, for the jobs list. Empty when the caller has only words.
-    std::string job_text;
+    // A caller with only expanded words has no job text.
+    std::optional<std::string> job_text;
 
     void set_args(std::vector<std::string> words, size_t assignment_count);
     const std::vector<std::string>& original_args() const {
@@ -240,6 +255,8 @@ class TemporaryEnvAssignmentScope {
                      bool make_readonly);
     // The value that a new local variable gets from the prefix of the function call or builtin.
     static std::optional<std::string> value_for_local(const std::string& name);
+    // Return the export state before the first temporary assignment to the global binding.
+    static bool exported_before_prefix(const std::string& name, std::optional<bool> hidden_export);
     // Remove the innermost prefix assignment of NAME, which shows the previous variable again.
     static bool remove(const std::string& name);
 
@@ -251,14 +268,19 @@ class TemporaryEnvAssignmentScope {
         std::vector<VariableManager::HidingBinding> hiding;
         std::optional<std::string> kept_value;
         bool make_readonly = false;
+        bool exported = false;
+        bool readonly = false;
+        bool masked = false;
     };
     Backup* find(const std::string& name);
     void restore(Backup& backup);
+    void restore_visible(Backup& backup);
     void keep_after_restore(const Backup& backup) const;
     static size_t function_depth();
 
     Shell* shell_;
     bool mirror_process_env_ = true;
+    const config::DialectProfile& profile_;
     std::vector<Backup> backups_;
     std::vector<VariableManager::TiedPrefix> tied_backups_;
     size_t depth_ = 0;
@@ -268,6 +290,7 @@ class TemporaryEnvAssignmentScope {
 };
 
 bool is_valid_env_name(const std::string& name);
+std::string_view ifs_separator(std::string_view ifs);
 std::string get_ifs_delimiters();
 std::string_view get_ifs_delimiters_view(std::string& storage);
 size_t collect_env_assignments(const std::vector<std::string>& args,
@@ -298,6 +321,7 @@ class ReplacementShellLevel {
 // Bash ignores a NUL byte in the text of a script.
 void remove_null_bytes(std::string& text);
 
-int handle_non_interactive_mode(const std::string& script_file);
+bool recover_interactive_input(int status);
+int handle_non_interactive_mode(const std::string& script_file, int initial_status = 0);
 
 #endif  // CJSH_CORE_SRC_SHELL_SHELL_ENV_H

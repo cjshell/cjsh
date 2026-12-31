@@ -88,7 +88,14 @@ class ShellScriptInterpreter {
     bool failure_stops_shell(int status);
     // Expand shell substitutions without word splitting or pathname expansion.
     std::string expand_substitutions(std::string text);
-    std::string expand_zsh_prompt(std::string text);
+    // A complete command can end at the input boundary without a final newline.
+    size_t input_line() const {
+        return input_line_;
+    }
+    bool consume_input_eof() {
+        return std::exchange(input_eof_, false);
+    }
+    std::string expand_prompt_substitutions(std::string text, bool diagnose = false);
     std::string expand_subscript(std::string_view text, bool quoted);
     // Expand LINE as one word, as the Readline function shell-expand-line does in bash.
     // Characters outside quotes and expansions stay literal, so the commands and
@@ -206,7 +213,7 @@ class ShellScriptInterpreter {
     bool in_function_scope() const;
 
     bool in_function_call() const {
-        return in_function_scope();
+        return variable_manager.function_scope_depth() > command_scope_depth_;
     }
     size_t function_scope_depth() const {
         return variable_manager.function_scope_depth();
@@ -228,6 +235,28 @@ class ShellScriptInterpreter {
         std::string source;
         size_t call_line = 0;
     };
+    // Commands can own local declarations without becoming return targets.
+    class LocalScope {
+       public:
+        enum class Kind : std::uint8_t {
+            Command,
+            Function
+        };
+        LocalScope(ShellScriptInterpreter& owner, Kind kind);
+        ~LocalScope();
+        LocalScope(const LocalScope&) = delete;
+        LocalScope& operator=(const LocalScope&) = delete;
+        int finish(int status) const;
+
+       private:
+        friend class ShellScriptInterpreter;
+        ShellScriptInterpreter& owner_;
+        LocalScope* parent_;
+        Kind kind_;
+        std::string error_;
+    };
+
+    void defer_local_error(std::string message);
     void push_call_frame(std::string funcname, std::string source, size_t call_line) {
         call_stack_.push_back({std::move(funcname), std::move(source), call_line});
     }
@@ -258,6 +287,9 @@ class ShellScriptInterpreter {
     void clear_input_stop() {
         input_stop_depth = 0;
     }
+    // A regular builtin can convert a nested shell error to its own command status.
+    int recover_script_error(int status);
+    void clear_line_error();
     int stop_failed_expansion(int status = 1);
     // True after an error stopped the commands of the line.
     bool line_stopped() const {
@@ -430,7 +462,8 @@ class ShellScriptInterpreter {
                                                       std::string_view source, bool quoted,
                                                       const ArrayFields& array,
                                                       const IndirectParameter* parameter,
-                                                      std::vector<std::string>& values);
+                                                      std::vector<std::string>& values,
+                                                      bool scalar = false);
     void transform_array_fields(const syntax::WordPart& part, std::string_view source, bool quoted,
                                 const ArrayFields& array, const IndirectParameter* parameter,
                                 std::vector<std::string>& values);
@@ -498,6 +531,7 @@ class ShellScriptInterpreter {
     int stop_input(int status);
 
     Parser* parser = nullptr;
+    ParameterExpansionEvaluator& parameter_evaluator();
     std::unique_ptr<ParameterExpansionEvaluator> param_evaluator_;
     ParamExpandContext* active_param_context_ = nullptr;
     size_t source_depth = 0;
@@ -508,10 +542,15 @@ class ShellScriptInterpreter {
     size_t sourced_file_depth = 0;
     pid_t input_pid_ = 0;
     bool input_from_file_ = false;
+    size_t input_line_ = 0;
+    bool input_eof_ = false;
     size_t substitution_depth = 0;
     size_t alias_text_depth_ = 0;  // the levels of bodies that run from a text with an alias
     std::string error_source;
     std::vector<CallFrame> call_stack_;
+    LocalScope* local_scope_ = nullptr;
+    size_t command_scope_depth_ = 0;
+    size_t last_pipeline_line_ = 0;
     function_evaluator::FunctionMap functions;
     VariableManager variable_manager;
     int loop_depth = 0;

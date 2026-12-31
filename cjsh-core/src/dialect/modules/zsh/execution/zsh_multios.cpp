@@ -28,7 +28,6 @@
 
 #include "zsh_multios.h"
 
-#include <dirent.h>
 #include <signal.h>
 #include <sys/wait.h>
 #include <unistd.h>
@@ -45,37 +44,12 @@
 #include <vector>
 
 #include "cjsh_filesystem.h"
-#include "numeric_utils.h"
 #include "parser.h"
 #include "shell.h"
 #include "shell_dialect.h"
 #include "signal_handler.h"
 
 namespace {
-
-// An inherited pipe writer can keep another stage from ever receiving EOF.
-void close_unrelated(int pipe_fd, const std::vector<int>& files) {
-    const auto close_one = [&](int fd) {
-        if (fd != pipe_fd && std::find(files.begin(), files.end(), fd) == files.end()) {
-            (void)close(fd);
-        }
-    };
-    if (auto* directory = opendir("/dev/fd")) {
-        while (const auto* entry = readdir(directory)) {
-            int fd = -1;
-            if (numeric_utils::parse_int_strict(entry->d_name, fd) && fd >= 0 &&
-                fd != dirfd(directory)) {
-                close_one(fd);
-            }
-        }
-        (void)closedir(directory);
-        return;
-    }
-    const long limit = sysconf(_SC_OPEN_MAX);
-    for (int fd = 0; fd < limit; ++fd) {
-        close_one(fd);
-    }
-}
 
 bool copy_data(int input, const std::vector<int>& outputs) {
     std::array<char, 16384> bytes;
@@ -99,7 +73,7 @@ bool copy_data(int input, const std::vector<int>& outputs) {
 [[noreturn]] void relay_data(int channel, const std::vector<int>& files, bool input) {
     reset_child_signals();
     (void)signal(SIGPIPE, SIG_IGN);
-    close_unrelated(channel, files);
+    cjsh_filesystem::close_unrelated(channel, files);
     if (input) {
         const std::vector<int> destination{channel};
         for (const int file : files) {
@@ -273,7 +247,7 @@ void ZshMultios::supervise_child() {
         wait(true);
         throw std::runtime_error(std::strerror(error));
     }
-    close_unrelated(-1, {});
+    cjsh_filesystem::close_unrelated(-1, {});
     int status = 0;
     const bool finished = wait_for(pid, status, 0) == pid;
     wait();

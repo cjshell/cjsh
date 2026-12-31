@@ -29,11 +29,17 @@
 #ifndef CJSH_CORE_SRC_BUILTIN_COMMAND_COMMAND_H
 #define CJSH_CORE_SRC_BUILTIN_COMMAND_COMMAND_H
 
+#include <cstddef>
+#include <set>
 #include <string>
 #include <vector>
 
 class Shell;
 
-int command_command(const std::vector<std::string>& args, Shell* shell);
+using CommandDescriber = int(const std::vector<std::string>&, Shell*, size_t,
+                             const std::set<char>&);
+
+int command_command(const std::vector<std::string>& args, Shell* shell,
+                    CommandDescriber* describe = nullptr);
 
 #endif  // CJSH_CORE_SRC_BUILTIN_COMMAND_COMMAND_H

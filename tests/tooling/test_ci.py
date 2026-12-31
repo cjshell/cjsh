@@ -46,6 +46,15 @@ class WorkflowTests(unittest.TestCase):
         for tool in ("clang-format-23", "clang-tidy-23"):
             self.assertIn(tool, lint)
 
+    def test_uninstrumented_dialect_comparisons(self):
+        ci = (ROOT / ".github/workflows/ci.yml").read_text()
+        conformance = ci.split("\n  conformance:\n")[1].split("\n  build-macos:")[0]
+        self.assertIn("runner: [ubuntu-24.04]", conformance)
+        self.assertIn("cmake --preset release -DCJSH_DIALECTS=all", conformance)
+        self.assertIn("CJSH_REQUIRE_DIALECT_REFERENCES: '1'", conformance)
+        self.assertIn(r"-R '\.differential(\.|$)'", conformance)
+        self.assertIn("cmake --preset minimal -DCJSH_DIALECTS=all", ci)
+
     def test_compiler_cache_and_conformance_caching(self):
         action = (ROOT / ".github/actions/ccache/action.yml").read_text(encoding="utf-8")
         for needle in (

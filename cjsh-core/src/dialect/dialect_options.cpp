@@ -33,6 +33,7 @@
 #include <memory>
 #include <optional>
 #include <string>
+#include <utility>
 
 #include "shell.h"
 #include "shell_dialect.h"
@@ -191,11 +192,34 @@ std::optional<ShellOption> parse_shell_option_short(char short_flag) {
     return std::nullopt;
 }
 
+void DialectOption::set(Shell& owner, bool enable) const {
+    const bool value = enable != inverted;
+    if (option == ShellOption::Count) {
+        owner.dialect_state.options.local_flags[{config::shell_dialect(), std::string(name)}] =
+            value;
+        return;
+    }
+    if (value && excludes != ShellOption::Count) {
+        owner.set_shell_option(excludes, false);
+    }
+    owner.set_shell_option(option, value);
+}
+
+bool DialectOption::enabled(const Shell& owner, bool fallback) const {
+    if (option != ShellOption::Count) {
+        return owner.get_shell_option(option) != inverted;
+    }
+    const auto& values = owner.dialect_state.options.local_flags;
+    const auto it = values.find({config::shell_dialect(), std::string(name)});
+    return it == values.end() ? fallback : it->second != inverted;
+}
+
 Shell::EmulationScope::EmulationScope(Shell& owner,
                                       const std::shared_ptr<const DialectEmulation>& sticky)
     : owner(owner),
       mapping(*config::active_profile().options),
       emulation(owner.dialect_state.options.emulation),
+      local_flags(owner.dialect_state.options.local_flags),
       previous(owner.dialect_state.options.sticky),
       values(owner.shell_options),
       explicit_values(owner.explicit_shell_options),
@@ -210,11 +234,15 @@ Shell::EmulationScope::~EmulationScope() {
     owner.dialect_state.options.sticky = previous;
     if (restore || owner.get_shell_option(ShellOption::LocalOptions)) {
         owner.dialect_state.options.emulation = emulation;
+        owner.dialect_state.options.local_flags = std::move(local_flags);
         const size_t vi = static_cast<size_t>(ShellOption::Vi);
         if (owner.shell_options[vi] != values[vi]) {
             owner.set_shell_option(ShellOption::Vi, values[vi]);
         }
         for (const auto& entry : mapping) {
+            if (entry.option == ShellOption::Count) {
+                continue;
+            }
             const size_t index = static_cast<size_t>(entry.option);
             if (entry.option == ShellOption::Monitor &&
                 owner.shell_options[index] != values[index]) {
@@ -235,4 +263,6 @@ Shell::EmulationScope::~EmulationScope() {
             owner.explicit_shell_options[index] = explicit_values[index];
         }
     }
+    // The function can select a dialect that exports option variables.
+    owner.sync_exported_options();
 }

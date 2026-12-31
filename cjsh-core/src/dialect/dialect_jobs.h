@@ -31,6 +31,11 @@
 
 #include <cstdint>
 #include <string>
+#include <string_view>
+
+namespace syntax {
+struct Command;
+}  // namespace syntax
 
 class JobManager;
 struct JobControlJob;
@@ -47,6 +52,16 @@ struct DialectJobs {
     void (*write)(const std::string& text);
     void (*started)(const JobControlJob&);
     void (*status)(const JobManager&, const JobControlJob&);
+    bool use_slots = false;
+    const char* terminal_warning = nullptr;
+    bool reuse_numbers = false;
+    bool inherit_parent_jobs = true;
+    bool notify_monitored_scripts = false;
+    bool reset_stop_signals = false;
+    bool trap_foreground_interrupt = false;
+    bool negate_in_background = false;
+    std::string (*command)(const syntax::Command&, std::string_view) = nullptr;
+    void (*report_signal)(int wait_status) = nullptr;
 };
 
 #endif  // CJSH_CORE_SRC_DIALECT_DIALECT_JOBS_H

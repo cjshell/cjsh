@@ -177,6 +177,7 @@ int mapfile_command(const std::vector<std::string>& args, Shell* shell) {
                     }
                     int parsed = 0;
                     if (!numeric_utils::parse_int_strict(val, parsed) || parsed < 0 ||
+                        cjsh_filesystem::PrivateFd::contains(parsed) ||
                         fcntl(parsed, F_GETFD) < 0) {
                         print_error({ErrorType::INVALID_ARGUMENT,
                                      command_name,
@@ -264,15 +265,19 @@ int mapfile_command(const std::vector<std::string>& args, Shell* shell) {
     std::string record;
     // The read builtin can hold buffered bytes of this descriptor. Return them first.
     read_command_flush_buffer();
-    struct stat input_stat{};
-    const bool seekable = fstat(input_fd, &input_stat) == 0 && S_ISREG(input_stat.st_mode) &&
-                          lseek(input_fd, 0, SEEK_CUR) >= 0;
+    const int requested_fd = input_fd;
     char buffer[8192];
-    // Bytes read past an early stop must stay available to the next reader. Only a
-    // seekable file can return them, so other inputs read one byte when mapfile can stop
-    // early or a callback can read the same descriptor.
-    const size_t chunk_size =
-        (seekable || (max_count == 0 && callback.empty())) ? sizeof(buffer) : 1;
+    bool seekable = false;
+    size_t chunk_size = 1;
+    const auto refresh_input = [&] {
+        input_fd = script_input_fd(requested_fd);
+        struct stat input_stat{};
+        seekable = fstat(input_fd, &input_stat) == 0 && S_ISREG(input_stat.st_mode) &&
+                   lseek(input_fd, 0, SEEK_CUR) >= 0;
+        // Leave unread bytes available when a callback reads or replaces the descriptor.
+        chunk_size = (seekable || (max_count == 0 && callback.empty())) ? sizeof(buffer) : 1;
+    };
+    refresh_input();
     const InputWait input;
     size_t pos = 0;
     size_t len = 0;
@@ -303,6 +308,7 @@ int mapfile_command(const std::vector<std::string>& args, Shell* shell) {
             (void)shell->execute(cb_cmd);
             // A read builtin in the callback can buffer bytes that mapfile must read next.
             read_command_flush_buffer();
+            refresh_input();
         }
         const std::string target_elem = target_name + "[" + std::to_string(next_index) + "]";
         if (!variables.assign_variable(target_elem, record, false)) {
@@ -319,6 +325,9 @@ int mapfile_command(const std::vector<std::string>& args, Shell* shell) {
             break;
         }
         if (pos == len) {
+            if (input_fd != requested_fd) {
+                refresh_input();
+            }
             const ssize_t n = seekable ? read(input_fd, buffer, chunk_size)
                                        : input.read(input_fd, buffer, chunk_size);
             if (n < 0) {

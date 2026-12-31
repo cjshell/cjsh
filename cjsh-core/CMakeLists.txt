@@ -36,7 +36,7 @@ file(
     "${CMAKE_CURRENT_SOURCE_DIR}/src/*.h"
 )
 
-set(CJSH_DIALECTS "all" CACHE STRING "Build all dialects or a semicolon-separated list of dialect names")
+set(CJSH_DIALECTS "AUTO" CACHE STRING "Select AUTO, all, or a semicolon-separated list of dialect names")
 include("${PROJECT_SOURCE_DIR}/cmake/CJSHDialects.cmake")
 set(dialect_inputs ${CJSH_ALL_CPP} ${CJSH_ALL_HEADERS})
 cjsh_select_dialects()
@@ -46,6 +46,8 @@ set(CJSH_ENABLED_DIALECTS "${CJSH_ENABLED_DIALECTS}" PARENT_SCOPE)
 
 set(CJSH_MAIN_SOURCE "${CMAKE_CURRENT_SOURCE_DIR}/src/cjsh.cpp")
 set(CJSH_CORE_SOURCES ${CJSH_ALL_CPP})
+# The tests directory builds each module test as a separate executable.
+list(FILTER CJSH_CORE_SOURCES EXCLUDE REGEX "/src/dialect/modules/[^/]+/test_[^/]+[.]cpp$")
 list(REMOVE_ITEM CJSH_CORE_SOURCES "${CJSH_MAIN_SOURCE}")
 
 set(CJSH_INCLUDE_DIRS "${CMAKE_CURRENT_SOURCE_DIR}/src" "${CMAKE_CURRENT_BINARY_DIR}/include")

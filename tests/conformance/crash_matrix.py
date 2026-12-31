@@ -98,7 +98,7 @@ def main():
     known = {l.rstrip('\n') for l in open(known_path) if l.strip() and not l.startswith('#')}
     os.makedirs(work, exist_ok=True)
     jobs = [(m, t) for m in MODES for t in cases()]
-    with cf.ThreadPoolExecutor(max_workers=4) as ex:
+    with cf.ThreadPoolExecutor(max_workers=int(os.environ.get('JOBS', '4'))) as ex:
         results = list(ex.map(lambda ij: run(cjsh, ij[1][0], ij[1][1], ij[0], work), enumerate(jobs)))
     bad, crashing = 0, 0
     for (mode, text), result in zip(jobs, results):

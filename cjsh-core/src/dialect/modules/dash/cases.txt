@@ -1,0 +1,278 @@
+=== Inherit the visible value and restore it after a call
+v=outer
+f() {
+    local v
+    printf '<%s>\n' "$v"
+    v=inner
+}
+f
+printf '<%s>\n' "$v"
+--- 0
+<outer>
+<outer>
+=== Nonmatching patterns and escaped wildcards
+printf '<%s>\n' no-match-* \* "?"
+--- 0
+<no-match-*>
+<*>
+<?>
+=== Assignments and temporary environment
+v=outer
+v=inner printenv v
+echo "$v"
+v=changed :
+echo "$v"
+--- 0
+inner
+outer
+changed
+=== Function prefix and dynamic scope
+v=outer
+g() { echo "$v"; v=changed; }
+f() { local v; g; echo "$v:$#:$1"; }
+v=temporary f param
+echo "$v"
+--- 0
+temporary
+changed:1:param
+outer
+=== Function positional parameters
+set -- original
+f() { shift; printf '%s:%s\n' "$#" "$1"; return 3; }
+f first second; echo "$?:$1"
+--- 0
+1:second
+3:original
+=== Subshell and command substitution
+v=outer
+( v=inner; echo "$v"; exit 9 )
+echo "$?:$v"
+v=$(printf 'a\n\n'; exit 4)
+echo "$?:<$v>"
+--- 0
+inner
+9:outer
+4:<a>
+=== IFS and empty fields
+IFS=:
+v=:a::b:
+printf '<%s>\n' $v
+printf '<%s>\n' "$v"
+--- 0
+<>
+<a>
+<>
+<b>
+<:a::b:>
+=== Split only expansion results
+IFS=:
+v=x:y
+printf '<%s>\n' a:b:$v:c:d
+--- 0
+<a:b:x>
+<y:c:d>
+=== Quoted positional fields
+set -- 'a b' '' '*'
+printf '<%s>\n' pre"$@"post
+IFS=:
+printf '<%s>\n' "$*"
+--- 0
+<prea b>
+<>
+<*post>
+<a b::*>
+=== Parameter operators
+unset a
+b=
+printf '%s\n' "${a-d}:${b-d}:${b:-d}:${b+x}:${b:+x}:${a:=yes}:$a"
+v=ab.ab.cd
+echo "${#v}:${v%.*}:${v%%.*}:${v#*.}:${v##*.}"
+--- 0
+d::d:x::yes:yes
+8:ab.ab:ab:ab.cd:cd
+=== Arithmetic precedence and assignment
+x=2; echo "$((x+=3*4)):$x:$((010+0x10))"
+echo "$((0 && 1/0)):$((1 ? 3 : 4))"
+--- 0
+14:14:24
+0:3
+=== Pattern matching and filename order
+touch b.a a.a .secret
+printf '<%s>\n' *.a
+case b.a in a*) echo bad ;; ?.a) echo match ;; esac
+set -f; echo *.a
+--- 0
+<a.a>
+<b.a>
+match
+*.a
+=== Nested quotes
+v='a b'
+printf '<%s>\n' "${x:-"$v"}" "$(printf '%s' "$v")" "a\qb"
+--- 0
+<a b>
+<a b>
+<a\qb>
+=== Escaped newline
+printf '%s\n' a\
+b "c\
+d"
+--- 0
+ab
+cd
+=== Literal single quotes after dollar
+printf '<%s>\n' $'a\nb' "$"
+--- 0
+<$a\nb>
+<$>
+=== Backquotes and command substitution
+echo "`echo a`:$(echo "$(echo b)")"
+--- 0
+a:b
+=== Execution order and status
+false && echo no || echo ok
+! false; echo "$?"
+if false; then echo bad; elif true; then echo yes; fi
+i=0; until [ "$i" -eq 3 ]; do i=$((i+1)); [ "$i" = 2 ] && continue; echo "$i"; done
+--- 0
+ok
+0
+yes
+1
+3
+=== Pipeline child state
+v=outer
+echo inner | read v
+echo "$?:$v"
+false | true; echo "$?"
+true | false; echo "$?"
+--- 0
+0:outer
+0
+1
+=== Background completion
+(exit 17) &
+pid=$!
+wait "$pid"; echo "$?"
+--- 0
+17
+=== Signal and exit trap order
+trap 'echo bye:$?' EXIT
+trap 'echo caught' USR1
+kill -s USR1 "$$"
+echo after
+exit 7
+--- 7
+caught
+after
+bye:7
+=== Traps in subshells
+trap 'echo outer' EXIT
+(trap 'echo inner' EXIT; echo child)
+echo end
+--- 0
+child
+inner
+end
+outer
+=== Errexit exceptions
+set -e
+false && echo bad
+if false; then echo bad; fi
+! true
+echo alive
+false
+echo bad
+--- 1
+alive
+=== Descriptor restoration
+exec 3>log
+echo one >&3
+{ echo two; echo three >&2; } >>log 2>&1
+exec 3>&-
+cat log
+echo terminal
+--- 0
+one
+two
+three
+terminal
+=== Here documents
+v=abc
+cat <<EOF1
+$v $(echo command) $((2+2))
+EOF1
+cat <<'EOF2'
+$v $(echo literal)
+EOF2
+cat <<-EOF3
+	tabs
+	EOF3
+--- 0
+abc command 4
+$v $(echo literal)
+tabs
+=== Queued here documents
+cat <<A <<B
+unused
+A
+used
+B
+--- 0
+used
+=== Read split and escape
+IFS=: read -r a b <<'END'
+one:two:three\x
+END
+printf '<%s>\n' "$a" "$b"
+--- 0
+<one>
+<two:three\x>
+=== Getopts
+set -- -a -b val remaining
+while getopts ab: flag; do echo "$flag:$OPTARG:$OPTIND"; done
+shift $((OPTIND-1)); echo "$1"
+--- 0
+a::2
+b:val:4
+remaining
+=== Temporary option snapshot
+f() { local -; set -f; echo "$-"; }
+f
+echo "$-"
+--- 0
+f
+
+=== Aliases between complete commands
+alias hello='echo yes'
+hello
+unalias hello
+--- 0
+yes
+=== Dot and eval share state
+echo 'v=file; echo "$v"; return 3' > ./s
+. ./s
+echo "$?:$v"
+eval 'v=eval'; echo "$v"
+--- 0
+file
+3:file
+eval
+=== Option priority
+set -efu; echo "$-"; set +efu; echo "$-"
+--- 0
+ufe
+
+=== Unsupported builtins
+for b in source declare typeset shopt local; do command -v "$b"; echo "$?"; done
+--- 0
+127
+127
+127
+127
+local
+0
+=== Format numbers with dynamic widths and precisions in a command substitution
+a=$(printf '<%0+*.*f>|<% #*.*a>|<%0*.*d>' -9 2 1.25 14 3 1.5 6 -1 23); printf '[%s]\n' "$a"
+--- 0
+[<+1.25    >|<    0x1.800p+0>|<000023>]

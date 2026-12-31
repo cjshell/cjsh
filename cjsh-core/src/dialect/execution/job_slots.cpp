@@ -40,6 +40,7 @@
 #include <algorithm>
 #include <memory>
 #include <string>
+#include <utility>
 #include <vector>
 
 #include "dialect_jobs.h"
@@ -52,7 +53,7 @@ JobSlotScope::JobSlotScope(bool reuse, bool source) {
     const auto child = manager.get_job(1);
     const bool in_group = child && child->shell_slot && manager.get_current_job() != 1;
     if (reuse && (in_group || !state.foreground_jobs.empty()) &&
-        std::none_of(state.evaluations.begin(), state.evaluations.end(),
+        std::none_of(state.evaluations().begin(), state.evaluations().end(),
                      [](const auto& frame) { return frame.context == "file"; })) {
         return;
     }
@@ -72,7 +73,7 @@ JobSlotScope::~JobSlotScope() {
 }
 
 int JobManager::highest_job_slot(int except, int resuming) const {
-    int highest = -1;
+    int highest = except != 1 && has_subshell_slot() ? 1 : -1;
     int stopped = -1;
     for (const auto& [id, job] : jobs) {
         if (id != except) {
@@ -98,7 +99,7 @@ int JobManager::highest_job_slot(int except, int resuming) const {
 void JobManager::refresh_job_slots() {
     // A child can inherit a marker for a job that only its parent can see.
     const auto active = [&](int id) {
-        if (id < 0 || jobs.count(id)) {
+        if (id < 0 || get_job(id)) {
             return true;
         }
         if (!shell) {
@@ -160,6 +161,10 @@ void JobManager::hangup_running_jobs() {
     }
 }
 
+bool JobManager::has_subshell_slot() const {
+    return subshell_slot && config::uses_job_slots() && jobs.count(1) == 0;
+}
+
 void JobManager::reserve_subshell_slot() {
     // Keep saved statuses and job markers. The child cannot wait for live parent jobs.
     if (shell) {
@@ -168,6 +173,7 @@ void JobManager::reserve_subshell_slot() {
         state.foreground_jobs.clear();
     }
     jobs.clear();
+    waited_jobs.clear();
     disowned_pids.clear();
     // The subshell occupies slot 1 until wait or disown releases it.
     auto child = std::make_shared<JobControlJob>();
@@ -175,7 +181,7 @@ void JobManager::reserve_subshell_slot() {
     child->shell_slot = true;
     child->process_group = false;
     child->directory = cjsh_filesystem::safe_current_directory();
-    jobs.emplace(child->job_id, child);
+    subshell_slot = std::move(child);
 }
 
 void JobManager::resume_job_slot(const JobControlJob& job, bool wait) {

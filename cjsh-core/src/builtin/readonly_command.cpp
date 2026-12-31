@@ -127,7 +127,6 @@ bool readonly_function_manager_is(const std::string& name) {
     return !funcs.empty() && funcs.find(name) != funcs.end();
 }
 
-namespace {
 std::vector<std::string> readonly_manager_list() {
     const auto& vars = readonly_state().readonly_vars;
     std::vector<std::string> result(vars.begin(), vars.end());
@@ -135,6 +134,7 @@ std::vector<std::string> readonly_manager_list() {
     return result;
 }
 
+namespace {
 std::vector<std::string> readonly_function_manager_list() {
     const auto& funcs = readonly_function_state().readonly_functions;
     std::vector<std::string> result(funcs.begin(), funcs.end());

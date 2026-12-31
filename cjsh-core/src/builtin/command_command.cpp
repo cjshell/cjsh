@@ -45,7 +45,8 @@
 #include "shell_env.h"
 #include "type_which_command.h"
 
-int command_command(const std::vector<std::string>& args, Shell* shell) {
+int command_command(const std::vector<std::string>& args, Shell* shell,
+                    CommandDescriber* describe) {
     if (builtin_handle_help(args, {"Usage: command [-pVv] COMMAND [ARG ...]",
                                    "Execute COMMAND with arguments, bypassing shell functions.", "",
                                    "Options:", "  -p    Use a default PATH value",
@@ -68,7 +69,7 @@ int command_command(const std::vector<std::string>& args, Shell* shell) {
         return 2;
     }
     if (flags.count('v') || flags.count('V')) {
-        return describe_commands(args, shell, start_index, flags);
+        return (describe ? describe : describe_commands)(args, shell, start_index, flags);
     }
     if (start_index >= args.size()) {
         return 0;

@@ -29,11 +29,25 @@
 #ifndef CJSH_CORE_SRC_BUILTIN_PRINTF_COMMAND_H
 #define CJSH_CORE_SRC_BUILTIN_PRINTF_COMMAND_H
 
+#include <cstddef>
 #include <ctime>
 #include <optional>
 #include <string>
+#include <string_view>
 #include <vector>
 
+// Dialect handlers can parse options before they call the shared formatter.
+struct PrintfRules {
+    bool extended_directives = true;
+    bool long_double = true;
+    bool multibyte_characters = true;
+    // An empty directive means that the format ended before the conversion character.
+    int (*invalid_directive)(std::string_view directive) = nullptr;
+    void (*numeric_error)(std::string_view operand, size_t consumed, int error) = nullptr;
+};
+
+int printf_format(const std::vector<std::string>& args, size_t format_index,
+                  const PrintfRules& rules);
 std::optional<std::string> format_local_time(std::time_t epoch, const std::string& format);
 int printf_command(const std::vector<std::string>& args);
 bool try_capture_printf(const std::vector<std::string>& args, std::string& output, int& status);

@@ -44,7 +44,6 @@
 #include "shell.h"
 #include "shell_dialect.h"
 #include "shell_env.h"
-#include "string_utils.h"
 
 namespace parameter_utils {
 
@@ -82,7 +81,7 @@ std::string join_positional_parameters() {
     }
 
     const std::string ifs = cjsh_env::get_ifs_delimiters();
-    const auto separator = string_utils::first_character(ifs);
+    const auto separator = cjsh_env::ifs_separator(ifs);
 
     size_t total_length = 0;
     for (const auto& param : params) {

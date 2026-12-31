@@ -42,6 +42,7 @@ import json
 import os
 from pathlib import Path
 import runpy
+import shlex
 import shutil
 import signal
 import stat
@@ -49,6 +50,39 @@ import subprocess
 import sys
 
 HERE = os.path.dirname(os.path.abspath(__file__))
+
+
+def dialect_choices(root):
+    """Discover the source profiles. Keep the original report name for the native shell."""
+    return sorted("native" if path.name == "cjsh" else path.name
+                  for path in root.iterdir() if (path / f"{path.name}_dialect.h").is_file())
+
+
+def report_launcher(binary, dialect, work):
+    """Let a script invoke the selected dialect again through $SH."""
+    root = Path(work).resolve()
+    launcher = root / dialect
+
+    def selection():
+        return subprocess.run([launcher, "-c", "cjshopt dialect status"], cwd=root,
+                              env={"HOME": str(root), "PATH": os.defpath, "LC_ALL": "C"},
+                              capture_output=True, text=True, timeout=10)
+
+    def matches(result):
+        return result.returncode == 0 and result.stdout == dialect + "\n" and not result.stderr
+
+    # Preserve the original invocation name for both the shell and scripts that call $SH.
+    launcher.symlink_to(os.path.abspath(binary))
+    if not matches(selection()):
+        # Some modules use an alias for invocation and a separate name for selection.
+        launcher.unlink()
+        command = shlex.join([os.path.abspath(binary), "--dialect", dialect])
+        launcher.write_text(f'#!/bin/sh\nexec {command} "$@"\n')
+        launcher.chmod(0o700)
+        selected = selection()
+        if not matches(selected):
+            sys.exit(f"Cannot select the {dialect} module in {binary}. {selected.stderr.strip()}")
+    return str(launcher)
 
 
 def read_pins():
@@ -205,7 +239,8 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument('suite', choices=['oils', 'yash'])
     ap.add_argument('--cjsh', required=True)
-    ap.add_argument('--dialect', choices=['native', 'posix', 'bash', 'zsh'], required=True)
+    modules = Path(HERE).parents[1] / "cjsh-core/src/dialect/modules"
+    ap.add_argument('--dialect', choices=dialect_choices(modules), required=True)
     ap.add_argument('--suite-dir', required=True)
     ap.add_argument('--work', required=True)
     ap.add_argument('--locale', default='en_US.UTF-8')
@@ -219,16 +254,19 @@ def main():
         ap.error('Only Oils supports --dialect bash.')
     if a.report_only and a.update:
         ap.error('--report-only cannot be combined with --update')
-    if a.dialect == 'zsh' and not a.report_only:
-        ap.error('Use --report-only for Zsh.')
+    has_baseline = a.dialect in ('native', 'posix', 'bash')
+    if not has_baseline and not a.report_only:
+        ap.error(f'Use --report-only for {a.dialect}.')
     reference = None
     if a.reference:
-        if a.dialect != 'zsh' or a.suite != 'oils':
-            ap.error('Use --reference with Oils and the Zsh dialect.')
+        if not a.report_only or a.suite != 'oils':
+            ap.error('Use --reference with Oils and --report-only.')
         path = shutil.which(a.reference)
         if not path:
             ap.error(f'Cannot execute the reference shell {a.reference}.')
-        reference = [os.path.abspath(path), '-f']
+        reference = [os.path.abspath(path)]
+        if a.dialect == 'zsh':
+            reference.append('-f')
 
     check_pin(a.suite, a.suite_dir)
     label = 'cjsh' if a.dialect == 'native' else 'cjsh_' + a.dialect
@@ -238,11 +276,9 @@ def main():
     # On macOS a new file takes the group of its directory, and /tmp belongs to
     # wheel. Use the effective group so that test -G sees the shell's group.
     os.chown(a.work, -1, os.getegid())
-    if a.dialect == 'zsh':
-        # A script that invokes "$SH" must keep the dialect in the child shell.
-        link = os.path.abspath(os.path.join(a.work, a.dialect))
-        os.symlink(os.path.abspath(a.cjsh), link)
-        a.cjsh = link
+    if not has_baseline or (reference and a.dialect != 'native'):
+        a.cjsh = report_launcher(a.cjsh, a.dialect, a.work)
+        extra = []
 
     if a.suite == 'oils':
         baseline = os.path.join(HERE, 'baseline', 'oils-spec-%s-pass.txt' % label)

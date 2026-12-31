@@ -219,15 +219,17 @@ if (showcase) {
       select(choices[(choices.indexOf(selected) + 1) % choices.length])
     }
     line?.cancel()
-    line = progress.animate({ transform: ["scaleX(0)", "scaleX(1)"] }, { ...recording.effect.getTiming(), easing: "linear" })
+    // A busy page can update its clock before the embedded document updates its own.
+    line = progress.animate({ transform: ["scaleX(0)", "scaleX(1)"] }, {
+      ...recording.effect.getTiming(), easing: "linear", timeline: recording.timeline,
+    })
     // Pause before the seek. Chromium can paint the first frame after a seek in a running animation.
     updatePlayback()
     for (const animation of [...animations, line]) animation.currentTime = position
-    // The page and the recording can start their animations at different times. Each document has its own clock, and
-    // the clock of the recording can be late on a busy page. The browser updates both clocks before each frame.
-    Promise.all([recording.ready, line.ready]).then(() => requestAnimationFrame(() => {
-      if (line.playState !== "idle") line.currentTime = recording.currentTime
-    }), () => {})
+    // A new selection can replace the line before both animations start.
+    Promise.all([recording.ready, line.ready]).then(([, indicator]) => {
+      if (indicator.playState === "running" && recording.startTime !== null) indicator.startTime = recording.startTime
+    }, () => {})
   }
 
   terminal.addEventListener("load", prepareRecording)

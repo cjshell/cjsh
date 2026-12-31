@@ -50,9 +50,11 @@ struct TestContext {
     const std::vector<std::string>& args;
     size_t pos;
     size_t end;
+    const TestRules& rules;
 
-    TestContext(const std::vector<std::string>& a, size_t begin, size_t stop)
-        : args(a), pos(begin), end(stop) {
+    TestContext(const std::vector<std::string>& a, size_t begin, size_t stop,
+                const TestRules& policy)
+        : args(a), pos(begin), end(stop), rules(policy) {
     }
 
     bool has_more() const {
@@ -160,7 +162,8 @@ bool evaluate_unary(TestContext& ctx) {
     return evaluate_unary_op(op, arg);
 }
 
-bool evaluate_binary_op(const std::string& left, const std::string& op, const std::string& right) {
+bool evaluate_binary_op(const std::string& left, const std::string& op, const std::string& right,
+                        const TestRules& rules) {
     if (op == "==") {
         if (config::is_posix_mode()) {
             throw TestSyntaxError("'==' is disabled in POSIX mode; use '='");
@@ -188,7 +191,8 @@ bool evaluate_binary_op(const std::string& left, const std::string& op, const st
             const long long rhs = parse_required_integer(right);
             return test_expression_utils::evaluate_numeric_comparison(lhs, op, rhs);
         }
-        if (auto file_result = test_expression_utils::evaluate_file_comparison(left, op, right)) {
+        if (auto file_result = test_expression_utils::evaluate_file_comparison(
+                left, op, right, rules.require_both_files)) {
             return *file_result;
         }
     }
@@ -208,24 +212,13 @@ bool evaluate_binary(TestContext& ctx) {
     const std::string& right = ctx.current();
     ctx.advance();
 
-    return evaluate_binary_op(left, op, right);
+    return evaluate_binary_op(left, op, right, ctx.rules);
 }
 
-bool is_binary_op(const std::string& s) {
-    if (s.size() == 1) {
-        return s[0] == '=' || s[0] == '<' || s[0] == '>';
+bool is_unary_op(const std::string& s, const TestRules& rules) {
+    if (s.size() == 2 && s[0] == '-' && rules.excluded_unary.find(s[1]) != std::string_view::npos) {
+        return false;
     }
-    if (s.size() == 2) {
-        return (!config::is_posix_mode() && s == "==") || s == "!=";
-    }
-    if (s.size() == 3 && s[0] == '-') {
-        return s == "-eq" || s == "-ne" || s == "-lt" || s == "-le" || s == "-gt" || s == "-ge" ||
-               s == "-ef" || s == "-nt" || s == "-ot";
-    }
-    return false;
-}
-
-bool is_unary_op(const std::string& s) {
     if (config::dialect_policy().builtin.strict_test_operands &&
         (s == "-a" || s == "-o" || s == "-R")) {
         return false;
@@ -248,25 +241,35 @@ bool evaluate_term(TestContext& ctx) {
     }
 
     if (!ctx.has_more()) {
-        return false;
+        return !ctx.rules.by_argument_count && negated;
     }
 
     bool result;
 
-    if (ctx.current() == "(") {
+    if (!ctx.rules.by_argument_count && ctx.remaining() == 1) {
+        result = !ctx.current().empty();
         ctx.advance();
-        result = evaluate_expression(ctx);
+    } else if (ctx.current() == "(") {
+        ctx.advance();
+        const bool empty = !ctx.rules.by_argument_count && ctx.has_more() && ctx.current() == ")";
+        result = !empty && evaluate_expression(ctx);
         if (!ctx.has_more() || ctx.current() != ")") {
             throw TestSyntaxError("missing ')'");
         }
         ctx.advance();
     }
 
-    else if (ctx.remaining() >= 3 && is_binary_op(ctx.args[ctx.pos + 1])) {
+    else if (ctx.remaining() >= 3 && is_test_binary_operator(ctx.args[ctx.pos + 1])) {
         result = evaluate_binary(ctx);
     }
 
-    else if (is_unary_op(ctx.current()) &&
+    else if (!ctx.rules.by_argument_count && ctx.remaining() == 2 &&
+             is_test_binary_operator(ctx.args[ctx.pos + 1]) &&
+             !is_unary_op(ctx.current(), ctx.rules)) {
+        throw TestSyntaxError(ctx.args[ctx.pos + 1] + ": argument expected");
+    }
+
+    else if (is_unary_op(ctx.current(), ctx.rules) &&
              (ctx.remaining() > 1 || !config::dialect_policy().builtin.strict_test_operands)) {
         result = evaluate_unary(ctx);
     }
@@ -310,57 +313,65 @@ bool evaluate_expression(TestContext& ctx) {
 
 // POSIX fixes the meaning of test with up to four arguments by their count.
 // Longer expressions use the general parser.
-bool evaluate_args(const std::vector<std::string>& a, size_t begin, size_t end);
-
-bool evaluate_args(const std::vector<std::string>& a, size_t begin, size_t end) {
+bool evaluate_args(const std::vector<std::string>& a, size_t begin, size_t end,
+                   const TestRules& rules) {
     const size_t count = end - begin;
     const auto at = [&](size_t i) -> const std::string& { return a[begin + i]; };
-    switch (count) {
-        case 0:
-            return false;
-        case 1:
-            if (at(0) == "-t" && config::dialect_policy().builtin.strict_test_operands) {
-                return isatty(STDOUT_FILENO) != 0;
-            }
-            return !at(0).empty();
-        case 2:
-            if (at(0) == "!") {
-                return !evaluate_args(a, begin + 1, end);
-            }
-            if (is_unary_op(at(0))) {
-                return evaluate_unary_op(at(0), at(1));
-            }
-            throw TestSyntaxError(at(0) + ": unary operator expected");
-        case 3:
-            if (is_binary_op(at(1))) {
-                return evaluate_binary_op(at(0), at(1), at(2));
-            }
+    if (rules.by_argument_count || count < 2 || (count == 2 && at(0) == "!") ||
+        (count == 3 && is_test_binary_operator(at(1))) ||
+        ((count == 3 || count == 4) && at(0) == "(" && at(count - 1) == ")")) {
+        switch (count) {
+            case 0:
+                return false;
+            case 1:
+                if (at(0) == "-t" && config::dialect_policy().builtin.strict_test_operands) {
+                    return isatty(STDOUT_FILENO) != 0;
+                }
+                return !at(0).empty();
+            case 2:
+                if (at(0) == "!") {
+                    return !evaluate_args(a, begin + 1, end, rules);
+                }
+                if (is_unary_op(at(0), rules)) {
+                    return evaluate_unary_op(at(0), at(1));
+                }
+                throw TestSyntaxError(at(0) + ": unary operator expected");
+            case 3:
+                if (is_test_binary_operator(at(1))) {
+                    return evaluate_binary_op(at(0), at(1), at(2), rules);
+                }
 
-            if (at(1) == "-a" || at(1) == "-o") {
-                return at(1) == "-a" ? (!at(0).empty() && !at(2).empty())
-                                     : (!at(0).empty() || !at(2).empty());
-            }
-            if (at(0) == "!") {
-                return !evaluate_args(a, begin + 1, end);
-            }
-            if (at(0) == "(" && at(2) == ")") {
-                return evaluate_args(a, begin + 1, begin + 2);
-            }
-            break;
-        case 4:
-            if (at(0) == "!") {
-                return !evaluate_args(a, begin + 1, end);
-            }
-            if (at(0) == "(" && at(3) == ")") {
-                return evaluate_args(a, begin + 1, begin + 3);
-            }
-            break;
-        default:
-            break;
+                if (at(1) == "-a" || at(1) == "-o") {
+                    return at(1) == "-a" ? (!at(0).empty() && !at(2).empty())
+                                         : (!at(0).empty() || !at(2).empty());
+                }
+                if (at(0) == "!") {
+                    return !evaluate_args(a, begin + 1, end, rules);
+                }
+                if (at(0) == "(" && at(2) == ")") {
+                    return evaluate_args(a, begin + 1, begin + 2, rules);
+                }
+                break;
+            case 4:
+                if (at(0) == "!") {
+                    return !evaluate_args(a, begin + 1, end, rules);
+                }
+                if (at(0) == "(" && at(3) == ")") {
+                    return evaluate_args(a, begin + 1, begin + 3, rules);
+                }
+                break;
+            default:
+                break;
+        }
     }
-    TestContext ctx(a, begin, end);
+    TestContext ctx(a, begin, end, rules);
     const bool result = evaluate_expression(ctx);
     if (ctx.has_more()) {
+        if (!rules.by_argument_count && ctx.pos > begin) {
+            const auto& previous = a[ctx.pos - 1];
+            throw TestSyntaxError(previous.empty() ? "unexpected operator"
+                                                   : previous + ": unexpected operator");
+        }
         throw TestSyntaxError(ctx.current() + ": unexpected token");
     }
     return result;
@@ -368,8 +379,22 @@ bool evaluate_args(const std::vector<std::string>& a, size_t begin, size_t end) 
 
 }  // namespace
 
+bool is_test_binary_operator(const std::string& s) {
+    if (s.size() == 1) {
+        return s[0] == '=' || s[0] == '<' || s[0] == '>';
+    }
+    if (s.size() == 2) {
+        return (!config::is_posix_mode() && s == "==") || s == "!=";
+    }
+    if (s.size() == 3 && s[0] == '-') {
+        return s == "-eq" || s == "-ne" || s == "-lt" || s == "-le" || s == "-gt" || s == "-ge" ||
+               s == "-ef" || s == "-nt" || s == "-ot";
+    }
+    return false;
+}
+
 // test and [ take no options, so test --help is a one-argument test, as POSIX says.
-int test_command(const std::vector<std::string>& args) {
+int test_command(const std::vector<std::string>& args, const TestRules& rules) {
     const std::string& command_name = args.empty() ? "test" : args[0];
     if (!args.empty() && args[0] == "[" && (args.size() == 1 || args.back() != "]")) {
         print_error({ErrorType::SYNTAX_ERROR, command_name, "missing closing ']'", {}});
@@ -379,14 +404,19 @@ int test_command(const std::vector<std::string>& args) {
     const size_t begin = args.empty() ? 0 : 1;
     const size_t end = (!args.empty() && args[0] == "[") ? args.size() - 1 : args.size();
 
-    if (config::is_posix_mode() && end - begin == 3 && args[begin + 1] == "==") {
+    if (rules.by_argument_count && config::is_posix_mode() && end - begin == 3 &&
+        args[begin + 1] == "==") {
         print_error(
             {ErrorType::SYNTAX_ERROR, command_name, "'==' is disabled in POSIX mode; use '='", {}});
         return 2;
     }
 
     try {
-        return evaluate_args(args, begin, end) ? 0 : 1;
+        const size_t prefix = rules.negation_prefix && begin < end
+                                  ? rules.negation_prefix(&args[begin], end - begin)
+                                  : 0;
+        const bool result = evaluate_args(args, begin + std::min(prefix, end - begin), end, rules);
+        return prefix == 0 ? !result : result;
     } catch (const TestSyntaxError& error) {
         print_error({ErrorType::SYNTAX_ERROR, command_name, error.what(), {}});
         return 2;

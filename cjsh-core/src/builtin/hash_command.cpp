@@ -88,7 +88,10 @@ void report_target_missing(const std::string& name) {
 }
 
 bool runs_without_search(const std::string& name) {
-    return command_lookup::is_shell_builtin(name, shell.get()) ||
+    const auto* search = config::active_profile().search;
+    return (command_lookup::is_shell_builtin(name, shell.get()) &&
+            (!search || !search->prefer_external ||
+             !search->prefer_external(name, std::nullopt))) ||
            (shell != nullptr && shell->get_interpreter() != nullptr &&
             shell->get_interpreter()->has_function(name));
 }

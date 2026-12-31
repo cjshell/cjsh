@@ -93,8 +93,8 @@ std::string stage_state(const JobControlJob& job, size_t index, bool resume) {
     if (job.remaining_pids.count(pid) && (resume || !job.stopped_pids.count(pid))) {
         return resume ? "continued" : "running";
     }
-    if (!job.stage_signals.empty() && job.stage_signals[index]) {
-        return job_signal_text(job.stage_signals[index]);
+    if (index < job.stage_signals.size() && job.stage_signals[index].wait_status) {
+        return job_signal_text(job.stage_signals[index].number());
     }
     const int status = job.pipeline_statuses[index];
     return status == 0 ? "done" : "exit " + std::to_string(status);
@@ -200,8 +200,10 @@ void notify_status(const JobManager& manager, const JobControlJob& job) {
     }
     const bool foreground = !job.background;
     if (foreground && !job.stopped() &&
-        std::none_of(job.stage_signals.begin(), job.stage_signals.end(),
-                     [](int sig) { return sig != 0 && sig != SIGPIPE && sig != SIGINT; })) {
+        std::none_of(job.stage_signals.begin(), job.stage_signals.end(), [](const auto& stage) {
+            const int sig = stage.number();
+            return sig != 0 && sig != SIGPIPE && sig != SIGINT;
+        })) {
         return;
     }
     const bool newline = foreground && job.stop_signal == SIGTSTP;
@@ -212,4 +214,4 @@ void notify_status(const JobManager& manager, const JobControlJob& job) {
 
 }  // namespace
 
-constexpr DialectJobs config::zsh_jobs{job_line, write_notice, notify_started, notify_status};
+constexpr DialectJobs config::zsh_jobs{job_line, write_notice, notify_started, notify_status, true};

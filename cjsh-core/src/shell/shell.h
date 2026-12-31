@@ -54,6 +54,10 @@
 #include "shell_option.h"  // IWYU pragma: export
 #include "signal_handler.h"
 
+namespace cjsh_filesystem {
+struct ScriptInput;
+}
+
 namespace cjsh_env {
 struct PreparedCommand;
 }
@@ -100,7 +104,8 @@ class Shell {
     void trace_command(const std::vector<std::string>& args, size_t assignment_count) const;
     int execute_script_file(const std::filesystem::path& path, bool optional = false);
     int execute_script_content(const std::string& content, const std::string& source_path,
-                               const std::string& sourced_as = {});
+                               const std::string& sourced_as = {},
+                               const cjsh_filesystem::ScriptInput* input = nullptr);
 
     SignalProcessingResult process_pending_signals(bool reap_children = true);
     void setup_interactive_handlers();
@@ -119,10 +124,13 @@ class Shell {
     bool is_job_control_enabled() const {
         return job_control_enabled;
     }
+    // Subshells keep the signal policy of the job. A substitution suspends it.
+    bool monitors_job_signals() const {
+        return get_shell_option(ShellOption::Monitor) && !job_control_suspended;
+    }
     // True when monitor mode gives a command substitution its own process group.
     bool monitor_groups_substitutions() const {
-        return shell_options[static_cast<size_t>(ShellOption::Monitor)] && !job_control_suspended &&
-               !SignalHandler::has_controlling_terminal();
+        return monitors_job_signals() && !SignalHandler::has_controlling_terminal();
     }
     void inherit_job_process_group();
     void suspend_job_control();
@@ -153,14 +161,7 @@ class Shell {
     int execute_dialect_hooks(const std::string& event,
                               const std::vector<std::string>& arguments = {});
 
-    struct OptionSnapshot {
-        std::array<bool, static_cast<size_t>(ShellOption::Count)> values{};
-        std::array<bool, static_cast<size_t>(ShellOption::Count)> explicit_flags{};
-        config::DialectOptionState emulation_options;
-        std::optional<bool> extglob_override;
-        bool extglob = false;
-        bool history_expansion = false;
-    };
+    using OptionSnapshot = config::OptionSnapshot;
 
     static bool is_session_interactive_option(ShellOption option);
     OptionSnapshot capture_option_snapshot() const;
@@ -168,6 +169,8 @@ class Shell {
                                       const config::StickyDialectPtr& context);
     void capture_scoped_dialect_options(config::StickyDialectContext& context) const;
     void restore_option_snapshot(const OptionSnapshot& snapshot);
+    void restore_local_options(const OptionSnapshot& snapshot);
+    void sync_exported_options();
 
     void apply_startup_options(const std::vector<std::pair<std::string, bool>>& options);
     void set_shell_option(ShellOption option, bool value);
@@ -197,6 +200,7 @@ class Shell {
         Shell& owner;
         const DialectOptions& mapping;
         std::string_view emulation;
+        config::DialectOptionState::LocalFlags local_flags;
         std::shared_ptr<const DialectEmulation> previous;
         std::array<bool, static_cast<size_t>(ShellOption::Count)> values;
         std::array<bool, static_cast<size_t>(ShellOption::Count)> explicit_values;
@@ -210,8 +214,9 @@ class Shell {
             profile.policy.expansion.extended_glob_option == option) {
             return extglob_override.value_or(profile.option_default(option));
         }
-        return explicit_shell_options[index] ? shell_options[index]
-                                             : profile.option_default(option);
+        return explicit_shell_options[index] && !profile.fixed_options[index]
+                   ? shell_options[index]
+                   : profile.option_default(option);
     }
     bool get_shell_option(ShellOption option) const {
         switch (option) {
@@ -242,15 +247,23 @@ class Shell {
     }
     class ErrexitScope {
        public:
+        enum class Mode : std::uint8_t {
+            Inherit,
+            Suppress,
+            Independent
+        };
         explicit ErrexitScope(Shell* shell, bool suppress = true)
-            : shell_(suppress ? shell : nullptr) {
+            : ErrexitScope(shell, suppress ? Mode::Suppress : Mode::Inherit) {
+        }
+        ErrexitScope(Shell* shell, Mode mode) : shell_(mode == Mode::Inherit ? nullptr : shell) {
             if (shell_) {
-                ++shell_->errexit_suppression_depth;
+                previous_ = shell_->errexit_suppression_depth;
+                shell_->errexit_suppression_depth = mode == Mode::Suppress ? previous_ + 1 : 0;
             }
         }
         ~ErrexitScope() {
             if (shell_) {
-                --shell_->errexit_suppression_depth;
+                shell_->errexit_suppression_depth = previous_;
             }
         }
         ErrexitScope(const ErrexitScope&) = delete;
@@ -258,6 +271,7 @@ class Shell {
 
        private:
         Shell* shell_;
+        unsigned previous_ = 0;
     };
 
     std::unordered_set<std::string> get_available_commands() const;
@@ -287,7 +301,7 @@ class Shell {
     bool is_errexit_enabled() const;
     bool get_dynamic_shell_option(ShellOption option) const;
 
-    int check_syntax(const std::string& script);
+    int check_syntax(const std::string& script, size_t first_line);
 
     bool interactive_mode = false;
     pid_t shell_pid;

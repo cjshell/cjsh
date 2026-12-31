@@ -65,6 +65,7 @@ struct ActiveTrapFrame {
     int entry_status = 0;
     size_t function_depth = 0;
     size_t source_depth = 0;
+    bool exit_action = false;
 };
 
 struct TrapManagerState {
@@ -73,6 +74,7 @@ struct TrapManagerState {
     std::optional<std::unordered_map<int, std::string>> inherited_traps_for_display;
     std::unordered_map<int, struct sigaction> original_actions;
     std::vector<ActiveTrapFrame> active_trap_frames;
+    std::optional<ActiveTrapFrame> parent_action;
     Shell* shell = nullptr;
     bool exit_trap_executed = false;
     bool has_exit_trap = false;
@@ -106,7 +108,8 @@ int read_current_shell_status() {
 }
 
 int execute_trap_body(Shell& owner, std::string_view command, int entry_status,
-                      size_t first_line = 0, config::StickyDialectPtr sticky_dialect = nullptr) {
+                      size_t first_line = 0, config::StickyDialectPtr sticky_dialect = nullptr,
+                      bool exit_action = false) {
     auto* interpreter = owner.get_interpreter();
     if (!interpreter) {
         return 0;
@@ -118,8 +121,8 @@ int execute_trap_body(Shell& owner, std::string_view command, int entry_status,
         dialect_scope.emplace(std::move(sticky_dialect), true);
     }
     auto& state = trap_manager_state();
-    state.active_trap_frames.push_back(
-        {entry_status, interpreter->function_scope_depth(), interpreter->source_scope_depth()});
+    state.active_trap_frames.push_back({entry_status, interpreter->function_scope_depth(),
+                                        interpreter->source_scope_depth(), exit_action});
     struct PopTrapFrame {
         std::vector<ActiveTrapFrame>& frames;
         ~PopTrapFrame() {
@@ -213,6 +216,10 @@ void trap_manager_enter_subshell(TrapSubshell context) {
     }
     state.executing_return_trap = false;
     state.debug_trap_suppressed = false;
+    // A subshell can inherit the default exit and return status without inheriting the trap.
+    if (!state.active_trap_frames.empty()) {
+        state.parent_action = state.active_trap_frames.back();
+    }
     state.active_trap_frames.clear();
     g_has_debug_trap.store(zsh && state.traps.count(-3) != 0, std::memory_order_relaxed);
     g_has_return_trap.store(false, std::memory_order_relaxed);
@@ -221,10 +228,6 @@ void trap_manager_enter_subshell(TrapSubshell context) {
 namespace {
 void trap_manager_set_trap(int signal, const std::string& command,
                            config::StickyDialectPtr dialect) {
-    if (signal == SIGKILL || signal == SIGSTOP) {
-        return;
-    }
-
     auto& state = trap_manager_state();
     state.inherited_traps_for_display.reset();
 
@@ -282,7 +285,9 @@ void trap_manager_remove_trap(int signal) {
     (void)state.trap_dialects.erase(signal);
     auto original = state.original_actions.find(signal);
     if (original != state.original_actions.end()) {
-        if (signal > 0 && config::interactive_mode && original->second.sa_handler == SIG_IGN) {
+        if (signal > 0 && ((config::interactive_mode && original->second.sa_handler == SIG_IGN) ||
+                           (config::dialect_policy().execution.preserve_ignored_signals &&
+                            SignalHandler::inherited_ignored(signal)))) {
             SignalHandler::set_signal_disposition(signal, SignalDisposition::DEFAULT);
         } else {
             SignalHandler::restore_signal_disposition(signal, original->second);
@@ -340,8 +345,9 @@ void LocalTrapScope::execute_exit(int status) {
         auto& state = trap_manager_state();
         if (state.has_exit_trap && !state.exit_trap_command.empty()) {
             const auto action = state.exit_trap_command;
+            const auto dialect = state.exit_trap_dialect;
             trap_manager_remove_trap(0);
-            execute_trap_body(*shell, action, status);
+            execute_trap_body(*shell, action, status, 0, dialect, true);
             pipeline_status_utils::set_last_status_env(status);
         }
     }
@@ -382,11 +388,19 @@ void trap_manager_execute_trap(int signal) {
     }
 }
 
-namespace {
-std::vector<std::pair<int, std::string>> trap_manager_list_traps() {
+void trap_manager_update(int signal, const std::string& action) {
+    if (action == "-") {
+        trap_manager_remove_trap(signal);
+    } else {
+        trap_manager_set_trap(signal, action, config::sticky_dialect_for_definitions());
+    }
+}
+
+std::vector<std::pair<int, std::string>> trap_manager_list_traps(TrapListing listing) {
     auto& state = trap_manager_state();
-    const auto& source =
-        state.inherited_traps_for_display ? *state.inherited_traps_for_display : state.traps;
+    const auto& source = listing == TrapListing::Inherited && state.inherited_traps_for_display
+                             ? *state.inherited_traps_for_display
+                             : state.traps;
     std::vector<std::pair<int, std::string>> result;
     result.reserve(source.size());
     for (const auto& pair : source) {
@@ -411,7 +425,6 @@ std::vector<std::pair<int, std::string>> trap_manager_list_traps() {
     });
     return result;
 }
-}  // namespace
 
 bool trap_manager_has_trap(int signal) {
     auto& state = trap_manager_state();
@@ -452,23 +465,31 @@ bool trap_manager_has_active_err_trap() {
             getpid() == state.err_trap_pid);
 }
 
-std::optional<int> trap_manager_active_exit_status() {
-    const auto& frames = trap_manager_state().active_trap_frames;
-    if (frames.empty()) {
-        return std::nullopt;
+namespace {
+const ActiveTrapFrame* status_frame() {
+    const auto& state = trap_manager_state();
+    if (!state.active_trap_frames.empty()) {
+        return &state.active_trap_frames.back();
     }
-    return frames.back().entry_status;
+    if (state.parent_action && config::dialect_policy().execution.inherit_trap_status) {
+        return &*state.parent_action;
+    }
+    return nullptr;
+}
+}  // namespace
+
+std::optional<int> trap_manager_active_exit_status() {
+    if (const auto* frame = status_frame()) {
+        return frame->entry_status;
+    }
+    return std::nullopt;
 }
 
 std::optional<int> trap_manager_active_return_status(size_t current_func_depth,
                                                      size_t current_source_depth) {
-    const auto& frames = trap_manager_state().active_trap_frames;
-    if (frames.empty()) {
-        return std::nullopt;
-    }
-    const auto& frame = frames.back();
-    if (frame.function_depth == current_func_depth && frame.source_depth == current_source_depth) {
-        return frame.entry_status;
+    if (const auto* frame = status_frame(); frame && frame->function_depth == current_func_depth &&
+                                            frame->source_depth == current_source_depth) {
+        return frame->entry_status;
     }
     return std::nullopt;
 }
@@ -479,6 +500,11 @@ void trap_manager_set_shell(Shell* shell) {
 
 bool trap_manager_action_running() {
     return !trap_manager_state().active_trap_frames.empty();
+}
+
+bool trap_manager_in_exit_trap() {
+    const auto& frames = trap_manager_state().active_trap_frames;
+    return !frames.empty() && frames.back().exit_action;
 }
 
 void trap_manager_execute_exit_trap() {
@@ -493,7 +519,7 @@ void trap_manager_execute_exit_trap() {
     if (state.has_exit_trap && (state.shell != nullptr) && getpid() == state.exit_trap_pid) {
         const int entry_status = read_current_shell_status();
         execute_trap_body(*state.shell, state.exit_trap_command, entry_status, 0,
-                          state.exit_trap_dialect);
+                          state.exit_trap_dialect, true);
     }
 }
 
@@ -812,13 +838,11 @@ int trap_command(const std::vector<std::string>& args) {
         if (zsh && shell->dialect_state.trap_scope) {
             shell->dialect_state.trap_scope->remember(signal);
         }
-        if (command == "-") {
-            trap_manager_remove_trap(signal);
-        } else {
-            if (signal == -2) {
-                trap_manager_state().zerr_name = args[operand] == "ZERR";
-            }
-            trap_manager_set_trap(signal, command, config::sticky_dialect_for_definitions());
+        if (signal == -2 && command != "-") {
+            trap_manager_state().zerr_name = args[operand] == "ZERR";
+        }
+        if ((signal != SIGKILL && signal != SIGSTOP) || command == "-") {
+            trap_manager_update(signal, command);
         }
     }
     return 0;

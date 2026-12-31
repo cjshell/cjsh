@@ -114,7 +114,8 @@ def main() -> int:
                 blocks.append(f"=== {name}\n{script}\n--- {status}\n{output}")
             path.write_text("".join(blocks))
             return 0
-        with ThreadPoolExecutor(os.cpu_count()) as pool:
+        workers = int(os.environ["JOBS"]) if "JOBS" in os.environ else os.cpu_count()
+        with ThreadPoolExecutor(workers) as pool:
             results = list(pool.map(lambda case: run(argv, case[1], launcher), cases))
     failed = 0
     for (name, script, status, output), actual in zip(cases, results):

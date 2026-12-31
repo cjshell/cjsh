@@ -149,6 +149,7 @@ nav:
           - Native (cjsh): reference/compatibility/cjsh.md
           - POSIX: reference/compatibility/posix.md
           - Bash: reference/compatibility/bash.md
+          - Dash: reference/compatibility/dash.md
           - Zsh: reference/compatibility/zsh.md
   - Resources:
       - Releases: https://github.com/cjshell/cjsh/releases

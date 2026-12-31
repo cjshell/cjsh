@@ -31,8 +31,6 @@
 #include <cctype>
 #include <cstddef>
 #include <cstdint>
-#include <cstdlib>
-#include <cwchar>
 #include <iterator>
 #include <memory>
 #include <optional>
@@ -62,260 +60,15 @@
 #include "shell.h"
 #include "shell_dialect.h"
 #include "shell_env.h"
-#include "string_utils.h"
 #include "syntax_parser.h"
 #include "syntax_tree.h"
 #include "tree_executor_internal.h"
 #include "variable_manager.h"
+#include "word_fields.h"
 
 using namespace cjsh::tree_detail;
 
 namespace {
-
-constexpr char kQuoteMarker = '\x1F';  // the pattern quotes the next character
-
-// Builds the fields of one word. pattern holds the text with the quote marker
-// before each quoted character, for pathname expansion.
-class FieldBuilder {
-   public:
-    enum class Braces : std::uint8_t {
-        None,
-        Expand,
-        Escaped
-    };
-    struct Field {
-        std::string text;
-        std::string pattern;
-        std::vector<ProcessSubstitution> substitutions;
-        bool glob = false;  // an unquoted character can match file names
-        Braces braces = Braces::None;
-    };
-
-    explicit FieldBuilder(std::string_view ifs) {
-        if (std::any_of(ifs.begin(), ifs.end(), [](unsigned char ch) { return ch >= 0x80; }) &&
-            MB_CUR_MAX > 1) {
-            std::mbstate_t state{};
-            while (!ifs.empty()) {
-                const size_t length = string_utils::character_length(ifs, state);
-                ifs_characters_.push_back(ifs.substr(0, length));
-                ifs.remove_prefix(length);
-            }
-        } else {
-            for (const unsigned char ch : ifs) {
-                ifs_bytes_[ch] = true;
-            }
-        }
-    }
-
-    // Append a literal to a pattern without enabling any of its metacharacters.
-    static void quote(std::string& pattern, std::string_view text) {
-        for (const char ch : text) {
-            pattern += kQuoteMarker;
-            pattern += ch;
-        }
-    }
-
-    void quoted(std::string_view text, bool escaped_open = false) {
-        if (escaped_open && field_.braces == Braces::None) {
-            field_.braces = Braces::Escaped;
-        }
-        started_ = true;
-        pending_ = false;
-        field_.text.append(text);
-        quote(field_.pattern, text);
-    }
-
-    // Append unquoted text that belongs to one field.
-    void literal(std::string_view text) {
-        if (text.empty()) {
-            return;
-        }
-        started_ = true;
-        pending_ = false;
-        field_.text.append(text);
-        if (field_.braces == Braces::None && text.find('{') != std::string_view::npos) {
-            field_.braces = Braces::Expand;
-        }
-        field_.glob = field_.glob || syntax::may_have_extended_pattern(text) ||
-                      std::any_of(text.begin(), text.end(),
-                                  [](char ch) { return ch == '*' || ch == '?' || ch == '['; });
-        if (text.find(kQuoteMarker) == std::string_view::npos) {
-            field_.pattern.append(text);
-            return;
-        }
-        for (const char ch : text) {
-            if (ch == kQuoteMarker) {
-                // A literal marker must not quote the next character.
-                field_.pattern += kQuoteMarker;
-            }
-            field_.pattern += ch;
-        }
-    }
-
-    // The result of an unquoted expansion. IFS splits it into fields. Each
-    // non-whitespace IFS character and the IFS whitespace next to it end one field.
-    void expansion(std::string_view text, bool split_fields = true,
-                   std::optional<bool> glob = std::nullopt) {
-        const bool protect_globs = config::dialect_policy().expansion.qualified_globs &&
-                                   !glob.value_or(shell->get_shell_option(ShellOption::GlobSubst));
-        const auto append = [&](std::string_view value) {
-            if (!value.empty()) {
-                if (protect_globs) {
-                    quoted(value);
-                } else {
-                    literal(value);
-                }
-            }
-        };
-        if (!split_fields) {
-            append(text);
-            return;
-        }
-        size_t begin = 0;
-        const auto split = [&](size_t offset, size_t length) {
-            append(text.substr(begin, offset - begin));
-            delimiter(text.substr(offset, length));
-            begin = offset + length;
-        };
-        if (ifs_characters_.empty()) {
-            for (size_t i = 0; i < text.size(); ++i) {
-                if (ifs_bytes_[static_cast<unsigned char>(text[i])]) {
-                    split(i, 1);
-                }
-            }
-        } else {
-            std::mbstate_t state{};
-            for (size_t i = 0; i < text.size();) {
-                const size_t length = string_utils::character_length(text.substr(i), state);
-                const auto ch = text.substr(i, length);
-                if (std::find(ifs_characters_.begin(), ifs_characters_.end(), ch) !=
-                    ifs_characters_.end()) {
-                    split(i, length);
-                }
-                i += length;
-            }
-        }
-        append(text.substr(begin));
-    }
-
-    void mark_started() {
-        started_ = true;
-    }
-
-    void process_substitution(ProcessSubstitution substitution) {
-        substitution.byte_offset = field_.text.size();
-        quoted(substitution.spelling);
-        field_.substitutions.push_back(std::move(substitution));
-    }
-
-    // The field has a pattern that the wildcard matcher reads, such as @(a|b).
-    void mark_glob() {
-        field_.glob = true;
-    }
-
-    void expand_split_alternatives(std::string_view text, std::string_view ifs, bool quoted_value,
-                                   bool glob) {
-        expand_alternatives(split_expansion(text, ifs), quoted_value, glob);
-    }
-
-    // Keep the unfinished alternatives together. The remaining parts of the word run once.
-    void expand_alternatives(const std::vector<std::string>& values, bool quoted_value, bool glob) {
-        auto previous = std::move(alternatives_);
-        preserve_empty_ =
-            preserve_empty_ || quoted_value || (!previous && started_ && field_.text.empty());
-        if (!previous) {
-            previous.emplace().emplace_back();
-        }
-        alternatives_.emplace();
-        const Field suffix = std::move(field_);
-        for (auto& prefix : *previous) {
-            append_suffix(prefix, suffix);
-            for (const auto& value : values) {
-                field_ = prefix;
-                if (quoted_value || !glob) {
-                    quoted(value);
-                } else {
-                    literal(value);
-                }
-                alternatives_->push_back(std::move(field_));
-            }
-        }
-        field_ = {};
-        started_ = true;
-        pending_ = false;
-    }
-
-    // End the field, as between the parameters of $@.
-    void field_break() {
-        if (started_) {
-            finish();
-        }
-        pending_ = false;
-    }
-
-    std::vector<Field> done() {
-        if (started_) {
-            finish();
-        }
-        return std::move(fields_);
-    }
-
-   private:
-    void delimiter(std::string_view ch) {
-        if (ch == " " || ch == "\t" || ch == "\n") {
-            if (started_) {
-                finish();
-                pending_ = true;
-            }
-        } else {
-            if (started_ || !pending_) {
-                finish();
-            }
-            // In Zsh a trailing non-whitespace IFS character starts an empty field.
-            started_ = config::dialect_policy().expansion.retain_empty_fields;
-            pending_ = false;
-        }
-    }
-
-    static void append_suffix(Field& prefix, const Field& suffix) {
-        for (auto substitution : suffix.substitutions) {
-            substitution.byte_offset += prefix.text.size();
-            prefix.substitutions.push_back(std::move(substitution));
-        }
-        prefix.text += suffix.text;
-        prefix.pattern += suffix.pattern;
-        prefix.glob = prefix.glob || suffix.glob;
-        if (prefix.braces == Braces::None) {
-            prefix.braces = suffix.braces;
-        }
-    }
-
-    void finish() {
-        if (alternatives_) {
-            for (auto& prefix : *alternatives_) {
-                append_suffix(prefix, field_);
-                if (preserve_empty_ || !prefix.text.empty()) {
-                    fields_.push_back(std::move(prefix));
-                }
-            }
-            alternatives_.reset();
-            preserve_empty_ = false;
-        } else {
-            fields_.push_back(std::move(field_));
-        }
-        field_ = {};
-        started_ = false;
-    }
-
-    std::optional<std::vector<Field>> alternatives_;
-    bool preserve_empty_ = false;
-    std::array<bool, 256> ifs_bytes_{};
-    std::vector<std::string_view> ifs_characters_;
-    std::vector<Field> fields_;
-    Field field_;
-    bool started_ = false;  // the field exists, also when it is empty
-    bool pending_ = false;  // IFS whitespace ended the last field
-};
 
 // The field pattern keeps the quote on each byte through splitting and brace expansion.
 void expand_array_prefixes(std::string& pattern) {
@@ -858,7 +611,8 @@ bool ShellScriptInterpreter::expand_single_part_word(const syntax::Word& word,
         out.emplace_back(text.substr(1, text.size() - 2));
         return true;
     }
-    if (part.kind == syntax::WordPartKind::Arithmetic) {
+    if (part.kind == syntax::WordPartKind::Arithmetic &&
+        !config::dialect_policy().expansion.split_after_expansion) {
         std::string ifs_storage;
         const std::string_view ifs = cjsh_env::get_ifs_delimiters_view(ifs_storage);
         if (ifs == " \t\n" || ifs.find_first_of("-0123456789") == std::string_view::npos) {
@@ -1126,9 +880,10 @@ void ShellScriptInterpreter::expand_complex_word(const syntax::Word& word, std::
         }
     }
     const syntax::Word& expanded_word = replacement ? *replacement : word;
-    std::string ifs_storage;
-    const std::string_view ifs = cjsh_env::get_ifs_delimiters_view(ifs_storage);
-    if (expanded_word.parts.size() == 1 &&
+    const bool late_split = config::dialect_policy().expansion.split_after_expansion;
+    // A later part can replace the variable that owns the delimiter string.
+    const auto ifs = cjsh_env::get_ifs_delimiters();
+    if (!late_split && expanded_word.parts.size() == 1 &&
         expanded_word.parts.front().kind == syntax::WordPartKind::Arithmetic &&
         ifs.find_first_of("-0123456789") == std::string_view::npos) {
         std::string value;
@@ -1137,9 +892,12 @@ void ShellScriptInterpreter::expand_complex_word(const syntax::Word& word, std::
         }
         return;
     }
-    FieldBuilder fields(ifs);
+    FieldBuilder fields(ifs, late_split);
     const auto joined = [&](const std::vector<std::string>& values) {
-        const auto separator = string_utils::first_character(ifs);
+        // A quoted star uses IFS at the point of expansion, before the final split.
+        std::string storage;
+        const auto separator = cjsh_env::ifs_separator(
+            late_split ? cjsh_env::get_ifs_delimiters_view(storage) : std::string_view(ifs));
         std::string out;
         for (size_t i = 0; i < values.size(); ++i) {
             if (i > 0) {
@@ -1267,6 +1025,13 @@ void ShellScriptInterpreter::expand_complex_word(const syntax::Word& word, std::
                     ++pos;
                 }
                 flush();
+                if (late_split) {
+                    const auto joined = joined_parameter_source(text);
+                    const std::string_view logical = joined ? std::string_view(joined->text) : text;
+                    if (logical != R"("$@")" && logical != R"("${@}")") {
+                        fields.end_quote();
+                    }
+                }
                 break;
             }
             case syntax::WordPartKind::Parameter: {
@@ -1303,7 +1068,9 @@ void ShellScriptInterpreter::expand_complex_word(const syntax::Word& word, std::
                                       const std::optional<std::string>& home) {
                     emitted = true;
                     if (home) {
-                        fields.quoted(*home);
+                        if (!home->empty() || !config::dialect_policy().expansion.literal_home) {
+                            fields.quoted(*home);
+                        }
                     }
                     for (const auto& inner : operand.parts) {
                         if ((!quoted || prefix.split == true) &&
@@ -1377,18 +1144,25 @@ void ShellScriptInterpreter::expand_complex_word(const syntax::Word& word, std::
                     // when IFS has no whitespace.
                     const bool positional = array->name == "@" || array->name == "*";
 
-                    if (!quoted && split_fields && !ifs.empty()) {
+                    const bool separate =
+                        positional &&
+                        config::dialect_policy().expansion.split_positional_separately;
+                    if (!quoted && split_fields &&
+                        (separate ? !cjsh_env::shell_variable_is_set("IFS") : !ifs.empty())) {
                         fields.expansion(joined(values), true, prefix.glob);
                         break;
                     }
                     for (size_t i = 0; i < values.size(); ++i) {
                         if (i > 0) {
-                            fields.field_break();
+                            fields.field_break(!quoted && separate && split_fields);
                         }
-                        if (quoted) {
+                        if (quoted && separate && flags::get_positional_parameter_count() != 0) {
+                            fields.quoted_parameter(values[i]);
+                        } else if (quoted) {
                             fields.quoted(values[i]);
                         } else {
-                            fields.expansion(values[i], split_fields, prefix.glob);
+                            fields.expansion(values[i], split_fields, prefix.glob,
+                                             i > 0 && separate);
                         }
                     }
                     break;
@@ -1401,6 +1175,10 @@ void ShellScriptInterpreter::expand_complex_word(const syntax::Word& word, std::
                     if (!emitted) {
                         if (split_product) {
                             fields.expand_split_alternatives(result, ifs, quoted, glob);
+                        } else if (quoted && name == "#@" &&
+                                   config::dialect_policy().expansion.split_positional_separately &&
+                                   flags::get_positional_parameter_count() != 0) {
+                            fields.quoted_parameter(result);
                         } else if (quoted) {
                             fields.quoted(result);
                         } else {
@@ -1430,7 +1208,7 @@ void ShellScriptInterpreter::expand_complex_word(const syntax::Word& word, std::
                 }
                 if (quoted) {
                     fields.quoted(value);
-                } else {
+                } else if (!late_split || !value.empty() || parameter_is_set(name)) {
                     fields.expansion(value, split_fields);
                 }
                 break;
@@ -1488,7 +1266,9 @@ void ShellScriptInterpreter::expand_complex_word(const syntax::Word& word, std::
             const auto home = tilde_home(*tilde, source);
             if (home) {
                 const syntax::Word rest = word_after_tilde_prefix(expanded_word, *tilde);
-                fields.quoted(*home);
+                if (!home->empty() || !config::dialect_policy().expansion.literal_home) {
+                    fields.quoted(*home);
+                }
                 for (const auto& suffix : rest.parts) {
                     expand_part(expand_part, suffix, false);
                 }
@@ -1515,7 +1295,7 @@ void ShellScriptInterpreter::expand_complex_word(const syntax::Word& word, std::
             if (glob) {
                 // A leading %? names a Zsh job. Later wildcards still match filenames.
                 const size_t prefix = !pattern.empty() && pattern.front() == kQuoteMarker ? 1 : 0;
-                if (config::active_profile().jobs && pattern.compare(prefix, 2, "%?") == 0) {
+                if (config::uses_job_slots() && pattern.compare(prefix, 2, "%?") == 0) {
                     pattern.insert(prefix + 1, 1, kQuoteMarker);
                 }
                 auto matches = engine.expand_wildcards(pattern);
@@ -1779,7 +1559,10 @@ void ShellScriptInterpreter::expand_arguments(const syntax::Command& command,
                 }
                 continue;
             }
-            if (!alias_operands && special_parameter_operand(word, source)) {
+            // An identifier-only declaration treats a positional parameter as an ordinary word.
+            if (!alias_operands &&
+                !config::dialect_policy().expansion.identifier_assignments_only &&
+                special_parameter_operand(word, source)) {
                 prepared.args.emplace_back(
                     source.substr(word.span.begin, word.span.end - word.span.begin));
                 continue;
