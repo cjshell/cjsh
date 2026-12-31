@@ -559,6 +559,20 @@ exec {shlex.quote(real_compiler)} "$@"
     def has_mixed_fixtures(self) -> bool:
         return {"cjsh", "posix", "bash", "zsh"} <= self.available_dialects()
 
+    def test_dialect_groups(self) -> None:
+        build, _, _ = self.release_tree_definitions()
+        result = subprocess.check_output(
+            ["ctest", "--test-dir", str(build), "--show-only=json-v1", "-R", "^shell_dialect_tests"],
+            text=True,
+        )
+        tests = json.loads(result)["tests"]
+        groups = ("runtime", "command", "file", "stdin", "eval", "dot") if self.has_mixed_fixtures() else ()
+        self.assertCountEqual([test["name"] for test in tests],
+                              [f"shell_dialect_tests.{group}" for group in groups])
+        for test in tests:
+            properties = {item["name"]: item["value"] for item in test["properties"]}
+            self.assertGreater(properties.get("COST", 0), 0, test["name"])
+
     def test_dialect_modules_are_independent(self) -> None:
         source = self.source_dir / "cjsh-core/src"
         modules = source / "dialect/modules"

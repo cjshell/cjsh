@@ -28,13 +28,13 @@
 
 """Shell dialect selection, option behavior, and script dispatch."""
 
+import argparse
 import os
 from pathlib import Path
 import shlex
 import shutil
 import signal
 import subprocess
-import sys
 import tempfile
 
 
@@ -11024,18 +11024,9 @@ SCRIPT_CASES = {
 }
 
 
-def main():
-    cjsh = str(Path(sys.argv[1]).resolve())
+def runtime(cjsh, check):
     dialects = {"cjsh": "cjsh", "posix": "posix", "sh": "posix", "bash": "bash",
                 "zsh": "zsh"}
-    failures = total = 0
-
-    def check(name, actual, expected):
-        nonlocal failures, total
-        total += 1
-        if actual != expected:
-            failures += 1
-            print(f"FAIL {name}: {actual!r}; expected {expected!r}")
 
     def native(name, script, stdout, status=0, flags=()):
         result = run(cjsh, ["--no-config", *flags], script)
@@ -11689,16 +11680,6 @@ g'''
             result = run(program, flags, script, source)
             allowed = ((0, "stage\n", ""), (0, "sub:stage\n", ""))
             check(f"Zsh shared pipeline input {program} {source} {result!r}", result in allowed, True)
-
-    for dialect, cases in SCRIPT_CASES.items():
-        reference = os.environ.get(f"CJSH_{dialect.upper()}_REFERENCE")
-        for script, output in cases:
-            for source in ("command", "file", "stdin", "eval", "dot"):
-                name = f"{dialect}/{source} {script}"
-                expected = (0, output, "")
-                if reference:
-                    check("reference " + name, run(reference, ["-f"], script, source), expected)
-                check(name, run(cjsh, ["--no-config", "--dialect", dialect], script, source), expected)
 
     native("POSIX wildcard patterns keep dot and dot-dot hidden", "echo hi .*", "hi .*\n",
            flags=("--posix",))
@@ -12541,6 +12522,38 @@ cjshopt dialect status
     native("invalid dialect arguments return status 2 and preserve session",
            'cjshopt dialect eval nope "echo hi" 2>/dev/null; echo $?; cjshopt dialect status',
            "2\ncjsh\n")
+
+
+def main():
+    sources = ("command", "file", "stdin", "eval", "dot")
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("cjsh", type=Path)
+    parser.add_argument("group", nargs="?", choices=("runtime", *sources))
+    args = parser.parse_args()
+    cjsh = str(args.cjsh.resolve())
+    failures = total = 0
+
+    def check(name, actual, expected):
+        nonlocal failures, total
+        total += 1
+        if actual != expected:
+            failures += 1
+            print(f"FAIL {name}: {actual!r}; expected {expected!r}")
+
+    if args.group in (None, "runtime"):
+        runtime(cjsh, check)
+    if args.group is not None:
+        sources = () if args.group == "runtime" else (args.group,)
+
+    for dialect, cases in SCRIPT_CASES.items():
+        reference = os.environ.get(f"CJSH_{dialect.upper()}_REFERENCE")
+        for script, output in cases:
+            for source in sources:
+                name = f"{dialect}/{source} {script}"
+                expected = (0, output, "")
+                if reference:
+                    check("reference " + name, run(reference, ["-f"], script, source), expected)
+                check(name, run(cjsh, ["--no-config", "--dialect", dialect], script, source), expected)
 
     print(f"CJSH_TEST_COUNTS passed={total - failures} failed={failures} skipped=0")
     return bool(failures)
