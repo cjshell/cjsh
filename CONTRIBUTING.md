@@ -326,9 +326,8 @@ CI also runs all checks if Git cannot compare the checkout with its base.
 The branch ruleset accepts changes to `master` only through a pull request.
 It requires the lint, build and test, coverage, sanitizer, and fuzzing jobs to pass, and the administrator role cannot bypass it.
 The merge queue tests each pull request on top of the latest `master` and the entries ahead of it. You do not need to update a branch that has no conflicts.
-The queue makes a squash merge. GitHub signs the squash commit.
+The queue makes a squash merge. GitHub signs the squash commit, so the commits of the pull request do not need a signature.
 
-The ruleset also requires signed commits. GitHub reports a pull request with unsigned commits as blocked, even after all required checks pass.
 After the required checks pass, select **Merge when ready** on the pull request or add it to the merge queue with the GitHub API:
 
 ```bash
