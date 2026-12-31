@@ -182,7 +182,7 @@ EXPECTED_OUTPUTS = {
 
 
 def validate_command_output(
-    shell_cmd: str, command: str, command_key: str
+    shell_cmd: str, command: str, command_key: str, timeout: int = 30
 ) -> Tuple[bool, str]:
     """
     Validate that a command produces expected output.
@@ -195,11 +195,11 @@ def validate_command_output(
             [shell_cmd, *shlex.split(command)],
             capture_output=True,
             text=True,
-            timeout=30,
+            timeout=timeout,
             check=False,
         )
     except subprocess.TimeoutExpired:
-        return (False, "Command timed out (>30s)")
+        return (False, f"Command timed out (>{timeout}s)")
     except Exception as e:
         return (False, f"Command execution failed: {str(e)}")
 
