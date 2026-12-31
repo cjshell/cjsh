@@ -1907,6 +1907,7 @@ int Exec::execute_pipeline(const std::vector<Command>& input_commands) {
     auto job =
         std::make_shared<Job>(0, pgid, pids, job_name + (commands.size() > 1 ? " | ..." : ""),
                               commands.back().background, monitor_mode);
+    job->pipefail = shell && shell->get_shell_option(ShellOption::Pipefail);
     job->suppress_notifications =
         g_command_not_found_handler_depth.load(std::memory_order_relaxed) > 0;
     job->auto_background_on_stop = commands.back().auto_background_on_stop;
