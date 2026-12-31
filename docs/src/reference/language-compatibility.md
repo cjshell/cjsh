@@ -218,6 +218,7 @@ Non-POSIX modes also provide `let`, `mapfile`, `readarray`, `caller`, `logout`, 
 `readonly` supports `-a`, `-A`, `NAME+=value`, and `NAME=(...)`.
 `dirs` supports `-c`, `-l`, `-p`, `-v`, `+N`, and `-N`. `pushd` and `popd` support `-n`, `+N`, and `-N`, and print the stack after each change.
 `type` supports `-a`, `-f`, `-p`, `-P`, and `-t`.
+In the `bash` dialect, the last of `-t`, `-p`, and `-P` selects the output format. `-P` still forces a `PATH` search when `-t` comes last.
 For a command name with a slash, `command -v` prints an absolute path. In the `bash` dialect, it prints the name as given.
 In non-POSIX modes, `declare -p`, `set`, the `@Q`, `@A`, and `@K` transforms, and the `set -x` trace print values in the Bash 5.3 formats.
 In the `bash` dialect, `printf %q` escapes with backslashes. The `cjsh` dialect uses single quotes.

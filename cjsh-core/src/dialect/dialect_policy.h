@@ -50,6 +50,7 @@ struct DialectPolicy {
         bool force_exit = false;
         bool intercept_builtin_help = false;
         bool job_error_status_one = false;
+        bool last_type_format = false;
         bool list_functions_with_set = false;
         bool literal_builtin_operand = false;
         bool literal_eval_operands = false;
