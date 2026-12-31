@@ -362,7 +362,9 @@ for label, script in {
 
 for label, command in {
     "all then pipeline": "wait; true | true",
-    "wait twice then foreground": "wait %1 %2; cat /dev/null; cat /dev/null",
+    # Job 3 can still run after this wait. Each foreground command lets the shell collect it.
+    "wait twice then foreground": "p=$!; wait %1 %2; while kill -0 $p 2>/dev/null; do cat /dev/null; done; "
+                                  "cat /dev/null; cat /dev/null",
     "middle slot": "wait %2 %3; (exit 4) & wait",
     "lowest occupied": "wait %3; (exit 4) & wait",
     "empty lower slot": "wait; jobs %1; (exit 4) & wait",

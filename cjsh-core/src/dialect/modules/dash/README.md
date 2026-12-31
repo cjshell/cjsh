@@ -200,7 +200,7 @@ The two cases check different read boundaries with the same script length.
 
 ### Verified comparisons
 
-On 2026-12-30, the local suites compared cjsh with the recorded `/usr/bin/dash` version.
+On 2026-12-31, the local suites compared cjsh with the recorded `/usr/bin/dash` version.
 Each rate describes only its named test set.
 
 | Test set | Matching cases | Rate |
@@ -216,7 +216,7 @@ Each rate describes only its named test set.
 The separate crash set matched 3 of 18 comparisons. Dash terminated with `SIGSEGV` in the other 15.
 One run of the variable inputs matched 7 of 12 comparisons. The five trace executions differed.
 The 415 portable fixtures matched the reference. They overlap the live comparisons and add no cases to the table.
-All 539 Linux isolation checks and 538 macOS isolation checks passed.
+All 544 Linux isolation checks and 543 macOS isolation checks passed.
 The Linux suite also inspects input relays through `/proc`.
 These checks test dialect transitions and resource lifetimes, so they do not enter the compatibility rate.
 These results do not measure untested Dash behavior.
