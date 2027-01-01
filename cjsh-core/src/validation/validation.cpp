@@ -566,10 +566,13 @@ std::vector<ShellScriptInterpreter::SyntaxError> ShellScriptInterpreter::validat
         const bool may_have_dialect_block = source.find("cjshopt") != std::string::npos &&
                                             source.find("dialect") != std::string::npos &&
                                             source.find('{') != std::string::npos;
-        if (!may_have_dialect_block && source.find('\n') == std::string::npos) {
+        const auto rules = syntax::current_grammar_rules();
+        // The line checks reject the Zsh forms of compound commands.
+        if (!may_have_dialect_block && !rules.zsh_groups &&
+            source.find('\n') == std::string::npos) {
             return validate_comprehensive_syntax(lines);
         }
-        syntax::Parser parser(source, syntax::current_grammar_rules());
+        syntax::Parser parser(source, rules);
         while (parser.next_complete_command()) {
         }
         return validate_variable_usage(lines);

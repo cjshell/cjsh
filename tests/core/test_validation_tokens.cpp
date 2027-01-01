@@ -487,6 +487,36 @@ bool test_control_validator_filter() {
     return ok;
 }
 
+// The status line of the editor reports these errors. Each form is valid only in Zsh mode.
+bool test_zsh_input_validation() {
+    auto* interpreter = shell->get_interpreter();
+    const auto has_error = [&](const char* source) {
+        const auto errors = interpreter->validate_input(source);
+        return std::any_of(errors.begin(), errors.end(), [](const auto& error) {
+            return error.severity == ErrorSeverity::ERROR ||
+                   error.severity == ErrorSeverity::CRITICAL;
+        });
+    };
+    const auto previous = config::shell_dialect();
+    bool ok = true;
+    for (const char* source : {
+             "for ((i = 0; i < 2; i++)) print $i",
+             "for ((i = 0; i < 2; i++)) { print $i }",
+             "for x (a b) print $x",
+         }) {
+        config::set_shell_dialect(config::ShellDialect::Zsh);
+        ok = expect(!has_error(source), (std::string("Zsh accepts ") + source).c_str()) && ok;
+        config::set_shell_dialect(config::ShellDialect::Bash);
+        ok = expect(has_error(source), (std::string("Bash rejects ") + source).c_str()) && ok;
+    }
+    config::set_shell_dialect(config::ShellDialect::Zsh);
+    for (const char* source : {"for ((i = 0; i < 2; i++))", "if true", "done"}) {
+        ok = expect(has_error(source), (std::string("Zsh rejects ") + source).c_str()) && ok;
+    }
+    config::set_shell_dialect(previous);
+    return ok;
+}
+
 bool test_literal_control_keywords() {
     auto* interpreter = shell->get_interpreter();
     const std::string marker_text =
@@ -1020,6 +1050,7 @@ int main() {
     const bool assignments_ok = test_assignment_diagnostics();
     const bool prime_loop_ok = test_inline_prime_loop_diagnostics();
     const bool control_ok = test_control_validator_filter();
+    const bool zsh_input_ok = test_zsh_input_validation();
     const bool literal_keywords_ok = test_literal_control_keywords();
     const bool unexpected_then_ok = test_unexpected_then();
     const bool lexer_quotes_ok = test_lexer_quotes();
@@ -1029,15 +1060,15 @@ int main() {
     const bool control_diagnostics_ok = test_control_diagnostics();
     shell.reset();
     if (tokens_ok && scanning_edges_ok && diagnostics_ok && execution_ok && assignments_ok &&
-        prime_loop_ok && control_ok && literal_keywords_ok && unexpected_then_ok &&
+        prime_loop_ok && control_ok && zsh_input_ok && literal_keywords_ok && unexpected_then_ok &&
         lexer_quotes_ok && expressions_ok && posix_ok && delimiters_ok && control_diagnostics_ok) {
-        std::puts("All 14 validation token tests passed");
+        std::puts("All 15 validation token tests passed");
         return 0;
     }
-    (void)std::fprintf(stderr, "%d/14 validation token tests failed\n",
+    (void)std::fprintf(stderr, "%d/15 validation token tests failed\n",
                        !tokens_ok + !scanning_edges_ok + !diagnostics_ok + !execution_ok +
                            !assignments_ok + !prime_loop_ok + !control_ok + !literal_keywords_ok +
                            !unexpected_then_ok + !lexer_quotes_ok + !expressions_ok + !posix_ok +
-                           !delimiters_ok + !control_diagnostics_ok);
+                           !delimiters_ok + !control_diagnostics_ok + !zsh_input_ok);
     return 1;
 }
