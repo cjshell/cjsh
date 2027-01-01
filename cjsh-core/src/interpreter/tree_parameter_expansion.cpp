@@ -1049,6 +1049,7 @@ std::string ShellScriptInterpreter::expand_subscript(std::string_view text, bool
             std::string(text) + ": a subscript from a value cannot run a command",
             InterpreterError::Kind::ListAbort);
     }
+    const DataTextScope data(*this);
     return expand_parameter_operand(reference->part(), reference->source, quoted,
                                     reference->subscript, {});
 }
@@ -1126,6 +1127,7 @@ std::optional<ShellScriptInterpreter::IndirectParameter> ShellScriptInterpreter:
         throw InterpreterError(result.name + ": a subscript from a value cannot run a command",
                                InterpreterError::Kind::ListAbort);
     }
+    const DataTextScope data(*this);
     result.name =
         expand_parameter_name(target->part(), target->source, target->subscript, result.name);
     return result;

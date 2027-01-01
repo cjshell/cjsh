@@ -680,6 +680,7 @@ bool ShellScriptInterpreter::assign_array_text(const std::string& text, const st
                 InterpreterError::Kind::ListAbort);
         }
     }
+    const DataTextScope data(*this);
     auto expansion =
         expand_array_assignment(*array, source, variable_manager.is_associative_array(name));
     return variable_manager.assign_array_literal(name, expansion, append, force_global);

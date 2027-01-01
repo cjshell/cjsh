@@ -59,6 +59,7 @@
 #include "exec.h"
 #include "flags.h"
 #include "interpreter.h"
+#include "interpreter_error.h"
 #include "isocline.h"
 #include "job_control.h"
 #include "keycodes.h"
@@ -114,7 +115,24 @@ enum class PromptContext : uint8_t {
     Final,
     // PS4 goes to stderr without markup processing.
     Trace,
+    // ${name@P} gives text without markup processing.
+    Value,
+    // The shell expands the result as double-quoted text. Data has backslashes.
+    Template,
 };
+
+// Quote text from outside the prompt, so that a later expansion gives the same text.
+std::string quote_template_data(const std::string& text) {
+    std::string result;
+    result.reserve(text.size());
+    for (const char ch : text) {
+        if (std::string_view("$`\"\\").find(ch) != std::string_view::npos) {
+            result.push_back('\\');
+        }
+        result.push_back(ch);
+    }
+    return result;
+}
 
 struct GitDirInfo {
     std::filesystem::path root;
@@ -1057,6 +1075,8 @@ std::string expand_prompt_string(
     std::string result;
     result.reserve(templ.size() + 16);
     const bool trace = context == PromptContext::Trace;
+    const bool as_template = context == PromptContext::Template;
+    const bool transform = as_template || context == PromptContext::Value;
     // Keep path, Git, user, host, shell, and terminal text separate from the prompt
     // syntax: they are data, and the trace prompt must not expand them.
     std::vector<std::pair<size_t, std::string>> outside_texts;
@@ -1066,6 +1086,9 @@ std::string expand_prompt_string(
     auto append_data = [&](const std::string& value) {
         if (trace) {
             append_outside(caret_notation(value, false));
+        } else if (transform) {
+            const std::string text = caret_notation(value, false);
+            result += as_template ? quote_template_data(text) : text;
         } else {
             result += literal_prompt_text(value);
         }
@@ -1121,7 +1144,8 @@ std::string expand_prompt_string(
                     size_t closing = templ.find('}', i + 2);
                     if (closing != std::string::npos) {
                         std::string fmt = templ.substr(i + 2, closing - (i + 2));
-                        result += format_time(fmt.c_str());
+                        const std::string time = format_time(fmt.c_str());
+                        result += as_template ? quote_template_data(time) : time;
                         i = closing;
                         break;
                     }
@@ -1188,15 +1212,22 @@ std::string expand_prompt_string(
                 result += status_symbol();
                 break;
             case 'g':
-                if (trace) {
+                if (trace || as_template) {
                     std::string git_text;
                     append_git_segment(git_text, context);
-                    append_outside(std::move(git_text));
+                    if (trace) {
+                        append_outside(std::move(git_text));
+                    } else {
+                        result += quote_template_data(git_text);
+                    }
                 } else {
                     append_git_segment(result, context);
                 }
                 break;
             case '$':
+                if (as_template) {
+                    result.push_back('\\');
+                }
                 result.push_back(prompt_dollar());
                 break;
             case '!':
@@ -1227,6 +1258,11 @@ std::string expand_prompt_string(
                     }
                     result.push_back(to_ascii(static_cast<std::uint8_t>(value & 0xFF)));
                 } else {
+                    // Like Bash, ${name@P} keeps the backslash of an unknown escape. It can
+                    // also quote a character of the template.
+                    if (transform) {
+                        result.push_back('\\');
+                    }
                     result.push_back(code);
                 }
                 break;
@@ -1312,8 +1348,22 @@ std::string primary_prompt_template() {
 
 }  // namespace
 
-std::string decode_bash_prompt(const std::string& text) {
-    return expand_prompt_string(text, PromptContext::Primary);
+std::string expand_prompt_value(const std::string& text) {
+    // Native mode has no promptvars option, and its prompts always expand substitutions.
+    const bool substitute = !config::secure_mode && shell && shell->get_interpreter() &&
+                            !shell->get_interpreter()->expands_data_text() &&
+                            (config::active_profile().prompt_callback == nullptr ||
+                             shell->get_shell_option(ShellOption::Promptvars));
+    if (!substitute) {
+        return expand_prompt_string(text, PromptContext::Value);
+    }
+    // A value can contain its own @P expansion.
+    if (cjsh_env::stack_nearly_exhausted()) {
+        throw InterpreterError("prompt expansion: maximum nesting depth exceeded",
+                               InterpreterError::Kind::Parameter);
+    }
+    return shell->get_interpreter()->expand_prompt_template(
+        expand_prompt_string(text, PromptContext::Template));
 }
 
 static std::optional<std::string> prompt_callback(const std::string& text) {

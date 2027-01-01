@@ -136,6 +136,8 @@ Non-POSIX modes also provide `let`, `mapfile`, `readarray`, `caller`, `logout`, 
 `dirs` supports `-c`, `-l`, `-p`, `-v`, `+N`, and `-N`. `pushd` and `popd` support `-n`, `+N`, and `-N`, and print the stack after each change.
 `type` supports `-a`, `-f`, `-p`, `-P`, and `-t`.
 For a command name with a slash, `command -v` prints an absolute path.
+`${var@P}` decodes the prompt escapes of the value. Then it expands parameters, commands, and arithmetic, as in Bash.
+Use it only with values that you trust, because a command substitution in the value runs. With `--secure`, it decodes only the escapes.
 In non-POSIX modes, `declare -p`, `set`, the `@Q`, `@A`, and `@K` transforms, and the `set -x` trace print values in the Bash 5.3 formats.
 In the `cjsh` dialect, `printf %q` uses single quotes.
 `history` supports `-c`, `-d OFFSET`, `-a`, `-w`, `-r`, `-n`, `-s`, and `-p`.

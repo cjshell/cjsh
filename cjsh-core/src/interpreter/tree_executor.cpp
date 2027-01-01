@@ -140,6 +140,8 @@ int ShellScriptInterpreter::execute_tree_list(
         return line;
     };
 
+    // A trap can run this list during an expansion.
+    const DataTextScope data(*this, false);
     const auto list_tail = std::exchange(tail_context_, TailContext::None);
     int last_code = 0;
     for (size_t item_idx = 0; item_idx < list.items.size(); ++item_idx) {

@@ -11595,6 +11595,26 @@ g'''
     native("Bash prompt status after builtin", 'false | true; cd .; echo "${PIPESTATUS[*]}"', "0\n", flags=bash)
     native("Bash prompt status after assignment", 'true | false; a=1; echo "${PIPESTATUS[*]}"', "0\n", flags=bash)
     native("Bash prompt escapes", r"""shopt -u promptvars; p='a\nb'; echo "${p@P}" """, "a\nb\n", flags=bash)
+    # A value cannot run a command, also when it holds a prompt transformation.
+    for flags in ((), bash):
+        for index, script in enumerate((
+            "x='a[${p@P}]'; printf -v \"$x\" 3",
+            "x='a[${p@P}]'; echo $((x))",
+            "x='a[${x@P}]\\044(echo ran >&2)'; echo $((x))",
+            "x='a[${q:-${p[0]@P}}]'; echo \"${!x}\"",
+            "declare -A h; x='h[${p@P}]'; declare -n r=$x; echo \"$r\"",
+            "x='(${p@P})'; declare -a \"b=$x\"",
+            "PS4='${p@P}+ '; set -x; :",
+        )):
+            output = run(cjsh, ["--no-config", *flags], "a=(1); p='$(echo ran >&2)0'; " + script)[2]
+            check(f"prompt transformation in a value {flags} {index}",
+                  [line for line in output.splitlines() if line == "ran"], [])
+    native("prompt transformation in a trap", "p='$(echo ran)'; trap 'echo \"${p@P}\"' USR1; kill -USR1 $$",
+           "ran\n")
+    native("secure prompt transformation", "x=1; p='$x $(echo ran)'; echo \"${p@P}\"", "$x $(echo ran)\n",
+           flags=("--secure",))
+    result = run(cjsh, ["--no-config"], "p='${p@P}'; echo \"${p@P}\"; echo next")
+    check("recursive prompt transformation", (result[0], result[1]), (0, "${p@P}\nnext\n"))
     native("Bash option condition", "[[ -o history ]] && exit 1; set -o pipefail; [[ -o pipefail ]]", "", flags=bash)
     native("Bash random values", 'n=$RANDOM; [[ -n $n && $n -ge 0 && $n -le 32767 ]]', "", flags=bash)
     native("native RANDOM stays unset", 'echo "${RANDOM-unset}"', "unset\n")

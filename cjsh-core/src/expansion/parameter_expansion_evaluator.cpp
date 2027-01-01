@@ -224,7 +224,7 @@ std::string ParameterExpansionEvaluator::expand(const std::string& param_expr, s
                     const auto value = read_variable(name);
                     switch (transform) {
                         case 'P':
-                            return prompt::decode_bash_prompt(value);
+                            return prompt::expand_prompt_value(value);
                         case 'Q':
                         case 'K':
                         case 'k':

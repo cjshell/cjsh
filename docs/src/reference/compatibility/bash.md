@@ -131,7 +131,9 @@ Only use initialization commands from tools you trust.
 - `PROMPT_COMMAND` accepts a command string or an indexed array. Each array entry sees the last command status.
 - `PS0` supports shell substitutions before each command. cjsh ignores the initial value from the parent environment.
 - `PS1` and `PS2` accept a single function call such as `PS1='$(render)'`. cjsh treats the function output as data.
-- `shopt -u promptvars` disables these prompt substitutions. `${value@P}` decodes prompt escapes.
+- `shopt -u promptvars` disables these prompt substitutions.
+- `${value@P}` decodes prompt escapes. Then it expands parameters, commands, and arithmetic in the value, unless `promptvars` is off.
+  The text of an escape such as `\w` is data, so a command in a directory name does not run.
 - `shopt -u checkwinsize` disables the size check before each prompt. Resize signals still update the terminal size.
 - `RANDOM` supplies values from 0 through 32767 by default. An assignment seeds the generator.
 

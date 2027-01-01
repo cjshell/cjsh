@@ -34,7 +34,8 @@
 
 namespace prompt {
 
-std::string decode_bash_prompt(const std::string& text);
+// The value of ${name@P}: decode the prompt escapes, and then expand the substitutions.
+std::string expand_prompt_value(const std::string& text);
 
 std::string render_primary_prompt();
 

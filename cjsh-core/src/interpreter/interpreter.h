@@ -96,7 +96,30 @@ class ShellScriptInterpreter {
         return std::exchange(input_eof_, false);
     }
     std::string expand_prompt_substitutions(std::string text, bool diagnose = false);
+    // Expand TEXT as double-quoted text. Report an error and keep TEXT when it is invalid.
+    std::string expand_prompt_template(std::string text);
     std::string expand_subscript(std::string_view text, bool quoted);
+    // Text from a value, such as a subscript or PS4, cannot run a command. In this scope,
+    // ${name@P} decodes the prompt escapes and expands no substitutions.
+    class DataTextScope {
+       public:
+        explicit DataTextScope(ShellScriptInterpreter& interpreter, bool active = true)
+            : flag_(interpreter.expands_data_text_),
+              saved_(std::exchange(interpreter.expands_data_text_, active)) {
+        }
+        ~DataTextScope() {
+            flag_ = saved_;
+        }
+        DataTextScope(const DataTextScope&) = delete;
+        DataTextScope& operator=(const DataTextScope&) = delete;
+
+       private:
+        bool& flag_;
+        bool saved_;
+    };
+    bool expands_data_text() const {
+        return expands_data_text_;
+    }
     // Expand LINE as one word, as the Readline function shell-expand-line does in bash.
     // Characters outside quotes and expansions stay literal, so the commands and
     // redirections of the line do not run. Return the fields joined with spaces. After
@@ -342,9 +365,12 @@ class ShellScriptInterpreter {
         int empty_command_status = 0;
     };
 
+    std::string expand_prompt_text(std::string text, bool diagnose, bool double_quoted);
     // Expand the body of a here-document. SOURCE is the text that holds the body, when the
-    // body comes from a redirection.
-    void expand_here_document(std::string& body, std::string_view source = {});
+    // body comes from a redirection. With DOUBLE_QUOTED, a backslash also quotes a double quote and
+    // a newline.
+    void expand_here_document(std::string& body, std::string_view source = {},
+                              bool double_quoted = false);
     bool variable_is_set(const std::string& var_name);
     int set_last_status(int code);
     int run_pipeline(const std::vector<Command>& cmds);
@@ -534,6 +560,7 @@ class ShellScriptInterpreter {
     ParameterExpansionEvaluator& parameter_evaluator();
     std::unique_ptr<ParameterExpansionEvaluator> param_evaluator_;
     ParamExpandContext* active_param_context_ = nullptr;
+    bool expands_data_text_ = false;
     size_t source_depth = 0;
     // expand_value_part writes nothing for this part, which an append already holds.
     const syntax::WordPart* skipped_part_ = nullptr;

@@ -562,13 +562,22 @@ std::string ShellScriptInterpreter::expand_substitutions(std::string text) {
 }
 
 std::string ShellScriptInterpreter::expand_prompt_substitutions(std::string text, bool diagnose) {
+    return expand_prompt_text(std::move(text), diagnose, false);
+}
+
+std::string ShellScriptInterpreter::expand_prompt_template(std::string text) {
+    return expand_prompt_text(std::move(text), true, true);
+}
+
+std::string ShellScriptInterpreter::expand_prompt_text(std::string text, bool diagnose,
+                                                       bool double_quoted) {
     const auto saved = pending_assignment_exit_status;
     const pipeline_status_utils::ScopedStatus status;
     try {
-        expand_here_document(text);
+        expand_here_document(text, {}, double_quoted);
     } catch (const syntax::SyntaxError& error) {
-        if (diagnose) {
-            (void)print_dialect_syntax_error(error, text);
+        if (diagnose && !print_dialect_syntax_error(error, text) && double_quoted) {
+            print_error({ErrorType::SYNTAX_ERROR, "", error.what(), {}});
         }
     } catch (const std::runtime_error& error) {
         if (diagnose) {
@@ -679,7 +688,8 @@ std::vector<ShellScriptInterpreter::PromptExpansion> ShellScriptInterpreter::exp
     return values;
 }
 
-void ShellScriptInterpreter::expand_here_document(std::string& body, std::string_view source) {
+void ShellScriptInterpreter::expand_here_document(std::string& body, std::string_view source,
+                                                  bool double_quoted) {
     if (body.find_first_of("$`\\") == std::string::npos) {
         return;
     }
@@ -689,6 +699,19 @@ void ShellScriptInterpreter::expand_here_document(std::string& body, std::string
     std::string expanded;
     expanded.reserve(body.size());
     for (const auto& part : word.parts) {
+        if (double_quoted && part.kind == syntax::WordPartKind::Literal) {
+            for (size_t i = part.span.begin; i < part.span.end; ++i) {
+                const char next = i + 1 < part.span.end ? body[i + 1] : '\0';
+                if (body[i] == '\\' && (next == '"' || next == '\n')) {
+                    ++i;
+                    if (next == '\n') {
+                        continue;
+                    }
+                }
+                expanded += body[i];
+            }
+            continue;
+        }
         if (!expand_value_part(part, body, true, expanded)) {
             if (parameter_expansion_failed()) {
                 return;

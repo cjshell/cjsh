@@ -33,6 +33,7 @@
 #include <charconv>
 #include <cstddef>
 #include <functional>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <system_error>
@@ -191,6 +192,11 @@ void VariableExpander::expand_env_vars(std::string& arg, const PromptLiterals* l
 
     if (!literals && arg.find('$') == std::string::npos) {
         return;
+    }
+    // This expander runs no commands, so ${name@P} must not run one.
+    std::optional<ShellScriptInterpreter::DataTextScope> data;
+    if (shell && shell->get_interpreter()) {
+        data.emplace(*shell->get_interpreter());
     }
     std::string result;
 
