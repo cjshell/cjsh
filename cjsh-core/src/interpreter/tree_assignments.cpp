@@ -178,17 +178,19 @@ std::optional<int> ShellScriptInterpreter::try_tree_assignments(
     const bool xtrace_enabled = shell && shell->get_shell_option(ShellOption::Xtrace);
     for (const auto& word : command.assignments) {
         const auto& parts = word.parts;
-        if (config::dialect_policy().variables.extended_assignments && parts.size() == 2 &&
-            parts.front().kind == syntax::WordPartKind::Literal &&
-            parts.back().kind == syntax::WordPartKind::ArrayLiteral) {
-            const auto prefix = parts.front().span;
-            const auto target = source.substr(prefix.begin, prefix.end - prefix.begin);
+        // A line continuation can split the text before the array into several literals.
+        if (config::dialect_policy().variables.extended_assignments && parts.size() > 1 &&
+            parts.back().kind == syntax::WordPartKind::ArrayLiteral &&
+            std::all_of(parts.begin(), parts.end() - 1, [](const auto& part) {
+                return part.kind == syntax::WordPartKind::Literal;
+            })) {
+            const auto target = syntax::join_word_prefix(word, source, parts.back().span.begin);
             if (target.empty() || target.back() != '=') {
                 return std::nullopt;
             }
             bool append = false;
-            const auto name = normalize_assignment_target(
-                std::string(target.substr(0, target.size() - 1)), append);
+            const auto name =
+                normalize_assignment_target(target.substr(0, target.size() - 1), append);
             if (!prefix_scope && command.assignments.size() == 1 && !xtrace_enabled &&
                 default_status == 0) {
                 pending_assignment_exit_status.reset();
@@ -547,6 +549,7 @@ std::optional<int> ShellScriptInterpreter::try_tree_assignments(
 bool ShellScriptInterpreter::expand_assignment_target(const syntax::Word& target,
                                                       std::string_view source, bool expand_tilde,
                                                       std::string& out, bool key_only) {
+    const ValueJoinScope join(*this, true);
     const auto text = source.substr(target.span.begin, target.span.end - target.span.begin);
     const size_t subscript_open = text.find('[');
     const size_t subscript_close = text.rfind(']');
@@ -610,7 +613,7 @@ bool ShellScriptInterpreter::expand_assignment_target(const syntax::Word& target
 }
 
 std::vector<VariableManager::ArrayElement> ShellScriptInterpreter::expand_array_assignment(
-    const syntax::WordPart& array, std::string_view source, bool associative) {
+    const syntax::WordPart& array, std::string_view source, bool associative, bool declaration) {
     const auto& words = std::get<syntax::WordPart::Elements>(array.payload);
 
     const bool keyed = !words.empty() && syntax::array_element_key(words.front(), source);
@@ -645,6 +648,8 @@ std::vector<VariableManager::ArrayElement> ShellScriptInterpreter::expand_array_
             value_begin = key->equals + 1;
         }
         if (value_begin < word.span.end) {
+            // In k=(key value), only the key uses a space. In a declaration, both words do.
+            const ValueJoinScope join(*this, pairs && (declaration || out.size() % 2 == 0));
             (void)expand_word_value(word, source, value_begin, element.value);
         }
 
@@ -657,6 +662,13 @@ std::vector<VariableManager::ArrayElement> ShellScriptInterpreter::expand_array_
 
 bool ShellScriptInterpreter::assign_array_text(const std::string& text, const std::string& name,
                                                bool append, bool force_global) {
+    return variable_manager.assign_array_literal(
+        name, expand_array_text(text, name, variable_manager.is_associative_array(name)), append,
+        force_global);
+}
+
+std::vector<VariableManager::ArrayElement> ShellScriptInterpreter::expand_array_text(
+    const std::string& text, const std::string& name, bool associative) {
     const std::string source = "a=" + text;
     std::optional<syntax::List> list;
     try {
@@ -680,9 +692,7 @@ bool ShellScriptInterpreter::assign_array_text(const std::string& text, const st
                 InterpreterError::Kind::ListAbort);
         }
     }
-    auto expansion =
-        expand_array_assignment(*array, source, variable_manager.is_associative_array(name));
-    return variable_manager.assign_array_literal(name, expansion, append, force_global);
+    return expand_array_assignment(*array, source, associative);
 }
 
 bool ShellScriptInterpreter::traces() const {
@@ -774,8 +784,42 @@ void ShellScriptInterpreter::assign_declaration_array(const std::string& utility
             throw InterpreterError(name + ": readonly variable", InterpreterError::Kind::ListAbort);
         }
         const bool associative = flags.find('A') != std::string::npos;
-        if (makes_local ? (!global || !flags.empty()) : !flags.empty()) {
-            const bool local = makes_local ? !global : is_local_variable(name);
+        using HiddenGlobal = cjsh_env::TemporaryEnvAssignmentScope::HiddenGlobal;
+        std::optional<std::vector<VariableManager::ArrayElement>> visible_expansion;
+        std::optional<HiddenGlobal> hidden_global;
+        if (makes_local && flags.find('g') != std::string::npos && HiddenGlobal::any_prefix()) {
+            // The elements read the prefix value, so expand them before the global replaces it.
+            const std::string resolved = variable_manager.write_target_name(name);
+            const bool indexed = !associative && (flags.find('a') != std::string::npos ||
+                                                  !HiddenGlobal(resolved).is_associative());
+            if (HiddenGlobal(resolved).exists()) {
+                visible_expansion = expand_array_assignment(array, source, !indexed, true);
+            }
+            // A substitution that runs in this shell can remove the prefix. Look it up again.
+            hidden_global.emplace(resolved);
+            if (visible_expansion && hidden_global->exists()) {
+                VariableManager::evaluate_elements(
+                    *visible_expansion,
+                    flags.find('i') != std::string::npos || hidden_global->is_integer(), indexed);
+                hidden_global->show();
+            }
+        }
+        const bool declares = makes_local ? (!global || !flags.empty()) : !flags.empty();
+        const bool local = makes_local ? !global : is_local_variable(name);
+        // The type of a hidden variable does not change how the elements of a new local expand.
+        // As in Bash, this is also true when the local inherits that type.
+        const bool hides_type =
+            declares && makes_local && local && !variable_manager.is_current_local_variable(name);
+        const bool has_associative_type = declares && !local
+                                              ? variable_manager.is_global_associative_array(name)
+                                              : variable_manager.is_associative_array(name);
+        // Expand the values first. They can read the variable that the new local hides.
+        const auto expansion =
+            visible_expansion
+                ? std::move(*visible_expansion)
+                : expand_array_assignment(
+                      array, source, associative || (!hides_type && has_associative_type), true);
+        if (declares) {
             if (makes_local && local && !variable_manager.is_current_local_variable(name)) {
                 variable_manager.declare_local(name, flags.find('I') != std::string::npos);
             }
@@ -802,8 +846,6 @@ void ShellScriptInterpreter::assign_declaration_array(const std::string& utility
                     InterpreterError::Kind::ListAbort);
             }
         }
-        auto expansion =
-            expand_array_assignment(array, source, variable_manager.is_associative_array(name));
         trace_array_assignment(text, array, source, expansion, true);
         const bool ok =
             variable_manager.assign_array_literal(name, expansion, append, makes_local && global);

@@ -249,6 +249,36 @@ zz1
 compgen -V arr -W 'a b' ; echo "${arr[@]}"
 --- 0
 a b
+=== a local that inherits an array splits its initializer
+declare -A m=([key]="v w"); x="a b"; f() { local -I m=(k $x); declare -p m; }; f; shopt -s localvar_inherit; f() { local m=(k $x); declare -p m; }; f
+--- 0
+declare -A m=([k]="a" [b]="" )
+declare -A m=([k]="a" [b]="" )
+=== local array initializers read the outer variable
+args=(one "two words" ""); for d in local "local -a" "declare -a" "typeset -a"; do eval "f() { $d args=(\"\${args[@]}\" extra); printf '<%s>' \"\${#args[@]}\" \"\${args[@]}\"; }"; f; echo " ${#args[@]}"; done
+g() { local -a a=("${a[@]}" z); printf '<%s>' "${a[@]}"; }; f() { local -a a=(x "y y"); g; echo "${#a[@]}"; }; a=(global); f; echo "${a[*]}"
+declare -A m=([key]="v w"); f() { local -A m=([copy]="${m[key]}"); echo "${!m[*]}=${m[*]}"; }; f; echo "${!m[*]}=${m[*]}"
+f() { local -A m=(["${m[key]}"]=q); echo "${!m[*]}=${m[*]}"; }; f; f() { local -A m=(k "${m[key]}"); echo "${!m[*]}=${m[*]}"; }; f
+s=x; f() { local -a s=("$s" y); echo "${s[*]}"; }; f; echo "$s"; i=5; f() { local -a i=($((i++)) $((i))); echo "${i[*]}"; }; f; echo "$i"
+n=3; f() { local -a n=([n]=x); echo "${!n[*]}"; }; f; b=(x y); f() { local -aI b+=("${b[@]}" z); echo "${b[*]}"; }; f; echo "${b[*]}"
+--- 0
+<4><one><two words><><extra> 3
+<4><one><two words><><extra> 3
+<4><one><two words><><extra> 3
+<4><one><two words><><extra> 3
+<x><y y><z>2
+global
+copy=v w
+key=v w
+v w=q
+k=v w
+x y
+x
+5 6
+6
+0
+x y x y z
+x y
 === visible local variables
 export V1=1; V2=2; compgen -A export V; compgen -A variable V; f() { local V3=1; compgen -v V; }; f; unset V1; compgen -v V
 --- 0
@@ -1942,6 +1972,28 @@ HOME/d
 === aliases in structures
 shopt -s expand_aliases; alias hi='echo hello' two='echo a; echo b' tr_='echo x ' nx='y'; hi there; two; tr_ nx; if true; then hi; fi; for i in 1; do hi $i; done; { hi; }; (hi); f() { hi; }; f; case a in a) hi;; esac; hi | cat; hi && hi; ! hi; \hi 2>/dev/null; echo $?; 'hi' 2>/dev/null; echo $?; x=$(hi sub); echo $x; eval hi e; while hi; do break; done; if hi; then :
 --- 2
+=== wait again for the same process
+w() { wait "$pid" 2>/dev/null; printf ' %s' "$?"; }; ended() { while kill -0 "$1" 2>/dev/null; do :; done; }
+(exit 7) & pid=$!; w; w; w; echo
+(exit 7) & pid=$!; wait -n; w; w; w; echo
+(exit 7) & pid=$!; wait %%; w; w; w; echo
+(exit 7) & pid=$!; ended "$pid"; wait; w; w; w; echo
+(sleep 1; exit 7) & pid=$!; wait; w; w; w; echo
+(exit 7) & a=$!; (exit 8) & b=$!; ended "$a"; ended "$b"; wait; pid=$a; w; pid=$b; w; echo
+(exit 7) & pid=$!; w; wait; w; echo
+(exit 7) & pid=$!; w; (w); echo "$(w)"; w; echo
+set -o pipefail; (exit 7) | true & pid=$!; w; w; echo
+--- 0
+ 7 7 7
+ 7 7 7
+ 7 7 7
+ 7 7 7
+ 127 127 127
+ 127 8
+ 7 127
+ 7 127 7
+ 7
+ 7 7
 === wait options and ids
 sleep 0.1 & wait -n $!; echo $?; (exit 4) & p=$!; wait -n -p id $p; echo $?; [ "$id" = "$p" ]; echo $?; echo $?; kill %2; wait; wait -n; echo $?; wait -Z; echo $?; wait 1; echo $?; wait %9; echo $?; (exit 6) & wait -f $!; echo $?; trap 'echo usr' USR1; (sleep 0.2; kill -USR1 $$) & wait; [ $? -eq $((128 + $(kill -l USR1))) ]; echo $?; wait
 --- 0
@@ -2142,7 +2194,7 @@ mkdir -p first/second/third/last; cd first/second/third/last; w='\w'; PROMPT_DIR
 ~/first/second/third/last
 ~/first/second/third/last
 === coprocess streams
-coproc cat; o=${COPROC[1]}; echo hi >&$o; read -u ${COPROC[0]} x; echo $x; eval "exec $o>&-"; wait; coproc UP { cat; echo end; }; p=$UP_PID; o=${UP[1]} i=${UP[0]}; echo $y; eval "exec $o>&-"; read -u $i y; echo $y; wait $p; echo $?
+coproc cat; o=${COPROC[1]}; echo hi >&$o; read -u ${COPROC[0]} x; echo $x; eval "exec $o>&-"; wait; coproc UP { cat; echo end; }; p=$UP_PID; o=${UP[1]}; exec 5<&"${UP[0]}"; echo $y; eval "exec $o>&-"; read -u 5 y; echo $y; wait $p; echo $?
 --- 0
 hi
 
@@ -7658,7 +7710,7 @@ usr
 trap -- '' SIGUSR1
 EXIT 9
 === time formats and coprocesses
-time -p true 2>/dev/null; TIMEFORMAT='%0R'; { time sleep 0; } 2>&1; TIMEFORMAT=; { time true; } 2>&1 | grep -c .; coproc { read x; echo got-$x; }; echo in >&${COPROC[1]}; read y <&${COPROC[0]}; echo $y; wait; echo $?; coproc NAMED { echo n; }; read y <&${NAMED[0]}; echo $y; wait $NAMED_PID; echo $?
+time -p true 2>/dev/null; TIMEFORMAT='%0R'; { time sleep 0; } 2>&1; TIMEFORMAT=; { time true; } 2>&1 | grep -c .; coproc { read x; echo got-$x; }; exec 5<&${COPROC[0]}; echo in >&${COPROC[1]}; read y <&5; echo $y; wait; echo $?; coproc NAMED { read x; echo n; }; p=$NAMED_PID; exec 5<&${NAMED[0]}; echo >&${NAMED[1]}; read y <&5; echo $y; wait $p; echo $?
 --- 0
 0
 0
@@ -10837,13 +10889,21 @@ same
 /dev/fd/
 i
 === coprocesses, part 2
-coproc { read x; echo "got $x"; }; echo hi >&"${COPROC[1]}"; read y <&"${COPROC[0]}"; echo $y; wait $COPROC_PID; echo $?; coproc NAMED { echo a; exit 3; }; read z <&"${NAMED[0]}"; echo $z; wait $NAMED_PID; echo $?; coproc cat; exec 7>&"${COPROC[1]}"-; echo ok >&7; exec 7>&-; read w <&"${COPROC[0]}"; echo $w
+coproc { read x; echo "got $x"; }; p=$COPROC_PID; exec 5<&"${COPROC[0]}"; echo hi >&"${COPROC[1]}"; read y <&5; echo $y; wait $p; echo $?; coproc NAMED { read x; echo a; exit 3; }; p=$NAMED_PID; exec 5<&"${NAMED[0]}"; echo >&"${NAMED[1]}"; read z <&5; echo $z; wait $p; echo $?; coproc cat; exec 7>&"${COPROC[1]}"-; echo ok >&7; exec 7>&-; read w <&"${COPROC[0]}"; echo $w
 --- 0
 got hi
 0
 a
 3
 ok
+=== coprocess variables after the end
+v() { echo "${COPROC[@]-unset} ${COPROC_PID-unset}"; }; e() { until [ -z "${!1+x}" ]; do sleep 0.01; done; }; coproc { echo hi; }; wait $COPROC_PID; e COPROC_PID; v; coproc C { exit 3; }; wait $!; echo $?; e C_PID; echo "${C[@]-unset} ${C_PID-unset}"; coproc { read x; echo "got $x"; }; exec 5<&"${COPROC[0]}"; echo a >&"${COPROC[1]}"; read y <&5; echo "$y"; e COPROC_PID; v
+--- 0
+unset unset
+3
+unset unset
+got a
+unset unset
 === jobs options and a job that ends
 sleep 9 & p=$!; jobs -p | grep -cx "$p"; jobs %1 | awk '{print $1, $2, $3}'; jobs -l | awk '{print $1, ($2 == "'$p'"), $3}'; jobs -r | wc -l | tr -d ' '; jobs -s | wc -l | tr -d ' '; jobs %9 2>/dev/null; echo $?; jobs -z 2>/dev/null; echo $?; kill %1; wait %1 2>/dev/null; echo $?; jobs; wait %1 2>/dev/null; echo $?
 --- 0
@@ -11531,3 +11591,260 @@ hash -p "$HOME/missing" cat; set +h; echo disabled | cat 2>/dev/null; set -h; ha
 --- 0
 disabled
 HOME/missing
+=== negative slice length of an unset parameter
+trim() { echo "[${1:0:-1}]"; echo next; }; trim; a=(); declare -A h; declare d; r=nothing
+echo "[${v:0:-1}] $?" "[${a[0]:0:-1}]" "[${a[5]:0:-1}]" "[${h[k]:0:-1}]" "[${d:0:-1}]" "[${!r:0:-1}]" "[${#}]"
+i=0; echo "[${v:i++:i++}]" "[${a[0]:i++:-1}]" "[${v:1/0}]" $i; echo "[${v:$(echo ran >&2; echo 0):-1}]" 2>&1
+v=ab; echo "[${v:5:-1}]" "[${v: -5:-1}]" "[${v:0:-1}]"; v=
+(echo "[${v:0:-1}]"; echo next) 2>/dev/null; echo "set empty $?"
+(unset v; set -u; echo "[${v:0:-1}]"; echo next) 2>/dev/null; echo "nounset $?"
+--- 0
+[]
+next
+[] 0 [] [] [] [] [] [0]
+[] [] [] 0
+[]
+[] [] [a]
+set empty 1
+nounset 1
+=== negative slice length with an offset outside a list
+a=(1 2); s=([5]=x [9]=y); e=(); declare -A h=([k]=1 [l]=2); declare -A n; set -- a b; i=0
+t() { (eval "printf '<%s>' $1") 2>/dev/null || printf 'error'; echo " $1"; }
+for o in 100 3 2 1 0 -1 -2 -3; do t "\"\${a[*]: $o:-1}\""; done
+for o in 11 10 9 0 -1 -10 -11; do t "\"\${s[*]: $o:-1}\""; done
+for o in 4 3 2 0 -2 -3 -4; do t "\"\${h[*]: $o:-1}\""; t "\"\${*: $o:-1}\""; done
+for p in 'e[*]' 'n[*]' 'zz[*]'; do for o in 0 1 -1; do t "\"\${$p: $o:-1}\""; done; done
+t '"${*: -100:-1}"'; t 'begin "${a[@]:9:-1}" end'; t 'begin "${@:9:-1}" end'
+set --; for o in 2 1 0 -1 -2; do t "\"\${*: $o:-1}\""; done
+echo "[${a[*]:3:i++}]" "[${*:4:i++}]" "[${zz[*]:i++}]" $i; (set -u; echo "[${e[*]:0:-1}]" "[${zz[*]:0:-1}]")
+--- 0
+<> "${a[*]: 100:-1}"
+<> "${a[*]: 3:-1}"
+<> "${a[*]: 2:-1}"
+error "${a[*]: 1:-1}"
+error "${a[*]: 0:-1}"
+error "${a[*]: -1:-1}"
+error "${a[*]: -2:-1}"
+<> "${a[*]: -3:-1}"
+<> "${s[*]: 11:-1}"
+<> "${s[*]: 10:-1}"
+error "${s[*]: 9:-1}"
+error "${s[*]: 0:-1}"
+error "${s[*]: -1:-1}"
+error "${s[*]: -10:-1}"
+<> "${s[*]: -11:-1}"
+<> "${h[*]: 4:-1}"
+<> "${*: 4:-1}"
+<> "${h[*]: 3:-1}"
+<> "${*: 3:-1}"
+error "${h[*]: 2:-1}"
+error "${*: 2:-1}"
+error "${h[*]: 0:-1}"
+error "${*: 0:-1}"
+error "${h[*]: -2:-1}"
+error "${*: -2:-1}"
+error "${h[*]: -3:-1}"
+<> "${*: -3:-1}"
+<> "${h[*]: -4:-1}"
+<> "${*: -4:-1}"
+<> "${e[*]: 0:-1}"
+<> "${e[*]: 1:-1}"
+<> "${e[*]: -1:-1}"
+<> "${n[*]: 0:-1}"
+<> "${n[*]: 1:-1}"
+<> "${n[*]: -1:-1}"
+<> "${zz[*]: 0:-1}"
+<> "${zz[*]: 1:-1}"
+<> "${zz[*]: -1:-1}"
+<> "${*: -100:-1}"
+<begin><end> begin "${a[@]:9:-1}" end
+<begin><end> begin "${@:9:-1}" end
+error "${*: 2:-1}"
+error "${*: 1:-1}"
+error "${*: 0:-1}"
+error "${*: -1:-1}"
+error "${*: -2:-1}"
+[] [] [] 0
+[] []
+=== negative slice length of an unset parameter in PS4
+a=(1 2); v=ab; exec 2>&1; PS4='[${u:0:-1}${1:0:-1}${n[0]:0:-1}${n[*]:0:-1}${*:9:-1}${a[*]:9:-1}${v:0:-1}]+ '; set -x; echo ran
+--- 0
+[a]+ echo ran
+ran
+=== join transformed array values in an assignment
+a=(x y); set -- x y; r='a[@]'; declare -n n=a
+for IFS in '' ':'; do for e in 'a[@]' 'a[@]@U' 'a[@]^' 'a[@]#q' 'a[@]%q' 'a[@]:0' 'a[@]/x/w' 'a[@]@Q' '!a[@]' '!r@U' 'n[@]@U' 'a[*]@U' 'a[*]#q' 'a[*]'; do
+unset z d u; eval "z=\"\${$e}\"; declare d=\"\${$e}\"; z+=\"-\${$e}\""; printf '%s|%s|%s\n' "$z" "$d" "$e"
+done; done
+IFS=; printf '<%s>' "${a[@]@U}" "${a[*]@U}"; echo; unset u; : "${u:=${a[@]@U}}"; echo "$u"
+case "${w:=${a[@]@U}}" in 'X Y') echo "$w";; esac
+--- 0
+x y-x y|x y|a[@]
+X Y-X Y|X Y|a[@]@U
+X Y-X Y|X Y|a[@]^
+x y-x y|x y|a[@]#q
+x y-x y|x y|a[@]%q
+x y-x y|x y|a[@]:0
+w y-w y|w y|a[@]/x/w
+'x' 'y'-'x' 'y'|'x' 'y'|a[@]@Q
+0 1-0 1|0 1|!a[@]
+X Y-X Y|X Y|!r@U
+X Y-X Y|X Y|n[@]@U
+XY-XY|XY|a[*]@U
+xy-xy|xy|a[*]#q
+xy-xy|xy|a[*]
+x y-x y|x y|a[@]
+X:Y-X:Y|X:Y|a[@]@U
+X:Y-X:Y|X:Y|a[@]^
+x:y-x:y|x:y|a[@]#q
+x:y-x:y|x:y|a[@]%q
+x:y-x:y|x:y|a[@]:0
+w:y-w:y|w:y|a[@]/x/w
+'x':'y'-'x':'y'|'x':'y'|a[@]@Q
+0:1-0:1|0:1|!a[@]
+X:Y-X:Y|X:Y|!r@U
+X:Y-X:Y|X:Y|n[@]@U
+X:Y-X:Y|X:Y|a[*]@U
+x:y-x:y|x:y|a[*]#q
+x:y-x:y|x:y|a[*]
+<X><Y><XY>
+X Y
+X Y
+=== join transformed array values in one word without an assignment
+a=(x y)
+for IFS in '' ':'; do for e in '@U' '^' '/x/X' ':0'; do for s in 'X Y' 'X:Y' XY 'x y' 'x:y' xy 'X y' 'X:y' Xy; do
+eval "case \"\${a[@]$e}\" in \"\$s\") echo \"case \$s\";; esac; [[ \"\${a[@]$e}\" == \"\$s\" ]] && echo \"left \$s\"
+[[ \$s == \"\${a[@]$e}\" ]] && echo \"right \$s\"; [[ \$s =~ ^\"\${a[@]$e}\"\$ ]] && echo \"regex \$s\"
+[[ -z \${s#\"\${a[@]$e}\"} ]] && echo \"prefix \$s\"; [[ -z \${s/\"\${a[@]$e}\"} ]] && echo \"pattern \$s\""
+done; done
+s=q; echo "${s/q/"${a[@]@U}"}"; declare -A m=(["${a[@]@U}"]=1); m["${a[@]^^}"]+=2; echo "${m["${a[@]@U}"]}" "${#m[@]}"; cat <<E
+${a[@]@U} $(z="${a[@]@U}"; echo "$z")
+E
+cat <<E
+${a[*]@U}
+E
+cat <<< "${a[@]@U}"; case "$(z="${a[@]@U}"; echo "$z")" in 'X Y') echo space;; X:Y) echo colon;; esac
+done; IFS=; case 'X Y' in "${a[@]@U}") echo matched;; esac
+--- 0
+case X Y
+left X Y
+right X Y
+regex X Y
+prefix X Y
+pattern X Y
+case X Y
+left X Y
+right X Y
+regex X Y
+prefix X Y
+pattern X Y
+case X y
+left X y
+right X y
+regex X y
+prefix X y
+pattern X y
+case x y
+left x y
+right x y
+regex x y
+prefix x y
+pattern x y
+X Y
+12 1
+X Y X Y
+XY
+X Y
+space
+case X Y
+left X Y
+right X Y
+regex X Y
+prefix X Y
+pattern X Y
+case X Y
+left X Y
+right X Y
+regex X Y
+prefix X Y
+pattern X Y
+case X y
+left X y
+right X y
+regex X y
+prefix X y
+pattern X y
+case x y
+left x y
+right x y
+regex x y
+prefix x y
+pattern x y
+X Y
+12 1
+X Y X:Y
+X:Y
+X:Y
+colon
+matched
+=== join transformed positional parameters
+set -- x y
+for IFS in '' ':'; do for e in '@' '@@U' '@^' '@#q' '@/x/w' '*@U' '*'; do eval "z=\"\${$e}\"; case \"\${$e}\" in \"\$z\") m=same;; *) m=other;; esac"; echo "$z $m $e"; done; done
+--- 0
+x y same @
+X Y same @@U
+X Y same @^
+x y same @#q
+w y same @/x/w
+XY same *@U
+xy same *
+x y same @
+X:Y other @@U
+X:Y other @^
+x:y other @#q
+w:y other @/x/w
+X:Y same *@U
+x:y same *
+=== use the same key for transformed array values in each subscript
+a=(x y)
+for IFS in : ''; do
+declare -A m=() k; k=("${a[@]@U}" "${a[@]@U}" w "${a[@]@U}"); m["${a[@]@U}"]=5; echo "$((m["${a[@]@U}"]))" "${m["${a[@]@U}"]}"; ((m["${a[@]@U}"]++)); for ((i = m["${a[@]@U}"]; i < 7; i++)); do echo "$i"; done
+[[ m["${a[@]@U}"] -eq 6 ]]; echo "$? ${#m[@]} ${k["${a[@]@U}"]} ${k[w]}"; k=(["${a[@]@U}"]="${a[@]@U}"); k+=("${a[@]@U}" 2); echo "${!k[@]} ${k[@]}"
+done
+IFS=:; declare -A d=("${a[@]@U}" "${a[@]@U}") e=([v]="${a[@]@U}"); echo "${!d[@]} ${d[@]} ${e[v]}"; d=(v "${a[@]@U}"); echo "${d[v]}"; f() { local -A l=(v "${a[@]@U}"); echo "${l[v]}"; }; f
+--- 0
+5 5
+6
+0 1 X:Y X:Y
+X Y 2
+5 5
+6
+0 1 X Y X Y
+X Y 2
+X Y X Y X:Y
+X:Y
+X Y
+=== separate transformed array values in arithmetic
+a=(1 2); s=abcdef; IFS=
+echo "$((${a[@]/2/+2})) ${s:${a[@]/2/+2}} ${s:0:${a[@]/2/+2}}"; b=(p q r s); echo "${b[@]:${a[@]/2/+2}:1}"; b[${a[@]/2/+2}]=z; echo "${b[3]}"
+IFS=:; echo "$((${a[@]/2/+2})) ${s:${a[@]/2/+2}} ${b[@]:${a[@]/2/+2}:1}"; z="$((${a[@]/2/+2}))${a[@]/2/+2}"; echo "$z"
+--- 0
+3 def abc
+s
+z
+3 def z
+31:+2
+=== keep the separator of a trap that runs during an expansion
+a=(x y); IFS=:; trap 'z="${a[@]^}"; echo "$z" >&2' USR1
+case "$(kill -USR1 $$)${a[@]^}" in 'X Y') echo space;; *) echo other;; esac 2>&1; echo "$z"
+--- 0
+X:Y
+space
+X:Y
+=== joined values in declare -g behind a prefix assignment
+a=(x y); IFS=:; f() { declare -gA k=("${a[@]^}" "${a[@]^}"); }; g() { declare -ga n=("${a[*]^}" z"${a[@]^}"); }
+k=p f; declare -p k; n=p g; declare -p n; f; declare -p k
+--- 0
+declare -A k=(["X Y"]="X Y" )
+declare -a n=([0]="X:Y" [1]="zX" [2]="Y")
+declare -A k=(["X Y"]="X Y" )

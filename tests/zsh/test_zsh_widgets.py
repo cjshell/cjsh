@@ -41,7 +41,13 @@ import time
 from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "core"))
+from pty_support import open_fifo_writer
 from test_agent_mode_interactive import PROMPT_INPUT_START, Session
+
+
+class DuringCallback(bytes):
+    """Send these keys while the callback waits for a line from the FIFO."""
+
 
 CONFIG = r"""bindkey -e
 PS1='CHECK> '
@@ -211,6 +217,15 @@ bindkey '^R' probe
 """
 
 
+READ_INPUT = widget(r"""
+ print -r -- READ-READY
+ IFS= read -t 2 -r reply </dev/tty
+ local result=$?
+ [[ $reply == $'a\rb' ]] && reply=ctrl-j
+ print -r -- "read:$result:$reply" >>log
+""")
+
+
 RECURSIVE = r"""bindkey -e
 PS1='CHECK> '
 typeset -gi step=0
@@ -221,6 +236,7 @@ precmd() {
 before() {
  (( step <= 4 )) || return
  print -r -- "begin:$step:$WIDGET:$ZLE_RECURSIVE" >>log
+ read -r <gate
  zle .recursive-edit
  local val=$?
  print -r -- "done:$step:$val:$WIDGET:$ZLE_RECURSIVE:$LASTWIDGET:$BUFFER" >>log
@@ -256,7 +272,7 @@ zle -N end-it accept
 zle -N cancel-it stop
 bindkey '^T' deeper '^R' end-it '^B' cancel-it
 """
-RECURSIVE_KEYS = (b"abc\r", b"de\x14fg\x12", b"hi\x02", b"j\x12")
+RECURSIVE_KEYS = tuple(DuringCallback(keys) for keys in (b"abc\r", b"de\x14fg\x12", b"hi\x02", b"j\x12"))
 RECURSIVE_TRACE = """begin:1:zle-line-init:0
 done:1:0:zle-line-init:0:.recursive-edit:abc
 first-abc
@@ -360,6 +376,22 @@ show:inspect:update:abc-new:7
 """
 
 
+# cjsh restores the prompt and editor modes even if a callback changes the terminal.
+# Zsh 5.9 leaves the new modes in effect.
+RESTORE_INPUT = SHOW + r"""integer step=0
+precmd() { (( ++step )); (( step > 1 )) && print -r -- "READY-$step"; }
+reset_input() {
+ zle -F "$1"
+ exec 7<&-
+ stty sane </dev/tty || return 1
+ print -r -- READY-1
+}
+bindkey '^R' show
+exec 7<<<ready
+zle -F 7 reset_input
+"""
+
+
 READY_PAIR = r"""bindkey -e
 PS1='WATCH> '
 finish() {
@@ -444,6 +476,24 @@ bindkey '^B' arm
 
 
 WIDGET_CASES = (
+    (READ_INPUT, ((b"\x12", b"READ-READY"), b"abc\r"), "read:0:abc\n"),
+    (READ_INPUT, ((b"\x12", b"READ-READY"), b"a\nb\r"), "read:0:ctrl-j\n"),
+    (START + SHOW + r"""pause_input() {
+ print -r -- WAITING
+ /bin/sh -c 'read line <gate'
+}
+zle -N pause_input
+bindkey '^B' pause_input '^R' show
+""", ((b"ab\x02", b"WAITING"), DuringCallback(b"j\x12")), "show:abj:3:self-insert:main\n"),
+    (watch_input(r"""first() {
+ zle -F "$1"
+ exec 7<&-
+ print -r -- FD-READY
+ read -r <gate
+}
+bindkey '^R' show
+"""), ((b"ab\x02", b"FD-READY"), DuringCallback(b"j\x12")),
+     "arm:arm:ab:2\nshow:abj:3:self-insert:main\n"),
     (watch_input(r"""first() {
  zle -F "$1"
  exec 7<&-
@@ -688,6 +738,7 @@ show:abx:3:undefined-key:main
  exec 7<&-
  print -r -- "start:$WIDGET:$BUFFER:$ZLE_RECURSIVE" >>log
  print -r -- FD-READY
+ read -r <gate
  zle .recursive-edit
  bindkey '^My' inspect_key
  print -r -- "done:$?:$BUFFER:$ZLE_RECURSIVE" >>log
@@ -700,7 +751,7 @@ inspect_key(){
 zle -N inspect_key
 zle -N undefined-key inspect_key
 """, widget=True),
-     ((b"ab\x02", b"FD-READY"), b'x\ry\x14'),
+     ((b"ab\x02", b"FD-READY"), DuringCallback(b'x\ry\x14')),
      """arm:arm:ab:2
 start:first:ab:0
 done:0:abx:0
@@ -1531,20 +1582,23 @@ show:abcX:4:replay:main
 
 def exercise(binary, home, config, keys_to_send, expected, locale='C', reference=False):
     recursive = config.startswith(RECURSIVE_INPUT)
+    gated = any(isinstance(keys, DuringCallback) for keys in keys_to_send)
+    if gated:
+        os.mkfifo(home / "gate")
     (home / "config").write_text(config)
     env = {"PATH": "/usr/bin:/bin", "HOME": str(home), "LC_ALL": locale, "PS1": "INIT> "}
     if "LOCPATH" in os.environ:
         env["LOCPATH"] = os.environ["LOCPATH"]
     with patch.dict(os.environ, env, clear=True):
         session = Session(binary, str(home), cwd=str(home), shell_args=("--dialect=zsh",),
-                          controlling_terminal=recursive,
+                          controlling_terminal=recursive or gated or config in (RESTORE_INPUT, READ_INPUT),
                           prompt_vars=True, reference_args=("-f", "-i") if reference else None)
     log = home / "log"
 
     def wait_for_editor(marker, start=0, timeout=4):
         session.wait_for(marker, start=start, timeout=timeout)
         offset = session.output.index(marker, start)
-        if recursive:
+        if recursive or (config == RECURSIVE and not reference):
             session.wait_for(b"\x1b[?2004h", start=offset)
         elif not reference and config not in (DESCRIPTORS, READY_PAIR, NO_HANDLER):
             # precmd runs before raw mode. Descriptor callbacks signal within an active edit.
@@ -1564,7 +1618,17 @@ def exercise(binary, home, config, keys_to_send, expected, locale='C', reference
                 session.write(data)
                 session.wait_for(message, start=start, timeout=6)
                 continue
-            session.write(keys)
+            if isinstance(keys, DuringCallback):
+                with open(open_fifo_writer(home / "gate"), "wb", buffering=0) as gate:
+                    flags = termios.tcgetattr(session.master_fd)[3]
+                    session.write(keys)
+                    gate.write(b"\n")
+                if flags & (termios.ECHO | termios.ICANON):
+                    raise AssertionError("The callback enabled echo or canonical input.")
+                if not flags & termios.ISIG:
+                    raise AssertionError("The callback disabled terminal signals.")
+            else:
+                session.write(keys)
             if keys == b"b\x1b":
                 session.wait_for(b"map:vicmd:main", start=start, timeout=6)
             else:
@@ -1593,6 +1657,9 @@ def exercise(binary, home, config, keys_to_send, expected, locale='C', reference
 
 def main(binary):
     checks = 0
+    with tempfile.TemporaryDirectory(prefix="cjsh-widgets-") as tmp:
+        checks += exercise(binary, Path(tmp).resolve(), RESTORE_INPUT, (b"j\x12",),
+                           "show:j:1:self-insert:main\n")
     for case in WIDGET_CASES:
         if reference := os.environ.get("CJSH_ZSH_REFERENCE"):
             with tempfile.TemporaryDirectory(prefix="cjsh-widgets-ref-") as tmp:

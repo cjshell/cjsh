@@ -47,10 +47,15 @@ class PatternMatcher {
 
     static bool negates_bracket(char first);
     static bool can_match_substitution(const std::string& pattern);
+    // True when a match of PATTERN gives captures, as with (#m) and (#b) in Zsh.
+    static bool records_match(const std::string& pattern);
     struct Captures {
         bool whole = false;
         std::vector<std::pair<size_t, size_t>> groups;
     };
+    // The captures of a match from BEGIN to END. Anchors such as (#s) refer to the complete TEXT.
+    static Captures match_captures(const std::string& text, size_t begin, size_t end,
+                                   const std::string& pattern);
     bool matches_pattern(const std::string& text, const std::string& pattern,
                          bool top_level_alternatives = false, Captures* captures = nullptr) const;
 

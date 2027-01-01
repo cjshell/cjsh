@@ -64,6 +64,7 @@
 #include "keycodes.h"
 #include "stringbuf.h"
 #include "term.h"
+#include "tty.h"
 #include "undo.h"
 #include "unicode.h"
 
@@ -99,6 +100,9 @@ static struct {
     bool write_at_append;
     bool short_append;
     bool fail_short_cleanup;
+    bool interrupt_lock;
+    bool short_lock;
+    int wakeup_attempts;          // Interrupt the first write and count the retry.
     const char* replace_at_open;  // Rename this file to `written_file` before an open to change it.
 } allocation;
 
@@ -126,6 +130,10 @@ int rename(const char* from, const char* to) {
 // Replace the library function to change the file immediately before an append.
 // NOLINTNEXTLINE(readability-inconsistent-declaration-parameter-name)
 ssize_t write(int fd, const void* data, size_t size) {
+    if (allocation.wakeup_attempts > 0 && size == 1 && --allocation.wakeup_attempts == 1) {
+        errno = EINTR;
+        return -1;
+    }
     if (allocation.short_append && size > 1) {
         allocation.short_append = false;
         const struct iovec partial = {.iov_base = (void*)data, .iov_len = size - 1};
@@ -143,6 +151,15 @@ ssize_t write(int fd, const void* data, size_t size) {
 
 // NOLINTNEXTLINE(readability-inconsistent-declaration-parameter-name)
 ssize_t pwrite(int fd, const void* data, size_t size, off_t offset) {
+    if (allocation.interrupt_lock) {
+        allocation.interrupt_lock = false;
+        errno = EINTR;
+        return -1;
+    }
+    if (allocation.short_lock) {
+        allocation.short_lock = false;
+        size /= 2;
+    }
     if (allocation.fail_short_cleanup) {
         allocation.fail_short_cleanup = false;
         errno = EIO;
@@ -1941,6 +1958,41 @@ static bool test_history_write_during_append(void) {
     return true;
 }
 
+static bool test_history_lock_write_retry(void) {
+    const char* filename = "./isocline_optimization_lock_retry.log";
+    const char* lockname = "./isocline_optimization_lock_retry.log.lock";
+    (void)remove(filename);
+    (void)remove(lockname);
+    history_t* history = history_new(&allocator);
+    CHECK(history != NULL);
+    history_load_from(history, filename, 16);
+    allocation.interrupt_lock = true;
+    allocation.short_lock = true;
+    CHECK(history_push(history, "first"));
+    CHECK(!allocation.interrupt_lock && !allocation.short_lock);
+    CHECK(ic_history_file_limit(filename) == 16 && history_file_records(filename) == 1);
+    history_free(history);
+    CHECK(remove(filename) == 0 && remove(lockname) == 0);
+    return true;
+}
+
+static bool test_tty_wakeup_retry(void) {
+    const int primary = posix_openpt(O_RDWR | O_NOCTTY);
+    CHECK(primary >= 0 && grantpt(primary) == 0 && unlockpt(primary) == 0);
+    const char* name = ptsname(primary);
+    CHECK(name != NULL);
+    const int secondary = open(name, O_RDWR | O_NOCTTY);
+    CHECK(secondary >= 0);
+    tty_t* tty = tty_new(&allocator, secondary);
+    CHECK(tty != NULL);
+    allocation.wakeup_attempts = 2;
+    CHECK(tty_code_pushback(tty, KEY_ENTER));
+    CHECK(allocation.wakeup_attempts == 0);
+    tty_free(tty);
+    CHECK(close(secondary) == 0 && close(primary) == 0);
+    return true;
+}
+
 static bool test_history_short_append_keeps_other_writes(void) {
     const char* filename = "./isocline_optimization_short_append.log";
     const char* lockname = "./isocline_optimization_short_append.log.lock";
@@ -2383,6 +2435,8 @@ int main(void) {
         {"history_large_file", test_history_large_file},
         {"history_write_from_another_program", test_history_write_from_another_program},
         {"history_write_during_append", test_history_write_during_append},
+        {"history_lock_write_retry", test_history_lock_write_retry},
+        {"tty_wakeup_retry", test_tty_wakeup_retry},
         {"history_short_append_keeps_other_writes", test_history_short_append_keeps_other_writes},
         {"history_failed_short_cleanup_stops_the_write",
          test_history_failed_short_cleanup_stops_the_write},

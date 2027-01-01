@@ -10182,6 +10182,33 @@ SCRIPT_CASES = {
          'ab\naaab\nccb\nb\n'),
         ('setopt extendedglob; line=$\'  25  payload\'; if [[ $line == [[:blank:]]#(#b)(<->)(#B)(  |\\* )* ]]; then echo "$match:$mbegin:$mend"; else echo no; fi',
          '25:3:4\n'),
+        # The replacement reads the match of (#m) and (#b), as the Zsh manual describes.
+        ('setopt extendedglob; arr=(veldt jynx grimps waqf zho buck); print ${arr//(#m)[aeiou]/${(U)MATCH}}',
+         'vEldt jynx grImps wAqf zhO bUck\n'),
+        ('setopt extendedglob; x=abc; print ${x/(#b)(a)(b)/$match[2]$match[1]}; MATCH=old; print ${x/(#m)b/<$MATCH>} "${x/(#m)b/<$MATCH>}"',
+         'bac\na<b>c a<b>c\n'),
+        ('setopt extendedglob; x=banana; print ${x/(#m)an/<$MATCH:$MBEGIN:$MEND>} ${x//(#m)an/<$MATCH:$MBEGIN:$MEND>}; print $MATCH:$MBEGIN:$MEND',
+         'b<an:2:3>ana b<an:2:3><an:4:5>a\nan:4:5\n'),
+        ('setopt extendedglob; x=banana; print ${x/#(#m)ba/<$MATCH:$MBEGIN:$MEND>} "${x/%(#m)na/<$MATCH:$MBEGIN:$MEND>}" ${x/#(#m)an/<$MATCH>} ${x/%(#b)(a)(n)a/$match[2]$match[1]}',
+         '<ba:1:2>nana bana<na:5:6> banana banna\n'),
+        ('setopt extendedglob; x=banana; print ${x//(#b)(a)(n)/<$match[2]$match[1]:$mbegin[*]:$mend[*]>}; print $match:$mbegin:$mend; x=abc; print ${x/(#b)(a|(z))/<$match[1]$match[2]:$mbegin:$mend>}',
+         'b<na:2 3:2 3><na:4 5:4 5>a\na n:4 5:4 5\n<a:1 -1:1 -1>bc\n'),
+        ('setopt extendedglob; a=(ab cb d); print -l "${a[@]/(#m)b/<$MATCH:$MBEGIN>}" "${a[*]//(#m)[a-d]/$MATCH$MATCH}"; print ${a//(#b)(?)b/$match}; set -- ab cb; print ${@/(#m)?/<$MATCH>}; typeset -A h; h=(k xb); print ${h//(#m)b/<$MATCH>}',
+         'a<b:2>\nc<b:2>\nd\naabb ccbb dd\na c d\n<a>b <c>b\nx<b>\n'),
+        ('setopt extendedglob; MATCH=m MBEGIN=b MEND=e; match=(p) mbegin=(q) mend=(r); x=abc; a=(ab cb); print ${x/b/<$MATCH$match>} ${x//(b)/<$MATCH>} ${a/b/$match} ${x/(#m)z/-} ${x/(#b)(z)/-}; print $MATCH $MBEGIN $MEND $match $mbegin $mend; unsetopt extendedglob; print ${x/(#m)b/-} $MATCH',
+         'a<mp>c a<m>c ap cp abc abc\nm b e p q r\nabc m\n'),
+        ('setopt extendedglob; x=abc; i=0; print ${x//(#m)?/$((++i))$MATCH} ${x//(#m)b/$(print -n $MATCH$MATCH)} ${x//(#m)/<$MATCH>} ${x/(#m)*/<$MATCH>}; print ${x/(#m)z/$((i=9))} $i; print ${x/z/$((i=9))} $i',
+         '1a2b3c abbc <>a<>b<>c <abc>\nabc 3\nabc 9\n'),
+        ("setopt extendedglob; x=banana; print ${(S)x/(#m)a*n/<$MATCH>} ${(I:2:)x/(#m)an/<$MATCH:$MBEGIN>} ${x//(#m)a(#e)/<$MATCH:$MBEGIN>}; p='(#m)b'; x=abc; print ${x//$~p/<$MATCH>} ${x//$p/<$MATCH>}",
+         'b<an>ana ban<an:4>a banan<a:6>\na<b>c abc\n'),
+        ('setopt extendedglob; x=\'a b/c\'; print -r -- "${x//(#m)[ab]/\\"$MATCH\\"}" ${x//(#m)\\//[$MATCH]} ${x/(#m)b/\'$MATCH\'}',
+         '"a" "b"/c a b[/]c a $MATCH/c\n'),
+        ('setopt extendedglob; f(){ local MATCH MBEGIN MEND; print ${1//(#m)[aeiou]/${(U)MATCH}}; }; MATCH=outer; f hello; print $MATCH',
+         'hEllO\nouter\n'),
+        ('setopt extendedglob; b=abab; x=banana; print "${b//(#b)((#s)(a)|(a))/<$match[2]:$match[3]:$mbegin>}"; print "${b//(#b)((b)(#e)|(b))/<$match[2]:$match[3]:$mbegin>}"; print "${x/(#b)(a(#e)|(a))/<$match[2]:$mbegin[2]>}"; print "${b/#(#b)(a(#e)|(a))/<$match[2]:$mbegin[2]>}"; print "${b/%(#b)((#s)b|(b))/<$match[2]:$mbegin[2]>}"',
+         '<a::1 1 -1>b<:a:3 -1 3>b\na<:b:2 -1 2>a<b::4 4 -1>\nb<a:2>nana\n<a:1>bab\naba<b:4>\n'),
+        ('setopt extendedglob; i=0; x=banana; print "${x/${$((++i))/?/a}/<$((++i))>}"',
+         'b<2>nana\n'),
         ('setopt extendedglob; [[ abc123xy == (#b)([a-z]##)(<->)(#B)(*) ]]; print -r -- "$match[*]:$mbegin[*]:$mend[*]:$MATCH:$MBEGIN:$MEND"',
          'abc 123:1 4:3 6:::\n'),
         ('setopt extendedglob; [[ abc == (#b)(*)(*) ]]; print -r -- "$#match:$match[1]:$match[2]:$mbegin:$mend"; [[ def == (#b)(no) ]] || echo "old:$match[1]"',
@@ -10903,6 +10930,8 @@ SCRIPT_CASES = {
         ("print '\\141\\0141\\x41\\u0041\\e\\E\\Z'", 'a\x0c1AA\x1b\x1bZ\n'),
         ('printf \'%q\\n\' \'a b\' "hi\'yo" \'\' foo \'x=y\' \'=x\' \'#fn\' \'a,b\' \'*\' \'a\nb\'',
          "a\\ b\nhi\\'yo\n''\nfoo\nx=y\n\\=x\n\\#fn\na,b\n\\*\na$'\\n'b\n"),
+        ("printf '[%q][%q]\\n' a; printf '[%q]\\n'; printf '[%5q]\\n'; printf '[%q]\\n' ''",
+         "[a][]\n[]\n[     ]\n['']\n"),
         ('printf \'[%d]\' \'3oops\' 2>/dev/null; echo "$?"; printf \'[%d]\' 64#a 2>/dev/null; echo "$?"',
          '[0]1\n[0]1\n'),
         ('printf 2>/dev/null; echo "$?"; printf \'[%(%Y)T]\' 0 2>/dev/null; echo "$?"', '1\n[1\n'),
@@ -11035,6 +11064,9 @@ def runtime(cjsh, check, configured):
 
     native("Zsh keeps P in the join separator", 'a=(one two); print -r -- "${(j:P:)a}"',
            "onePtwo\n", flags=("--dialect=zsh",))
+    for expression in ("v:0:-1", "a[*]:100:-1", "*:5:-1"):
+        native("Zsh rejects a negative slice length of " + expression,
+               f'a=(1 2); print "[${{{expression}}}]"', "", 1, flags=("--dialect=zsh",))
     # The target shell reports the name that the caller passed through argv[0].
     for command, output in (
         ("true; - \"$1\" --no-config -c 'printenv ARGV0 >/dev/null 2>&1 && echo leaked; echo \"$0\"'", "-@cjsh@\n"),

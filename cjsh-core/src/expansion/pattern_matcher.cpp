@@ -1040,6 +1040,31 @@ bool PatternMatcher::negates_bracket(char first) {
     return first == '!' || (first == '^' && config::dialect_policy().expansion.caret_negates);
 }
 
+bool PatternMatcher::records_match(const std::string& pattern) {
+    if (!config::dialect_policy().expansion.extended_patterns ||
+        pattern.find("(#") == std::string::npos) {
+        return false;
+    }
+    const auto& compiled = compiled_pattern_for(pattern, false);
+    return compiled.capture_whole || compiled.captures != 0;
+}
+
+PatternMatcher::Captures PatternMatcher::match_captures(const std::string& text, size_t begin,
+                                                        size_t end, const std::string& pattern) {
+    const auto& compiled = compiled_pattern_for(pattern, false);
+    Captures captures;
+    captures.whole = compiled.capture_whole;
+    captures.groups.assign(compiled.captures, {std::string::npos, std::string::npos});
+    for (const auto& alternative : compiled.alternatives) {
+        const auto ends = match_sequence(alternative.nodes, 0, text, begin);
+        if (compiled.captures != 0 && std::find(ends.begin(), ends.end(), end) != ends.end()) {
+            capture_sequence(alternative.nodes, text, begin, end, captures);
+            break;
+        }
+    }
+    return captures;
+}
+
 bool PatternMatcher::can_match_substitution(const std::string& pattern) {
     if (pattern.find("[!]") == std::string::npos && pattern.find("[^]") == std::string::npos) {
         return true;
@@ -1114,12 +1139,7 @@ bool PatternMatcher::matches_pattern(const std::string& text, const std::string&
         auto endpoints = match_sequence(alternative.nodes, 0, text, 0);
         if (std::find(endpoints.begin(), endpoints.end(), text.size()) != endpoints.end()) {
             if (captures) {
-                captures->whole = compiled.capture_whole;
-                if (compiled.captures) {
-                    captures->groups.assign(compiled.captures,
-                                            {std::string::npos, std::string::npos});
-                    capture_sequence(alternative.nodes, text, 0, text.size(), *captures);
-                }
+                *captures = match_captures(text, 0, text.size(), pattern);
             }
             return true;
         }

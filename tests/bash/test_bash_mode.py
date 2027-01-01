@@ -257,6 +257,9 @@ echo "o=$o O=$OPTIND"; f -x; getopts x o; echo "rc=$? o=$o O=$OPTIND"; :"""),
 declare -pg | grep '^declare -- g='; declare -F f; declare -F f nosuch; echo "rc=$?"; declare -pF f; }; f 2>/dev/null"""),
     Case("usage error statuses", r"""shift word 2>/dev/null; echo "shift=$?"; eval -z 2>/dev/null; echo "eval=$?"
 wait word 2>/dev/null; echo "wait=$?"; read -n word x </dev/null 2>/dev/null; echo "read=$?"; builtin; echo "builtin=$?"; :"""),
+    Case("repeated wait for one process", r"""w() { wait "$pid" 2>/dev/null; printf '%s ' "$?"; }; ended() { while kill -0 "$1" 2>/dev/null; do :; done; }
+(exit 7) & pid=$!; w; w; w; echo; (exit 7) & pid=$!; wait -n; w; w; w; echo; (exit 7) & pid=$!; wait %%; w; w; w; echo
+(exit 7) & pid=$!; ended "$pid"; wait; w; w; w; echo; (sleep 1; exit 7) & pid=$!; wait; w; w; w; echo; :"""),
     Case("xtrace levels for substitutions", r"""( set -x; cat <(echo ps) >/dev/null; x=`echo bq`; y=$(echo "$(echo nested)")
 f() { echo "$(echo infunc)" >/dev/null; }; f; eval 'eval "echo deep"' >/dev/null ) 2> err; sed 's|cat /.*|cat PATH|' err | sort"""),
     Case("command -v prints a path as given", r""": > d; mkdir bin; cp /bin/ls bin/tool; command -v bin/tool ./bin/tool

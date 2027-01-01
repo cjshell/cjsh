@@ -158,45 +158,32 @@ static bool edit_format_default_status_hints(ic_env_t* env, char* buffer, size_t
     return true;
 }
 
-static void edit_format_mouse_enabled_status_hint(ic_env_t* env, bool include_disable_hint,
-                                                  char* buffer, size_t buflen) {
+static const char* edit_mouse_status_hint(ic_env_t* env, char* buffer, size_t buflen) {
+    const char* fallback = "[ic-status]Mouse clicking is enabled[/]";
     if (buffer == NULL || buflen == 0) {
-        return;
+        return fallback;
     }
-
-    if (include_disable_hint) {
-        char mouse_toggle_keys[EDIT_STATUS_HINT_KEYS_LEN];
-        format_binding_keys(env, IC_KEY_ACTION_TOGGLE_MOUSE_REPORTING, mouse_toggle_keys,
-                            sizeof(mouse_toggle_keys), true);
-        if (mouse_toggle_keys[0] != '\0' && strcmp(mouse_toggle_keys, "(unbound)") != 0 &&
-            snprintf(buffer, buflen, "Mouse clicking is enabled (press %s to disable)",
-                     mouse_toggle_keys) >= 0) {
-            return;
+    char mouse_toggle_keys[EDIT_STATUS_HINT_KEYS_LEN];
+    format_binding_keys(env, IC_KEY_ACTION_TOGGLE_MOUSE_REPORTING, mouse_toggle_keys,
+                        sizeof(mouse_toggle_keys), true);
+    if (mouse_toggle_keys[0] != '\0' && strcmp(mouse_toggle_keys, "(unbound)") != 0) {
+        const int written = snprintf(
+            buffer, buflen, "[ic-status]Mouse clicking is enabled (press %s to disable)[/]",
+            mouse_toggle_keys);
+        if (written >= 0 && (size_t)written < buflen) {
+            return buffer;
         }
     }
-
-    (void)ic_strncpy(buffer, (ssize_t)buflen, "Mouse clicking is enabled", (ssize_t)buflen - 1);
-}
-
-static ic_mouse_clicking_mode_t edit_normalize_mouse_mode(ic_mouse_clicking_mode_t mode) {
-    switch (mode) {
-        case IC_MOUSE_CLICKING_DISABLED:
-        case IC_MOUSE_CLICKING_SIMPLE:
-        case IC_MOUSE_CLICKING_SMART:
-        case IC_MOUSE_CLICKING_MENU_ONLY:
-            return mode;
-        default:
-            return IC_MOUSE_CLICKING_SMART;
-    }
+    return fallback;
 }
 
 static bool edit_mouse_mode_supports_editing_capture(ic_mouse_clicking_mode_t mode) {
-    const ic_mouse_clicking_mode_t normalized = edit_normalize_mouse_mode(mode);
+    const ic_mouse_clicking_mode_t normalized = ic_normalize_mouse_clicking_mode(mode);
     return (normalized == IC_MOUSE_CLICKING_SIMPLE || normalized == IC_MOUSE_CLICKING_SMART);
 }
 
 static bool edit_mouse_mode_is_menu_only(ic_mouse_clicking_mode_t mode) {
-    return (edit_normalize_mouse_mode(mode) == IC_MOUSE_CLICKING_MENU_ONLY);
+    return (ic_normalize_mouse_clicking_mode(mode) == IC_MOUSE_CLICKING_MENU_ONLY);
 }
 
 static bool edit_mouse_capture_should_be_enabled(const editor_t* eb) {
@@ -670,7 +657,7 @@ static void edit_reset_mouse_reporting_session(ic_env_t* env, editor_t* eb, bool
         default_enabled = env->mouse_reporting_enabled_by_default;
     }
 
-    eb->mouse_reporting_mode = edit_normalize_mouse_mode(mode);
+    eb->mouse_reporting_mode = ic_normalize_mouse_clicking_mode(mode);
     eb->mouse_reporting_manual_enabled =
         (default_enabled && edit_mouse_mode_supports_editing_capture(eb->mouse_reporting_mode));
     eb->mouse_reporting_auto_suspended = false;
@@ -688,7 +675,7 @@ static bool edit_enable_menu_mouse_scroll(ic_env_t* env) {
     }
 
     editor_t* eb = env->current_editor;
-    if (edit_normalize_mouse_mode(eb->mouse_reporting_mode) == IC_MOUSE_CLICKING_DISABLED) {
+    if (ic_normalize_mouse_clicking_mode(eb->mouse_reporting_mode) == IC_MOUSE_CLICKING_DISABLED) {
         return false;
     }
 
