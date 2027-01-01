@@ -863,6 +863,8 @@ void test_completeness() {
              Row{"cat <<E; cat <<F\nx\nE\ny\nF\n", "....C"},
              Row{"echo a \\\nb\n", ".C"},
              Row{"echo a\\\\\n", "C"},
+             Row{"echo $x\\\nc\n", ".C"},
+             Row{"echo \"$x\\\n\\\nc\"\n", "..C"},
              Row{"# comment \\\necho b\n", "CC"},
              Row{"echo 'a\nb'\n", ".C"},
              Row{"x=$(\necho a\n)\n", "..C"},
