@@ -10261,6 +10261,9 @@ SCRIPT_CASES = {
         # A backslash does not quote the single quote that ends a pattern.
         (r'''x='C:\dir'; print -r -- "${x//'\'//}" "${x/'\'}" "${x/':\'/Y}" "${x//['\']/Y}" "${x#*'\'}" "${x%'\'*}" "${${x}//'\'//}"; x='a\'; print -r -- "${x/'a\'/Y}"; x='C:\}'; print -r -- "${x/'\'}'/Y}"''',
          "C:/dir C:dir CYdir C:Ydir dir C: C:/dir\nY\nC:}'/Y}\n"),
+        # A " in a single-quoted part of the pattern pairs with the next " in the replacement.
+        (r'''x='a"b'; p=q; print -r -- "${x//'"'/'"'}" "${x/'"b'/'"c'}" "${x//'"'/a}b $p \" "}" "${x//'"'/"z"w"}" "${x/$'"'/Y"}" "${${x}//'"'/'"'} $x" "${x//'"'/${x//'"'/'"'}"}"; x='$a'; print -r -- "${x/'"'/Y'"'}"''',
+         "a''b a'c' aa}b q \" b azwb aYb a''b a\"b aa''bb\n$a\n"),
         # The third slash of ${name///text} ends an empty pattern.
         ('''x=ab; print -r -- "${x///$'b'}" "${x///$'/'}" "${x////_}" "${x///it's}"''',
          "$'b'a$'b'b $'/'a$'/'b /_a/_b it'sait'sb\n"),
@@ -11928,6 +11931,10 @@ g'''
                       "print -r -- sub/f[q/] s[u/]b/f* [!/]*/* sub/f[[:alpha:]/]")
             check(f"Zsh keeps a slash in a bracket in one component {program}",
                   run(program, flags, script), (0, " ".join(["sub/fq"] * 4) + "\n", ""))
+        for script in ("""x='a"b'; print "${x//'"'/Y}\"""", """x='a"b'; print "${x#*'"'}\""""):
+            status, out, err = run(program, flags, script)
+            check(f"Zsh rejects an open inner quote {program} {script}", (status, out, bool(err)),
+                  (1, "", True))
         # A bracket with a slash is a pattern, also after the operand loses an escape.
         for script, expected in [("print -r -- [/]q", ""),
                                  ("x='[/]q'; print -r -- ${x/$(printf %s [\\/]q)/Y}", "Y[/]q\n")]:

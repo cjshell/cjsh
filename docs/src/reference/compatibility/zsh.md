@@ -484,6 +484,8 @@ Use `setopt NULL_GLOB` to remove unmatched patterns. Use `unsetopt NOMATCH` to k
   Use `\/` for a slash in the pattern. For example, `${text/${pattern:-a\/b}/new}` replaces `a/b` when `pattern` is empty or unset.
 - Zsh mode reads the replacement in `"${name/pattern/text}"` and the default in `"${name:-text}"` as double-quoted text.
   A single quote, `$'...'`, and a tilde there are ordinary characters.
+- In a double-quoted expansion, a double quote inside single quotes still opens or closes quotes, as in Zsh.
+  Use `"${text//\"/new}"` to replace double quotes. Zsh mode rejects `"${text//'"'/new}"`.
 - The output of a command substitution is plain text in a pattern. Use `setopt GLOB_SUBST` or `${~$(command)}` to read it as a pattern.
 - Use `setopt KSH_ZERO_SUBSCRIPT` to make subscript zero select the first element in a one-based array.
   `KSH_ARRAYS` starts array indices at zero and makes an unsubscripted array reference select one element.

@@ -1294,6 +1294,15 @@ bool has_unescaped_slash(std::string_view text) {
     return false;
 }
 
+bool has_odd_double_quotes(std::string_view text) {
+    bool odd = false;
+    for (size_t i = 0; i < text.size(); ++i) {
+        odd = text[i] == '"' ? !odd : odd;
+        i += text[i] == '\\' ? 1 : 0;
+    }
+    return odd;
+}
+
 // True if the quote at the start of TEXT closes before the } that ends the parameter expansion.
 bool closes_before_brace(std::string_view text) {
     std::string open;
@@ -1371,15 +1380,29 @@ WordPart Parser::scan_braced_parameter(size_t begin, size_t body, bool in_double
     bool pattern = false;
     bool replacement = false;
     bool closed = true;
+    // In Zsh, a " in a single-quoted part of a double-quoted pattern opens inner quotes.
+    bool inner_quotes = false;
     for (;;) {
         if (pos_ >= source_.size()) {
             closed = !unterminated("unterminated parameter expansion: missing '}'", begin);
             break;
         }
         const char ch = source_[pos_];
-        if (ch == '}') {
+        if (ch == '}' && !inner_quotes) {
             ++pos_;
             break;
+        }
+        if (ch == '"' && inner_quotes && replacement) {
+            // The closing quote is an empty part without text.
+            inner_quotes = false;
+            if (!discard_ast_) {
+                WordPart quote;
+                quote.kind = WordPartKind::DoubleQuoted;
+                quote.span = {pos_, pos_ + 1};
+                parts.push_back(std::move(quote));
+            }
+            ++pos_;
+            continue;
         }
         if (ch == '[' && (pos_ == op || subscript_depth != 0)) {
             ++subscript_depth;
@@ -1447,6 +1470,9 @@ WordPart Parser::scan_braced_parameter(size_t begin, size_t body, bool in_double
             // In Zsh, a slash inside a quote or an expansion also ends the pattern.
             pattern = false;
             replacement = true;
+        } else if (rules_.parameter_syntax && pattern && in_double_quotes && pos_ > start + 1 &&
+                   (ch == '\'' || (ch == '$' && source_[pos_ - 1] == '\''))) {
+            inner_quotes ^= has_odd_double_quotes(source_.substr(start, pos_ - start));
         }
     }
     part.span = {begin, pos_};
