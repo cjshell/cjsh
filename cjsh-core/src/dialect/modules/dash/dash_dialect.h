@@ -79,6 +79,7 @@ constexpr DialectProfile dash_profile(DialectProfile profile) {
                            dash_command_offset,      dash_ignored_newlines};
 
     profile.use_posix_grammar();
+    profile.grammar.append_assignment = false;
     profile.grammar.diagnose_extensions = false;
     profile.grammar.dollar_single_quotes = false;
     profile.grammar.case_fallthrough = false;

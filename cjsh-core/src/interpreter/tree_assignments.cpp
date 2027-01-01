@@ -219,8 +219,7 @@ std::optional<int> ShellScriptInterpreter::try_tree_assignments(
         if (equals != std::string_view::npos && equals > 0 && head != nullptr &&
             head->kind == syntax::WordPartKind::Literal && head->generated_text().empty() &&
             head->span.begin == word.span.begin && head->span.end > word.span.begin + equals) {
-            const bool append = literal[equals - 1] == '+' &&
-                                config::dialect_policy().variables.extended_assignments;
+            const bool append = literal[equals - 1] == '+';
             const std::string name(literal.substr(0, append ? equals - 1 : equals));
             const size_t value_begin = word.span.begin + equals + 1;
             const auto* first =
@@ -365,7 +364,7 @@ std::optional<int> ShellScriptInterpreter::try_tree_assignments(
                 ++idx;
             }
         }
-        if (allow_indexed && idx < text.size() && text[idx] == '+') {
+        if (idx < text.size() && text[idx] == '+') {
             ++idx;
         }
         if (idx < text.size() && text[idx] == '=') {
@@ -491,11 +490,10 @@ std::optional<int> ShellScriptInterpreter::try_tree_assignments(
             substitution_status = pending_assignment_exit_status;
         }
         if (!config::dialect_policy().variables.extended_assignments &&
-            (append || normalized_target.find('[') != std::string::npos)) {
+            normalized_target.find('[') != std::string::npos) {
             print_error({ErrorType::SYNTAX_ERROR,
                          "assignment",
-                         append ? "[POSIX006] += assignments are disabled in POSIX mode"
-                                : "[POSIX005] Arrays are disabled in POSIX mode",
+                         "[POSIX005] Arrays are disabled in POSIX mode",
                          {}});
             return set_last_status(cjsh_env::posix_error_exit(2));
         }

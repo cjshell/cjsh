@@ -413,14 +413,19 @@ bool is_text_assignment_utility(std::string_view name) {
 }
 
 // Return the length of an unquoted scalar assignment prefix.
-size_t assignment_prefix(const syntax::Word& word, std::string_view source) {
+size_t assignment_prefix(const syntax::Word& word, std::string_view source,
+                         bool allow_append = false) {
     if (word.parts.empty() || word.parts.front().kind != syntax::WordPartKind::Literal) {
         return 0;
     }
     const auto first = word.parts.front().span;
     const auto literal = source.substr(first.begin, first.end - first.begin);
     const size_t equals = literal.find('=');
-    if (equals == std::string_view::npos || !is_valid_identifier(literal.substr(0, equals))) {
+    if (equals == std::string_view::npos || equals == 0) {
+        return 0;
+    }
+    const bool append = allow_append && literal[equals - 1] == '+';
+    if (!is_valid_identifier(literal.substr(0, equals - append))) {
         return 0;
     }
     return equals + 1;
@@ -428,10 +433,10 @@ size_t assignment_prefix(const syntax::Word& word, std::string_view source) {
 
 // Return the length of the prefix of a native declaration operand: a name, an
 // optional [subscript], an optional +, and =. bash assigns such an operand without
-// field splitting. POSIX mode reads only name=.
+// field splitting. POSIX mode reads only name= and name+=.
 size_t operand_prefix(const syntax::Word& word, std::string_view source) {
     if (!config::dialect_policy().variables.extended_assignments) {
-        return assignment_prefix(word, source);
+        return assignment_prefix(word, source, config::active_profile().grammar.append_assignment);
     }
     const auto text = source.substr(word.span.begin, word.span.end - word.span.begin);
     return declaration_operand_prefix(text);
@@ -1392,7 +1397,7 @@ void ShellScriptInterpreter::expand_arguments(const syntax::Command& command,
             }
             std::string& expanded = prepared.args.back();
             const size_t eq = expanded.find('=');
-            if (config::dialect_policy().variables.extended_assignments && !command.words.empty() &&
+            if (config::active_profile().grammar.append_assignment && !command.words.empty() &&
                 eq != std::string::npos) {
                 if (const auto* array = array_operand(word, prefix)) {
                     // The command gets the words of an array literal as text, as in Bash.

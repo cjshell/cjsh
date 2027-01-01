@@ -65,7 +65,8 @@ struct GrammarFlags {
     bool short_repeat = false;
     bool brace_loop_body = false;            // for name in words; { list; }
     bool select_loop = false;                // select name in words; do list; done
-    bool array_assignment = false;           // name=( words ), name+=value, name[i]=value
+    bool array_assignment = false;           // name=( words ), name[i]=value
+    bool append_assignment = true;           // name+=value
     bool here_string = false;                // <<< word
     bool pipe_stderr = false;                // |&
     bool redirect_output_and_error = false;  // &> and &>>
