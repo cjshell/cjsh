@@ -68,8 +68,8 @@ It executes four read-only diagnostic jobs:
 **Goal:** Remove unreachable code, orphan headers, unused helpers, and obsolete test fixtures.
 
 1. Run `python3 tests/tooling/maintenance_audit.py --dead-code --fail-on-findings`.
-2. Build with `-Wunused-function -Wunused-const-variable -Wunreachable-code` or inspect zero-hit files in the latest `macos-line-coverage` HTML report.
-3. Check that each candidate symbol has zero callers across native, POSIX, Bash, minimal, Linux, and macOS builds.
+2. Build with Clang, `-DCJSH_DIALECTS=all`, and `-Wunused -Wunreachable-code`, or inspect zero-hit files in the latest `macos-line-coverage` HTML report.
+3. Check that each candidate symbol has zero callers in all [dialect modules](../../cjsh-core/README.md#selecting-or-removing-dialects) and in minimal, Linux, and macOS builds.
 4. Remove the dead code and raise `tests/coverage-floor.txt` if whole-percentage coverage increases.
 5. Run `python3 tests/lint.py` and the affected CTest suites.
 

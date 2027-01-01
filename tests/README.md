@@ -41,9 +41,11 @@ repository root after configuring and building a preset. See
 | `core/` | Focused core/parser/runtime C++ tests and Python process, startup, lifecycle, and interactive tests |
 | `bash/` | Compare five script sources with GNU Bash 5.3. Exercise Bash integrations in a PTY. |
 | `posix/` | POSIX-mode behavior and extension restrictions; see its [test policy](posix/README.md) |
+| `zsh/` | Zsh completion, history, hooks, prompts, and widgets in a PTY. Some suites load installed plugins. |
 | `isocline/` | C line-editor tests, PTY interaction, terminal contracts, and concurrent history storage |
 | `completions/` | Focused completion tests |
 | `highlighter/` | Syntax-highlighting tests |
+| `rebuild/` | [Parser acceptance tests](#parser-rebuild-acceptance-tests) for shell scripts and multiline substitutions |
 | `build_system/` | CMake configuration, build metadata, and preset behavior |
 | `runner/` | Test process isolation and combined-result reporting |
 | `conformance/` | Oils and yash conformance ratchets, corpus check, crash matrix, and their pass lists |
