@@ -595,17 +595,14 @@ E
 cd ..; done 2>/dev/null
 --- 0
 \\\W a\\\\\W \\W => <\$(echo RAN) a\$(echo RAN) \W>
-`echo "\\\W"` => <$(echo RAN)>
-`echo "\W"` ${nn:-`echo "\\\W"`} => <RAN $(echo RAN)>
+`echo "\\\W"` => <\$(echo RAN)>
+`echo "\W"` ${nn:-`echo "\\\W"`} => <$(echo RAN) \$(echo RAN)>
 \\\W a\\\\\W \\W => <\";echo RAN # a\";echo RAN # \W>
-`echo "\\\W"` => <";echo RAN #>
-`echo "\W"` ${nn:-`echo "\\\W"`} => <";echo RAN # ";echo RAN #>
+`echo "\\\W"` => <\";echo RAN #>
+`echo "\W"` ${nn:-`echo "\\\W"`} => <";echo RAN # \";echo RAN #>
 \\\W a\\\\\W \\W => <\\";echo RAN # a\\";echo RAN # \W>
-`echo "\\\W"` => <\
-RAN>
-`echo "\W"` ${nn:-`echo "\\\W"`} => <\
-RAN \
-RAN>
+`echo "\\\W"` => <\\";echo RAN #>
+`echo "\W"` ${nn:-`echo "\\\W"`} => <\";echo RAN # \\";echo RAN #>
 \\\W a\\\\\W \\W => <\ok a\ok \W>
 `echo "\\\W"` => <\ok>
 `echo "\W"` ${nn:-`echo "\\\W"`} => <ok \ok>
@@ -734,3 +731,99 @@ ${x}
 A custom
 A:
 0
+=== run the commands of a prompt transformation with the text of each escape
+mkdir wd; cd wd; x=xx; while IFS= read -r p; do n=; echo "$p => <${p@P}>"; done <<'LIST'
+$(if true\nthen echo yes\nfi)
+`if true\nthen echo yes\nfi`
+${ if true\nthen echo \W\nfi; }
+${n:-$(if true\nthen echo yes\nfi)}
+"$(if true\nthen echo "\W"\nfi)"
+$(for \151 in a\040b c; do echo "$i"; done)
+$(for i in \W b\ndo echo $i\ndone)
+$(case \W in w*) echo m\073; *) echo n;; esac)
+$(case a in\na) echo "\W";;\nesac)
+$(echo a\necho b)z
+$(echo a\073 echo b)
+$(echo a \174| true; echo b)
+$(echo \047a  b\047)
+$(echo \042a  b\042 '\042')
+$(echo \044x "\044x" '\044x')
+$(\050echo x\051)
+$(echo \140echo in\140)
+$(echo "\$x" \$x)
+$(echo "a\\b" '\\' "\q")
+$(echo "\[a\]" \[a\])
+$(echo '\n')|
+$(printf "%s,%s" \W "a\nb")
+$(cat <<E\n\W $x\nE\n)
+$(cat <<'E'\n$x\nE\n)
+$({ echo a\n echo \W\n})
+$((echo \W)\n)
+$(echo $(echo \W $(echo "\W")))
+$(echo `echo "\W"`)
+$(echo $((1+\061)) "$((\0612))")
+$(echo a\\\nb)
+$(v=\W; echo "$v$x")
+$(v="a\nb"; echo "$v")
+${n:-"$(echo "\W" '\W')"}
+${x/x/$(echo \W)}
+${x/x/"`echo \W`"}
+$((1 + $(echo 1\n)))
+\W$(echo \W)\W
+$(echo \W) $(echo \n) $(echo "\n")
+$(echo a # \W\necho b)
+$(echo ${n:-\W} "${n:-\W}")
+$(true\n)
+LIST
+--- 0
+$(if true\nthen echo yes\nfi) => <yes>
+`if true\nthen echo yes\nfi` => <yes>
+${ if true\nthen echo \W\nfi; } => <wd>
+${n:-$(if true\nthen echo yes\nfi)} => <yes>
+"$(if true\nthen echo "\W"\nfi)" => <"wd">
+$(for \151 in a\040b c; do echo "$i"; done) => <a
+b
+c>
+$(for i in \W b\ndo echo $i\ndone) => <wd
+b>
+$(case \W in w*) echo m\073; *) echo n;; esac) => <m>
+$(case a in\na) echo "\W";;\nesac) => <wd>
+$(echo a\necho b)z => <a
+bz>
+$(echo a\073 echo b) => <a
+b>
+$(echo a \174| true; echo b) => <a
+b>
+$(echo \047a  b\047) => <a  b>
+$(echo \042a  b\042 '\042') => <a  b ">
+$(echo \044x "\044x" '\044x') => <xx xx $x>
+$(\050echo x\051) => <$((echo x))>
+$(echo \140echo in\140) => <in>
+$(echo "\$x" \$x) => <$x $x>
+$(echo "a\\b" '\\' "\q") => <a\b \ \q>
+$(echo "\[a\]" \[a\]) => <a a>
+$(echo '\n')| => <|>
+$(printf "%s,%s" \W "a\nb") => <wd,a
+b>
+$(cat <<E\n\W $x\nE\n) => <wd xx>
+$(cat <<'E'\n$x\nE\n) => <$x>
+$({ echo a\n echo \W\n}) => <a
+wd>
+$((echo \W)\n) => <wd>
+$(echo $(echo \W $(echo "\W"))) => <wd wd>
+$(echo `echo "\W"`) => <wd>
+$(echo $((1+\061)) "$((\0612))") => <2 12>
+$(echo a\\\nb) => <ab>
+$(v=\W; echo "$v$x") => <wdxx>
+$(v="a\nb"; echo "$v") => <a
+b>
+${n:-"$(echo "\W" '\W')"} => <wd wd>
+${x/x/$(echo \W)} => <wdx>
+${x/x/"`echo \W`"} => <wdx>
+$((1 + $(echo 1\n))) => <2>
+\W$(echo \W)\W => <wdwdwd>
+$(echo \W) $(echo \n) $(echo "\n") => <wd  >
+$(echo a # \W\necho b) => <a
+b>
+$(echo ${n:-\W} "${n:-\W}") => <wd wd>
+$(true\n) => <>

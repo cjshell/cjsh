@@ -143,7 +143,8 @@ For a command name with a slash, `command -v` prints an absolute path.
 Use it only with values that you trust, because a command substitution in the value runs.
 Outside a command substitution, the text of an escape such as `\W` never starts or completes an expansion or a command. Bash is less strict.
 As in Bash, that text can be part of an arithmetic expression or a pattern, and `\\` becomes a backslash that can quote the next character.
-Do not put such an escape inside a command substitution, because the directory name becomes part of the command.
+In a command substitution of the value, a name from the system, such as the directory name of `\W`, is only the value of a word. Bash can run such a name.
+Do not pass such a name to a command that runs its arguments, such as `eval` or `sh -c`.
 With `--secure`, it decodes only the escapes.
 In non-POSIX modes, `declare -p`, `set`, the `@Q`, `@A`, and `@K` transforms, and the `set -x` trace print values in the Bash 5.3 formats.
 In the `cjsh` dialect, `printf %q` uses single quotes.

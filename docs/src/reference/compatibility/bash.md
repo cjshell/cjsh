@@ -140,7 +140,10 @@ Only use initialization commands from tools you trust.
   As in Bash, that text can be part of an arithmetic expression or a pattern. In a directory named `i++`, the value `$((\W))` changes `i`.
   As in Bash, `\\` becomes a backslash that can quote the next character of the value. `\\$(command)` runs nothing.
   In `\\${x:-$(command)}`, the backslash disables only the outer expansion, so `command` always runs.
-  Do not put such an escape inside a command substitution. There, the directory name becomes part of the command, as in Bash.
+  In a command substitution of the value, escapes such as `\n` and `\073` are part of the command, as in Bash.
+  A name from the system, such as the directory name of `\W`, is only the value of a word there, and cannot select the command.
+  In a directory named `a;command`, the value `$(echo \W)` prints the name. Bash runs `command`.
+  Do not pass such a name to a command that runs its arguments, such as `eval` or `sh -c`. That command can run the name.
 - `shopt -u checkwinsize` disables the size check before each prompt. Resize signals still update the terminal size.
 - `RANDOM` supplies values from 0 through 32767 by default. An assignment seeds the generator.
 

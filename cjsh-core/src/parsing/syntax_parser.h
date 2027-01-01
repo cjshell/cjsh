@@ -190,6 +190,17 @@ struct ResumePoints {
     std::unordered_map<size_t, PendingDocuments> pending;
 };
 
+// The commands of a prompt template. The template has one character for each prompt escape,
+// but the commands in it need the text of some escapes.
+class TemplateCommands {
+   public:
+    virtual ~TemplateCommands() = default;
+    // The command text from the template offset BEGIN to the end of the template.
+    virtual std::string text(size_t begin) const = 0;
+    // The template offset of END, which is an offset in text(BEGIN).
+    virtual size_t template_offset(size_t begin, size_t end) const = 0;
+};
+
 // One lexer and recursive-descent parser for the shell grammar. Each byte of the
 // source is read a constant number of times, except that a $(( that is not
 // arithmetic is read again as a command substitution.
@@ -206,7 +217,9 @@ class Parser {
 
     // Read one unquoted here-document body after joining its continued lines.
     // With PROMPT_TEMPLATE, backquotes follow the quote rules of TemplateQuotes.
-    Word here_document_word(bool prompt_template = false);
+    // COMMANDS gives the text of the command substitutions in the template.
+    Word here_document_word(bool prompt_template = false,
+                            const TemplateCommands* commands = nullptr);
 
     // Read the whole source as words that DELIMITERS separate. Quotes, escapes, and
     // expansions keep their meaning. Every other character is literal.
@@ -305,6 +318,9 @@ class Parser {
     WordPart scan_backquote(bool in_double_quotes);
     WordPart scan_nested_list(size_t begin, size_t body_begin, WordPartKind kind);
     WordPart scan_nofork_substitution(size_t begin, size_t body_begin, bool reply_capture);
+    // Read a command substitution of a template with SCAN, or return std::nullopt outside one.
+    std::optional<WordPart> scan_template_command(size_t begin,
+                                                  const std::function<WordPart(Parser&)>& scan);
     WordPart scan_array_literal(size_t begin);
     WordPart scan_extended_glob(size_t begin);
     void read_here_documents();
@@ -411,6 +427,7 @@ class Parser {
         Operand  // a double quote opens quotes
     };
     TemplateQuotes template_quotes_ = TemplateQuotes::Off;
+    const TemplateCommands* template_commands_ = nullptr;
     class TemplateQuotesScope {
        public:
         TemplateQuotesScope(Parser& parser, TemplateQuotes quotes)

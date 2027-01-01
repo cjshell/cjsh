@@ -11067,7 +11067,8 @@ def check_prompt_escape_data(cjsh, check, dialects):
              "arr[$(echo RAN >&2)]", '";echo RAN >&2 #')
     values = [first + escape + last for first in before for escape in escapes for last in after]
     # A value of this form starts its own command substitution.
-    values = [value for value in values if "$(echo" not in re.sub(r"\\D\{[^}]*\}|\\.", "", value)]
+    values = [value for value in values
+              if "$(echo" not in re.sub(r"\\D\{[^}]*\}|\\.", "-", value)]
     commands = "arr=(Z y); declare -A H=([k]=v); q='$(echo RAN >&2)'\n" + "".join(
         f"p={shlex.quote(value)}; echo '<{index}>' >&2; : \"${{p@P}}\"\n"
         for index, value in enumerate(values))
@@ -11076,7 +11077,20 @@ def check_prompt_escape_data(cjsh, check, dialects):
                r"${nn:-\W$}": "NAME$", r'${q/Z/"$\W"}': "$NAME", r"${q#Z\W}": "Z",
                r"$\D{}(x)": None, r"\\$(echo no)": "$(echo no)", r"\044(echo no)": "$(echo no)",
                "\\134\n${q}": "\\\nZ", r"${nn:-\101}$__CJSH_PROMPT_TEXT_0": "A"}
-    texts = "q=Z\n" + "".join(f"p={shlex.quote(value)}; printf '%s\\0' \"${{p@P}}\"\n" for value in outputs)
+    # In a command substitution of the value, the directory name is only the value of a word.
+    names += ("a;echo RAN >&2", ")echo RAN >&2;(", "';echo RAN >&2;'", "echo RAN >&2", "E")
+    outputs.update({
+        r"$(echo \W)": "NAME", r"`echo \W`": "NAME", r'$(echo "\W")': "NAME", r"$(echo '\W')": "NAME",
+        r"$(echo $'\W')": "NAME", r"${ echo \W; }": "NAME", r"${nn:-$(echo \W)}": "NAME",
+        r'${nn:-"`echo "\W"`"}': "NAME", r"$(echo $\W)": "$NAME", r'$(echo "\\\W")': r"\NAME",
+        r"$(if true\nthen echo \W\nfi)": "NAME", r'$(for i in "\W"\ndo echo "$i"\ndone)': "NAME",
+        r"$(case \W in *) echo \W;; esac)": "NAME", r"$(cat <<E\n-\W\nE\n)": "-NAME",
+        r"$(echo $(echo \W))": "NAME", r"$(echo `echo \W`)": "NAME", r"$(v=\W; echo $v)": "NAME",
+        r"$({ echo \W\n})": "NAME", r"$((echo \W)\n)": "NAME", r"$(echo \u)": "NAME",
+        # The name must not select the command.
+        r"[$(\W)]": "[]", r"[$($nn \W)]": "[]", r'[$(command "\W")]': "[]", r"[`\u`]": "[]"})
+    texts = "IFS=; set -f; q=Z\n" + "".join(
+        f"p={shlex.quote(value)}; printf '%s\\0' \"${{p@P}}\"\n" for value in outputs)
 
     def start(dialect, name, script):
         with tempfile.TemporaryDirectory(prefix="cjsh-dialect-test-") as tmp:
@@ -11102,7 +11116,10 @@ def check_prompt_escape_data(cjsh, check, dialects):
             check(f"{dialect} prompt escapes run no command {name!r}",
                   (result.returncode, count, ran[:5], "\x01" in result.stderr),
                   (0, len(values), [], False))
-            actual = start(dialect, name, texts).stdout.split("\0")[:-1]
+            result = start(dialect, name, texts)
+            check(f"{dialect} prompt escapes in a command run no name {name!r}",
+                  "RAN" in result.stderr.splitlines(), False)
+            actual = result.stdout.split("\0")[:-1]
             expected = [None if text is None else text.replace("NAME", name)
                         for text in outputs.values()]
             if len(actual) == len(expected):

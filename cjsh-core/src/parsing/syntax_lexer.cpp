@@ -484,7 +484,8 @@ void Parser::append_literal(Word& word, size_t begin, size_t end) {
     word.parts.push_back(std::move(part));
 }
 
-Word Parser::here_document_word(bool prompt_template) {
+Word Parser::here_document_word(bool prompt_template, const TemplateCommands* commands) {
+    template_commands_ = commands;
     decode_quoted_operands_ = false;
     const TemplateQuotesScope quotes(*this,
                                      prompt_template ? TemplateQuotes::Outer : TemplateQuotes::Off);
@@ -1469,6 +1470,10 @@ bool Parser::scan_arithmetic(std::vector<WordPart>* parts, bool substitution) {
 
 WordPart Parser::scan_backquote(bool in_double_quotes) {
     const size_t begin = pos_;
+    if (auto part = scan_template_command(
+            begin, [&](Parser& inner) { return inner.scan_backquote(in_double_quotes); })) {
+        return std::move(*part);
+    }
     ++pos_;
     std::string text;
     bool closed = true;
@@ -1540,8 +1545,7 @@ WordPart Parser::scan_backquote(bool in_double_quotes) {
                 append_items(*body, std::move(*command));
             }
         }
-        part.payload = WordPart::Substitution{std::move(body), std::move(text), 0,
-                                              false,           false,           in_double_quotes};
+        part.payload = WordPart::Substitution{std::move(body), std::move(text)};
     } catch (const SyntaxError& error) {
         fail(std::string(error.what()) + " in backquote substitution", begin,
              std::make_shared<SubstitutionError>(SubstitutionError{std::move(text), error}));
@@ -1550,6 +1554,11 @@ WordPart Parser::scan_backquote(bool in_double_quotes) {
 }
 
 WordPart Parser::scan_nested_list(size_t begin, size_t body_begin, WordPartKind kind) {
+    if (auto part = scan_template_command(begin, [&](Parser& inner) {
+            return inner.scan_nested_list(0, body_begin - begin, kind);
+        })) {
+        return std::move(*part);
+    }
     const DepthGuard guard = enter(begin);
     const bool in_double_bracket = std::exchange(in_double_bracket_, false);
     // A leading parenthesis starts a command inside the substitution.
@@ -1612,6 +1621,11 @@ WordPart Parser::scan_nested_list(size_t begin, size_t body_begin, WordPartKind 
 }
 
 WordPart Parser::scan_nofork_substitution(size_t begin, size_t body_begin, bool reply_capture) {
+    if (auto part = scan_template_command(begin, [&](Parser& inner) {
+            return inner.scan_nofork_substitution(0, body_begin - begin, reply_capture);
+        })) {
+        return std::move(*part);
+    }
     const DepthGuard guard = enter(begin);
     const bool in_double_bracket = std::exchange(in_double_bracket_, false);
     const RestoreFlag restore_nofork{nofork_body_, std::exchange(nofork_body_, true)};

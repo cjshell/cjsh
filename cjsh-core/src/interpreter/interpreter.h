@@ -102,14 +102,17 @@ class ShellScriptInterpreter {
             size_t offset;
             std::string text;
             std::string command_text;  // the text in a command substitution, with backslashes
+            // The text can come from outside the shell, such as the name of a directory. A command
+            // substitution uses it only as the value of a word, so it cannot become a command.
+            bool external;
         };
         std::string shell_text;
         std::vector<Escape> escapes;
     };
-    // Expand the value as double-quoted text. The text of an escape cannot start or
-    // complete an expansion, but arithmetic and patterns read it. Only a command substitution of
-    // the value reads it as command text, as in Bash. Report an error and keep the decoded text
-    // when it is invalid.
+    // Expand the value as double-quoted text. The text of an escape cannot start or complete an
+    // expansion, but arithmetic and patterns read it. A command substitution of the value reads
+    // the text of an escape such as \n as command text, and external text only as a value. Report
+    // an error and keep the decoded text when the value is invalid.
     std::string expand_prompt_template(const PromptTemplate& prompt);
     std::string expand_subscript(std::string_view text, bool quoted);
     // Text from a value, such as a subscript or PS4, cannot run a command. In this scope,

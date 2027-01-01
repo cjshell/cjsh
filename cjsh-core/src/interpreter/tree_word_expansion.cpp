@@ -1055,11 +1055,15 @@ void ShellScriptInterpreter::expand_complex_word(const syntax::Word& word, std::
                 break;
             }
             case syntax::WordPartKind::Parameter: {
-                if (const auto* value = plain_parameter_value(variable_manager, part, source)) {
+                const auto* direct_value = variable_manager.prompt_text(text);
+                if (direct_value == nullptr) {
+                    direct_value = plain_parameter_value(variable_manager, part, source);
+                }
+                if (direct_value != nullptr) {
                     if (quoted) {
-                        fields.quoted(*value);
+                        fields.quoted(*direct_value);
                     } else {
-                        fields.expansion(*value,
+                        fields.expansion(*direct_value,
                                          config::dialect_policy().expansion.default_word_split ||
                                              shell->get_shell_option(ShellOption::ShWordSplit));
                     }
@@ -1356,6 +1360,19 @@ void ShellScriptInterpreter::expand_complex_word(const syntax::Word& word, std::
         }
     }
 }
+
+namespace {
+
+bool has_prompt_text(const VariableManager& variables, const syntax::WordPart& part,
+                     std::string_view source) {
+    return variables.prompt_text(source.substr(part.span.begin, part.span.end - part.span.begin)) !=
+               nullptr ||
+           std::any_of(part.parts().begin(), part.parts().end(), [&](const auto& child) {
+               return has_prompt_text(variables, child, source);
+           });
+}
+
+}  // namespace
 
 void ShellScriptInterpreter::expand_arguments(const syntax::Command& command,
                                               std::string_view source, Command& prepared,
@@ -1678,6 +1695,12 @@ void ShellScriptInterpreter::expand_arguments(const syntax::Command& command,
                 name += name < prepared.args.size() && prepared.args[name] == "--" ? 1 : 0;
             }
             if (name < prepared.args.size()) {
+                // For example, the name of a directory must not select the command.
+                if (std::any_of(word.parts.begin(), word.parts.end(), [&](const auto& part) {
+                        return has_prompt_text(variable_manager, part, source);
+                    })) {
+                    throw InterpreterError("prompt escape as the name of a command");
+                }
                 utility_known = true;
                 alias_operands = builtin_has_flag(prepared.args[name], kFlagAlias);
                 scalar_operands =

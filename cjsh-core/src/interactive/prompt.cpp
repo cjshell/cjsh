@@ -1094,6 +1094,29 @@ std::string expand_prompt_string(
         }
     };
 
+    const auto add_escape = [&](std::string text, std::string command_text, bool external) {
+        // A backslash or $ before the escape does not affect the character that stands for it.
+        const size_t own_text = escapes->empty() ? 0 : escapes->back().offset + 1;
+        const auto run = [&](size_t end, char ch) {
+            size_t begin = end;
+            while (begin > own_text && result[begin - 1] == ch) {
+                --begin;
+            }
+            return end - begin;
+        };
+        const size_t dollars = run(result.size(), '$');
+        const bool quoted = run(result.size() - dollars, '\\') % 2 == 1;
+        // A backslash quotes one $, and $$ is a parameter.
+        if (dollars != 0 ? (dollars - (quoted ? 1 : 0)) % 2 == 1 : quoted) {
+            const char ch = result.back();
+            result.pop_back();
+            text.insert(0, 1, ch);
+            command_text.insert(0, 1, ch);
+        }
+        escapes->push_back({result.size(), std::move(text), std::move(command_text), external});
+        result.push_back('\1');
+    };
+
     auto next = expansions.begin();
     for (size_t i = 0; i < templ.size(); ++i) {
         if (next != expansions.end() && i == next->span.begin) {
@@ -1110,6 +1133,11 @@ std::string expand_prompt_string(
             } else {
                 result += std::to_string(cjsh_env::command_sequence() + 1);
             }
+            continue;
+        }
+        if (as_template && ch == '\1') {
+            // This character stands for an escape, so its own text is data.
+            add_escape("\1", "\1", true);
             continue;
         }
         if (ch != '\\') {
@@ -1285,23 +1313,13 @@ std::string expand_prompt_string(
         }
         if (as_template && !keeps_source) {
             std::string text = result.substr(escape_begin);
+            result.resize(escape_begin);
             const bool octal = code >= '0' && code <= '7';
             std::string command_text = octal ? text : quote_command_text(text);
-            result.resize(escape_begin);
-            // A backslash before the escape does not quote the character that stands for it.
-            const size_t own_text = escapes->empty() ? 0 : escapes->back().offset + 1;
-            size_t backslashes = 0;
-            while (result.size() - backslashes > own_text &&
-                   result[result.size() - backslashes - 1] == '\\') {
-                ++backslashes;
-            }
-            if (backslashes % 2 == 1) {
-                result.pop_back();
-                text.insert(0, 1, '\\');
-                command_text.insert(0, 1, '\\');
-            }
-            escapes->push_back({result.size(), std::move(text), std::move(command_text)});
-            result.push_back('\1');
+            const bool external =
+                std::string_view("hHlsDuwWpSg").find(code) != std::string_view::npos ||
+                text.find('\1') != std::string::npos;
+            add_escape(std::move(text), std::move(command_text), external);
         }
     }
 

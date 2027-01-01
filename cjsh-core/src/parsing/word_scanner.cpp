@@ -308,4 +308,22 @@ std::vector<WordPart> Parser::prompt_expansions() {
     return parts;
 }
 
+std::optional<WordPart> Parser::scan_template_command(
+    size_t begin, const std::function<WordPart(Parser&)>& scan) {
+    if (template_commands_ == nullptr || template_quotes_ == TemplateQuotes::Off) {
+        return std::nullopt;
+    }
+    std::string text = template_commands_->text(begin);
+    try {
+        Parser inner(text, rules_, interrupted_, depth_ + 1);
+        WordPart part = scan(inner);
+        pos_ = template_commands_->template_offset(begin, inner.pos_);
+        part.span = {begin, pos_};
+        return part;
+    } catch (const SyntaxError& error) {
+        fail(error.what(), begin,
+             std::make_shared<SubstitutionError>(SubstitutionError{std::move(text), error}));
+    }
+}
+
 }  // namespace syntax

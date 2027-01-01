@@ -583,16 +583,11 @@ std::string ShellScriptInterpreter::expand_prompt_substitutions(std::string text
 namespace {
 
 // The text of a part of a prompt template, where the escapes have their final form.
-class PromptPartText {
+class PromptPartText : public syntax::TemplateCommands {
    public:
     PromptPartText(const ShellScriptInterpreter::PromptTemplate& prompt,
                    const VariableManager::PromptTextScope& texts)
         : prompt_(prompt), texts_(texts) {
-    }
-
-    bool has_escape(const syntax::Span& span) const {
-        const auto next = first_escape(span.begin);
-        return next != prompt_.escapes.end() && next->offset < span.end;
     }
 
     std::string operator()(const syntax::WordPart& part) const {
@@ -601,13 +596,42 @@ class PromptPartText {
         return out;
     }
 
-   private:
-    using Escapes = std::vector<ShellScriptInterpreter::PromptTemplate::Escape>;
+    std::string text(size_t begin) const override {
+        return command_text(begin, prompt_.shell_text.size());
+    }
 
-    Escapes::const_iterator first_escape(size_t offset) const {
+    size_t template_offset(size_t begin, size_t end) const override {
+        // END is an offset in the command text. Find the template offset that gives it.
+        size_t pos = begin;
+        size_t size = 0;
+        for (auto next = first_escape(begin); next != prompt_.escapes.end(); ++next) {
+            if (size + (next->offset - pos) >= end) {
+                break;
+            }
+            size += next->offset - pos + in_command(*next).size();
+            pos = next->offset + 1;
+            if (size >= end) {
+                return pos;
+            }
+        }
+        return pos + (end - size);
+    }
+
+   private:
+    using Escape = ShellScriptInterpreter::PromptTemplate::Escape;
+
+    std::vector<Escape>::const_iterator first_escape(size_t offset) const {
         return std::lower_bound(
             prompt_.escapes.begin(), prompt_.escapes.end(), offset,
             [](const auto& escape, size_t value) { return escape.offset < value; });
+    }
+
+    std::string reference(const Escape& escape) const {
+        return texts_.reference(static_cast<size_t>(&escape - prompt_.escapes.data()));
+    }
+
+    std::string in_command(const Escape& escape) const {
+        return escape.external ? reference(escape) : escape.command_text;
     }
 
     // Replace each escape between BEGIN and END with the text that REPLACE gives.
@@ -622,53 +646,62 @@ class PromptPartText {
         out.append(prompt_.shell_text, begin, end - begin);
     }
 
-    void append(const syntax::WordPart& part, std::string& out) const {
-        const auto reference = [&](const auto& escape) {
-            return texts_.reference(static_cast<size_t>(&escape - prompt_.escapes.data()));
-        };
-        // The text of the other parts ends here.
-        size_t own_text = out.size();
-        // A $ of the value must not join the $ of the reference to become $$.
-        const auto quoted_reference = [&](const auto& escape) {
-            if (out.size() > own_text && out.back() == '$') {
-                size_t backslashes = out.size() - 1;
-                while (backslashes > own_text && out[backslashes - 1] == '\\') {
-                    --backslashes;
-                }
-                if ((out.size() - 1 - backslashes) % 2 == 0) {
-                    out.insert(out.size() - 1, 1, '\\');
+    std::string command_text(size_t begin, size_t end) const {
+        std::string out;
+        copy(begin, end, out, [&](const Escape& escape) { return in_command(escape); });
+        return out;
+    }
+
+    // Close the single quotes around each reference, because they prevent its expansion.
+    static std::string quote_references(const std::string& text) {
+        constexpr auto prefix = VariableManager::prompt_text_prefix;
+        size_t reference = text.find(prefix);
+        if (reference == std::string::npos) {
+            return text;
+        }
+        const auto scan = syntax::scan_words(text);
+        std::string out;
+        size_t pos = 0;
+        for (; reference != std::string::npos; reference = text.find(prefix, pos)) {
+            const size_t end = text.find('}', reference) + 1;
+            const syntax::Region* inner = nullptr;
+            for (const auto& region : scan.regions) {
+                if (region.span.begin <= reference && region.span.end >= end &&
+                    (inner == nullptr || region.span.begin >= inner->span.begin)) {
+                    inner = &region;
                 }
             }
-            return reference(escape);
-        };
+            out.append(text, pos, reference - pos);
+            const std::string_view name = std::string_view(text).substr(reference, end - reference);
+            if (inner != nullptr && (inner->kind == syntax::RegionKind::SingleQuoted ||
+                                     inner->kind == syntax::RegionKind::DollarSingleQuoted)) {
+                out.append("'\"").append(name).append("\"");
+                out += inner->kind == syntax::RegionKind::SingleQuoted ? "'" : "$'";
+            } else if (inner != nullptr && inner->literal) {
+                throw InterpreterError("prompt escape in a quoted here-document");
+            } else {
+                out += name;
+            }
+            pos = end;
+        }
+        out.append(text, pos);
+        return out;
+    }
+
+    void append(const syntax::WordPart& part, std::string& out) const {
+        const auto replace = [&](const Escape& escape) { return reference(escape); };
         switch (part.kind) {
             case syntax::WordPartKind::CommandSubstitution:
             case syntax::WordPartKind::ProcessSubstitution:
-            case syntax::WordPartKind::Backquote: {
-                const auto* body = std::get_if<syntax::WordPart::Substitution>(&part.payload);
-                const bool unescapes_quotes = body != nullptr && body->unescapes_quotes;
-                copy(part.span.begin, part.span.end, out, [&](const auto& escape) {
-                    if (!unescapes_quotes) {
-                        return escape.command_text;
-                    }
-                    // These backquotes remove one more layer of backslashes.
-                    std::string text;
-                    for (const char ch : escape.command_text) {
-                        if (std::string_view("$`\"\\").find(ch) != std::string_view::npos) {
-                            text += '\\';
-                        }
-                        text += ch;
-                    }
-                    return text;
-                });
+            case syntax::WordPartKind::Backquote:
+                out += quote_references(command_text(part.span.begin, part.span.end));
                 return;
-            }
             case syntax::WordPartKind::SingleQuoted:
             case syntax::WordPartKind::DollarSingleQuoted: {
                 const std::string open =
                     part.kind == syntax::WordPartKind::SingleQuoted ? "'" : "$'";
                 copy(part.span.begin, part.span.end, out,
-                     [&](const auto& escape) { return "'\"" + reference(escape) + "\"" + open; });
+                     [&](const Escape& escape) { return "'\"" + reference(escape) + "\"" + open; });
                 return;
             }
             default:
@@ -676,12 +709,11 @@ class PromptPartText {
         }
         size_t pos = part.span.begin;
         for (const auto& child : part.parts()) {
-            copy(pos, child.span.begin, out, quoted_reference);
+            copy(pos, child.span.begin, out, replace);
             append(child, out);
-            own_text = out.size();
             pos = child.span.end;
         }
-        copy(pos, part.span.end, out, quoted_reference);
+        copy(pos, part.span.end, out, replace);
     }
 
     const ShellScriptInterpreter::PromptTemplate& prompt_;
@@ -701,15 +733,8 @@ std::string ShellScriptInterpreter::expand_prompt_template(const PromptTemplate&
     }
     const VariableManager::PromptTextScope texts(variable_manager, values);
     std::optional<std::string> expanded;
-    try {
-        expanded = expand_prompt_parts(prompt, texts);
-    } catch (const syntax::SyntaxError& error) {
-        if (!print_dialect_syntax_error(error, prompt.shell_text)) {
-            print_error({ErrorType::SYNTAX_ERROR, "", error.what(), {}});
-        }
-    } catch (const std::runtime_error& error) {
+    const auto report = [&](ErrorType type, std::string message) {
         // Show the text of the escapes, not the names of the internal parameters.
-        std::string message = error.what();
         for (size_t i = 0; i < values.size(); ++i) {
             const std::string name = texts.reference(i);
             for (size_t at = 0; (at = message.find(name, at)) != std::string::npos;
@@ -717,7 +742,14 @@ std::string ShellScriptInterpreter::expand_prompt_template(const PromptTemplate&
                 message.replace(at, name.size(), values[i]);
             }
         }
-        print_error({ErrorType::RUNTIME_ERROR, "", message, {}});
+        print_error({type, "", message, {}});
+    };
+    try {
+        expanded = expand_prompt_parts(prompt, texts);
+    } catch (const syntax::SyntaxError& error) {
+        report(ErrorType::SYNTAX_ERROR, error.what());
+    } catch (const std::runtime_error& error) {
+        report(ErrorType::RUNTIME_ERROR, error.what());
     }
     cjsh_env::set_underscore_variable(last_argument);
     pending_assignment_exit_status = saved;
@@ -735,25 +767,13 @@ std::string ShellScriptInterpreter::expand_prompt_parts(
     const PromptPartText part_text(prompt, texts);
     const std::string& source = prompt.shell_text;
     syntax::Parser reader(source, syntax::with_runtime_extensions(syntax::current_grammar_rules()));
-    const auto word = reader.here_document_word(true);
-    // The value itself must not hold text that looks like a reference to an escape.
-    for (size_t at = 0;
-         (at = source.find(VariableManager::prompt_text_prefix, at)) != std::string::npos; ++at) {
-        const size_t mark = at + VariableManager::prompt_text_prefix.size() - 1;
-        if (std::none_of(prompt.escapes.begin(), prompt.escapes.end(),
-                         [&](const auto& item) { return item.offset == mark; })) {
-            throw InterpreterError("bad substitution");
-        }
-    }
+    const auto word = reader.here_document_word(true, &part_text);
     std::string expanded;
     auto escape = prompt.escapes.begin();
     for (const auto& part : word.parts) {
         if (part.kind != syntax::WordPartKind::Literal) {
             // Aliases apply to the commands of the value, so its source is not an expanded one.
-            std::string text =
-                part_text.has_escape(part.span)
-                    ? part_text(part)
-                    : source.substr(part.span.begin, part.span.end - part.span.begin);
+            std::string text = part_text(part);
             expand_here_document(text, "", true);
             expanded += text;
             continue;

@@ -76,8 +76,6 @@ struct WordPart {
         size_t body_offset = 0;
         bool no_fork = false;
         bool reply_capture = false;
-        // Backquotes inside double quotes remove the backslash of \".
-        bool unescapes_quotes = false;
     };
 
     struct TerminalParameter {

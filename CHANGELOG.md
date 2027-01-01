@@ -117,7 +117,7 @@ date where available and the tag date otherwise, in the tag's local time zone.
   In `case`, `[[`, patterns, replacements, subscripts, arithmetic, and here-documents, a space separates the values for each `IFS`.
 - Describe the `-C` and `-c` options in the help for `mapfile` and `readarray`.
 - Expand parameters, commands, and arithmetic in the value of `${name@P}`, as Bash does. `shopt -u promptvars` disables this expansion.
-  The text of an escape such as `\w` cannot start or complete an expansion outside a command substitution. An unknown escape such as `\q` keeps its backslash.
+  A directory, user, or host name from an escape such as `\w` cannot start an expansion or a command. An unknown escape such as `\q` keeps its backslash.
 - `NAME+=VALUE` appends in POSIX mode, as in Bash. It no longer ends the script, so libtool scripts that use `set -o posix` can run.
 - Use the last of `-t`, `-p`, and `-P` to select the output format of `type` in Bash mode.
 - In native, POSIX, and Bash modes, `wait "$!"` reports the rightmost failed stage of a background pipeline that started with `pipefail` enabled.
