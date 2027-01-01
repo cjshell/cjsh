@@ -62,16 +62,23 @@ std::vector<VariableManager::HidingBinding> VariableManager::take_hiding_binding
         take(local ? local_array_stack[frame] : global_array_variables, binding.indexed);
         take(local ? local_associative_array_stack[frame] : global_associative_array_variables,
              binding.associative);
-        // A name reference stays visible, so it keeps its attributes.
-        const bool variable = local ? binding.scalar || binding.indexed || binding.associative
-                                    : global_nameref_variables.count(name) == 0;
+        // The prefix takes the place of a name reference without a target. Another reference stays
+        // visible, so it keeps its attributes.
+        auto& references = local ? local_nameref_stack[frame] : global_nameref_variables;
+        if (const auto it = references.find(name); it != references.end() && it->second.empty()) {
+            (void)references.erase(it);
+            binding.empty_nameref = true;
+        }
+        const bool variable = local ? binding.scalar || binding.indexed || binding.associative ||
+                                          binding.empty_nameref
+                                    : references.count(name) == 0;
         if (attributes && variable) {
             take(local ? local_attribute_stack[frame] : global_variable_attributes,
                  binding.attributes);
             take(local ? local_display_stack[frame] : global_display, binding.display);
         }
-        if (binding.scalar || binding.indexed || binding.associative || binding.attributes ||
-            binding.display) {
+        if (binding.scalar || binding.indexed || binding.associative || binding.empty_nameref ||
+            binding.attributes || binding.display) {
             bindings.push_back(std::move(binding));
         }
     }
@@ -117,6 +124,9 @@ void VariableManager::restore_hiding_bindings(const std::string& name,
         restore(local ? local_array_stack[frame] : global_array_variables, binding.indexed);
         restore(local ? local_associative_array_stack[frame] : global_associative_array_variables,
                 binding.associative);
+        if (binding.empty_nameref) {
+            (local ? local_nameref_stack[frame] : global_nameref_variables)[name].clear();
+        }
         restore(local ? local_attribute_stack[frame] : global_variable_attributes,
                 binding.attributes);
         restore(local ? local_display_stack[frame] : global_display, binding.display);

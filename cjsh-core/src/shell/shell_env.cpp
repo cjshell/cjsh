@@ -1539,7 +1539,8 @@ TemporaryEnvAssignmentScope::TemporaryEnvAssignmentScope(
             }
             if (variables != nullptr) {
                 backup.owns_attributes =
-                    restores_exports_ && !backup.masked && !variables->is_nameref(name);
+                    restores_exports_ && !backup.masked &&
+                    (!variables->is_nameref(name) || variables->get_nameref_target(name).empty());
                 backup.declared_unset = variables->is_declared_unset(name, true);
                 backup.hiding = variables->take_hiding_bindings(name, backup.owns_attributes);
                 backup.has_reference =

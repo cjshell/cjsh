@@ -248,6 +248,13 @@ std::string normalize_nameref_target(const std::string& target) {
 }
 }  // namespace
 
+bool VariableManager::is_valid_nameref_target(const std::string& name,
+                                              const std::string& value) const {
+    const std::string target = normalize_nameref_target(value);
+    ParsedArrayReference parsed;
+    return !target.empty() && name != value && parse_array_reference(target, parsed);
+}
+
 bool VariableManager::accepts_first_target(const std::string& name, const std::string& value,
                                            bool global, bool evaluates) {
     const bool is_global = global || local_nameref_stack.empty();
@@ -270,6 +277,14 @@ bool VariableManager::accepts_first_target(const std::string& name, const std::s
 
 bool VariableManager::set_nameref(const std::string& name, const std::string& target,
                                   bool force_global) {
+    return set_nameref_in_frame(name, target,
+                                force_global || local_nameref_stack.empty()
+                                    ? local_nameref_stack.size()
+                                    : local_nameref_stack.size() - 1);
+}
+
+bool VariableManager::set_nameref_in_frame(const std::string& name, const std::string& target,
+                                           size_t frame) {
     if (!is_valid_identifier(name) || name == target || !writable(name)) {
         return false;
     }
@@ -279,23 +294,29 @@ bool VariableManager::set_nameref(const std::string& name, const std::string& ta
         return false;
     }
 
-    const bool local_scope = !force_global && !local_nameref_stack.empty();
-    if (local_scope) {
-        if (!is_current_local_variable(name)) {
+    if (frame < local_nameref_stack.size()) {
+        if (find_local_frame(name) != frame) {
             inherit_export(name);
         }
-        local_nameref_stack.back()[name] = normalized_target;
-        (void)local_variable_stack.back().erase(name);
-        (void)local_array_stack.back().erase(name);
-        (void)local_associative_array_stack.back().erase(name);
+        local_nameref_stack[frame][name] = normalized_target;
+        (void)local_variable_stack[frame].erase(name);
+        (void)local_array_stack[frame].erase(name);
+        (void)local_associative_array_stack[frame].erase(name);
         // The environment gets the name that a reference holds, as in Bash.
-        if (!normalized_target.empty() &&
-            is_exported_local(name, local_variable_stack.size() - 1)) {
+        if (!normalized_target.empty() && is_exported_local(name, frame)) {
             (void)cjsh_env::set_process_env(name.c_str(), normalized_target.c_str(), 1);
         }
     } else {
         global_nameref_variables[name] = normalized_target;
-        remove_global_scalar_binding(name);
+        // This also keeps the export attribute.
+        replace_global_scalar_with_array(name);
+        if (!normalized_target.empty() && cjsh_env::is_marked_exported(name)) {
+            if (auto* hidden = hidden_export(name, frame)) {
+                *hidden = normalized_target;
+            } else {
+                (void)cjsh_env::set_process_env(name.c_str(), normalized_target.c_str(), 1);
+            }
+        }
         (void)global_array_variables.erase(name);
         (void)global_associative_array_variables.erase(name);
     }

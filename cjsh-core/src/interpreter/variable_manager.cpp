@@ -681,7 +681,7 @@ bool VariableManager::assign_variable(const std::string& target, const std::stri
             }
             const size_t frame = local_variable_stack.empty() ? local_variable_stack.size()
                                                               : find_local_frame(target);
-            return set_nameref(target, value, frame >= local_variable_stack.size());
+            return set_nameref_in_frame(target, value, frame);
         }
     }
     bool circular = false;

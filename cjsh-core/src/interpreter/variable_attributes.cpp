@@ -218,7 +218,8 @@ std::uint16_t VariableManager::attributes_for_frame(const std::string& name, siz
 std::uint16_t VariableManager::attributes_behind(const std::string& name,
                                                  const std::vector<HidingBinding>& bindings) const {
     for (auto it = bindings.rbegin(); it != bindings.rend(); ++it) {
-        if (!it->is_global() && (it->scalar || it->indexed || it->associative)) {
+        if (!it->is_global() &&
+            (it->scalar || it->indexed || it->associative || it->empty_nameref)) {
             return static_cast<std::uint16_t>(it->attributes.value_or(AttrNone) |
                                               attributes_for_frame(name, it->frame));
         }

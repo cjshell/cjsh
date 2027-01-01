@@ -282,11 +282,16 @@ int export_command(const std::vector<std::string>& args, Shell* shell) {
             }
             continue;
         }
-        if (!is_readonly &&
-            cjsh_env::TemporaryEnvAssignmentScope::keep(
-                name,
-                operand.has_assignment ? std::optional<std::string>(operand.value) : std::nullopt,
-                false)) {
+        const auto new_value =
+            operand.has_assignment ? std::optional<std::string>(operand.value) : std::nullopt;
+        if (!is_readonly && !cjsh_env::TemporaryEnvAssignmentScope::can_keep(name, new_value)) {
+            print_error(
+                {ErrorType::INVALID_ARGUMENT, "export", "invalid assignment target: " + name, {}});
+            // As in Bash, only an operand with a value fails.
+            all_successful = all_successful && !new_value;
+            continue;
+        }
+        if (!is_readonly && cjsh_env::TemporaryEnvAssignmentScope::keep(name, new_value, false)) {
             continue;
         }
         bool sets_value = assigns;

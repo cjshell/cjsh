@@ -488,6 +488,75 @@ check 'an uppercase variable with a prefix of export' 'declare -u V=a; V=bc expo
 check 'a bad integer with a prefix of export' 'declare -i V=1; V=1/0 export V; echo next' \
     ''
 
+# The first target of a reference goes to the function that has the reference.
+check 'a first target from a nested function' 'f() { local -n V; g; echo "[$V]"; }; g() { V=W; }; W=5; f' \
+    '[5]'
+check 'a first target with += from a nested function' 'f() { local -n V; g; echo "[$V]"; }; g() { V+=W; }; W=5; f' \
+    '[5]'
+check 'the declaration after a first target from a nested function' 'f() { local -n V; g; declare -p V; }; g() { V=W; }; f' \
+    'declare -n V="W"'
+check 'a first target from export in a nested function' 'f() { local -n V; g; echo "[$V]"; }; g() { export V=W; }; W=5; f' \
+    '[5]'
+check 'a first target from readonly in a nested function' 'f() { local -n V; g; echo "[$V]"; }; g() { readonly V=W; }; W=5; f' \
+    '[5]'
+check 'a first target from read in a nested function' 'f() { local -n V; g; echo "[$V]"; }; g() { read V <<<W; }; W=5; f' \
+    '[5]'
+check 'a first target from printf in a nested function' 'f() { local -n V; g; echo "[$V]"; }; g() { printf -v V W; }; W=5; f' \
+    '[5]'
+check 'an assignment after a first target from a nested function' 'f() { local -n V; g; V=9; echo "[$W]"; }; g() { V=W; }; f' \
+    '[9]'
+check 'a first target from two function levels' 'f() { local -n V; g; echo "[$V]"; }; g() { h; }; h() { V=W; }; W=5; f' \
+    '[5]'
+check 'a first target in the nearest reference' 'f() { local -n V; g; declare -p V; }; g() { local -n V; h; declare -p V; }; h() { V=W; }; f' \
+    'declare -n V="W"
+declare -n V'
+check 'a first target that is a local of the nested function' 'f() { local -n V; g W; echo "$V"; }; g() { local W=2; V=$1; echo "$V"; }; W=5; f' \
+    '2
+5'
+check 'a first target for an element from a nested function' 'f() { local -n V; g; V=7; echo "${A[*]}"; }; g() { V="A[1]"; }; A=(1 2); f' \
+    '1 7'
+check 'a first target for an exported local reference' 'f() { local -nx V; g; printenv V; }; g() { V=W; }; f' \
+    'W'
+check 'a first target for an exported global reference' 'declare -nx V; f() { V=W; }; f; declare -p V; printenv V' \
+    'declare -nx V="W"
+W'
+
+# A prefix takes the place of a reference without a target.
+check 'a prefix for a function and a local reference' 'f() { local -n V; V=Q g; declare -p V; }; g() { echo "[$V]"; V=W; echo "[$V]"; }; f' \
+    '[Q]
+[W]
+declare -n V'
+check 'a prefix for a function and a global reference' 'declare -n V; g() { echo "[$V]"; V=W; echo "[$V]"; }; V=Q g; declare -p V' \
+    '[Q]
+[W]
+declare -n V'
+check 'a prefix for a builtin and a reference' 'f() { local -n V; V=Q read V <<<W; declare -p V; }; f' \
+    'declare -n V'
+check 'a prefix for an integer reference' 'declare -in V; f() { V=1+1; echo $V; }; V=Q f; declare -p V' \
+    '1+1
+declare -in V'
+check 'a prefix for declare -g and a reference' 'declare -n V; f() { declare -g V=W; echo "[$V]"; }; V=Q f; declare -p V' \
+    '[Q]
+declare -n V="W"'
+check 'export of a prefix for a reference' 'declare -n V; V=Q command export V; declare -p V; printenv V' \
+    'declare -nx V="Q"
+Q'
+check 'export with a target and a prefix for a reference' 'declare -n V; V=Q command export V=R; declare -p V; printenv V' \
+    'declare -n V="R"'
+check 'readonly with a target and a prefix for a reference' 'f() { local -n V; V=Q command readonly V=R; declare -p V; }; f' \
+    'declare -n V="R"'
+check 'export of a prefix that is not a target' 'declare -n V; V=1x command export V; echo $?; declare -p V' \
+    '0
+declare -n V'
+check 'export with a value that is not a target' 'declare -n V; V=Q command export V=1x; echo $?; declare -p V' \
+    '1
+declare -n V'
+check 'readonly with a value that is not a target' 'declare -n V; V=Q command readonly V=1x; echo $?; declare -p V' \
+    '1
+declare -n V'
+check 'a local for a prefix of a reference' 'f() { local -n V; V=Q local V; declare -p V; }; f' \
+    'declare -x V="Q"'
+
 # Bash loses the written value in these cases. cjsh keeps it on purpose.
 check 'export keeps the value of a reference with its own prefix' 'declare -n V=W; W=1; V=2 command export V=3; declare -p W' \
     'declare -x W="3"'
