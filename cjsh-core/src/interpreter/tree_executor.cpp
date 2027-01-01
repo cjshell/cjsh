@@ -1853,8 +1853,11 @@ int ShellScriptInterpreter::execute_source(const std::string& source, size_t fir
             if (interrupt_status_ && (line_stopped() || cjsh_env::exit_requested())) {
                 status = set_last_status(*interrupt_status_);
             }
-            list_abort_ = false;
             expanded_alias_source = previous_source;
+            if (interrupt_status_ && zsh_try_error_) {
+                return status;  // the enclosing always construct handles the interrupt
+            }
+            list_abort_ = false;
         }
         begin = end;
         if (control_flow.pending() || cjsh_env::exit_requested() ||

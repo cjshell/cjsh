@@ -90,6 +90,11 @@ check "an always block runs after an interrupt" 0 \
 after'
 check "an always block keeps the status of an interrupt" 5 \
     'TRAPUSR1() { return 5; }; { kill -USR1 $$; echo no } always { echo always $?; }; echo no' 'always 5'
+check "an interrupt stops eval in an always construct" 5 \
+    'TRAPUSR1() { return 5; }; { eval "kill -USR1 \$\$; echo no"; echo no } always { echo always $?; }; echo no' 'always 5'
+check "an always construct can end an interrupt in eval" 0 \
+    'TRAPZERR() { return 6; }; { eval "false
+echo no"; echo no } always { TRY_BLOCK_ERROR=0 }; echo after' 'after'
 check "TRAPZERR runs before ERR_EXIT" 1 'setopt errexit; TRAPZERR() { echo trap; }; false; echo no' 'trap'
 
 check "an empty function ignores the signal, also in programs" 0 \
@@ -159,7 +164,10 @@ AUTOLOAD_DIR=$(mktemp -d) || exit 1
 trap 'rm -rf "$AUTOLOAD_DIR"' EXIT
 echo 'echo "loaded $1"' > "$AUTOLOAD_DIR/TRAPEXIT"
 echo 'TRAPUSR1() { echo "loaded $1"; }' > "$AUTOLOAD_DIR/TRAPUSR1"
+printf '%s\n' 'kill -USR1 $$' 'echo no' > "$AUTOLOAD_DIR/source"
 export AUTOLOAD_DIR
+check "an interrupt stops a sourced file in an always construct" 5 \
+    'TRAPUSR1() { return 5; }; { source $AUTOLOAD_DIR/source; echo no } always { echo always $?; }; echo no' 'always 5'
 check "an autoloaded TRAPEXIT runs when its function returns" 0 \
     'fpath=($AUTOLOAD_DIR); f() { autoload -Uz TRAPEXIT; echo in; }; f; functions TRAPEXIT; echo after' 'in
 loaded 0
