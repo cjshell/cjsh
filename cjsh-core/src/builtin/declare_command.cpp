@@ -1128,13 +1128,13 @@ int declare_command(const std::vector<std::string>& args, Shell* shell,
             const bool integer =
                 opts.integer_action == AttributeAction::Set ||
                 (opts.integer_action == AttributeAction::NoChange && hidden_global->is_integer());
+            const bool map =
+                opts.associative_action == AttributeAction::Set ||
+                (opts.array_action != AttributeAction::Set && hidden_global->is_associative());
             // The expressions read the visible variables, such as the prefix value.
             if (array_text &&
                 (opts.array_action == AttributeAction::Set ||
                  opts.associative_action == AttributeAction::Set || hidden_global->is_array())) {
-                const bool map =
-                    opts.associative_action == AttributeAction::Set ||
-                    (opts.array_action != AttributeAction::Set && hidden_global->is_associative());
                 visible_elements = interpreter->expand_array_text(operand.value, base_name, map);
                 VariableManager::evaluate_elements(visible_elements, integer, !map);
             } else if (integer && !operand.value.empty()) {
@@ -1143,7 +1143,7 @@ int declare_command(const std::vector<std::string>& args, Shell* shell,
             if (target_has_index(normalized_target) && normalized_target.back() == ']') {
                 std::string index = normalized_target.substr(
                     base_name.size() + 1, normalized_target.size() - base_name.size() - 2);
-                if (!hidden_global->is_associative()) {
+                if (!map) {
                     std::vector<VariableManager::ArrayElement> target{{{}, index}};
                     VariableManager::evaluate_elements(target, false, true);
                     index = *target.front().key;

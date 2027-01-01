@@ -768,6 +768,13 @@ unset V; V=o; V=p eval "declare -g V=n; export V"; declare -p V; printenv V
 unset V; V=o; V=p eval "declare -g V=n; export V=z"; declare -p V
 unset V; V=o; V=p eval "export V; declare -g V=n"; declare -p V; printenv V
 unset V; V=o; V=p eval "export V=z; declare -g V+=n"; declare -p V
+unset V; f() { declare -gA "V[a b]=x"; }; V=2 f; echo "${#V[@]} ${V[a b]}"
+unset V; V=(a); f() { declare -ga "V[V]=x"; }; V=2 f; declare -p V
+g() { local V=local; declare -g V=n; echo "$V"; }
+unset V; V=o; V=p eval "export V; g"; declare -p V
+unset V; V=o; V=p eval "export V=z; g"; printenv V
+g() { local V=local; declare -g V+=n; echo "$V"; }
+unset V; V=o; V=p eval "export V=z; g"; declare -p V
 V=o; V=p eval "declare -g V=n; readonly V"; declare -p V
 ' 2>&1)
     EXPECTED='p
@@ -783,6 +790,14 @@ n
 declare -x V="z"
 declare -x V="n"
 n
+declare -x V="zn"
+1 x
+declare -a V=([0]="a" [2]="x")
+local
+declare -x V="n"
+local
+n
+local
 declare -x V="zn"
 declare -rx V="n"'
     if [ "$OUT" = "$EXPECTED" ]; then

@@ -88,8 +88,14 @@ void TemporaryEnvAssignmentScope::HiddenGlobal::show() {
     if (backup_ != nullptr && !shown_) {
         exchange();
         if (backup_->kept_value && backup_->hiding.empty()) {
-            // An earlier export or readonly already set the global.
-            scope_->keep_after_restore(*backup_);
+            // An earlier export or readonly already set the global. A function can have a local
+            // of the same name now, so write to the global scope.
+            auto& variables = scope_->shell_->get_interpreter()->get_variable_manager();
+            mark_exported(backup_->name);
+            (void)variables.assign_global_variable(backup_->name, *backup_->kept_value);
+            if (backup_->make_readonly) {
+                readonly_manager_set(backup_->name);
+            }
             backup_->kept_value.reset();
         }
     }
