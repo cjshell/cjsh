@@ -104,7 +104,6 @@ date where available and the tag date otherwise, in the tag's local time zone.
   `Enter` closes the waiting menu and keeps the line, because this key accepts a candidate in the menu.
 - Count whole characters for `read -n` and `read -N` in native and Bash modes when the locale supports them.
 - Keep the elements of an associative array when `read -a` or `compgen -V` rejects it.
-- `NAME+=VALUE` appends in POSIX mode, as in Bash. It no longer ends the script, so libtool scripts that use `set -o posix` can run.
 - Keep the array when `mapfile -u` names a closed descriptor.
 - Enable `dotglob` when `GLOBIGNORE` contains only colons.
 - With `set -T`, run the `DEBUG` trap once more when a function starts, before its first command, as Bash does.
@@ -117,6 +116,7 @@ date where available and the tag date otherwise, in the tag's local time zone.
 - Separate the values of an operation such as `"${array[@]^}"` with a space when `IFS` is empty and the context gives one word.
   In `case`, `[[`, patterns, replacements, subscripts, arithmetic, and here-documents, a space separates the values for each `IFS`.
 - Describe the `-C` and `-c` options in the help for `mapfile` and `readarray`.
+- `NAME+=VALUE` appends in POSIX mode, as in Bash. It no longer ends the script, so libtool scripts that use `set -o posix` can run.
 - Use the last of `-t`, `-p`, and `-P` to select the output format of `type` in Bash mode.
 - In native, POSIX, and Bash modes, `wait "$!"` reports the rightmost failed stage of a background pipeline that started with `pipefail` enabled.
 - Export the global variable with `declare -gx` in native and Bash modes when a local variable has the same name. The local variable does not change.
