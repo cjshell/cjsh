@@ -61,6 +61,10 @@ namespace {
 // The history list of a Bash script. It starts empty, and only HISTFILE or an operand names a
 // file for it. An interactive shell uses the history file that the line editor keeps.
 struct SessionHistoryState {
+    struct Entry {
+        std::string text;
+        std::string directory;
+    };
     std::vector<std::string> entries;
     size_t appended_count = 0;
     size_t read_file_lines = 0;
@@ -69,7 +73,7 @@ struct SessionHistoryState {
     size_t native_appended_count = 0;
     size_t native_read_file_lines = 0;
     // History events such as !! and !-2 count back in this list. Other sessions share the file.
-    std::vector<std::string> session_added;
+    std::vector<Entry> session_added;
 };
 
 SessionHistoryState& session_history() {
@@ -211,9 +215,9 @@ std::string without_outer_blank_lines(const std::string& entry) {
     return entry.substr(begin, end == std::string::npos ? end : end - begin);
 }
 
-void record_session_entry(const std::string& text) {
-    const std::string entry = without_outer_blank_lines(text);
-    if (entry.empty()) {
+void record_session_entry(const std::string& entry, const std::string& directory) {
+    const std::string text = without_outer_blank_lines(entry);
+    if (text.empty()) {
         return;
     }
     auto& added = session_history().session_added;
@@ -221,9 +225,15 @@ void record_session_entry(const std::string& text) {
     const bool keep_duplicates = ic_enable_history_duplicates(true);
     (void)ic_enable_history_duplicates(keep_duplicates);
     if (!keep_duplicates) {
-        added.erase(std::remove(added.begin(), added.end(), entry), added.end());
+        // The editor keeps equal commands from different directories.
+        added.erase(std::remove_if(added.begin(), added.end(),
+                                   [&](const auto& earlier) {
+                                       return earlier.text == text &&
+                                              earlier.directory == directory;
+                                   }),
+                    added.end());
     }
-    added.push_back(entry);
+    added.push_back({text, directory});
     const auto limit =
         static_cast<size_t>(std::max(0L, completion_history::get_history_max_entries()));
     if (added.size() > limit) {
@@ -239,7 +249,7 @@ void forget_session_entry(const std::vector<std::string>& entries, size_t index)
     auto newer =
         std::count(entries.begin() + static_cast<std::ptrdiff_t>(index) + 1, entries.end(), text);
     for (auto entry = added.rbegin(); entry != added.rend(); ++entry) {
-        if (*entry == text && newer-- == 0) {
+        if (entry->text == text && newer-- == 0) {
             added.erase(std::next(entry).base());
             return;
         }
@@ -272,8 +282,8 @@ std::optional<std::pair<size_t, size_t>> parse_delete_range(const std::string& t
 
 }  // namespace
 
-void history_command_record_entry(const std::string& entry) {
-    record_session_entry(entry);
+void history_command_record_entry(const std::string& entry, const std::string& directory) {
+    record_session_entry(entry, directory);
     if (!config::active_profile().history) {
         session_history().native_added.push_back(entry);
     }
@@ -283,7 +293,12 @@ std::vector<std::string> history_command_session_entries() {
     if (!config::history_enabled || completion_history::get_history_max_entries() == 0) {
         return {};
     }
-    return session_history().session_added;
+    std::vector<std::string> entries;
+    entries.reserve(session_history().session_added.size());
+    for (const auto& entry : session_history().session_added) {
+        entries.push_back(entry.text);
+    }
+    return entries;
 }
 
 std::vector<std::string> history_command_get_entries() {

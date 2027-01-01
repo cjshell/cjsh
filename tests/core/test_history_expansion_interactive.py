@@ -399,6 +399,17 @@ class HistoryExpansionTests(unittest.TestCase):
         self.expansion(second, "!0", "echo SAVED", "SAVED\n")
         self.expansion(second, "!!", "echo SAVED", "SAVED\n")
 
+    def test_duplicates_in_other_directories_stay_relative_events(self):
+        session = self.session()
+        self.command(session, "echo first")
+        self.command(session, "echo a")
+        self.command(session, "cd /")
+        self.command(session, "echo a")
+        self.expansion(session, "!-3:p", "echo a", "")
+        self.command(session, "echo b")
+        # The printed event replaced the entry for this directory.
+        self.expansion(session, "!-4:p", "echo a", "")
+
     # GNU Bash 5.2.21 selects the same previous command in the next four tests.
     def test_history_control_selects_previous_command(self):
         session = self.session()
