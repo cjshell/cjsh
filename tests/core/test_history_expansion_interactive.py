@@ -263,7 +263,7 @@ class HistoryExpansionTests(unittest.TestCase):
         self.history.parent.mkdir(parents=True)
         self.history.write_text("echo\\tTAB_ARGUMENT\n")
         session = self.session()
-        self.expansion(session, "!!", "echo\tTAB_ARGUMENT", "TAB_ARGUMENT\n")
+        self.expansion(session, "!echo", "echo\tTAB_ARGUMENT", "TAB_ARGUMENT\n")
         self.assertEqual(self.records()[-1], "echo\\tTAB_ARGUMENT")
 
     def test_history_search_filters_persisted_metadata(self):
@@ -346,14 +346,130 @@ class HistoryExpansionTests(unittest.TestCase):
         self.command(first, command)
         # Start another shell using the completed record, without adding an exit command.
         second = self.session()
-        self.expansion(second, "!!", command, "PERSISTED_FIRST\nPERSISTED_SECOND\n")
+        self.expansion(second, "!echo", command, "PERSISTED_FIRST\nPERSISTED_SECOND\n")
 
-    def test_other_sessions_committed_history_is_available(self):
+    def test_previous_command_ignores_other_sessions(self):
+        for dialect in ("cjsh", "bash"):
+            first = self.session("--dialect", dialect)
+            second = self.session("--dialect", dialect)
+            for expression, expanded in (
+                ("!!", "echo from-A"), ("echo !$", "echo from-A"), ("echo !^", "echo from-A"),
+                ("echo !*", "echo from-A"), ("echo !:1", "echo from-A"), ("!-1", "echo from-A"),
+                ("!-2", "echo older-A"), ("^from^changed", "echo changed-A"),
+                ("^from^changed^", "echo changed-A"),
+            ):
+                with self.subTest(dialect=dialect, expression=expression):
+                    self.command(first, "echo older-A")
+                    self.command(first, "echo from-A")
+                    self.command(second, "echo from-B")
+                    self.expansion(first, expression, expanded, expanded[5:] + "\n")
+
+    def test_same_command_in_other_session_keeps_previous_command(self):
         first = self.session()
         second = self.session()
-        self.command(first, "echo FIRST_SESSION")
-        self.command(second, "echo SECOND_SESSION")
-        self.expansion(first, "!!", "echo SECOND_SESSION", "SECOND_SESSION\n")
+        self.command(first, "echo SAME")
+        self.command(second, "echo SAME")
+        self.command(second, "history -c")
+        self.expansion(first, "!!", "echo SAME", "SAME\n")
+
+    def test_shared_events_include_other_sessions(self):
+        first = self.session()
+        second = self.session()
+        self.command(first, "echo from-A")
+        self.command(second, "echo from-B")
+        self.assertIn("  echo from-B\n", self.command(first, "history"))
+        for expression in ("!echo", "!?from?"):
+            with self.subTest(expression=expression):
+                self.command(second, "echo from-B")
+                self.expansion(first, expression, "echo from-B", "from-B\n")
+        # The shared list holds from-A, history, and from-B.
+        self.expansion(first, "!0", "echo from-A", "from-A\n")
+        self.command(second, "echo from-B")
+        self.expansion(first, "!echo !!", "echo from-B echo from-A", "from-B echo from-A\n")
+
+    def test_new_session_has_no_previous_command(self):
+        first = self.session()
+        self.command(first, "echo SAVED")
+        before = self.history.read_bytes()
+        second = self.session()
+        for expression in ("!!", "echo !$", "!^", "!*", "!:0", "!-1", "!-2", "^SAVED^NEW"):
+            with self.subTest(expression=expression):
+                self.assertIn("event not found", self.command(second, expression, status=1))
+                self.assertEqual(self.history.read_bytes(), before)
+        self.expansion(second, "!0", "echo SAVED", "SAVED\n")
+        self.expansion(second, "!!", "echo SAVED", "SAVED\n")
+
+    def test_duplicates_in_other_directories_stay_relative_events(self):
+        session = self.session()
+        self.command(session, "echo first")
+        self.command(session, "echo a")
+        self.command(session, "cd /")
+        self.command(session, "echo a")
+        self.expansion(session, "!-3:p", "echo a", "")
+        self.command(session, "echo b")
+        # The printed event replaced the entry for this directory.
+        self.expansion(session, "!-4:p", "echo a", "")
+
+    # GNU Bash 5.2.21 selects the same previous command in the next four tests.
+    def test_history_control_selects_previous_command(self):
+        session = self.session()
+        self.command(session, "HISTCONTROL=ignorespace")
+        self.command(session, "echo a")
+        self.command(session, " echo b")
+        self.expansion(session, "!!", "echo a", "a\n")
+        self.command(session, "HISTCONTROL=ignoredups")
+        for name in "abb":
+            self.command(session, "echo " + name)
+        self.expansion(session, "!-2", "echo a", "a\n")
+        self.command(session, "HISTCONTROL=")
+        for name in "abaa":
+            self.command(session, "echo " + name)
+        self.expansion(session, "!-2", "echo a", "a\n")
+        self.command(session, "HISTCONTROL=ignoreboth")
+        self.command(session, "echo c")
+        self.command(session, " echo d")
+        self.expansion(session, "!!", "echo c", "c\n")
+
+    def test_history_ignore_selects_previous_command(self):
+        session = self.session()
+        self.command(session, "HISTIGNORE='echo s*'")
+        self.command(session, "echo a")
+        self.command(session, "echo secret")
+        self.expansion(session, "!!", "echo a", "a\n")
+
+    def test_zero_history_size_removes_previous_command(self):
+        session = self.session()
+        self.command(session, "echo a")
+        self.command(session, "HISTSIZE=0")
+        self.assertIn("event not found", self.command(session, "!!", status=1))
+        self.command(session, "echo b")
+        self.assertIn("event not found", self.command(session, "!!", status=1))
+        self.command(session, "HISTSIZE=5")
+        self.command(session, "echo c")
+        self.expansion(session, "!!", "echo c", "c\n")
+        self.assertIn("event not found", self.command(session, "!-3", status=1))
+
+    def test_history_size_limits_relative_events(self):
+        session = self.session()
+        self.command(session, "HISTSIZE=2")
+        for name in "abc":
+            self.command(session, "echo " + name)
+        self.assertIn("event not found", self.command(session, "!-3", status=1))
+        self.expansion(session, "!-2", "echo b", "b\n")
+
+    def test_history_builtin_changes_relative_events(self):
+        session = self.session()
+        self.command(session, "HISTCONTROL=")
+        for name in "abab":
+            self.command(session, "echo " + name)
+        # Entries 1 to 4 are the echo commands. Delete the older "echo b".
+        self.command(session, "history -d 2")
+        self.expansion(session, "!-3:p", "echo a", "")
+        self.expansion(session, "!-3:p", "echo b", "")
+        self.command(session, "history -s echo added")
+        self.expansion(session, "!-2", "echo added", "added\n")
+        self.command(session, "history -c")
+        self.assertIn("event not found", self.command(session, "!-2", status=1))
 
     def test_directory_scoping_does_not_filter_expansion(self):
         first = self.session()
@@ -363,7 +479,7 @@ class HistoryExpansionTests(unittest.TestCase):
         self.command(first, "cjshopt history-directory on")
         self.command(second, "cd " + shlex.quote(str(other)))
         self.command(second, "echo OTHER_DIRECTORY")
-        self.expansion(first, "!!", "echo OTHER_DIRECTORY", "OTHER_DIRECTORY\n")
+        self.expansion(first, "!echo", "echo OTHER_DIRECTORY", "OTHER_DIRECTORY\n")
 
     def test_expansion_can_be_disabled(self):
         session = self.session("--no-history-expansion")
