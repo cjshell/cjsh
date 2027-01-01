@@ -6785,6 +6785,106 @@ printf '\u41|\U41|\u41x|%b|\E\n' '\u41' | od -An -tx1 | tr -s ' ' '\n' | grep -v
 [a    
 5b 20 20 61 00 62 5d 5b 61 00 62 5d 
 41 7c 41 7c 41 78 7c 41 7c 1b 0a 
+=== expand substitutions in a prompt transformation
+x=value; exec 2>/dev/null
+p='$x $(echo command) $((1 + 1)) \\'; echo "${p@P}"; p='`echo a  b` ${x#v} ${nn:-"c  d"}'; echo "${p@P}"; printf '<%s>' ${p@P}; echo
+a=('$x' '$(echo c)' plain); printf '<%s>' "${a[@]@P}" "${a[*]@P}" "${a[1]@P}"; echo; declare -A h=([k]='$x'); r=p; p='$#:$1:$x'; set -- '$x' b; echo "${h[k]@P}" "${!r@P}" "${1@P}" "${@@P}"
+p=plain; echo "${p@P}"; p=; echo "[${p@P}]" "[${nn@P}]"; x='  a  *'; p='$x'; printf '<%s>' "${p@P}" ${p@P}; echo; x='$y'; echo "${p@P}" "${p@Q}" "${p@E}" "${p@U}"
+p='${i=5} $((i++))'; echo "${p@P}" "$i"; p='$(exit 3)$?'; false; echo "${p@P}$?"; z=${p@P}; echo $?
+p='${q@P}'; q='$((6 * 7))'; echo "${p@P}"; f() { echo "${p@P}"; }; p='$* $#'; f A B C
+--- 0
+value command 2 \
+a b alue c  d
+<a><b><alue><c><d>
+<value><c><plain><value c plain><c>
+value 2:$x:value value value b
+plain
+[] []
+<  a  *><a><*>
+$y '$x' $x $X
+5 5 6
+31
+0
+42
+A B C 3
+=== quote characters in a prompt transformation
+x=value
+for p in '\$x \\$x \\\$x \\\\$x' '\044x \044(echo hi) \140echo hi\140' '\`echo hi\` \\`echo hi\\`' '\"q\" "q" \\"q\\"' '\q \z $x\' '\[$x\]\n$x' '$' 'a$ $$x' $'a\\\\\nb$x' '\D{$x `echo`}' "~ * '\$x'"; do [ "$p" = 'a$ $$x' ] || echo "[${p@P}]"; done
+--- 0
+[$x $x \value \value]
+[value hi hi]
+[`echo hi` `echo hi`]
+["q" "q" "q"]
+[\q \z value\]
+[value
+value]
+[$]
+[abvalue]
+[$x `echo`]
+[~ * 'value']
+=== treat text from a prompt escape as data
+mkdir -p 'a$(touch ran)`touch ran`$x' 'b";touch ran;"' 'c\d[e]'; x=value
+for d in a* b* c*; do cd "$d"; for p in '\W' '\W $x' '$(echo "\W")' '\w'; do echo "${p@P}"; done; cd ..; done; ls a* b* c*; ls
+--- 0
+a$(touch ran)`touch ran`$x
+a$(touch ran)`touch ran`$x value
+a$(touch ran)`touch ran`$x
+~/a$(touch ran)`touch ran`$x
+b";touch ran;"
+b";touch ran;" value
+b";touch ran;"
+~/b";touch ran;"
+c\d[e]
+c\d[e] value
+c\d[e]
+~/c\d[e]
+a$(touch ran)`touch ran`$x:
+
+b";touch ran;":
+
+c\d[e]:
+a$(touch ran)`touch ran`$x
+b";touch ran;"
+c\d[e]
+=== report an error in a prompt transformation
+x=value
+for p in 'a ${x' 'a `echo' '$x ${x!bad} \\' 'a $((1/0))' 'a ${nope?msg}' 'a ${x!} \$'; do echo "[${p@P}] $?"; done 2>/dev/null
+for p in 'a ${x' '$((1/0))' '${nope?msg}'; do { : "${p@P}"; } 2>&1 | grep -c .; done
+(set -u; p='a $nope'; echo "${p@P}"; echo next) 2>/dev/null; (set -e; p='$(false)b'; z=${p@P}; echo "$z")
+--- 0
+[a ${x] 0
+[a `echo] 0
+[$x ${x!bad} \] 0
+[a $((1/0))] 0
+[a ${nope?msg}] 0
+[a ${x!} \$] 0
+1
+1
+1
+a $nope
+next
+b
+=== quote characters in backquotes of a prompt transformation
+for p in '`echo "a\"b"`' '`printf "%s\n" "x \"y\" z"`' '`echo \"hi\"`' '`echo "a\$b" \$HOME`' '$(echo "a\"b")'; do echo "${p@P}"; done
+mkdir 'x";echo INJECTED;"'; cd x*; for p in '`echo "\W"`' '$(echo "\W")' '\W "\W"' '`echo "\W" "$(echo "\W")"`'; do echo "${p@P}"; done
+--- 0
+a"b
+x "y" z
+"hi"
+a HOME
+a"b
+x";echo INJECTED;"
+x";echo INJECTED;"
+x";echo INJECTED;" "x";echo INJECTED;""
+x";echo INJECTED;" x";echo INJECTED;"
+=== keep substitutions when promptvars is off
+shopt -u promptvars; x=value
+p='$x $(echo ran >artifact) `echo ran >artifact` $((1 + 1)) \\ \$x \044x \q \"'; echo "${p@P}"; a=("$p" '$x'); echo "${a[@]@P}"; ls
+shopt -s promptvars; p='$x'; echo "${p@P}"
+--- 0
+$x $(echo ran >artifact) `echo ran >artifact` $((1 + 1)) \ $x $x \q \"
+$x $(echo ran >artifact) `echo ran >artifact` $((1 + 1)) \ $x $x \q \" $x
+value
 === pwd in a deleted directory matches Bash
 mkdir g; cd g; expected=$(pwd -L); rm -rf ../g
 out=$(pwd); echo "pwd:$?:$([ "$out" = "$expected" ] && echo ok || echo bad)"
@@ -11531,90 +11631,3 @@ hash -p "$HOME/missing" cat; set +h; echo disabled | cat 2>/dev/null; set -h; ha
 --- 0
 disabled
 HOME/missing
-=== expand substitutions in a prompt transformation
-x=value; exec 2>/dev/null
-p='$x $(echo command) $((1 + 1)) \\'; echo "${p@P}"; p='`echo a  b` ${x#v} ${nn:-"c  d"}'; echo "${p@P}"; printf '<%s>' ${p@P}; echo
-a=('$x' '$(echo c)' plain); printf '<%s>' "${a[@]@P}" "${a[*]@P}" "${a[1]@P}"; echo; declare -A h=([k]='$x'); r=p; p='$#:$1:$x'; set -- '$x' b; echo "${h[k]@P}" "${!r@P}" "${1@P}" "${@@P}"
-p=plain; echo "${p@P}"; p=; echo "[${p@P}]" "[${nn@P}]"; x='  a  *'; p='$x'; printf '<%s>' "${p@P}" ${p@P}; echo; x='$y'; echo "${p@P}" "${p@Q}" "${p@E}" "${p@U}"
-p='${i=5} $((i++))'; echo "${p@P}" "$i"; p='$(exit 3)$?'; false; echo "${p@P}$?"; z=${p@P}; echo $?
-p='${q@P}'; q='$((6 * 7))'; echo "${p@P}"; f() { echo "${p@P}"; }; p='$* $#'; f A B C
---- 0
-value command 2 \
-a b alue c  d
-<a><b><alue><c><d>
-<value><c><plain><value c plain><c>
-value 2:$x:value value value b
-plain
-[] []
-<  a  *><a><*>
-$y '$x' $x $X
-5 5 6
-31
-0
-42
-A B C 3
-=== quote characters in a prompt transformation
-x=value
-for p in '\$x \\$x \\\$x \\\\$x' '\044x \044(echo hi) \140echo hi\140' '\`echo hi\` \\`echo hi\\`' '\"q\" "q" \\"q\\"' '\q \z $x\' '\[$x\]\n$x' '$' 'a$ $$x' $'a\\\\\nb$x' '\D{$x `echo`}' "~ * '\$x'"; do [ "$p" = 'a$ $$x' ] || echo "[${p@P}]"; done
---- 0
-[$x $x \value \value]
-[value hi hi]
-[`echo hi` `echo hi`]
-["q" "q" "q"]
-[\q \z value\]
-[value
-value]
-[$]
-[abvalue]
-[$x `echo`]
-[~ * 'value']
-=== treat text from a prompt escape as data
-mkdir -p 'a$(touch ran)`touch ran`$x' 'b";touch ran;"' 'c\d[e]'; x=value
-for d in a* b* c*; do cd "$d"; for p in '\W' '\W $x' '$(echo "\W")' '\w'; do echo "${p@P}"; done; cd ..; done; ls a* b* c*; ls
---- 0
-a$(touch ran)`touch ran`$x
-a$(touch ran)`touch ran`$x value
-a$(touch ran)`touch ran`$x
-~/a$(touch ran)`touch ran`$x
-b";touch ran;"
-b";touch ran;" value
-b";touch ran;"
-~/b";touch ran;"
-c\d[e]
-c\d[e] value
-c\d[e]
-~/c\d[e]
-a$(touch ran)`touch ran`$x:
-
-b";touch ran;":
-
-c\d[e]:
-a$(touch ran)`touch ran`$x
-b";touch ran;"
-c\d[e]
-=== report an error in a prompt transformation
-x=value
-for p in 'a ${x' 'a `echo' '$x ${x!bad} \\' 'a $((1/0))' 'a ${nope?msg}' 'a ${x!} \$'; do echo "[${p@P}] $?"; done 2>/dev/null
-for p in 'a ${x' '$((1/0))' '${nope?msg}'; do { : "${p@P}"; } 2>&1 | grep -c .; done
-(set -u; p='a $nope'; echo "${p@P}"; echo next) 2>/dev/null; (set -e; p='$(false)b'; z=${p@P}; echo "$z")
---- 0
-[a ${x] 0
-[a `echo] 0
-[$x ${x!bad} \] 0
-[a $((1/0))] 0
-[a ${nope?msg}] 0
-[a ${x!} \$] 0
-1
-1
-1
-a $nope
-next
-b
-=== keep substitutions when promptvars is off
-shopt -u promptvars; x=value
-p='$x $(echo ran >artifact) `echo ran >artifact` $((1 + 1)) \\ \$x \044x \q \"'; echo "${p@P}"; a=("$p" '$x'); echo "${a[@]@P}"; ls
-shopt -s promptvars; p='$x'; echo "${p@P}"
---- 0
-$x $(echo ran >artifact) `echo ran >artifact` $((1 + 1)) \ $x $x \q \"
-$x $(echo ran >artifact) `echo ran >artifact` $((1 + 1)) \ $x $x \q \" $x
-value

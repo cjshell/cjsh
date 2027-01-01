@@ -205,7 +205,8 @@ class Parser {
     std::optional<List> next_complete_command();
 
     // Read one unquoted here-document body after joining its continued lines.
-    Word here_document_word();
+    // With QUOTES_IN_BACKQUOTES, a backslash before a double quote stays in the command.
+    Word here_document_word(bool quotes_in_backquotes = false);
 
     // Read the whole source as words that DELIMITERS separate. Quotes, escapes, and
     // expansions keep their meaning. Every other character is literal.

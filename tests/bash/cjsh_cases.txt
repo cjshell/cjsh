@@ -24,79 +24,6 @@ bind -r '\e[1;5A'; bind -r '\e[3;2~'; bind -r '\e[22~'; bind -r '\e[1;5Q'; bind 
 bind -q abort
 --- 0
 abort can be invoked via "\e[15~", "\e[17~", "\e[18~", "\e[19~", "\e[1;2A", "\e[1;3B", "\e[1;5C", "\e[1;5F", "\e[1;5H", "\e[1;6D", "\e[20~", "\e[21~", "\e[23~", "\e[24~", "\e[2~", "\e[3;5~", "\e[3~", "\e[5~", "\e[6~", "\e[Z", "é", "€", "😀".
-=== functions that have no key
-bind -q yank-last-arg; bind -P; bind -p; bind '"\C-xu": undo'; bind -P; bind -u undo; bind -q undo
---- 0
-yank-last-arg is not bound to any keys.
-undo can be found on "\C-xu".
-undo is not bound to any keys.
-=== help text
-bind --help | head -1; complete --help | head -1; compgen --help | head -1; compopt --help | head -1; bind -l | head -3
---- 0
-Usage: bind [-lpsvPSVX] [-m keymap] [-f filename] [-q name] [-u name] [-r keyseq] [-x keyseq:shell-command] [readline-line ...]
-Usage: complete [-abcdefgjksuv] [-pr] [-DEI] [-o option] [-A action] [-G globpat] [-W wordlist] [-F function] [-C command] [-X filterpat] [-P prefix] [-S suffix] [name ...]
-Usage: compgen [-V varname] [-abcdefgjksuv] [-o option] [-A action] [-G globpat] [-W wordlist] [-F function] [-C command] [-X filterpat] [-P prefix] [-S suffix] [word]
-Usage: compopt [-o|+o option] [-DEI] [name ...]
-abort
-accept-line
-backward-char
-=== actions without a Bash equivalent
-compgen -A helptopic '[['; compgen -A binding vi-; alias zeta=1; compgen -c zet; compgen -A file nodir/
---- 1
-[[
-vi-editing-mode
-vi-movement-mode
-zeta
-=== job targets
-sleep 5 & sleep 5 & sleep 6 &
-jobname %9 x; echo $?; jobname %1 first; echo $?; jobname; echo $?; kill %sleep; echo $?; jobs '%?p 6' | grep -c 'sleep 6'; fg ''; echo $?; bg %7; echo $?; disown %first; echo $?; jobs | grep -c sleep; kill %2 %3; wait; disown; echo $?; disown x; echo $?
---- 0
-1
-[1] => first
-0
-1
-1
-1
-1
-1
-0
-2
-1
-1
-=== which and type with paths
-printf '#!/bin/sh\n' > tool; chmod +x tool; which ./tool; which "$PWD/tool"; which -s ./tool; echo $?; which nosuch; echo $?; which ./nosuch; echo $?; which cat; which -a echo; which cd; type ./tool; type -t ./tool; command -v ./tool; touch plain; which ./plain; echo $?
---- 0
-HOME/tool
-HOME/tool
-0
-1
-1
-BIN/cat
-echo is a cjsh builtin (custom implementation)
-BIN/echo
-which: echo is a shell builtin
-cd is a cjsh builtin (custom implementation)
-./tool is ./tool
-file
-HOME/tool
-1
-=== directory stack errors
-mkdir a b; cd a; pushd ../b >/dev/null; dirs +1 +0; echo $?; dirs +99999999999999999999; echo $?; dirs -9; echo $?; dirs -Z; echo $?; popd +1 +0; echo $?; popd +5; echo $?; popd -5; echo $?; popd x; echo $?; pushd +5; echo $?; pushd x y; echo $?; dirs -c; popd; echo $?; dirs --help | head -1
---- 0
-~/b
-0
-1
-1
-2
-~/a
-0
-1
-1
-2
-1
-1
-1
-Usage: dirs [-clpv] [+N] [-N]
 === expand substitutions in a prompt transformation
 x=value; exec 2>/dev/null
 p='$x $(echo command) $((1 + 1)) \\'; echo "${p@P}"; p='`echo a  b` ${x#v} ${nn:-"c  d"}'; echo "${p@P}"; printf '<%s>' ${p@P}; echo
@@ -176,3 +103,89 @@ for p in 'a ${x' '$((1/0))' '${nope?msg}'; do { : "${p@P}"; } 2>&1 | grep -c .; 
 a $nope
 next
 b
+=== quote characters in backquotes of a prompt transformation
+for p in '`echo "a\"b"`' '`printf "%s\n" "x \"y\" z"`' '`echo \"hi\"`' '`echo "a\$b" \$HOME`' '$(echo "a\"b")'; do echo "${p@P}"; done
+mkdir 'x";echo INJECTED;"'; cd x*; for p in '`echo "\W"`' '$(echo "\W")' '\W "\W"' '`echo "\W" "$(echo "\W")"`'; do echo "${p@P}"; done
+--- 0
+a"b
+x "y" z
+"hi"
+a HOME
+a"b
+x";echo INJECTED;"
+x";echo INJECTED;"
+x";echo INJECTED;" "x";echo INJECTED;""
+x";echo INJECTED;" x";echo INJECTED;"
+=== functions that have no key
+bind -q yank-last-arg; bind -P; bind -p; bind '"\C-xu": undo'; bind -P; bind -u undo; bind -q undo
+--- 0
+yank-last-arg is not bound to any keys.
+undo can be found on "\C-xu".
+undo is not bound to any keys.
+=== help text
+bind --help | head -1; complete --help | head -1; compgen --help | head -1; compopt --help | head -1; bind -l | head -3
+--- 0
+Usage: bind [-lpsvPSVX] [-m keymap] [-f filename] [-q name] [-u name] [-r keyseq] [-x keyseq:shell-command] [readline-line ...]
+Usage: complete [-abcdefgjksuv] [-pr] [-DEI] [-o option] [-A action] [-G globpat] [-W wordlist] [-F function] [-C command] [-X filterpat] [-P prefix] [-S suffix] [name ...]
+Usage: compgen [-V varname] [-abcdefgjksuv] [-o option] [-A action] [-G globpat] [-W wordlist] [-F function] [-C command] [-X filterpat] [-P prefix] [-S suffix] [word]
+Usage: compopt [-o|+o option] [-DEI] [name ...]
+abort
+accept-line
+backward-char
+=== actions without a Bash equivalent
+compgen -A helptopic '[['; compgen -A binding vi-; alias zeta=1; compgen -c zet; compgen -A file nodir/
+--- 1
+[[
+vi-editing-mode
+vi-movement-mode
+zeta
+=== job targets
+sleep 5 & sleep 5 & sleep 6 &
+jobname %9 x; echo $?; jobname %1 first; echo $?; jobname; echo $?; kill %sleep; echo $?; jobs '%?p 6' | grep -c 'sleep 6'; fg ''; echo $?; bg %7; echo $?; disown %first; echo $?; jobs | grep -c sleep; kill %2 %3; wait; disown; echo $?; disown x; echo $?
+--- 0
+1
+[1] => first
+0
+1
+1
+1
+1
+1
+0
+2
+1
+1
+=== which and type with paths
+printf '#!/bin/sh\n' > tool; chmod +x tool; which ./tool; which "$PWD/tool"; which -s ./tool; echo $?; which nosuch; echo $?; which ./nosuch; echo $?; which cat; which -a echo; which cd; type ./tool; type -t ./tool; command -v ./tool; touch plain; which ./plain; echo $?
+--- 0
+HOME/tool
+HOME/tool
+0
+1
+1
+BIN/cat
+echo is a cjsh builtin (custom implementation)
+BIN/echo
+which: echo is a shell builtin
+cd is a cjsh builtin (custom implementation)
+./tool is ./tool
+file
+HOME/tool
+1
+=== directory stack errors
+mkdir a b; cd a; pushd ../b >/dev/null; dirs +1 +0; echo $?; dirs +99999999999999999999; echo $?; dirs -9; echo $?; dirs -Z; echo $?; popd +1 +0; echo $?; popd +5; echo $?; popd -5; echo $?; popd x; echo $?; pushd +5; echo $?; pushd x y; echo $?; dirs -c; popd; echo $?; dirs --help | head -1
+--- 0
+~/b
+0
+1
+1
+2
+~/a
+0
+1
+1
+2
+1
+1
+1
+Usage: dirs [-clpv] [+N] [-N]

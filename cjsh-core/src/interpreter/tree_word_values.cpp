@@ -695,7 +695,7 @@ void ShellScriptInterpreter::expand_here_document(std::string& body, std::string
     }
     const ExpandedAliasCopy copy(expanded_alias_source, source, body);
     syntax::Parser reader(body, syntax::with_runtime_extensions(syntax::current_grammar_rules()));
-    const auto word = reader.here_document_word();
+    const auto word = reader.here_document_word(double_quoted);
     std::string expanded;
     expanded.reserve(body.size());
     for (const auto& part : word.parts) {

@@ -134,6 +134,7 @@ Only use initialization commands from tools you trust.
 - `shopt -u promptvars` disables these prompt substitutions.
 - `${value@P}` decodes prompt escapes. Then it expands parameters, commands, and arithmetic in the value, unless `promptvars` is off.
   The text of an escape such as `\w` is data, so a command in a directory name does not run.
+  Do not put such an escape inside a command substitution. There, the directory name becomes part of the command, as in Bash.
 - `shopt -u checkwinsize` disables the size check before each prompt. Resize signals still update the terminal size.
 - `RANDOM` supplies values from 0 through 32767 by default. An assignment seeds the generator.
 
