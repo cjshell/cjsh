@@ -388,7 +388,7 @@ declare -rx A="1"
 check 'export += of a readonly variable' 'declare -r A=1; export A+=2; echo $?; declare -p A' \
     '1
 declare -rx A="1"'
-check 'export of a readonly variable and another one' 'declare -r A=1; export A=2 B=3; echo $?; printenv A B' \
+check 'export of a readonly variable and another one' 'declare -r A=1; export A=2 B=3; echo $?; printenv A; printenv B' \
     '1
 1
 3'
