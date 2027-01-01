@@ -527,6 +527,9 @@ BUILTINS = [
     # Bash appends in POSIX mode too.
     Case("append", 'x=a; x+=b; echo "$x:$?"; unset x; x+=c; echo "$x"', "ab:0\nc\n"),
     Case("append without splitting", 'v="a  b"; x=; x+=$v; export x+=$v; echo "$x"', "a  ba  b\n"),
+    Case("append with export of a global and a local",
+         'x=a; export x+=b; f() { local x=c; export x+=d; echo "$x"; sh -c \'echo "$x"\'; }; f; '
+         'sh -c \'echo "$x"\'', "cd\ncd\nab\n"),
     Case("append in an and list", 'x=a; x+=b 2>/dev/null && echo yes; echo "$x"', "yes\nab\n"),
     Case("append in a condition", 'x=a; if x+=b; then echo yes; fi; echo "$x"', "yes\nab\n"),
     Case("append before a command", "x=a; x+=b sh -c 'echo $x'; echo \"$x\"", "ab\na\n"),
