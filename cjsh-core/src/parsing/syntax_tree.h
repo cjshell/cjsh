@@ -151,7 +151,7 @@ enum class CommandKind : std::uint8_t {
 struct CaseItem {
     std::vector<Word> patterns;
     std::shared_ptr<List> body;
-    std::string terminator;  // ;;, ;&, ;;&, or empty before esac
+    std::string terminator;  // ;;, ;&, ;;&, ;| (Zsh), or empty before esac
 };
 
 struct Command {
