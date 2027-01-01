@@ -30,7 +30,6 @@
 #include <sys/stat.h>
 #include <unistd.h>
 
-#include <dirent.h>
 #include <algorithm>
 #include <cctype>
 #include <cerrno>
@@ -64,6 +63,7 @@
 #include "completion_tracker.h"
 #include "completion_utils.h"
 #include "dialect/interactive/programmable_completion.h"
+#include "directory_stream.h"
 #include "external_sub_completions.h"
 #include "file_snapshot.h"
 #include "history_file_utils.h"
@@ -312,7 +312,7 @@ const DirectoryListing* list_directory(const std::filesystem::path& dir_path,
         found->second.snapshot.can_reuse_cached_data(snapshot)) {
         return &found->second;
     }
-    std::unique_ptr<DIR, decltype(&closedir)> directory(opendir(dir_path.c_str()), &closedir);
+    auto directory = cjsh_filesystem::open_directory(dir_path.c_str());
     if (!directory) {
         return nullptr;
     }
