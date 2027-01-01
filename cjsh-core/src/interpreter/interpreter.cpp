@@ -560,9 +560,10 @@ int ShellScriptInterpreter::execute_function_call(
             trap_manager_has_active_debug_trap()) {
             const ActiveLineScope line(definition.tree_line + 1);
             const int status = trap_manager_execute_debug_trap();
-            if (status != 0 && shell->get_shell_option(ShellOption::Extdebug)) {
-                return set_last_status(
-                    locals.finish(control_flow.consume_return().value_or(status)));
+            // A return in the action ends the function, so the RETURN trap still runs.
+            if (status != 0 && !control_flow.pending() &&
+                shell->get_shell_option(ShellOption::Extdebug)) {
+                return set_last_status(locals.finish(status));
             }
         }
         exit_code = execute_tree_list(group ? body.lists.front() : tree, *definition.tree_source, 0,

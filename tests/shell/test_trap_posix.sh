@@ -393,6 +393,14 @@ g; echo "after g $?"
 f a; echo "status $?"' 'in g 7
 after g 0
 status 7'
+check_debug "return in the action runs the RETURN trap, and a skipped call does not" 'shopt -s extdebug
+trap "echo RET" RETURN
+trap '\''case "$n:$BASH_COMMAND:${FUNCNAME[0]}" in ":f a:f") n=1; return 3 ;; "1:f b:f") n=2; false ;; esac'\'' DEBUG
+f() { echo body; }
+f a; echo "status $?"
+f b; echo "status $?"' 'RET
+status 3
+status 1'
 check_debug "a function as the action" 'set -T
 h() { echo "h $BASH_COMMAND"; }
 trap h DEBUG
