@@ -38,6 +38,7 @@
 #include "dialect/modules/zsh/zsh_dialect.h"
 #include "dialect_syntax.h"
 #include "parser_utils.h"
+#include "pattern_matcher.h"
 #include "shell_dialect.h"
 #include "syntax_tree.h"
 
@@ -178,23 +179,31 @@ syntax::SplitPattern zsh_split_pattern(const syntax::WordPart& part, std::string
                                        syntax::Span pattern) {
     using Kind = syntax::WordPartKind;
     const auto end = pattern.end;
+    const bool anchor = source[pattern.begin] == '#' || source[pattern.begin] == '%';
+    const auto text =
+        source.substr(pattern.begin + (anchor ? 1 : 0), end - pattern.begin - (anchor ? 1 : 0));
+    // The message shows the source text. Zsh removes only the backslash before a slash.
+    const auto bad_pattern = [text] {
+        std::string error = "bad pattern: ";
+        for (size_t i = 0; i < text.size(); ++i) {
+            i += text[i] == '\\' && i + 1 < text.size() && text[i + 1] == '/' ? 1 : 0;
+            error += text[i];
+        }
+        return syntax::SplitPattern{std::move(error), false, {}, false};
+    };
+    const bool open = PatternMatcher::has_unclosed_group_or_bracket(std::string(text));
     const syntax::WordPart* parameter = nullptr;
     bool quoted = false;
     for (const auto* split = &part; split != nullptr;) {
         switch (split->kind) {
             case Kind::Backquote:
-                return {"failed to find end of command substitution", false, {}, false};
+                return open ? bad_pattern()
+                            : syntax::SplitPattern{
+                                  "failed to find end of command substitution", false, {}, false};
             case Kind::CommandSubstitution:
             case Kind::ProcessSubstitution:
-            case Kind::Arithmetic: {
-                const bool anchor = source[pattern.begin] == '#' || source[pattern.begin] == '%';
-                std::string error = "bad pattern: ";
-                for (size_t i = pattern.begin + (anchor ? 1 : 0); i < end; ++i) {
-                    i += source[i] == '\\' && source[i + 1] == '/' ? 1 : 0;
-                    error += source[i];
-                }
-                return {std::move(error), false, {}, false};
-            }
+            case Kind::Arithmetic:
+                return bad_pattern();
             case Kind::SingleQuoted:
             case Kind::DoubleQuoted:
             case Kind::DollarSingleQuoted:
@@ -211,6 +220,9 @@ syntax::SplitPattern zsh_split_pattern(const syntax::WordPart& part, std::string
             return item.span.begin < end && end < item.span.end;
         });
         split = nested == parts.end() ? nullptr : &*nested;
+    }
+    if (quoted && open) {
+        return bad_pattern();
     }
     if (quoted || parameter == nullptr) {
         // The pattern matcher reports an open group.

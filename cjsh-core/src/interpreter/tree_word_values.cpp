@@ -842,7 +842,7 @@ std::string ShellScriptInterpreter::expand_parameter_operand(
                     text += source[i];
                     if (source[i] == '\\' && i + 1 < end) {
                         const bool quotes =
-                            std::string_view("\\/'<>()|^#~[]*?=-!").find(source[i + 1]) !=
+                            std::string_view("\\/<>()|^#~[]*?=-!").find(source[i + 1]) !=
                             std::string_view::npos;
                         text += quotes ? "" : "\\";
                         text += source[++i];
