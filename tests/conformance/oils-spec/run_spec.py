@@ -59,6 +59,9 @@ NATIVE_AND_BASH_RESULTS = {
     # A nameref subscript cannot run a command, although Bash allows it. The section about
     # subscripts in docs/src/reference/language-compatibility.md describes this difference.
     ('nameref', 546): {'status': 1, 'stdout': ''},
+    # Bash 5.3.20 sets status 2 after exit with too many operands in a script file. The suite
+    # records status 1 for Bash, as in Bash 5.2.21.
+    ('builtin-process', 59): {'status': 0, 'stdout': 'status=2\n'},
 }
 BASH_RESULTS = {
     # Bash 5.3 rejects a single-quoted operand in arithmetic. Older releases removed the quotes.
