@@ -31,8 +31,10 @@
 #include "builtin_help.h"
 
 #include <fcntl.h>
+#include <unistd.h>
 #include <algorithm>
 #include <cctype>
+#include <chrono>
 #include <cstddef>
 #include <filesystem>
 #include <iomanip>
@@ -64,6 +66,7 @@ struct SessionHistoryState {
     struct Entry {
         std::string text;
         std::string directory;
+        std::string id;
     };
     std::vector<std::string> entries;
     size_t appended_count = 0;
@@ -215,10 +218,10 @@ std::string without_outer_blank_lines(const std::string& entry) {
     return entry.substr(begin, end == std::string::npos ? end : end - begin);
 }
 
-void record_session_entry(const std::string& entry, const std::string& directory) {
+std::string record_session_entry(const std::string& entry, const std::string& directory) {
     const std::string text = without_outer_blank_lines(entry);
     if (text.empty()) {
-        return;
+        return {};
     }
     auto& added = session_history().session_added;
     // The editor reports its duplicate rule only as the previous value of the option.
@@ -233,26 +236,26 @@ void record_session_entry(const std::string& entry, const std::string& directory
                                    }),
                     added.end());
     }
-    added.push_back({text, directory});
+    // The start time distinguishes sessions that reuse a PID. A child can inherit the counter.
+    static const auto start = std::chrono::system_clock::now().time_since_epoch().count();
+    static unsigned long long sequence = 0;
+    const std::string id =
+        std::to_string(start) + "-" + std::to_string(getpid()) + "-" + std::to_string(++sequence);
+    added.push_back({text, directory, id});
     const auto limit =
         static_cast<size_t>(std::max(0L, completion_history::get_history_max_entries()));
     if (added.size() > limit) {
         added.erase(added.begin(), added.end() - static_cast<std::ptrdiff_t>(limit));
     }
+    return id;
 }
 
-// Remove the session copy of ENTRIES[INDEX], which history -d deleted from the shared history.
-// If the session added the text more than once, count the equal entries from the newest one.
-void forget_session_entry(const std::vector<std::string>& entries, size_t index) {
+void forget_session_entry(const char* id, void*) {
     auto& added = session_history().session_added;
-    const std::string& text = entries[index];
-    auto newer =
-        std::count(entries.begin() + static_cast<std::ptrdiff_t>(index) + 1, entries.end(), text);
-    for (auto entry = added.rbegin(); entry != added.rend(); ++entry) {
-        if (entry->text == text && newer-- == 0) {
-            added.erase(std::next(entry).base());
-            return;
-        }
+    const auto entry = std::find_if(added.begin(), added.end(),
+                                    [id](const auto& event) { return event.id == id; });
+    if (entry != added.end()) {
+        added.erase(entry);
     }
 }
 
@@ -282,11 +285,11 @@ std::optional<std::pair<size_t, size_t>> parse_delete_range(const std::string& t
 
 }  // namespace
 
-void history_command_record_entry(const std::string& entry, const std::string& directory) {
-    record_session_entry(entry, directory);
+std::string history_command_record_entry(const std::string& entry, const std::string& directory) {
     if (!config::active_profile().history) {
         session_history().native_added.push_back(entry);
     }
+    return record_session_entry(entry, directory);
 }
 
 std::vector<std::string> history_command_session_entries() {
@@ -369,8 +372,10 @@ int history_command(const std::vector<std::string>& args) {
                         entry += args[i];
                     }
                     if (!entry.empty()) {
-                        history_command_record_entry(entry);
-                        ic_history_add(entry.c_str());
+                        const auto id = history_command_record_entry(entry);
+                        const ic_history_metadata_t metadata[] = {
+                            {"timestamp", "0"}, {"frequency", "0"}, {"event", id.c_str()}};
+                        ic_history_add_with_metadata(entry.c_str(), metadata, std::size(metadata));
                     }
                     return 0;
                 }
@@ -411,9 +416,8 @@ int history_command(const std::vector<std::string>& args) {
                     if (config::history_enabled && !cjsh_filesystem::g_user_home_path().empty()) {
                         cjsh_filesystem::initialize_history_storage();
                         const auto& path = cjsh_filesystem::g_cjsh_history_path();
-                        const auto entries =
-                            history_file_utils::read_history_entries(path.string());
-                        const size_t count = entries.size();
+                        const size_t count =
+                            history_file_utils::read_history_entries(path.string()).size();
                         std::optional<std::pair<size_t, size_t>> range;
                         if (config::dialect_policy().builtin.numbered_history) {
                             range = parse_delete_range(args[2], count);
@@ -428,18 +432,16 @@ int history_command(const std::vector<std::string>& args) {
                             return 1;
                         }
                         const bool loaded = completion_history::is_editor_history_loaded_for(path);
-                        if (!ic_history_remove_at(
+                        if (!ic_history_remove_at_with_metadata(
                                 loaded ? nullptr : path.c_str(),
                                 static_cast<long>(count - 1 - range->second),
-                                static_cast<long>(range->second - range->first + 1))) {
+                                static_cast<long>(range->second - range->first + 1), "event",
+                                forget_session_entry, nullptr)) {
                             print_error({ErrorType::RUNTIME_ERROR,
                                          "history",
                                          "unable to remove the entry from " + path.string(),
                                          {}});
                             return 1;
-                        }
-                        for (size_t i = range->first; i <= range->second; ++i) {
-                            forget_session_entry(entries, i);
                         }
                     }
                     return 0;

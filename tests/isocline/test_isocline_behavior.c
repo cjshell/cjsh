@@ -6822,6 +6822,43 @@ static bool history_visitor_collect_cb(const ic_history_record_view_t* record, v
     return (*count) < 2;
 }
 
+static void collect_removed_rank(const char* value, void* arg) {
+    int* ranks = (int*)arg;
+    *ranks = *ranks * 10 + (value[0] - '0');
+}
+
+static bool test_history_removal_metadata(void) {
+    const char* path = "isocline_history_removal.log";
+    (void)remove(path);
+    ic_set_history(path, 50);
+    const ic_history_metadata_t first = {"rank", "1"};
+    const ic_history_metadata_t last = {"rank", "2"};
+    ic_history_add_with_metadata("first", &first, 1);
+    ic_history_add("no rank");
+    ic_history_add_with_metadata("last", &last, 1);
+
+    int ranks = 0;
+    EXPECT_FALSE(ic_history_remove_at_with_metadata(NULL, 0, 1, NULL, collect_removed_rank, &ranks),
+                 "reject a callback without a metadata key");
+    EXPECT_FALSE(
+        ic_history_remove_at_with_metadata(NULL, 1, 3, "rank", collect_removed_rank, &ranks),
+        "reject a range that starts before the first entry");
+    EXPECT_TRUE(ranks == 0, "a failed removal reports no metadata");
+    EXPECT_TRUE(
+        ic_history_remove_at_with_metadata(NULL, 0, 3, "rank", collect_removed_rank, &ranks),
+        "remove three entries with two ranks");
+    EXPECT_TRUE(ranks == 21, "report the two ranks from newest to oldest");
+    ic_history_add_with_metadata("more", &first, 1);
+    ic_set_history(NULL, 0);
+    EXPECT_TRUE(
+        ic_history_remove_at_with_metadata(path, 0, 1, "rank", collect_removed_rank, &ranks),
+        "report metadata for a separate history file");
+    EXPECT_TRUE(ranks == 211, "report the rank in the file");
+    (void)remove(path);
+    (void)remove("isocline_history_removal.log.lock");
+    return true;
+}
+
 static bool test_history_visitor_and_edge_cases(void) {
     ic_env_t* env = ensure_env();
     if (env == NULL) {
@@ -6963,6 +7000,7 @@ static const test_case_t kTests[] = {
     {"continuation_callback_registration", test_continuation_callback_registration},
     {"completion_generation_and_apply", test_completion_generation_and_apply},
     {"history_dedup_snapshot", test_history_dedup_snapshot},
+    {"history_removal_metadata", test_history_removal_metadata},
     {"history_visitor_and_edge_cases", test_history_visitor_and_edge_cases},
     {"history_leading_hash_entry_persistence", test_history_leading_hash_entry_persistence},
     {"history_metadata_header_recovery", test_history_metadata_header_recovery},

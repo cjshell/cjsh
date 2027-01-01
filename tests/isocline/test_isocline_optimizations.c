@@ -1667,27 +1667,27 @@ static bool test_history_file_limit_keeps_unloaded_records(void) {
     history_remove_last(second);
     CHECK(strcmp(test_history_get(second, 0), "added 2") == 0);
     CHECK(file_keeps_prefix(filename, original, 1));
-    CHECK(history_remove_at(first, 0, 1) && file_keeps_prefix(filename, original, 0));
+    CHECK(history_remove_at(first, 0, 1, NULL) && file_keeps_prefix(filename, original, 0));
     // The user can also remove a record of another shell.
-    CHECK(history_remove_at(second, 0, 1));
+    CHECK(history_remove_at(second, 0, 1, NULL));
     char* text = read_text(filename);
     const size_t kept =
         (size_t)(strstr(original, "echo old command with a long argument 01999") - original);
     CHECK(strncmp(text, original, kept) == 0 && strstr(text, "argument 01999") == NULL);
     free(text);
-    CHECK(history_remove_from_file(&allocator, filename, 0, 1));
+    CHECK(history_remove_from_file(&allocator, filename, 0, 1, NULL));
     text = read_text(filename);
     CHECK(strstr(text, "argument 01998") == NULL && strstr(text, "argument 01997") != NULL);
     CHECK(strstr(text, "old-01999.txt") != NULL);
     free(text);
-    CHECK(!history_remove_from_file(&allocator, filename, 100000, 1));
+    CHECK(!history_remove_from_file(&allocator, filename, 100000, 1, NULL));
     // A range goes in one change, and a range past the oldest entry removes nothing.
-    CHECK(history_remove_from_file(&allocator, filename, 1, 3));
+    CHECK(history_remove_from_file(&allocator, filename, 1, 3, NULL));
     text = read_text(filename);
     CHECK(strstr(text, "argument 01997") != NULL && strstr(text, "argument 01993") != NULL);
     CHECK(strstr(text, "argument 01996") == NULL && strstr(text, "argument 01995") == NULL);
     CHECK(strstr(text, "argument 01994") == NULL);
-    CHECK(!history_remove_from_file(&allocator, filename, 0, 100000));
+    CHECK(!history_remove_from_file(&allocator, filename, 0, 100000, NULL));
     CHECK(file_matches_text(filename, text));
     free(text);
 
@@ -1812,7 +1812,7 @@ static bool test_history_large_file(void) {
     CHECK(strcmp(history_entry_get_metadata(history_snapshot_get(&snap, 0), "frequency"), "50") ==
           0);
     history_snapshot_free(reader, &snap);
-    CHECK(history_remove_at(reader, 0, 1) && rename_count == renames);
+    CHECK(history_remove_at(reader, 0, 1, NULL) && rename_count == renames);
     CHECK(file_keeps_prefix(filename, original, 1));
 
     // A rewrite also removes the comment lines that replaced the removed records.
@@ -2042,6 +2042,11 @@ static bool test_history_busy_file(void) {
     return true;
 }
 
+static void count_removed_values(const char* value, void* arg) {
+    (void)value;
+    ++*(int*)arg;
+}
+
 // Bash replaces the file when it applies its own limit. The removal of a record must not write to a
 // file that replaced the checked one.
 static bool test_history_replaced_during_removal(void) {
@@ -2058,7 +2063,12 @@ static bool test_history_replaced_during_removal(void) {
         CHECK(history_push(history, "added 1") && history_push(history, "added 2"));
         allocation.written_file = filename;
         allocation.replace_at_open = replacement;
-        CHECK(push != 0 ? history_push(history, "added 1") : history_remove_at(history, 1, 1));
+        // Only the old file has a frequency. A retry must discard its notification.
+        int removed = 0;
+        const history_removal_t notify = {"frequency", count_removed_values, &removed};
+        CHECK(push != 0 ? history_push(history, "added 1")
+                        : history_remove_at(history, 1, 1, &notify));
+        CHECK(removed == 0);
         CHECK(allocation.replace_at_open == NULL);
         // The removal starts again in the new file, and it removes one record there.
         CHECK(push == 0 || file_matches_text(filename, original));
