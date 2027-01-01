@@ -1,1 +1,1 @@
-# Cases that crash today (signal or time-out), as MODE<TAB>COMMAND. Brief 05 empties this list.
+# Cases that crash today (signal or time-out), as MODE<TAB>COMMAND.
