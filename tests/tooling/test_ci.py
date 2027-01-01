@@ -244,6 +244,15 @@ class WorkflowTests(unittest.TestCase):
         update = (ROOT / ".github/workflows/update-packages.yml").read_text()
         self.assertIn("repository: [homebrew-tap, packaging]", update)
 
+    def test_dead_code_scan(self):
+        maintenance = (ROOT / ".github/workflows/maintenance.yml").read_text()
+        job = maintenance.split("\n  dead-code-and-docs:")[1].split("\n  ci-profile:")[0]
+        # GCC ignores -Wunreachable-code. Automatic Release builds omit opt-in dialects.
+        self.assertIn("-DCMAKE_C_COMPILER=clang ", job)
+        self.assertIn("-DCMAKE_CXX_COMPILER=clang++ ", job)
+        self.assertIn("-DCJSH_DIALECTS=all ", job)
+        self.assertIn('-DCMAKE_CXX_FLAGS="-Wunused -Wunreachable-code"', job)
+
     def test_master_smoke(self):
         smoke = (ROOT / ".github/workflows/smoke.yml").read_text()
         self.assertIn("  push:\n    branches: [master]", smoke)
