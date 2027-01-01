@@ -34,6 +34,7 @@
 #include <string_view>
 #include <system_error>
 #include <utility>
+#include <vector>
 
 #include "dialect/modules/zsh/zsh_dialect.h"
 #include "dialect_syntax.h"
@@ -197,9 +198,8 @@ syntax::SplitPattern zsh_split_pattern(const syntax::WordPart& part, std::string
     for (const auto* split = &part; split != nullptr;) {
         switch (split->kind) {
             case Kind::Backquote:
-                return open ? bad_pattern()
-                            : syntax::SplitPattern{
-                                  "failed to find end of command substitution", false, {}, false};
+                // The replacement reports the open backquote.
+                return open ? bad_pattern() : syntax::SplitPattern{{}, false, {}, true};
             case Kind::CommandSubstitution:
             case Kind::ProcessSubstitution:
             case Kind::Arithmetic:
@@ -283,6 +283,78 @@ syntax::SplitPattern zsh_split_pattern(const syntax::WordPart& part, std::string
         }
         return result;
     }
+}
+
+struct Backquote {
+    size_t pos;
+    bool quoted;
+};
+
+// Collect the positions of the backquotes in PART that can start or end a command.
+void collect_backquotes(const syntax::WordPart& part, std::string_view source, bool quoted,
+                        std::vector<Backquote>& found) {
+    using Kind = syntax::WordPartKind;
+    switch (part.kind) {
+        case Kind::Backquote:
+            found.push_back({part.span.begin, quoted});
+            found.push_back({part.span.end - 1, quoted});
+            return;
+        case Kind::SingleQuoted:
+            // Inside double quotes, a single quote is an ordinary character.
+            for (size_t i = part.span.begin; quoted && i < part.span.end; ++i) {
+                if (source[i] == '`') {
+                    found.push_back({i, quoted});
+                }
+                i += source[i] == '\\' ? 1 : 0;
+            }
+            return;
+        case Kind::CommandSubstitution:
+        case Kind::ProcessSubstitution:
+        case Kind::Arithmetic:
+            return;
+        default:
+            for (const auto& child : part.parts()) {
+                collect_backquotes(child, source, quoted || part.kind == Kind::DoubleQuoted, found);
+            }
+    }
+}
+
+// The closing backquote of a divided pair starts a command that the next backquote ends. Each later
+// pair moves in the same way. The count of backquotes is odd, so the last one has no end.
+std::optional<std::vector<std::string>> zsh_split_commands(const syntax::WordPart& parameter,
+                                                           std::string_view source, size_t begin,
+                                                           bool quoted) {
+    std::vector<Backquote> marks;
+    for (const auto& child : parameter.parts()) {
+        collect_backquotes(child, source, quoted, marks);
+    }
+    const auto first = std::find_if(marks.begin(), marks.end(),
+                                    [begin](const auto& mark) { return mark.pos >= begin; });
+    if ((first - marks.begin()) % 2 == 0) {
+        return std::nullopt;
+    }
+    std::vector<std::string> commands;
+    for (auto open = first; open != marks.end(); ++open) {
+        const auto close = std::find_if(open + 1, marks.end(), [open](const auto& mark) {
+            return mark.quoted == open->quoted;
+        });
+        if (close == marks.end()) {
+            break;
+        }
+        std::string command = "`";
+        for (size_t i = open->pos + 1; i < close->pos; ++i) {
+            if (source[i] == '\\' && i + 1 < close->pos) {
+                command += open->quoted && source[i + 1] == '"' ? "" : "\\";
+                ++i;
+            } else if (source[i] == '`') {
+                command += '\\';
+            }
+            command += source[i];
+        }
+        commands.push_back(command + '`');
+        open = close;
+    }
+    return commands;
 }
 
 // A Zsh numeric range is part of a word, even where '<' can start a redirection.
@@ -429,7 +501,7 @@ bool has_zsh_unclosed_glob_bracket(std::string_view text) {
 }  // namespace
 
 constexpr syntax::ParameterSyntax config::zsh_parameter_syntax{
-    zsh_modifier, zsh_parameter_prefix, zsh_parameter_flags, zsh_split_pattern};
+    zsh_modifier, zsh_parameter_prefix, zsh_parameter_flags, zsh_split_pattern, zsh_split_commands};
 
 constexpr syntax::PatternSyntax config::zsh_pattern_syntax{
     zsh_number_pattern_size, zsh_glob_qualifiers, may_have_zsh_pattern, has_zsh_ksh_glob_operator,

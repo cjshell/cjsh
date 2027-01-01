@@ -87,6 +87,9 @@ struct ParameterSyntax {
     ParameterPrefix (&prefix)(std::string_view);
     std::string_view (&flags)(std::string_view&, bool*);
     SplitPattern (&split_pattern)(const WordPart&, std::string_view, Span);
+    // The commands that a replacement runs if the slash before it divides a backquote.
+    std::optional<std::vector<std::string>> (&split_commands)(const WordPart&, std::string_view,
+                                                              size_t, bool);
 };
 
 struct GlobQualifiers {

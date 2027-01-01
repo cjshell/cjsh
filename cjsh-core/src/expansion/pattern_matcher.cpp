@@ -1079,6 +1079,10 @@ bool PatternMatcher::has_unclosed_group_or_bracket(const std::string& pattern) {
            compiled_pattern_for(pattern, false).unclosed;
 }
 
+bool PatternMatcher::supports_groups() {
+    return zsh_groups_enabled();
+}
+
 bool PatternMatcher::records_match(const std::string& pattern) {
     if (!config::dialect_policy().expansion.extended_patterns ||
         pattern.find("(#") == std::string::npos) {

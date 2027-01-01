@@ -10237,7 +10237,18 @@ SCRIPT_CASES = {
         (r'''x='k"${v:-"a'; print -r -- "${x/"${v:-"a/$(print M)"}"/Y}"; x='k"${v:-a'; print -r -- "${x/"${v:-a/$(print M)}"/Y}"''',
          'kM}/Y\nkM}/Y\n'),
         (r'''i=0; x="k'a"; print -r -- "${x/'a/b\"$((++i))'/Y}" ${x/'a/$((++i))'/Y} "$i"; x="k\$'a"; print -r -- "${x/$'a/c'/Y}" ${x/$'a/\x62'/Y}''',
-         "kb\"1'/Y k$((++i))/Y 1\nkc'/Y kb/Y\n"),
+         "kb\"1'/Y k$((++i))/Y 1\nkc'/Y k\\x62/Y\n"),
+        # The rest of a divided $'...' keeps its escapes, except for a backslash and a quote.
+        (r"""x="\$'k"; print -r -- ${x/$'k/\x62\n\t\a\e\"\u41\101\\\'\q'/Y}""",
+         '\\x62\\n\\t\\a\\e\\"\\u41\\101\\\'\\q/Y\n'),
+        # A | in a divided quote separates alternatives. An escaped | and a complete quote do not.
+        (r'''x=b; print -r -- "${x/"a|b/c"/Y}" ${x/'a|b/c'/Y} ${x/$'a|b/c'/Y} "${x/#"a|b/c"/Y}" "${x/%"a|b/c"/Y}" "${x/"|b/c"/Y}" "${x/"a\|b/c"/Y}" "${x/"[a|b]/c"/Y}" "${x/"a|b"/Y}"''',
+         'c/Y c/Y c/Y c/Y c/Y c/Y b b b\n'),
+        ('''x='"a|b'; print -r -- "${x/"a|b/c"/Y}"; x=ab; print -r -- "${x//"a|b/c"/Y}"; setopt shglob; x=b; print -r -- "${x/"a|b/c"/Y}"''',
+         'c/Y|b\nac/Y\nb\n'),
+        ('''setopt extendedglob; x=b; print -r -- "${x/"(#b)(a)|b/c"/Y}" "$#match"''', 'c/Y 1\n'),
+        # The replacement reports an open backquote, so a pattern with (#m) must match first.
+        ('setopt extendedglob; x=ab; print "${x/(#m)`print a/b`print hi >&2;`print c`/Y}"', 'ab\n'),
         (r'''x='k$p"abc'; p=1; print -r -- "${x/$p"a/Q"/Y}" ${x/?"a?/Q"/Y}; HOME=/h; x='k"a'; print -r -- ${x/"a/"~/Y}; x='a"b""c'; print -r -- "${x/"b""c/Q"/Y}"''',
          'kQ/Ybc k$Q/Yc\nk/h/Y\naQ/Y\n'),
         (r'''x=qa; print -r -- "${x/$(print K)${v:-"$(print L)z/M"}/Y}"''', 'qa\n'),
@@ -11853,6 +11864,26 @@ g'''
             check(f"Zsh replacement delimiter {program} {script}",
                   (status, out, err.count("\n"), err.endswith(message + "\n")),
                   (1, "", 1, True))
+
+        # A divided backquote leaves its end in the replacement. That end starts the next command.
+        for script, expected, errors in [
+            ('x=ab; print "${x/`print a/b`print hi >&2;`print c`}"', 1, ["hi"]),
+            ('x=ab; print ${x/`print a/b`print hi >&2;`print c`print ho >&2 `print d`}', 1,
+             ["hi", "ho"]),
+            ('print "${u/"`print a/b`print \\"hi  ho\\" >&2;`print c`"/Y}"', 1, ["hi  ho"]),
+            ('''x=ab; print "${x/'`print a/b`print hi >&2;`print c`'/Y}"''', 1, ["hi"]),
+            ('x=ab; print "${x/`print a/b`print hi >&2; exit 7;`print c`}"', 7, ["hi"]),
+            ('x=ab; (exit 5); print "${x/`print a/b`/$(print wrong >&2)}"', 5, []),
+        ]:
+            status, out, err = run(program, flags, script + "; print unreachable")
+            check(f"Zsh runs the text between divided backquotes {program} {script}",
+                  (status, out, err.splitlines()[:-1],
+                   err.endswith("failed to find end of command substitution\n")),
+                  (expected, "", errors, True))
+        script = 'x=ab; print "${x/"`print a/b`"/`print c`}"; print unreachable'
+        status, out, err = run(program, flags, script)
+        check(f"Zsh rejects an invalid command between divided backquotes {program}",
+              (status, out, err.endswith("parse error in command substitution\n")), (1, "", True))
 
         for pattern in ('$(print before >&2)${z/a/b}', '${$(print before >&2)/a/b}',
                         '${${:-$(print before >&2)}/a/b}', '${=$(print before >&2)/a/b}',
