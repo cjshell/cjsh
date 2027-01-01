@@ -329,6 +329,8 @@ During interactive startup, Ctrl-C in a command substitution also cancels the en
 When SIGINT interrupts a command under `cjsh -i` with redirected standard input,
 the shell resumes at the next complete command.
 An interactive native shell exits on untrapped TERM.
+The command of a `<(command)` substitution can continue after its reader ends, as in Bash. The shell does not wait for it.
+If the command then writes to the substitution, `SIGPIPE` ends it.
 When untrapped TERM or HUP terminates the shell, it also cancels active command and process substitutions.
 Without a controlling terminal, the shell also signals the substitution's process group, including background jobs and external grandchildren.
 With a controlling terminal, foreground commands share terminal input and Ctrl-C with the surrounding pipeline.
