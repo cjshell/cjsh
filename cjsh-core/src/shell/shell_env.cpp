@@ -1520,8 +1520,8 @@ TemporaryEnvAssignmentScope::TemporaryEnvAssignmentScope(
             }
             Backup backup{name, std::nullopt, std::nullopt};
             backup.masked = config::hidden_dialect_binding(name) != nullptr;
+            backup.exported = is_marked_exported(name);
             if (profile_.policy.variables.scope_prefix_attributes) {
-                backup.exported = is_marked_exported(name);
                 backup.readonly = readonly_manager_is_declared(name);
             }
             if (mirror_process_env_ && process_env_may_have(name)) {
@@ -1622,6 +1622,17 @@ void TemporaryEnvAssignmentScope::restore_visible(Backup& backup) {
     }
     if (shell_->get_interpreter() != nullptr) {
         auto& variables = shell_->get_interpreter()->get_variable_manager();
+        if (backup.global) {
+            variables.swap_global_variable(backup.name, *backup.global);
+            if (backup.global->exported) {
+                mark_exported(backup.name);
+            } else {
+                forget_exported(backup.name);
+            }
+            if (backup.global->declared_readonly) {
+                readonly_manager_set(backup.name);
+            }
+        }
         variables.restore_hiding_bindings(backup.name, std::move(backup.hiding));
         variables.correct_saved_export(backup.name, saved_exports_, backup.process_value);
     }

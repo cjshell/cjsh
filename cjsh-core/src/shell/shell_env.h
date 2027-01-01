@@ -271,7 +271,46 @@ class TemporaryEnvAssignmentScope {
         bool exported = false;
         bool readonly = false;
         bool masked = false;
+        // The global variable after declare -g changed it behind this prefix.
+        std::optional<VariableManager::DialectBinding> global;
     };
+
+   public:
+    // Gives declare -g the global variable that a prefix assignment hides.
+    class HiddenGlobal {
+       public:
+        explicit HiddenGlobal(const std::string& name);
+        ~HiddenGlobal();
+        HiddenGlobal(const HiddenGlobal&) = delete;
+        HiddenGlobal& operator=(const HiddenGlobal&) = delete;
+        // False if no prefix hides a global variable of this name.
+        bool exists() const {
+            return backup_ != nullptr;
+        }
+        static bool any_prefix() {
+            return active_ != nullptr;
+        }
+        bool is_integer() const;
+        bool is_associative() const {
+            return exists() && backup_->global->associative.has_value();
+        }
+        bool is_array() const {
+            return is_associative() || (exists() && backup_->global->indexed.has_value());
+        }
+        // Put the global variable in the place of the prefix value until this object ends.
+        void show();
+
+       private:
+        void exchange();
+
+        TemporaryEnvAssignmentScope* scope_ = nullptr;
+        Backup* backup_ = nullptr;
+        bool shown_ = false;
+        std::vector<VariableManager::SavedExport> saved_exports_;
+        std::vector<size_t> bare_locals_;
+    };
+
+   private:
     Backup* find(const std::string& name);
     void restore(Backup& backup);
     void restore_visible(Backup& backup);

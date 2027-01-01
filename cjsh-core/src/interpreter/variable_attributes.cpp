@@ -34,6 +34,7 @@
 #include <stdexcept>
 #include <string>
 #include <utility>
+#include <vector>
 
 #include "arithmetic_evaluator.h"
 #include "interpreter.h"
@@ -219,6 +220,47 @@ std::string VariableManager::transform_scalar(const std::string& name, size_t fr
     return text;
 }
 
+long long VariableManager::evaluate_integer(const std::string& text, int* base) {
+    if (text.empty()) {
+        return 0;
+    }
+    const auto describe = [&](const std::runtime_error& error) {
+        return std::string(error.what()) + " while evaluating $((" + text + "))";
+    };
+    try {
+        return shell->get_interpreter()->evaluate_arithmetic_expression(text, nullptr, base);
+    } catch (const ArithmeticError& error) {
+        throw ArithmeticError(describe(error));
+    } catch (const SubscriptError& error) {
+        throw SubscriptError(describe(error));
+    } catch (const InterpreterError& error) {
+        if (error.kind == InterpreterError::Kind::SignalExit) {
+            throw;
+        }
+        if (error.kind == InterpreterError::Kind::Runtime) {
+            // The type tells the interpreter to drop the rest of the line, as in Bash.
+            throw ArithmeticError(describe(error));
+        }
+        throw InterpreterError(describe(error), error.kind);
+    } catch (const std::runtime_error& error) {
+        // The type tells the interpreter to drop the rest of the line, as in Bash.
+        throw ArithmeticError(describe(error));
+    }
+}
+
+void VariableManager::evaluate_elements(std::vector<ArrayElement>& elements, bool integer,
+                                        bool indexed) {
+    for (auto& element : elements) {
+        if (integer) {
+            element.value = std::to_string(evaluate_integer(element.value));
+        }
+        if (indexed && element.key && !element.key->empty() && *element.key != "@" &&
+            *element.key != "*") {
+            element.key = std::to_string(evaluate_integer(*element.key));
+        }
+    }
+}
+
 std::string VariableManager::transform_assigned_value(const std::string& name, size_t frame,
                                                       const std::string& current,
                                                       const std::string& value, bool append,
@@ -248,40 +290,12 @@ std::string VariableManager::transform_assigned_value(const std::string& name, s
                                                      state.precision);
     } else if ((attrs & AttrInteger) != 0 && shell != nullptr &&
                shell->get_interpreter() != nullptr) {
-        const auto evaluate = [](const std::string& text, int* base = nullptr) -> long long {
-            if (text.empty()) {
-                return 0;
-            }
-            const auto describe = [&](const std::runtime_error& error) {
-                return std::string(error.what()) + " while evaluating $((" + text + "))";
-            };
-            try {
-                return shell->get_interpreter()->evaluate_arithmetic_expression(text, nullptr,
-                                                                                base);
-            } catch (const ArithmeticError& error) {
-                throw ArithmeticError(describe(error));
-            } catch (const SubscriptError& error) {
-                throw SubscriptError(describe(error));
-            } catch (const InterpreterError& error) {
-                if (error.kind == InterpreterError::Kind::SignalExit) {
-                    throw;
-                }
-                if (error.kind == InterpreterError::Kind::Runtime) {
-                    // The type tells the interpreter to drop the rest of the line, as in Bash.
-                    throw ArithmeticError(describe(error));
-                }
-                throw InterpreterError(describe(error), error.kind);
-            } catch (const std::runtime_error& error) {
-                // The type tells the interpreter to drop the rest of the line, as in Bash.
-                throw ArithmeticError(describe(error));
-            }
-        };
-        const long long rhs = evaluate(value, literal_base);
+        const long long rhs = evaluate_integer(value, literal_base);
         // Arithmetic wraps on overflow, as in $(( )).
-        auto result =
-            append ? static_cast<long long>(static_cast<unsigned long long>(evaluate(current)) +
-                                            static_cast<unsigned long long>(rhs))
-                   : rhs;
+        auto result = append ? static_cast<long long>(
+                                   static_cast<unsigned long long>(evaluate_integer(current)) +
+                                   static_cast<unsigned long long>(rhs))
+                             : rhs;
         if (result <= 0 && config::is_terminal_dimension(name) && !(attrs & AttrOrdinary)) {
             if (int size = shell->dialect_state.terminal.dimension(name); size > 0) {
                 result = size;
