@@ -689,12 +689,10 @@ int ShellScriptInterpreter::handle_env_assignment(const std::vector<std::string>
         assignments.push_back(std::move(parsed));
     }
     for (const auto& parsed : assignments) {
-        if (config::is_posix_mode() &&
-            (parsed.append || parsed.lhs.find('[') != std::string::npos)) {
+        if (config::is_posix_mode() && parsed.lhs.find('[') != std::string::npos) {
             print_error({ErrorType::SYNTAX_ERROR,
                          "assignment",
-                         parsed.append ? "[POSIX006] += assignments are disabled in POSIX mode"
-                                       : "[POSIX005] Arrays are disabled in POSIX mode",
+                         "[POSIX005] Arrays are disabled in POSIX mode",
                          {}});
             return cjsh_env::posix_error_exit(2);
         }

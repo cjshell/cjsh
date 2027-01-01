@@ -119,6 +119,7 @@ CASES = {
     "line offset backquote bad filename": "echo > `${j\nw}`",
     "command line assignment first multiple": "a=1 b='x\ny' missing",
     "command line assignment second command": "a=1 m\\\nissing",
+    "append assignment is a command name": 'x=a; x+=b; echo "$?:$x"; x+=b true; export x+=b; echo "$x"',
     "command line assignment then argument": "a='b\nc' missing 'a\nb'",
     "command line assignment then builtin": "a='x\ny' cd no_such_path",
     "command line assignment then builtin failure": "a='x\ny' readonly --bad",

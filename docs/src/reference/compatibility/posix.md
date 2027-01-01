@@ -141,9 +141,16 @@ In POSIX mode, `local NAME` and `local NAME=VALUE` work in a function as in the 
 
 - `local NAME` without a value makes the variable unset, as in Bash.
 - Outside a function, `local` gives an error and status 1, and the script continues, as in Bash.
-- POSIX mode rejects the options of `local`, `NAME+=VALUE`, and array operands. `cjsh --posix -n` reports an option.
+- `local NAME+=VALUE` appends, as in Bash.
+- POSIX mode rejects the options of `local` and array operands. `cjsh --posix -n` reports an option.
   `declare` and `typeset` stay disabled.
 - `readonly` in a function marks the visible local variable if one exists, or the global variable otherwise.
+
+## Append assignments
+
+`NAME+=VALUE` appends to a variable in POSIX mode, as in `bash --posix`.
+This also applies before a command, with `set -o posix`, and to the operands of `export`, `readonly`, and `local`.
+POSIX gives `+=` no meaning, and Dash mode reads `NAME+=VALUE` as a command name. Use `NAME=$NAME$VALUE` in a portable script.
 
 ## Known boundaries
 
