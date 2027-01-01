@@ -380,6 +380,19 @@ f a; echo "status $?"
 f b; echo "status $?"' 'status 1
 body
 status 0'
+check_debug "the skipped call gets the status of the action" 'shopt -s extdebug
+h() { [ "$BASH_COMMAND:${FUNCNAME[1]}" != "f a:f" ] || return 42; }
+trap h DEBUG
+f() { echo body; }
+f a; echo "status $?"' 'status 42'
+check_debug "return in the action does not end the caller" 'shopt -s extdebug
+trap '\''[ "$BASH_COMMAND:${FUNCNAME[0]}" != "f a:f" ] || return 7'\'' DEBUG
+f() { echo body; }
+g() { f a; echo "in g $?"; }
+g; echo "after g $?"
+f a; echo "status $?"' 'in g 7
+after g 0
+status 7'
 check_debug "a function as the action" 'set -T
 h() { echo "h $BASH_COMMAND"; }
 trap h DEBUG

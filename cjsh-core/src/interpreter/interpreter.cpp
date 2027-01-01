@@ -559,8 +559,10 @@ int ShellScriptInterpreter::execute_function_call(
             shell->get_shell_option(ShellOption::Functrace) &&
             trap_manager_has_active_debug_trap()) {
             const ActiveLineScope line(definition.tree_line + 1);
-            if (!run_debug_trap()) {
-                return set_last_status(locals.finish(1));
+            const int status = trap_manager_execute_debug_trap();
+            if (status != 0 && shell->get_shell_option(ShellOption::Extdebug)) {
+                return set_last_status(
+                    locals.finish(control_flow.consume_return().value_or(status)));
             }
         }
         exit_code = execute_tree_list(group ? body.lists.front() : tree, *definition.tree_source, 0,
