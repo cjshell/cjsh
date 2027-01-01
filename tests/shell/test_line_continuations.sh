@@ -121,7 +121,10 @@ for mode in --no-config '--no-config --posix'; do
 done
 
 # A backslash-newline inside a parameter name joins the name, as in Bash and Dash.
-SCRIPT=$(cat <<'SCRIPT_END'
+# Bash 3.2 is /bin/sh on macOS. It joins the lines of a here-document inside $( ), so functions
+# print the texts.
+script_text() {
+    cat <<'SCRIPT_END'
 x=old
 xc=new
 xcd=newer
@@ -157,8 +160,10 @@ E
 echo '$x\
 c'
 SCRIPT_END
-)
-EXPECTED=$(cat <<'EXPECTED_END'
+}
+SCRIPT=$(script_text)
+expected_text() {
+    cat <<'EXPECTED_END'
 new new new
 new
 newer new new
@@ -170,7 +175,8 @@ c
 $x\
 c
 EXPECTED_END
-)
+}
+EXPECTED=$(expected_text)
 for mode in --no-config '--no-config --posix' '--no-config --dialect bash' '--no-config --dialect sh'; do
     if OUT=$("$CJSH_PATH" $mode -c "$SCRIPT" 2>&1) && [ "$OUT" = "$EXPECTED" ]; then
         pass_test "parameter names with line continuations ($mode)"
@@ -204,6 +210,143 @@ if [ "$OUT" = "$(printf 'oldc\nnew')" ]; then
     pass_test "parameter names in a word list"
 else
     fail_test "parameter names in a word list produced '$OUT'"
+fi
+
+# Bash and native modes accept a line continuation before an array literal. Each
+# expected line comes from GNU Bash 5.2.
+array_script_text() {
+    cat <<'SCRIPT_END'
+themes=\
+(
+  'circles'
+  'squares'
+)
+echo "${themes[1]}"
+themes+=\
+(x y); echo "${themes[@]}"
+a\
+b=(1 2); echo "${ab[@]}"
+a\
+b\
++=\
+\
+(3); echo "${ab[@]}"
+name\
+=(q r); echo "${name[1]}"
+name2+\
+=(q r); echo "${name2[1]}"
+declare -a d=\
+(1 "2 3"); echo "${d[1]}"
+declare -A m=\
+([k]=v [j]="w x"); echo "${m[j]}"
+declare -a e\
+e=(5 6); echo "${ee[1]}"
+declare -a e\
+e+=\
+(7); echo "${ee[@]}"
+f() { local -a l=\
+(8 9); local l\
+m=(1 2 3); echo "${l[1]} ${#lm[@]}"; }; f
+readonly -a ro=\
+(z); echo ${ro[0]}
+export ex\
+p="a b"; echo "$exp"
+v='c d'; declare s\
+t=$v; echo "$st"
+p=\
+(1) q=\
+(2 3); echo "${p[0]}${q[1]}"
+x=\
+() ; echo ${#x[@]}
+eval 'z=\
+(1 2)'; echo ${z[1]}
+SCRIPT_END
+}
+SCRIPT=$(array_script_text)
+array_expected_text() {
+    cat <<'EXPECTED_END'
+squares
+circles squares x y
+1 2
+1 2 3
+r
+r
+2 3
+w x
+6
+5 6 7
+9 3
+z
+a b
+c d
+13
+0
+2
+EXPECTED_END
+}
+EXPECTED=$(array_expected_text)
+TMP_SCRIPT=$(mktemp)
+printf '%s\n' "$SCRIPT" >"$TMP_SCRIPT"
+for dialect in cjsh bash; do
+    for method in file command eval source check; do
+        WANT=$EXPECTED
+        case $method in
+            file) OUT=$("$CJSH_PATH" --no-config --dialect $dialect "$TMP_SCRIPT" 2>&1) ;;
+            command) OUT=$("$CJSH_PATH" --no-config --dialect $dialect -c "$SCRIPT" 2>&1) ;;
+            eval) OUT=$(SCRIPT="$SCRIPT" "$CJSH_PATH" --no-config --dialect $dialect -c 'eval "$SCRIPT"' 2>&1) ;;
+            source) OUT=$("$CJSH_PATH" --no-config --dialect $dialect -c ". '$TMP_SCRIPT'" 2>&1) ;;
+            check)
+                WANT="status 0"
+                OUT=$("$CJSH_PATH" --no-config --dialect $dialect -n "$TMP_SCRIPT" 2>&1; echo "status $?")
+                ;;
+        esac
+        if [ "$OUT" = "$WANT" ]; then
+            pass_test "array literals after line continuations ($dialect, $method)"
+        else
+            rm -f "$TMP_SCRIPT"
+            fail_test "array literals after line continuations ($dialect, $method) produced '$OUT'"
+        fi
+    done
+    # After a plain newline, the parenthesis starts a subshell, so the word after it is an error.
+    if OUT=$("$CJSH_PATH" --no-config --dialect $dialect -c 'themes=
+(
+  a
+) b' 2>&1); then
+        fail_test "a plain newline before ( accepted as an array ($dialect)"
+    else
+        pass_test "a plain newline before ( is not an array ($dialect)"
+    fi
+done
+rm -f "$TMP_SCRIPT"
+# POSIX mode has no arrays, with or without a continuation.
+if OUT=$("$CJSH_PATH" --no-config --posix -c 'x=\
+(1)' 2>&1); then
+    fail_test "POSIX mode accepted an array after a line continuation"
+else
+    pass_test "POSIX mode rejects an array after a line continuation"
+fi
+
+# Zsh mode keeps its results until a reference result is available.
+if OUT=$("$CJSH_PATH" --no-config --dialect zsh -c 'a=\
+(1)' 2>&1); then
+    fail_test "Zsh mode accepted an array after a line continuation"
+else
+    pass_test "Zsh mode rejects an array after a line continuation"
+fi
+OUT=$("$CJSH_PATH" --no-config --dialect zsh -c 'typeset a\
+b={1,2}; echo "$ab"' 2>&1)
+if [ "$OUT" = "2" ]; then
+    pass_test "Zsh declaration operand with a continued name"
+else
+    fail_test "Zsh declaration operand with a continued name produced '$OUT'"
+fi
+# A continued name does not split the value of a declaration operand in Bash mode.
+OUT=$("$CJSH_PATH" --no-config --dialect bash -c "v='c d'; declare a\\
+b=\$v; echo \"\$ab\"" 2>&1)
+if [ "$OUT" = "c d" ]; then
+    pass_test "Bash declaration operand with a continued name"
+else
+    fail_test "Bash declaration operand with a continued name produced '$OUT'"
 fi
 
 echo ""
