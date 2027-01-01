@@ -496,7 +496,8 @@ else
 fi
 
 # exit with too many operands ends the shell for -c. A script file and standard input continue at
-# the next line. The expected output comes from Bash 5.3.20.
+# the next line. The expected output comes from Bash 5.3.20. The rows with a DEBUG, ERR, or USR1 trap
+# come from Bash 5.2.21, with the status 2 of Bash 5.3.20 in place of 1.
 check_abandoned_input() {
     printf '%s\n' "trap 'echo \"\$? \$A \$1 \${FUNCNAME[0]-none}\"' EXIT; A=0; set -- main" "$1" \
         'echo "next $?"' > "$TRAP_TMP/abandoned"
@@ -547,6 +548,17 @@ trap "echo no" RETURN; . ./too-many~1 0 main none
 (exit 1 2; echo no); echo "sub $?"~sub 1,next 0,0 0 main none~sub 1,next 0,0 0 main none
 v=$(exit 1 2; echo no); echo "<$v> $?"~<> 1,next 0,0 0 main none~<> 1,next 0,0 0 main none
 trap "echo trap; exit 1 2; echo no" EXIT; (exit 5)~next 5,trap~next 5,trap
+trap "trap - DEBUG; echo D; exit 1 2; echo no" DEBUG; echo no; echo no~D,1 0 main none~D,next 2,0 0 main none
+set -e; trap "trap - DEBUG; exit 1 2" DEBUG; false; echo no~1 0 main none
+trap "trap - DEBUG; exit 1 2" DEBUG; for i in 1 2; do echo no; done; echo no~1 0 main none
+trap "trap - DEBUG; exit 1 2" DEBUG; for ((i = 0; i < 2; i++)); do echo no; done; echo no~1 0 main none
+trap "trap - DEBUG; exit 1 2" DEBUG; case x in x) echo no ;; esac; echo no~1 0 main none
+trap "trap - DEBUG; exit 1 2" DEBUG; v=1; echo no~1 0 main none
+f() { trap "trap - DEBUG; exit 1 2" DEBUG; false; echo no; }; f; echo no~1 0 main none
+trap "echo D; exit 1 2" DEBUG; echo no~D,D~D,D,D
+trap "echo E; exit 1 2" ERR; false; echo no~E,1 0 main none~E,next 2,0 0 main none
+trap "exit 1 2; echo no" ERR; false; echo no~1 0 main none
+trap "echo T; exit 1 2; echo no" USR1; v=$(kill -USR1 $$); echo no; echo no~T,1 0 main none~T,next 2,0 0 main none
 EOF
 STATUS=0
 "$CJSH_PATH" --no-config -c 'trap "exit 1 2; echo no" EXIT; exit 5' > /dev/null 2>&1 || STATUS=$?

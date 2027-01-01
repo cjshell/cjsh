@@ -301,9 +301,8 @@ class ShellScriptInterpreter {
     int abandon_input();
     // Make commands run again after abandon_input. Return false if it did not stop them.
     bool resume_input();
-    bool input_abandoned() const {
-        return input_abandoned_;
-    }
+    // True from abandon_input until resume_input. No command starts in this state.
+    static bool input_abandoned();
     void clear_input_stop() {
         input_stop_depth = 0;
     }
@@ -630,7 +629,6 @@ class ShellScriptInterpreter {
     std::optional<int> interrupt_status_;  // the status of interrupt_evaluation
     bool compound_header_failed_ = false;
     bool list_abort_ = false;
-    bool input_abandoned_ = false;   // abandon_input stopped the commands
     bool arithmetic_abort_ = false;  // an arithmetic error set list_abort_
     static int block_depth();
 };

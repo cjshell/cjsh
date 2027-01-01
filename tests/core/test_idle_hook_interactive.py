@@ -280,6 +280,20 @@ def main() -> int:
             session.run_command(b"hook remove preexec preexec_probe")
             session.run_command(b"hook remove precmd precmd_probe")
 
+            # An exit with too many operands ends the hook, not the next command line.
+            session.run_command(b"trap 'echo ERR-TRAP' ERR")
+            session.run_command(b"exit_probe() { exit 1 2; }")
+            session.run_command(b"hook add precmd exit_probe")
+            session.run_command(b"true")
+            hook_start = session.run_command(b'echo "STATUS:$?"; false')
+            hook_output = normalize_terminal_output(bytes(session.output[hook_start:]))
+            if b"\nSTATUS:0\n" not in hook_output or b"\nERR-TRAP\n" not in hook_output:
+                raise AssertionError(
+                    f"an exit error in a precmd hook changed the next line: {hook_output!r}"
+                )
+            session.run_command(b"hook remove precmd exit_probe")
+            session.run_command(b"trap - ERR")
+
             session.run_command(
                 b"cursor_left_widget() { cjsh-widget action cursor-left; }"
             )

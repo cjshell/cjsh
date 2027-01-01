@@ -99,6 +99,7 @@ namespace {
 // distinguish fatal parameter expansion from an ordinary nonzero command result.
 // The interpreter runs only on the main thread, so plain statics avoid thread_local overhead.
 bool g_parameter_expansion_fatal_error = false;
+bool g_input_abandoned = false;
 // Level one runs a command from a script, a command string, or standard input.
 int g_block_depth = 0;
 
@@ -242,7 +243,7 @@ void ShellScriptInterpreter::clear_line_error() {
     g_parameter_expansion_fatal_error = false;
     list_abort_ = false;
     arithmetic_abort_ = false;
-    input_abandoned_ = false;
+    g_input_abandoned = false;
     interrupt_status_.reset();
     clear_input_stop();
 }
@@ -283,7 +284,7 @@ void ShellScriptInterpreter::interrupt_evaluation(int status) {
 
 // Run the ERR trap after a command that returned status. True when errexit ends the shell.
 bool ShellScriptInterpreter::failure_stops_shell(int status) {
-    if (status == 0 || interrupt_status_ || input_abandoned_) {
+    if (status == 0 || interrupt_status_ || g_input_abandoned) {
         return false;
     }
     // Bash skips the trap after an expansion error. After an arithmetic error it also
@@ -294,7 +295,7 @@ bool ShellScriptInterpreter::failure_stops_shell(int status) {
         if (!zsh_err_handled_ && !shell->errexit_suppressed()) {
             zsh_err_handled_ = trap_manager_execute_err_trap(status) &&
                                config::dialect_policy().execution.scoped_traps;
-            if (trap_manager_consume_interrupt()) {
+            if (trap_manager_consume_interrupt() || g_input_abandoned) {
                 return false;
             }
         }
@@ -309,8 +310,11 @@ bool ShellScriptInterpreter::run_debug_trap() {
     if (!trap_manager_has_active_debug_trap()) {
         return true;
     }
+    if (g_input_abandoned) {
+        return false;
+    }
     const int status = trap_manager_execute_debug_trap();
-    return !trap_manager_consume_interrupt() &&
+    return !trap_manager_consume_interrupt() && !g_input_abandoned &&
            (status == 0 || !shell->get_shell_option(ShellOption::Extdebug));
 }
 
@@ -410,6 +414,7 @@ void ShellScriptInterpreter::abandon_line() {
 }
 
 int ShellScriptInterpreter::abandon_input() {
+    g_input_abandoned = true;
     // An exit handler ends, but the shell keeps its exit status.
     if ((config::execute_command || SignalHandler::is_forked_child()) &&
         !shell->running_exit_handlers()) {
@@ -417,13 +422,11 @@ int ShellScriptInterpreter::abandon_input() {
         cjsh_env::set_exit_code(1);
         return 1;
     }
-    g_parameter_expansion_fatal_error = true;
-    input_abandoned_ = true;
     return 2;
 }
 
 bool ShellScriptInterpreter::resume_input() {
-    if (!input_abandoned_) {
+    if (!g_input_abandoned) {
         return false;
     }
     clear_line_error();
@@ -440,7 +443,11 @@ int ShellScriptInterpreter::block_depth() {
 }
 
 bool ShellScriptInterpreter::parameter_expansion_failed() {
-    return g_parameter_expansion_fatal_error;
+    return g_parameter_expansion_fatal_error || g_input_abandoned;
+}
+
+bool ShellScriptInterpreter::input_abandoned() {
+    return g_input_abandoned;
 }
 
 ShellScriptInterpreter::SyntaxError::SyntaxError(size_t line_num, const std::string& msg)
@@ -548,11 +555,11 @@ int ShellScriptInterpreter::execute_function_call(
     }
 
     // A hook, a widget, a completion function, or a trap at the prompt runs outside an input.
-    // An interrupt there ends with that function.
+    // An interrupt or an abandoned input there ends with that function.
     struct FunctionEvaluationScope {
         ShellScriptInterpreter& self;
         ~FunctionEvaluationScope() {
-            if (--self.evaluation_depth_ == 0 && self.interrupt_status_) {
+            if (--self.evaluation_depth_ == 0 && (self.interrupt_status_ || g_input_abandoned)) {
                 self.clear_line_error();
             }
         }
@@ -848,6 +855,9 @@ int ShellScriptInterpreter::dispatch_arguments(Command command) {
 int ShellScriptInterpreter::with_tree_command(size_t line, cjsh::FunctionRef<int()> action) {
     if (control_flow.pending()) {
         return control_flow.status();
+    }
+    if (g_input_abandoned) {
+        return 2;
     }
     struct DepthScope {
         DepthScope() {

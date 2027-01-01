@@ -222,6 +222,9 @@ int ShellScriptInterpreter::execute_tree_list(
             last_pipeline_line_ = pipeline_line + 1;
             if ((i == 0 || !config::dialect_policy().execution.scoped_traps) &&
                 !announce_pipeline(pipeline, source, terminator, pipeline_line)) {
+                if (input_abandoned()) {
+                    return 2;
+                }
                 continue;
             }
             zsh_err_handled_ = false;
@@ -1864,7 +1867,7 @@ int ShellScriptInterpreter::execute_source(const std::string& source, size_t fir
         }
         if (evaluation_depth_ == 1 && resume_input()) {
             status = set_last_status(2);
-            if (shell->running_exit_handlers()) {
+            if (trap_manager_action_running()) {
                 return status;
             }
         }

@@ -149,7 +149,8 @@ class RunningTrap {
     }
     ~RunningTrap() {
         // As in Bash, the trap stays off for the EXIT trap if its own action ended the shell.
-        flag_ = cjsh_env::exit_requested() &&
+        // An exit with too many operands does not count.
+        flag_ = cjsh_env::exit_requested() && !ShellScriptInterpreter::input_abandoned() &&
                 config::dialect_policy().execution.exit_disables_running_trap;
     }
     RunningTrap(const RunningTrap&) = delete;
