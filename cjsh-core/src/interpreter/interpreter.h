@@ -577,6 +577,7 @@ class ShellScriptInterpreter {
     const char* expanded_alias_source = nullptr;
     size_t eval_execution_depth = 0;
     size_t sourced_file_depth = 0;
+    size_t try_input_depth_ = 0;  // the eval and source levels that enclose a try list
     pid_t input_pid_ = 0;
     bool input_from_file_ = false;
     size_t input_line_ = 0;
@@ -619,7 +620,6 @@ class ShellScriptInterpreter {
     bool tree_status_exempt = false;
     bool zsh_err_handled_ = false;
     std::optional<bool> zsh_try_error_;
-    size_t try_input_depth_ = 0;           // the eval and source levels that enclose the try list
     std::optional<int> interrupt_status_;  // the status of interrupt_evaluation
     bool compound_header_failed_ = false;
     bool list_abort_ = false;
