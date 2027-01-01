@@ -214,6 +214,9 @@ class VariableManager {
     std::uint16_t attributes_behind(const std::string& name,
                                     const std::vector<HidingBinding>& bindings) const;
     void restore_hiding_bindings(const std::string& name, std::vector<HidingBinding> bindings);
+    // If the visible variable was a reference without a target, show the references again. They and
+    // the other variables also get their attributes back. Return false if nothing changed.
+    bool show_empty_namerefs(const std::string& name, std::vector<HidingBinding>& bindings);
     // Remove the global array that a command gave to a temporary scalar.
     void discard_global_arrays(const std::string& name);
     // Take out the array that a command gave to a prefix variable.
@@ -337,6 +340,8 @@ class VariableManager {
     bool declare_array_attribute(const std::string& name, bool associative, bool local_scope,
                                  bool force_global);
     bool set_nameref(const std::string& name, const std::string& target, bool force_global = false);
+    // True if NAME is a reference without a target. GLOBAL ignores locals.
+    bool is_empty_nameref(const std::string& name, bool global = false) const;
     bool is_valid_nameref_target(const std::string& name, const std::string& value) const;
     // False if a declaration assigns VALUE to a reference without a target, and VALUE cannot be a
     // target. A value that the declaration EVALUATES is a number. A global reference also ends.

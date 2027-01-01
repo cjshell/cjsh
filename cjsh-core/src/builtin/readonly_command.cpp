@@ -272,19 +272,10 @@ int readonly_command(const std::vector<std::string>& args) {
             target_name.pop_back();
         }
 
-        const auto new_value =
-            operand.has_assignment ? std::optional<std::string>(operand.value) : std::nullopt;
-        if (!cjsh_env::TemporaryEnvAssignmentScope::can_keep(target_name, new_value)) {
-            print_error({ErrorType::INVALID_ARGUMENT,
-                         "readonly",
-                         "invalid assignment target: " + target_name,
-                         {}});
-            if (new_value) {
-                return 1;
-            }
-            continue;
-        }
-        if (cjsh_env::TemporaryEnvAssignmentScope::keep(target_name, new_value, true)) {
+        if (cjsh_env::TemporaryEnvAssignmentScope::keep(
+                target_name,
+                operand.has_assignment ? std::optional<std::string>(operand.value) : std::nullopt,
+                true)) {
             continue;
         }
 

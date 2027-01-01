@@ -31,6 +31,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <cstdlib>
+#include <iterator>
 #include <optional>
 #include <string>
 #include <utility>
@@ -131,6 +132,36 @@ void VariableManager::restore_hiding_bindings(const std::string& name,
                 binding.attributes);
         restore(local ? local_display_stack[frame] : global_display, binding.display);
     }
+}
+
+bool VariableManager::show_empty_namerefs(const std::string& name,
+                                          std::vector<HidingBinding>& bindings) {
+    // The newest local is the last entry before the global.
+    auto visible = bindings.rbegin();
+    if (visible != bindings.rend() && visible->is_global() &&
+        std::next(visible) != bindings.rend()) {
+        ++visible;
+    }
+    if (visible == bindings.rend() || !visible->empty_nameref) {
+        return false;
+    }
+    std::vector<HidingBinding> shown;
+    for (auto& binding : bindings) {
+        HidingBinding entry;
+        entry.frame = binding.frame;
+        entry.empty_nameref = std::exchange(binding.empty_nameref, false);
+        entry.attributes = std::exchange(binding.attributes, std::nullopt);
+        entry.display = std::exchange(binding.display, std::nullopt);
+        shown.push_back(std::move(entry));
+    }
+    restore_hiding_bindings(name, std::move(shown));
+    bindings.erase(std::remove_if(bindings.begin(), bindings.end(),
+                                  [](const auto& binding) {
+                                      return !binding.scalar && !binding.indexed &&
+                                             !binding.associative;
+                                  }),
+                   bindings.end());
+    return true;
 }
 
 std::uint16_t VariableManager::take_global_attributes(const std::string& name) {

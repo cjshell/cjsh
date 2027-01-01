@@ -110,8 +110,9 @@ void TemporaryEnvAssignmentScope::local_created(const std::string& name, size_t 
     }
 }
 
-TemporaryEnvAssignmentScope::Backup* TemporaryEnvAssignmentScope::find_to_keep(
-    const std::string& name) {
+bool TemporaryEnvAssignmentScope::keep(const std::string& name,
+                                       const std::optional<std::string>& value,
+                                       bool make_readonly) {
     Backup* backup = active_ == nullptr ||
                              active_->profile_.policy.variables.scope_prefix_attributes ||
                              (active_->restores_exports_ && !active_->declares_) ||
@@ -119,44 +120,15 @@ TemporaryEnvAssignmentScope::Backup* TemporaryEnvAssignmentScope::find_to_keep(
                          ? nullptr
                          : active_->find(name);
     if (backup == nullptr) {
-        return nullptr;
-    }
-    const auto& variables = active_->shell_->get_interpreter()->get_variable_manager();
-    // The declaration changes the target of a reference, which has no prefix here. A local that
-    // eval declared hides the prefix variable.
-    return variables.is_nameref(name) || variables.is_local_variable(name) ? nullptr : backup;
-}
-
-bool TemporaryEnvAssignmentScope::Backup::hides_empty_nameref() const {
-    // The newest local is the last entry before the global.
-    for (auto binding = hiding.rbegin(); binding != hiding.rend(); ++binding) {
-        if (!binding->is_global()) {
-            return binding->empty_nameref;
-        }
-    }
-    return global ? global->nameref && global->nameref->empty()
-                  : !hiding.empty() && hiding.back().empty_nameref;
-}
-
-bool TemporaryEnvAssignmentScope::can_keep(const std::string& name,
-                                           const std::optional<std::string>& value) {
-    const Backup* backup = find_to_keep(name);
-    if (backup == nullptr || !backup->hides_empty_nameref()) {
-        return true;
-    }
-    return active_->shell_->get_interpreter()->get_variable_manager().is_valid_nameref_target(
-        name, value ? *value : get_shell_variable_value(name));
-}
-
-bool TemporaryEnvAssignmentScope::keep(const std::string& name,
-                                       const std::optional<std::string>& value,
-                                       bool make_readonly) {
-    Backup* backup = find_to_keep(name);
-    if (backup == nullptr) {
         return false;
     }
     auto& variables = active_->shell_->get_interpreter()->get_variable_manager();
-    backup->keeps_target_only = value && backup->hides_empty_nameref();
+    if (variables.is_nameref(name)) {
+        return false;  // The declaration changes the target, which has no prefix here.
+    }
+    if (variables.is_local_variable(name)) {
+        return false;  // A local that eval declared hides the prefix variable.
+    }
     if (backup->global && backup->hiding.empty() && !value) {
         // declare -g already gave the global its value, so add only the attributes.
         backup->global->exported = true;
@@ -218,9 +190,10 @@ void TemporaryEnvAssignmentScope::take_last_value(Backup& backup) const {
 
 void TemporaryEnvAssignmentScope::keep_after_restore(Backup& backup) const {
     auto& variables = shell_->get_interpreter()->get_variable_manager();
-    if (backup.keeps_target_only) {
-        (void)variables.assign_variable(backup.name, *backup.kept_value);
-        return;
+    if (variables.is_empty_nameref(backup.name) &&
+        !(backup.kept_value &&
+          variables.is_valid_nameref_target(backup.name, *backup.kept_value))) {
+        return;  // The command changed only the prefix variable.
     }
     variables.add_attributes(backup.name, backup.kept_attributes);
     if (backup.keeps_last_value && backup.unexported) {

@@ -270,8 +270,6 @@ class TemporaryEnvAssignmentScope {
     // assigned value. Return false if the prefix of the active builtin has no such name.
     static bool keep(const std::string& name, const std::optional<std::string>& value,
                      bool make_readonly);
-    // Return false if keep would give a name reference a first target that is not valid.
-    static bool can_keep(const std::string& name, const std::optional<std::string>& value);
     // declare -x and declare -r keep the prefix variable of eval or source after that command, with
     // its last value. Return false if the variable is not from such a prefix.
     static bool keep_from_command(const std::string& name, bool make_readonly);
@@ -328,10 +326,6 @@ class TemporaryEnvAssignmentScope {
         // The exports that locals of the callers hide. A write to the prefix must not reach them.
         std::vector<VariableManager::SavedExport> outer_exports;
         std::optional<std::string> kept_value;
-        // export and readonly with a value only set the first target of a name reference.
-        bool keeps_target_only = false;
-        // True if the variable that returns after the command is a reference without a target.
-        bool hides_empty_nameref() const;
         struct Result {
             std::string reference;
             std::optional<std::string> value;
@@ -409,7 +403,6 @@ class TemporaryEnvAssignmentScope {
 
    private:
     Backup* find(const std::string& name);
-    static Backup* find_to_keep(const std::string& name);
     // True for the prefix of the function that owns LOCAL_FRAME, and of a builtin in that function.
     bool reaches(size_t local_frame) const {
         return depth_ == local_frame + 1 || (depth_ == local_frame && calls_function_);

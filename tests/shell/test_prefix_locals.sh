@@ -538,24 +538,32 @@ declare -in V'
 check 'a prefix for declare -g and a reference' 'declare -n V; f() { declare -g V=W; echo "[$V]"; }; V=Q f; declare -p V' \
     '[Q]
 declare -n V="W"'
-check 'export of a prefix for a reference' 'declare -n V; V=Q command export V; declare -p V; printenv V' \
-    'declare -nx V="Q"
-Q'
 check 'export with a target and a prefix for a reference' 'declare -n V; V=Q command export V=R; declare -p V; printenv V' \
     'declare -n V="R"'
 check 'readonly with a target and a prefix for a reference' 'f() { local -n V; V=Q command readonly V=R; declare -p V; }; f' \
     'declare -n V="R"'
-check 'export of a prefix that is not a target' 'declare -n V; V=1x command export V; echo $?; declare -p V' \
-    '0
-declare -n V'
 check 'export with a value that is not a target' 'declare -n V; V=Q command export V=1x; echo $?; declare -p V' \
     '1
 declare -n V'
 check 'readonly with a value that is not a target' 'declare -n V; V=Q command readonly V=1x; echo $?; declare -p V' \
     '1
 declare -n V'
-check 'a local for a prefix of a reference' 'f() { local -n V; V=Q local V; declare -p V; }; f' \
-    'declare -x V="Q"'
+check 'export -n with a target and a prefix for a reference' 'declare -n V; V=Q command export -n V=R; echo $?; declare -p V' \
+    '0
+declare -n V="R"'
+check 'two operands for a reference with a prefix' 'declare -n V; V=Q command export V=R V; declare -p V' \
+    'declare -n V="R"'
+check 'declare -x in eval with a prefix that is not a target' 'declare -n V; V=1x command eval "declare -x V"; declare -p V' \
+    'declare -n V'
+check 'declare -r in eval with a prefix that is not a target' 'declare -n V; V=1x command eval "declare -r V"; V=W; declare -p V' \
+    'declare -n V="W"'
+check 'declare -x in eval with a prefix for a reference' 'declare -n V; V=Q command eval "declare -x V"; declare -p V' \
+    'declare -nx V="Q"'
+check 'declare -g with a value that is not a target behind a prefix' 'declare -n V; f() { declare -g V=1x; echo $?; }; V=Q f; echo "${V-unset}"; declare -p V' \
+    '1
+unset'
+check 'declare -gi behind a prefix for a reference' 'declare -n V; f() { declare -gi V=3; echo $?; }; V=Q f; declare -p V' \
+    '1'
 
 # Bash loses the written value in these cases. cjsh keeps it on purpose.
 check 'export keeps the value of a reference with its own prefix' 'declare -n V=W; W=1; V=2 command export V=3; declare -p W' \

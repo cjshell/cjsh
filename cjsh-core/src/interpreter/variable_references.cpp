@@ -248,6 +248,17 @@ std::string normalize_nameref_target(const std::string& target) {
 }
 }  // namespace
 
+bool VariableManager::is_empty_nameref(const std::string& name, bool global) const {
+    if (!config::dialect_policy().variables.namerefs) {
+        return false;
+    }
+    if (global) {
+        const auto it = global_nameref_variables.find(name);
+        return it != global_nameref_variables.end() && it->second.empty();
+    }
+    return is_nameref(name) && get_nameref_target(name).empty();
+}
+
 bool VariableManager::is_valid_nameref_target(const std::string& name,
                                               const std::string& value) const {
     const std::string target = normalize_nameref_target(value);
