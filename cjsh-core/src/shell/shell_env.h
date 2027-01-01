@@ -266,6 +266,8 @@ class TemporaryEnvAssignmentScope {
         std::optional<std::string> process_value;
         std::optional<std::string> shell_value;
         std::vector<VariableManager::HidingBinding> hiding;
+        // The exports that locals of the callers hide. A write to the prefix must not reach them.
+        std::vector<VariableManager::SavedExport> outer_exports;
         std::optional<std::string> kept_value;
         bool make_readonly = false;
         bool exported = false;
@@ -320,6 +322,8 @@ class TemporaryEnvAssignmentScope {
     Shell* shell_;
     bool mirror_process_env_ = true;
     const config::DialectProfile& profile_;
+    // The mode at the start of the scope. A function can change it.
+    bool restores_exports_ = false;
     std::vector<Backup> backups_;
     std::vector<VariableManager::TiedPrefix> tied_backups_;
     size_t depth_ = 0;

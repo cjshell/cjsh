@@ -191,6 +191,52 @@ int export_command(const std::vector<std::string>& args, Shell* shell) {
             name.pop_back();
         }
 
+        auto* interpreter = shell->get_interpreter();
+        if (!config::is_posix_mode() && interpreter != nullptr && is_valid_identifier(name) &&
+            interpreter->get_variable_manager().is_nameref(name)) {
+            auto& variables = interpreter->get_variable_manager();
+            if (variables.get_nameref_target(name).empty() && operand.has_assignment) {
+                // The first assignment to a nameref without a target sets the target.
+                if (!variables.assign_variable(name, operand.value, append)) {
+                    print_error({ErrorType::INVALID_ARGUMENT,
+                                 "export",
+                                 "invalid assignment target: " + name,
+                                 {}});
+                    all_successful = false;
+                }
+                continue;
+            }
+            bool circular = false;
+            std::string target = variables.resolve_nameref_reference(name, &circular);
+            if (circular) {
+                // Like Bash, only an assignment fails. The warning is already visible.
+                all_successful = all_successful && !operand.has_assignment;
+                continue;
+            }
+            if (target.find('[') != std::string::npos || target == name) {
+                // Like Bash, assign the array element, but report that export needs a variable.
+                try {
+                    if (operand.has_assignment &&
+                        !variables.assign_variable(target, operand.value, append)) {
+                        all_successful = false;
+                        continue;
+                    }
+                } catch (const InterpreterError& error) {
+                    // A bad subscript fails only this operand.
+                    if (error.kind != InterpreterError::Kind::ListAbort) {
+                        throw;
+                    }
+                    print_error({ErrorType::INVALID_ARGUMENT, "export", error.what(), {}});
+                    all_successful = false;
+                    continue;
+                }
+                print_error(
+                    {ErrorType::INVALID_ARGUMENT, "export", target + ": invalid identifier", {}});
+                continue;
+            }
+            name = std::move(target);
+        }
+
         bool is_readonly = false;
         // export RO without a value exports a readonly variable, as POSIX allows.
         const bool export_readonly =
@@ -203,23 +249,18 @@ int export_command(const std::vector<std::string>& args, Shell* shell) {
             continue;
         }
 
-        auto* interpreter = shell->get_interpreter();
         if (unexport_mode) {
             if (operand.has_assignment) {
-                std::string value = operand.value;
-                if (append) {
-                    std::string current = interpreter != nullptr
-                                              ? interpreter->get_variable_value(name)
-                                              : cjsh_env::get_shell_variable_value(name);
-                    current.append(value);
-                    value = std::move(current);
-                }
-                if (interpreter != nullptr &&
-                    (interpreter->is_local_variable(name) ||
-                     interpreter->get_variable_manager().parameter_tie(name))) {
-                    (void)interpreter->get_variable_manager().assign_variable(name, value, false);
+                if (interpreter != nullptr) {
+                    if (!interpreter->get_variable_manager().assign_variable(name, operand.value,
+                                                                             append)) {
+                        all_successful = false;
+                        continue;
+                    }
                 } else {
-                    env_vars[name] = value;
+                    env_vars[name] = append
+                                         ? cjsh_env::get_shell_variable_value(name) + operand.value
+                                         : operand.value;
                 }
             } else if (!cjsh_env::shell_variable_is_set(name)) {
                 if (const char* inherited = getenv(name.c_str()); inherited != nullptr) {
@@ -239,6 +280,16 @@ int export_command(const std::vector<std::string>& args, Shell* shell) {
                 false)) {
             continue;
         }
+        bool sets_value = operand.has_assignment;
+        if (sets_value && !config::is_posix_mode() && interpreter != nullptr) {
+            // Assign by the normal rules, and then export the value that the variable has.
+            if (!interpreter->get_variable_manager().assign_variable(name, operand.value, append)) {
+                all_successful = false;
+                continue;
+            }
+            cjsh_env::variable_changed(name);
+            sets_value = false;
+        }
         if (interpreter == nullptr || !interpreter->is_local_variable(name)) {
             cjsh_env::mark_exported(name);
         }
@@ -246,8 +297,7 @@ int export_command(const std::vector<std::string>& args, Shell* shell) {
             auto& variables = interpreter->get_variable_manager();
             const auto tie = variables.parameter_tie(name);
             if (tie && tie->scalar == name) {
-                if (operand.has_assignment &&
-                    !variables.assign_variable(name, operand.value, append)) {
+                if (sets_value && !variables.assign_variable(name, operand.value, append)) {
                     all_successful = false;
                     continue;
                 }
@@ -259,27 +309,21 @@ int export_command(const std::vector<std::string>& args, Shell* shell) {
             // The process environment holds scalars only.
             if (variables.is_indexed_array(name) || variables.is_associative_array(name)) {
                 interpreter->mark_local_as_exported(name);
-                if (operand.has_assignment) {
+                if (sets_value) {
                     (void)variables.assign_variable(name, operand.value, append);
                 }
                 continue;
             }
         }
-        if (!operand.has_assignment && !cjsh_env::shell_variable_is_set(name)) {
+        if (!sets_value && !cjsh_env::shell_variable_is_set(name)) {
             if (!config::is_posix_mode() && interpreter != nullptr) {
                 interpreter->get_variable_manager().declare_global_unset(name);
             }
             continue;
         }
-        if (operand.has_assignment) {
-            std::string value = operand.value;
-            if (append) {
-                std::string current = interpreter != nullptr
-                                          ? interpreter->get_variable_value(name)
-                                          : cjsh_env::get_shell_variable_value(name);
-                current.append(value);
-                value = std::move(current);
-            }
+        if (sets_value) {
+            // Only POSIX mode gets here, and it has no += operand.
+            const std::string& value = operand.value;
             if (interpreter != nullptr && interpreter->is_local_variable(name)) {
                 (void)interpreter->get_variable_manager().assign_variable(name, value, false);
                 interpreter->mark_local_as_exported(name);

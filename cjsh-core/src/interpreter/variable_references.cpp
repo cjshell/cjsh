@@ -154,7 +154,9 @@ void VariableManager::restore_saved_exports(const std::string& name,
                                             std::vector<SavedExport> exports) {
     for (auto it = exports.rbegin(); it != exports.rend(); ++it) {
         auto& saved = saved_env_stack[it->frame];
-        (void)saved.emplace(saved.begin() + static_cast<std::ptrdiff_t>(it->index), name,
+        // Another name can have left the frame since then.
+        const size_t index = std::min(it->index, saved.size());
+        (void)saved.emplace(saved.begin() + static_cast<std::ptrdiff_t>(index), name,
                             std::move(it->value));
     }
 }

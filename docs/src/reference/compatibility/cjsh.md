@@ -285,6 +285,7 @@ A tilde that follows an expansion stays a tilde, also when the expansion gives n
 The native dialect ends a tilde prefix at an escaped slash, so `~\/x` is a path below the home directory.
 
 `export`, `readonly`, `local`, `declare`, and `typeset` expand each `NAME=value` operand as an assignment.
+In non-POSIX modes, `export NAME=value` applies the attributes of the variable. If `NAME` is a nameref, `export` assigns and exports its target.
 The value gets no field splitting and no pathname expansion, and a tilde expands after the `=` and after each colon.
 `alias` expands its `NAME=value` operands in the same way.
 `command` keeps these rules for the utility that it runs.
@@ -419,6 +420,7 @@ scalar. Use `declare -gx NAME` to export the global without changing its value o
 `declare -g` also ignores a local nameref with the same name, and follows a global nameref.
 A prefix assignment such as `NAME=value function` is also local to the function.
 `declare -g` changes the global behind it, and the function keeps the prefix value.
+When the function returns, the old variable returns with its own export and readonly attributes.
 An element such as `declare -g 'NAME[1]=value'` follows the same rule. Bash 5.2 changes the visible variable instead.
 A bare `local NAME` hides the global from the function, but child processes still
 see the nearest exported value. An exported local with an assigned value, even
