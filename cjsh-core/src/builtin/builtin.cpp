@@ -714,7 +714,7 @@ std::optional<int> Built_ins::try_builtin_command(const std::vector<std::string>
         }
         const BuiltinScope builtin_scope(special, operand);
         const CommandPrefixScope prefix_scope((entry->flags & kFlagPosixSpecial) != 0 && !special);
-        const int status = entry->handler(*this, args);
+        const int status = builtin_help_status(entry->handler(*this, args));
         // eval and dot return ordinary command statuses as well as their own
         // errors. Their errors are marked at the point of detection.
         // trap reports a bad condition and continues, as Bash and yash do.

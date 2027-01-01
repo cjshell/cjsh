@@ -204,6 +204,11 @@ struct DialectProfile {
     FunctionExport (*encode_function)(const std::string&,
                                       const std::string&) = encode_shell_function;
     const BuiltinTable* builtins = nullptr;
+    // If present, --help prints the usage with status 2 wherever a builtin reads an option.
+    // The result lists the options that can come first. A ':' marks a required value, and a ';'
+    // marks an optional value. A leading '+' permits options that start with '+'.
+    // An empty optional means that the builtin does not accept --help.
+    std::optional<std::string_view> (*help_options)(std::string_view name) = nullptr;
     // If present, OPTIND assignments reposition the cursor for the current argument list.
     size_t (*parse_optind)(std::string_view, bool restoring) = nullptr;
     const DialectOptions* options = nullptr;

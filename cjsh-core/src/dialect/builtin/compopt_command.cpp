@@ -64,11 +64,6 @@ void print_compopt_line(const std::vector<std::string>& options, const std::stri
 }  // namespace
 
 int compopt_command(const std::vector<std::string>& args, Shell*) {
-    if (builtin_handle_help(args, {"Usage: compopt [-o|+o option] [-DEI] [name ...]",
-                                   "Modify or display completion options."})) {
-        return 0;
-    }
-
     std::vector<std::pair<bool, std::string>> changes;
     bool default_flag = false;
     bool empty_flag = false;
@@ -78,6 +73,11 @@ int compopt_command(const std::vector<std::string>& args, Shell*) {
     size_t i = 1;
     while (i < args.size()) {
         const std::string& arg = args[i];
+        if (arg == "--help" &&
+            builtin_handle_help(args, {"Usage: compopt [-o|+o option] [-DEI] [name ...]",
+                                       "Modify or display completion options."})) {
+            return 0;
+        }
         if (arg == "--") {
             ++i;
             while (i < args.size()) {
