@@ -221,15 +221,15 @@ run_expect_output "quoted extglob alternatives stay literal across wildcard path
 rm -rf "$EXTGLOB_DIR"
 
 run_expect_output "coproc provides two-way descriptors and a waitable pid" \
-    'coproc { read line; echo "$line"; }; echo ping >&${COPROC[1]}; read -u ${COPROC[0]} reply; wait $COPROC_PID; printf "%s|%s" "$reply" "$?"' \
+    'coproc { read line; echo "$line"; }; pid=$COPROC_PID; echo ping >&${COPROC[1]}; read -u ${COPROC[0]} reply; wait $pid; printf "%s|%s" "$reply" "$?"' \
     'ping|0'
 
 run_expect_output "named compound coprocesses publish named descriptors" \
-    'coproc WORKER { while read line; do echo reply:$line; break; done; }; echo ping >&${WORKER[1]}; read -u ${WORKER[0]} reply; wait $WORKER_PID; printf "%s|%s" "$reply" "$?"' \
+    'coproc WORKER { while read line; do echo reply:$line; break; done; }; pid=$WORKER_PID; echo ping >&${WORKER[1]}; read -u ${WORKER[0]} reply; wait $pid; printf "%s|%s" "$reply" "$?"' \
     'reply:ping|0'
 
 run_expect_output "named coprocesses execute nested conditional commands" \
-    'coproc WORKER { read line; if [ "$line" = ping ]; then printf "reply:%s\n" "$line"; else exit 7; fi; }; echo ping >&${WORKER[1]}; read -u ${WORKER[0]} reply; wait "$WORKER_PID"; printf "%s|%s" "$reply" "$?"' \
+    'coproc WORKER { read line; if [ "$line" = ping ]; then printf "reply:%s\n" "$line"; else exit 7; fi; }; pid=$WORKER_PID; echo ping >&${WORKER[1]}; read -u ${WORKER[0]} reply; wait "$pid"; printf "%s|%s" "$reply" "$?"' \
     'reply:ping|0'
 
 run_expect_output "a simple coprocess returns input and retains its exit status" \
@@ -242,22 +242,100 @@ printf '%s|%s' \"\$reply\" \"\$?\"" \
     'response:ping|7'
 
 run_expect_output "the coproc builtin preserves argument boundaries" \
-    '"coproc" printf "<%s>\n" "two words"; read -r -u "${COPROC[0]}" reply; wait "$COPROC_PID"; printf "%s|%s" "$reply" "$?"' \
+    '"coproc" printf "<%s>\n" "two words"; pid=$COPROC_PID; read -r -u "${COPROC[0]}" reply; wait "$pid"; printf "%s|%s" "$reply" "$?"' \
     '<two words>|0'
 
 run_expect_output "a replacement coprocess closes the previous descriptor" \
     'coproc { echo first; }
 old_read=${COPROC[0]}
 old_write=${COPROC[1]}
+pid=$COPROC_PID
 read -r -u "$old_read" first
-wait "$COPROC_PID"
+wait "$pid"
 coproc { echo second; }
+pid=$COPROC_PID
 read -r -u "${COPROC[0]}" second
-wait "$COPROC_PID"
+wait "$pid"
 if [ -d /dev/fd ] && [ ! -e "/dev/fd/$old_read" ] && [ ! -e "/dev/fd/$old_write" ]; then
     printf "%s|%s" "$first" "$second"
 fi' \
     'first|second'
+
+# The shell removes the variables and descriptors of a coprocess that ended.
+COPROC_END='ended() { i=0; until [ -z "${!1+set}" ] || [ $((i += 1)) -gt 200 ]; do sleep 0.01; done; }
+    show() { echo "${COPROC[@]-unset} ${COPROC_PID-unset}"; }'
+expect_coproc_end() {
+    local dialect
+    for dialect in cjsh bash; do
+        if OUT=$("$CJSH_PATH" --no-config --dialect "$dialect" -c "$COPROC_END
+            $2" 2>&1) && [ "$OUT" = "$3" ]; then
+            pass_test "$1 ($dialect)"
+        else
+            fail_test "$1 ($dialect) produced '$OUT'"
+        fi
+    done
+}
+expect_coproc_end "a coprocess that ended has no variables" \
+    'coproc { :; }; pid=$COPROC_PID; wait $pid; echo $?; ended COPROC_PID; show' '0
+unset unset'
+expect_coproc_end "a named coprocess that ended has no variables" \
+    'coproc C { exit 3; }; wait $!; echo $?; ended C_PID; echo "${C[@]-unset} ${C_PID-unset}"' '3
+unset unset'
+expect_coproc_end "a coprocess that runs keeps its variables" \
+    'coproc cat; sleep 0.1; echo "${#COPROC[@]} ${COPROC_PID:+set}"' '2 set'
+expect_coproc_end "the shell closes the descriptors of a coprocess that ended" \
+    'coproc { :; }; r=${COPROC[0]} w=${COPROC[1]}; ended COPROC_PID
+     { : <&$r; } 2>/dev/null || echo closed; { : >&$w; } 2>/dev/null || echo closed' 'closed
+closed'
+expect_coproc_end "a descriptor that the script uses again stays open" \
+    'coproc { read -r x; }; pid=$COPROC_PID r=${COPROC[0]} w=${COPROC[1]}
+     eval "exec $r<&-; exec $r<<<kept"; echo >&$w; ended COPROC_PID; read -r x <&$r; echo $x' 'kept'
+expect_coproc_end "a second coprocess works after the first one ends" \
+    'coproc { :; }; ended COPROC_PID; coproc { read -r x; echo "got $x"; read -r x; }
+     echo hi >&${COPROC[1]}; read -r x <&${COPROC[0]}; echo "$x"; echo >&${COPROC[1]}; ended COPROC_PID; show' \
+    'got hi
+unset unset'
+expect_coproc_end "the end of a replaced coprocess removes only its own variables" \
+    'coproc A { sleep 0.1; }; coproc B { cat; }; ended A_PID; echo "${A[@]-unset} ${B_PID:+set}"' 'unset set'
+expect_coproc_end "a local variable does not keep the variables of a coprocess" \
+    'f() { local COPROC_PID=mine; wait $!; sleep 0.05; :; }; coproc { :; }; f; show' 'unset unset'
+expect_coproc_end "a readonly attribute does not keep the variables of a coprocess" \
+    'coproc { read -r x; }; readonly COPROC_PID; echo >&${COPROC[1]}; ended COPROC_PID; show' 'unset unset'
+expect_coproc_end "a readonly variable of the script stays after the coprocess ends" \
+    'readonly RO=keep RP_PID=keep; exec 2>/dev/null; coproc RO { :; }; ended RO_PID; coproc RP { :; }
+     wait $!; sleep 0.05; :; echo "$RO $RP_PID"' 'keep keep'
+expect_coproc_end "a copy of a descriptor stays open after the coprocess ends" \
+    'coproc { read -r x; echo "got $x"; }
+     exec 3<&"${COPROC[0]}" 4<&"${COPROC[0]}" 5<&"${COPROC[0]}" 6>&"${COPROC[1]}"; echo hi >&6
+     wait $!; sleep 0.05; :; read -r x <&5; echo "$x"; ended COPROC_PID; show' 'got hi
+unset unset'
+for subshell in '( %s )' ': | { %s; }' 'echo "$(%s)"'; do
+    expect_coproc_end "a coprocess ends in a subshell: $subshell" \
+        "$(printf "$subshell" 'coproc { exit 3; }; ended COPROC_PID; show; wait $!; echo $?')" 'unset unset
+3'
+done
+expect_coproc_end "unset variables and a subshell leave the coprocess alone" \
+    'coproc cat; (sleep 0.1; :); unset COPROC_PID; echo hi >&${COPROC[1]}; read -r x <&${COPROC[0]}; echo $x' 'hi'
+
+OUT=$("$CJSH_PATH" --no-config -c 'coproc { (sleep 0.2; echo late) & }; r=${COPROC[0]}; wait $!; :
+    read -r x <&"$r"; echo "$x"' 2>&1)
+if [ "$OUT" = late ]; then
+    pass_test "native mode reads the output that a child of the coprocess writes later"
+else
+    fail_test "native mode lost the output of a child of the coprocess (got '$OUT')"
+fi
+UNREAD='coproc { echo first; echo second; }; wait $!; sleep 0.05; :
+    while read -r x <&"${COPROC[0]-9}"; do echo "$x"; done 2>/dev/null; echo "${COPROC_PID-unset}"'
+for row in 'cjsh~first
+second
+unset' 'bash~unset'; do
+    OUT=$("$CJSH_PATH" --no-config --dialect "${row%%~*}" -c "$UNREAD" 2>&1)
+    if [ "$OUT" = "${row#*~}" ]; then
+        pass_test "unread output of a coprocess that ended (${row%%~*})"
+    else
+        fail_test "unread output of a coprocess that ended (${row%%~*}) produced '$OUT'"
+    fi
+done
 
 while IFS='|' read -r script expected_status diagnostic; do
     status=0
