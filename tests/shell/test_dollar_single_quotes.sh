@@ -63,6 +63,41 @@ for dialect in "" --posix; do
     check "$label: control backslash followed by text" "$(printf '\034a')" "printf '%s' \$'\\c\\\\a'" $dialect
     check "$label: double quotes stay literal" "\$'x'" "printf '%s' \"\$'x'\"" $dialect
 done
+# In "${name-word}", native and Bash modes decode $'...' in the word. GNU Bash 5.2 gave
+# each expected result. Its POSIX mode and Dash keep the text, so POSIX mode does too.
+operands=$(cat <<'END'
+w=1
+printf '[%s]' "${u-$'a\tb'}" "${u:-$'a\tb'}" "${w+$'\x41'}" "${w:+$'\x41'}"
+printf '[%s]' "${v=$'x\ny'}" "${v2:=$'x\ny'}" "$v" "$v2"
+printf '[%s]' "${u:-a$'\x41'b"c"$'\x42'}" "${u:-${t:-$'\x41'}}" ${q:-$'a\tb'} "${u:-$'a  b'}"
+printf '[%s]' "${z[@]:-$'\x41'}" "${u:-$(echo "${t:-$'\x42'}")}"
+x="${u:-$'a\tb'}"; printf '[%s]' "$x"
+f() { printf '[%s]' "${u:-$'f\tg'}"; }; eval "$(declare -f f)"; f
+END
+)
+decoded="[a${tab}b][a${tab}b][A][A][x
+y][x
+y][x
+y][x
+y][aAbcB][A][a${tab}b][a  b][A][B][a${tab}b][f${tab}g]"
+literal=$(cat <<'END'
+printf '[%s]' "$'x'" "${u:-"$'q'"}" "${u:-\$'x'}" "${u:-'$'x''}"
+cat <<E
+${u:-$'x'} ${u:-"${t:-$'y'}"} $(printf '%s' "${u:-$'z'}")
+E
+END
+)
+kept="[\$'x'][\$'q'][\$'x']['\$'x'']\$'x' \$'y' z"
+for dialect in cjsh bash; do
+    check "$dialect: quoted parameter operands" "$decoded" "$operands" --dialect "$dialect"
+    check "$dialect: syntax check of quoted parameter operands" "" "$operands" --dialect "$dialect" -n
+    check "$dialect: literal text in quotes and here-documents" "$kept" "$literal" --dialect "$dialect"
+done
+check "bash: a word list keeps the quoted operand" "\$'x'" "compgen -W '\"\${u:-\$'\\''x'\\''}\"'" --dialect bash
+for dialect in posix zsh; do
+    check "$dialect: quoted parameter operands stay literal" "\$'x'/\$'y'" \
+        "printf '%s/%s' \"\${u:-\$'x'}\" \"\${v=\$'y'}\"" --dialect "$dialect"
+done
 check "native: suffix patterns in array assignments and subscripts" a \
     "x=abc; arr=(\"\${x%\$'b'*}\"); other=(abc); printf '%s' \"\${other[0]%\$'b'*}\"; [ \"\${arr[0]}\" = a ] || echo failed"
 for dialect in "" --posix; do

@@ -476,6 +476,7 @@ void Parser::append_literal(Word& word, size_t begin, size_t end) {
 }
 
 Word Parser::here_document_word() {
+    decode_quoted_operands_ = false;
     Word word;
     word.span = {pos_, source_.size()};
     while (pos_ < source_.size()) {
@@ -507,6 +508,7 @@ Word Parser::here_document_word() {
 
 std::vector<Word> Parser::word_list(std::string_view delimiters) {
     join_names_ = false;
+    decode_quoted_operands_ = false;
     std::vector<Word> words;
     Word word;
     const auto finish_word = [&] {
@@ -555,6 +557,7 @@ std::vector<Word> Parser::word_list(std::string_view delimiters) {
 }
 
 std::vector<WordPart> Parser::prompt_expansions() {
+    decode_quoted_operands_ = false;
     std::vector<WordPart> parts;
     while ((pos_ = source_.find_first_of("$\\", pos_)) != std::string_view::npos) {
         if (source_[pos_] == '\\') {
@@ -1391,6 +1394,14 @@ WordPart Parser::scan_braced_parameter(size_t begin, size_t body, bool in_double
             }
         } else if (ch == '\'') {
             ++pos_;
+        } else if (const size_t quote = skip_continuations(pos_ + 1);
+                   ch == '$' && quoted_value && decode_quoted_operands_ &&
+                   rules_.dollar_quotes_in_quoted_operand && source_.substr(quote, 1) == "'") {
+            const size_t dollar = std::exchange(pos_, quote);
+            auto quoted = scan_single_quoted(dollar, WordPartKind::DollarSingleQuoted);
+            if (!discard_ast_) {
+                parts.push_back(std::move(quoted));
+            }
         } else {
             scan_nested_construct(parts, quoted_value);
         }
@@ -1572,6 +1583,8 @@ WordPart Parser::scan_nested_list(size_t begin, size_t body_begin, WordPartKind 
     // A ) closes this body, so a } is not the end of a ${ list; } substitution here.
     const RestoreFlag restore_nofork{nofork_body_, std::exchange(nofork_body_, false)};
     const RestoreFlag restore_names{join_names_, std::exchange(join_names_, true)};
+    const RestoreFlag restore_operands{decode_quoted_operands_,
+                                       std::exchange(decode_quoted_operands_, true)};
     // A newline inside the substitution reads only the here-documents that
     // start inside it. The body of an earlier here-document on the enclosing
     // line starts after the line that ends the enclosing command.
@@ -1628,6 +1641,8 @@ WordPart Parser::scan_nofork_substitution(size_t begin, size_t body_begin, bool 
     const bool in_double_bracket = std::exchange(in_double_bracket_, false);
     const RestoreFlag restore_nofork{nofork_body_, std::exchange(nofork_body_, true)};
     const RestoreFlag restore_names{join_names_, std::exchange(join_names_, true)};
+    const RestoreFlag restore_operands{decode_quoted_operands_,
+                                       std::exchange(decode_quoted_operands_, true)};
     const RestoreFlag restore_reserved{reserved_ok_, std::exchange(reserved_ok_, true)};
     auto enclosing = std::exchange(pending_here_documents_, {});
     const size_t regions = scan_ != nullptr ? scan_->regions.size() : 0;
@@ -1954,46 +1969,6 @@ bool Parser::scan_tokens(std::vector<ScanToken>* tokens, bool substitution) {
         if (tokens != nullptr) {
             tokens->push_back(scanned);
         }
-    }
-}
-
-WordScan Parser::scan(std::string_view source, const GrammarRules& rules, bool keep_tokens) {
-    WordScan result;
-    if (keep_tokens) {
-        result.tokens.reserve(std::min<size_t>(source.size() / 4 + 4, 256));
-    }
-    try {
-        Parser parser(source, rules);
-        parser.scan_ = &result;
-        parser.scan_tokens(keep_tokens ? &result.tokens : nullptr, false);
-    } catch (const SyntaxError&) {
-        result.complete = false;  // For example, the input nests too deeply.
-    }
-    sort_regions(result.regions);
-    return result;
-}
-
-std::vector<Region> Parser::scan_here_document(std::string_view body, const GrammarRules& rules) {
-    WordScan result;
-    try {
-        Parser parser(body, rules);
-        parser.scan_ = &result;
-        (void)parser.here_document_word();
-    } catch (const SyntaxError&) {
-        // The regions before the error stay.
-    }
-    sort_regions(result.regions);
-    return std::move(result.regions);
-}
-
-// The lexer records a region when the region ends, so inner regions come first.
-void Parser::sort_regions(std::vector<Region>& regions) {
-    const auto region_order = [](const Region& left, const Region& right) {
-        return left.span.begin != right.span.begin ? left.span.begin < right.span.begin
-                                                   : left.span.end > right.span.end;
-    };
-    if (!std::is_sorted(regions.begin(), regions.end(), region_order)) {
-        std::stable_sort(regions.begin(), regions.end(), region_order);
     }
 }
 

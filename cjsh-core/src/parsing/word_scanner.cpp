@@ -191,4 +191,44 @@ std::vector<std::string> split_words(std::string_view text, bool remove_quotes) 
     return words;
 }
 
+WordScan Parser::scan(std::string_view source, const GrammarRules& rules, bool keep_tokens) {
+    WordScan result;
+    if (keep_tokens) {
+        result.tokens.reserve(std::min<size_t>(source.size() / 4 + 4, 256));
+    }
+    try {
+        Parser parser(source, rules);
+        parser.scan_ = &result;
+        parser.scan_tokens(keep_tokens ? &result.tokens : nullptr, false);
+    } catch (const SyntaxError&) {
+        result.complete = false;  // For example, the input nests too deeply.
+    }
+    sort_regions(result.regions);
+    return result;
+}
+
+std::vector<Region> Parser::scan_here_document(std::string_view body, const GrammarRules& rules) {
+    WordScan result;
+    try {
+        Parser parser(body, rules);
+        parser.scan_ = &result;
+        (void)parser.here_document_word();
+    } catch (const SyntaxError&) {
+        // The regions before the error stay.
+    }
+    sort_regions(result.regions);
+    return std::move(result.regions);
+}
+
+// The lexer records a region when the region ends, so inner regions come first.
+void Parser::sort_regions(std::vector<Region>& regions) {
+    const auto region_order = [](const Region& left, const Region& right) {
+        return left.span.begin != right.span.begin ? left.span.begin < right.span.begin
+                                                   : left.span.end > right.span.end;
+    };
+    if (!std::is_sorted(regions.begin(), regions.end(), region_order)) {
+        std::stable_sort(regions.begin(), regions.end(), region_order);
+    }
+}
+
 }  // namespace syntax
