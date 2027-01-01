@@ -52,7 +52,7 @@ TemporaryEnvAssignmentScope::Backup* TemporaryEnvAssignmentScope::find_visible(
     for (auto* scope = active_; scope != nullptr; scope = scope->outer_) {
         // A local of the function that the command calls takes the place of the prefix variable.
         // This is also true for a local that eval declares.
-        if (local_frame && scope->depth_ != *local_frame && scope->depth_ != *local_frame + 1) {
+        if (local_frame && !scope->reaches(*local_frame)) {
             continue;
         }
         if (Backup* backup = scope->find(name)) {
@@ -103,7 +103,7 @@ void TemporaryEnvAssignmentScope::local_created(const std::string& name, size_t 
     bool has_inner = false;
     for (auto* scope = active_; scope != nullptr && scope->depth_ >= local_frame;
          scope = scope->outer_) {
-        if (Backup* backup = scope->find(name)) {
+        if (Backup* backup = scope->reaches(local_frame) ? scope->find(name) : nullptr) {
             backup->behind_local = has_inner;
             has_inner = true;
         }
@@ -124,6 +124,9 @@ bool TemporaryEnvAssignmentScope::keep(const std::string& name,
     auto& variables = active_->shell_->get_interpreter()->get_variable_manager();
     if (variables.is_nameref(name)) {
         return false;  // The declaration changes the target, which has no prefix here.
+    }
+    if (variables.is_local_variable(name)) {
+        return false;  // A local that eval declared hides the prefix variable.
     }
     if (backup->global && backup->hiding.empty() && !value) {
         // declare -g already gave the global its value, so add only the attributes.

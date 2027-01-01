@@ -1203,6 +1203,78 @@ else
     fail_test "the list of exports in native mode (got '$OUT')"
 fi
 
+# A prefix of eval is an outer value for a function that eval runs.
+for mode in cjsh bash; do
+    OUT=$("$CJSH_PATH" --no-config --dialect "$mode" -c '
+k() { /bin/sh -c "echo \${A-unset}"; }
+f() { local A=3; export -n A; k; }
+A=5 command eval f
+export A=0
+A=5 command eval f
+g() { A=6 command eval f; k; }; A=5 g
+A=6 command eval "A=5 f"; A=6 command eval "B=5 f"
+h() { A=7 command declare -x A=3; export -n A; k; }; A=5 command eval h
+' 2>&1)
+    EXPECTED='5
+5
+6
+5
+6
+6
+5'
+    if [ "$OUT" = "$EXPECTED" ]; then
+        pass_test "export -n in a function that eval runs ($mode)"
+    else
+        fail_test "export -n in a function that eval runs ($mode, got '$OUT')"
+    fi
+done
+
+# A local array behind a prefix does not change the outer declaration.
+for mode in cjsh bash; do
+    OUT=$("$CJSH_PATH" --no-config --dialect "$mode" -c '
+export A
+f() { A=9; local A=(3); }; A=5 f; declare -p A
+f() { local -r A=(3 4); }; A=5 command eval "f; declare -x A"; declare -p A
+' 2>&1)
+    EXPECTED='declare -x A
+declare -x A="5"'
+    if [ "$OUT" = "$EXPECTED" ]; then
+        pass_test "a local array behind a prefix ($mode)"
+    else
+        fail_test "a local array behind a prefix ($mode, got '$OUT')"
+    fi
+done
+
+# export and readonly change a local that eval declares, not the prefix of eval.
+for mode in cjsh bash; do
+    OUT=$("$CJSH_PATH" --no-config --dialect "$mode" -c '
+k() { /bin/sh -c "echo \${A-unset}"; }
+for action in "readonly A" "export A" "readonly A=9" "export A=9" "declare -x A"; do
+    f() { A=x command eval "local A=3; $action; echo \$A; k"; }; f; echo "${A-unset}"
+done
+' 2>&1)
+    EXPECTED='3
+3
+unset
+3
+3
+unset
+9
+9
+unset
+9
+9
+unset
+3
+3
+unset'
+    if [ "$OUT" = "$EXPECTED" ]; then
+        pass_test "export of a local that eval declares ($mode)"
+    else
+        fail_test "export of a local that eval declares ($mode, got '$OUT')"
+    fi
+done
+
 echo ""
 echo "Local Variable Scoping Tests Summary:"
 echo "Passed: $TESTS_PASSED"

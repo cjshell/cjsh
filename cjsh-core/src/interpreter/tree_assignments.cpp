@@ -787,13 +787,13 @@ void ShellScriptInterpreter::assign_declaration_array(const std::string& utility
                                     !config::dialect_policy().variables.typeset_attributes;
         const auto is_readonly = [&] {
             // declare -g does not change a readonly local or prefix variable of the same name.
-            if (const HiddenGlobal hidden(name); changes_global && hidden.exists()) {
+            if (!changes_global) {
+                return readonly_manager_is(name);
+            }
+            if (const HiddenGlobal hidden(name); hidden.exists()) {
                 return hidden.is_readonly();
             }
-            std::optional<VariableManager::GlobalReadonly> global_readonly;
-            if (changes_global) {
-                global_readonly.emplace(variable_manager, name);
-            }
+            const VariableManager::GlobalReadonly global_readonly(variable_manager, name);
             return readonly_manager_is(name);
         };
         if (is_readonly() && !shadows_module) {

@@ -1062,10 +1062,12 @@ int Exec::execute_pipeline(const std::vector<Command>& input_commands) {
             if (requires_fork(cmd)) {
                 bool action_invoked = false;
                 TemporaryEnvAssignmentScope temp_scope(shell.get(), env_assignments);
+                temp_scope.calls_function();
                 function_exit = run_with_command_redirections(cmd, invoke_function, cmd.args[0],
                                                               false, &action_invoked);
             } else {
                 TemporaryEnvAssignmentScope temp_scope(shell.get(), env_assignments);
+                temp_scope.calls_function();
                 function_exit = invoke_function();
             }
             set_last_pipeline_statuses({function_exit});

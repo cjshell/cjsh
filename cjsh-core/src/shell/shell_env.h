@@ -274,6 +274,10 @@ class TemporaryEnvAssignmentScope {
     // COMMAND runs with this prefix. printf -v, let, getopts and wait -p write their results to the
     // prefix variable, and also to the variable behind it.
     void keep_results_of(const std::vector<std::string>& command);
+    // The prefix belongs to a function call, so a local of the function can take its place.
+    void calls_function() {
+        calls_function_ = true;
+    }
     // Record a result for the variable behind the prefix. Without VALUE, the command unset it.
     static void record_result(const std::string& reference, std::optional<std::string> value,
                               std::optional<std::string> number = std::nullopt);
@@ -361,6 +365,10 @@ class TemporaryEnvAssignmentScope {
 
    private:
     Backup* find(const std::string& name);
+    // True for the prefix of the function that owns LOCAL_FRAME, and of a builtin in that function.
+    bool reaches(size_t local_frame) const {
+        return depth_ == local_frame + 1 || (depth_ == local_frame && calls_function_);
+    }
     static Backup* find_visible(const std::string& name,
                                 std::optional<size_t> local_frame = std::nullopt);
     static Backup* find_result(const std::string& reference);
@@ -376,6 +384,7 @@ class TemporaryEnvAssignmentScope {
     // The mode at the start of the scope. A function can change it.
     bool restores_exports_ = false;
     bool keeps_results_ = false;
+    bool calls_function_ = false;
     std::vector<Backup> backups_;
     std::vector<VariableManager::TiedPrefix> tied_backups_;
     size_t depth_ = 0;
