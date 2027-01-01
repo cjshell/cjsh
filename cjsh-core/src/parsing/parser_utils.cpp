@@ -28,6 +28,7 @@
 
 #include "parser_utils.h"
 #include "dialect_builtins.h"
+#include "grammar_rules.h"
 #include "interpreter_error.h"
 #include "quote_state.h"
 #include "shell_dialect.h"
@@ -937,7 +938,8 @@ size_t find_matching_delimiter(const std::string& text, size_t start_pos, char o
                 continue;
             }
             if (top == 2 && c == ';' && i + 1 < source.size() &&
-                (source[i + 1] == ';' || source[i + 1] == '&' || source[i + 1] == '|')) {
+                (source[i + 1] == ';' || source[i + 1] == '&' ||
+                 (source[i + 1] == '|' && syntax::current_grammar_rules().zsh_groups))) {
                 cases.back() = 1;
                 ++i;
                 continue;

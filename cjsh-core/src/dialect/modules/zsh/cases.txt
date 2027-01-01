@@ -80,6 +80,13 @@ c1
 rejected
 g0
 g1
+=== Keep an alias out of the patterns after ;|
+setopt aliases
+alias b='zzz' hit='print hit'
+eval 'case b in b) hit ;| b) hit ;; zzz) print wrong ;; esac'
+--- 0
+hit
+hit
 === Test the next case patterns after a clause that ends with ;|
 case ab in a*) print 1 ;| *b) print 2 ;; *) print 3 ;; esac
 case ab in a*) print only ;| x) print 2 ;; y) print 3 ;; esac
