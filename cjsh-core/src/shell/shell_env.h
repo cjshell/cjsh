@@ -267,13 +267,20 @@ class TemporaryEnvAssignmentScope {
     // assigned value. Return false if the prefix of the active builtin has no such name.
     static bool keep(const std::string& name, const std::optional<std::string>& value,
                      bool make_readonly);
-    // The value that a new local variable gets from the prefix of the function call or builtin.
-    static std::optional<std::string> value_for_local(const std::string& name);
+    // declare -x and declare -r keep the prefix variable of eval or source after that command, with
+    // its last value. Return false if the variable is not from such a prefix.
+    static bool keep_from_command(const std::string& name, bool make_readonly);
+    // The value that a new local variable gets from the prefix assignment of a builtin, of its
+    // function, or of a caller. Call this before the local exists. An ARRAY gets no value from a
+    // caller.
+    static std::optional<std::string> value_for_local(const std::string& name, bool array = false);
     // Return the export state before the first temporary assignment to the global binding.
     static bool exported_before_prefix(const std::string& name, std::optional<bool> hidden_export);
     // COMMAND runs with this prefix. printf -v, let, getopts and wait -p write their results to the
-    // prefix variable, and also to the variable behind it.
-    void keep_results_of(const std::vector<std::string>& command);
+    // prefix variable, and also to the variable behind it. Only a declaration builtin keeps the
+    // value of its prefix. The locals that eval and source declare behind a prefix of the same name
+    // end with the command.
+    void runs_builtin(const std::vector<std::string>& command);
     // The prefix belongs to a function call, so a local of the function can take its place.
     void calls_function() {
         calls_function_ = true;
@@ -296,6 +303,9 @@ class TemporaryEnvAssignmentScope {
                              std::optional<size_t> local_frame = std::nullopt);
     // Record which prefix variable a new local in LOCAL_FRAME takes the place of.
     static void local_created(const std::string& name, size_t local_frame);
+    // The local in LOCAL_FRAME was unset. It took the place of a prefix variable, so the prefix
+    // variable also ends. EXPORTED is the export attribute of the local before that.
+    static void local_unset(const std::string& name, size_t local_frame, bool exported);
 
    private:
     struct Backup {
@@ -314,12 +324,28 @@ class TemporaryEnvAssignmentScope {
         };
         std::vector<Result> results;
         bool make_readonly = false;
+        // declare -x or declare -r ran on the prefix variable of eval or source.
+        bool keeps_last_value = false;
+        // The array that the command assigned to such a variable.
+        std::vector<VariableManager::HidingBinding> kept_array;
+        // The old global had a declaration without a value, such as declare -i NAME.
+        bool declared_unset = false;
+        // A builtin with its own prefix declared a local during this command.
+        bool keeps_local = false;
         bool exported = false;
         bool readonly = false;
         bool masked = false;
         bool unexported = false;
         // A local of the function did not take the place of this prefix variable.
         bool behind_local = false;
+        // The local that took the place of this prefix variable was unset.
+        bool local_was_unset = false;
+        // The prefix variable has its own attributes. The old ones are in hiding.
+        bool owns_attributes = false;
+        // The function already had a name reference of this name, which the prefix does not hide.
+        bool has_reference = false;
+        // The attributes that the declaration builtin gave to the prefix variable.
+        std::uint16_t kept_attributes = 0;
         // The global variable after declare -g changed it behind this prefix.
         std::optional<VariableManager::DialectBinding> global;
     };
@@ -374,7 +400,14 @@ class TemporaryEnvAssignmentScope {
     static Backup* find_result(const std::string& reference);
     void restore(Backup& backup);
     void restore_visible(Backup& backup);
-    void keep_after_restore(const Backup& backup) const;
+    void keep_after_restore(Backup& backup) const;
+    void take_last_value(Backup& backup) const;
+    // Decide which local of the function stays after a builtin with a prefix of the same name.
+    // Return its frame if it is the local that the builtin declared.
+    std::optional<size_t> end_new_local(Backup& backup);
+    void erase(Backup* backup) {
+        (void)backups_.erase(backups_.begin() + (backup - backups_.data()));
+    }
     void write_results_after_restore(const Backup& backup) const;
     static size_t function_depth();
 
@@ -384,6 +417,7 @@ class TemporaryEnvAssignmentScope {
     // The mode at the start of the scope. A function can change it.
     bool restores_exports_ = false;
     bool keeps_results_ = false;
+    bool declares_ = false;
     bool calls_function_ = false;
     std::vector<Backup> backups_;
     std::vector<VariableManager::TiedPrefix> tied_backups_;

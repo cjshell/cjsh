@@ -197,11 +197,15 @@ std::uint16_t VariableManager::attributes_for_frame(const std::string& name, siz
 std::uint16_t VariableManager::attributes_behind(const std::string& name,
                                                  const std::vector<HidingBinding>& bindings) const {
     for (auto it = bindings.rbegin(); it != bindings.rend(); ++it) {
-        if (!it->is_global()) {
-            return attributes_for_frame(name, it->frame);
+        if (!it->is_global() && (it->scalar || it->indexed || it->associative)) {
+            return static_cast<std::uint16_t>(it->attributes.value_or(AttrNone) |
+                                              attributes_for_frame(name, it->frame));
         }
     }
-    return attributes_for_frame(name, local_variable_stack.size());
+    const bool global = !bindings.empty() && bindings.back().is_global();
+    return static_cast<std::uint16_t>(
+        (global ? bindings.back().attributes.value_or(AttrNone) : AttrNone) |
+        attributes_for_frame(name, local_variable_stack.size()));
 }
 
 std::string VariableManager::transform_scalar(const std::string& name, size_t frame,
@@ -350,9 +354,54 @@ std::string VariableManager::appended_value(const std::string& name,
                                     get_declared_value(resolved), suffix, true);
 }
 
+void VariableManager::shadow_readonly(const std::string& name) {
+    hidden_readonly_.push_back({local_variable_stack.size(), name, is_local_variable(name)});
+    readonly_manager_clear(name);
+}
+
+bool VariableManager::hides_caller_readonly(const std::string& name) const {
+    return !config::is_posix_mode() && !config::dialect_policy().variables.typeset_attributes &&
+           readonly_manager_is_declared(name) && is_local_variable(name) &&
+           !is_current_local_variable(name);
+}
+
+bool VariableManager::inherits_locals() {
+    return config::dialect_policy().variables.inherit_local_attributes && shell &&
+           shell->get_shell_option(ShellOption::LocalvarInherit);
+}
+
+VariableManager::CallerReadonly::CallerReadonly(VariableManager& variables, std::string name)
+    : variables_(variables),
+      name_(std::move(name)),
+      hidden_(variables.hides_caller_readonly(name_)) {
+    if (hidden_) {
+        variables_.shadow_readonly(name_);
+    }
+}
+
+VariableManager::CallerReadonly::~CallerReadonly() {
+    if (!hidden_ || variables_.is_current_local_variable(name_)) {
+        return;
+    }
+    // The declaration failed before it created the local, so the variable of the caller is visible.
+    variables_.show_caller_readonly(name_, variables_.local_variable_stack.size() - 1);
+}
+
+void VariableManager::show_caller_readonly(const std::string& name, size_t frame) {
+    const auto hidden =
+        std::find_if(hidden_readonly_.begin(), hidden_readonly_.end(), [&](const auto& entry) {
+            return entry.local && entry.depth == frame + 1 && entry.name == name;
+        });
+    if (hidden != hidden_readonly_.end() && find_local_frame(name) < frame) {
+        (void)hidden_readonly_.erase(hidden);
+        readonly_manager_set(name);
+    }
+}
+
 bool VariableManager::take_hidden_readonly(const std::string& name) {
-    const auto hidden = std::find_if(hidden_readonly_.begin(), hidden_readonly_.end(),
-                                     [&](const auto& entry) { return entry.second == name; });
+    const auto hidden =
+        std::find_if(hidden_readonly_.begin(), hidden_readonly_.end(),
+                     [&](const auto& entry) { return !entry.local && entry.name == name; });
     if (hidden == hidden_readonly_.end()) {
         return false;
     }
@@ -371,8 +420,8 @@ void VariableManager::set_global_readonly(const std::string& name) {
     }
     // The entries are in the order of their scopes.
     const auto next = std::find_if(hidden_readonly_.begin(), hidden_readonly_.end(),
-                                   [&](const auto& entry) { return entry.first > depth; });
-    (void)hidden_readonly_.emplace(next, depth, name);
+                                   [&](const auto& entry) { return entry.depth > depth; });
+    (void)hidden_readonly_.insert(next, HiddenReadonly{depth, name, false});
 }
 
 VariableManager::GlobalReadonly::GlobalReadonly(VariableManager& variables, const std::string& name)

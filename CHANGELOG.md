@@ -82,6 +82,9 @@ date where available and the tag date otherwise, in the tag's local time zone.
 
 ### Fixed
 
+- Match Bash 5.3 for a local variable behind a command prefix such as `A=5 f`. In native and Bash modes, `local A` in a nested function gets `5`, and `unset A` shows the variable from before the prefix.
+  The prefix variable no longer has the integer or case attribute of the old variable. `A=5 command eval "export A"` no longer changes `A` after `eval`.
+- In native and Bash modes, let a local variable hide the readonly local variable of a caller. A readonly global still prevents the declaration.
 - Expand a slice with a negative length to an empty value when the parameter is unset or the offset is outside the list.
   `"${1:0:-1}"` without an argument no longer stops the line. Zsh mode still reports an error.
 - Keep the exit status of a process after `wait` reports it. In native and Bash modes, a second `wait "$pid"` returns the same status, not 127.
