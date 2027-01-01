@@ -623,3 +623,82 @@ X Y <space> <space>
 case
 X Y <space> <space>
 case
+=== keep a directory name after a line continuation as data in a prompt transformation
+set -- pos; f=F; r=f; N=$'\\\\\n'
+for d in '(echo RAN)' ' echo RAN; }' '{ echo RAN; }' 'x";echo RAN;"' f; do mkdir "$d"; cd "$d"
+for p in "\$${N}\\W" "a \$${N}\\W b" "\$${N}{\\W" "\${${N}\\W" "\${1${N}/pos/\"\`echo \"\\W\"\`\"}" "\${!r${N}/F/\"\`echo \"\\W\"\`\"}" "\${nn:-\"\$${N}\\W\"}"; do echo "<${p@P}>"; done; cd ..; done 2>/dev/null
+--- 0
+<$(echo RAN)>
+<a $(echo RAN) b>
+<${(echo RAN)>
+<${\
+(echo RAN)>
+<${1\
+/pos/"`echo "(echo RAN)"`"}>
+<${!r\
+/F/"`echo "(echo RAN)"`"}>
+<$(echo RAN)>
+<$ echo RAN; }>
+<a $ echo RAN; } b>
+<${ echo RAN; }>
+<${\
+ echo RAN; }>
+<${1\
+/pos/"`echo " echo RAN; }"`"}>
+<${!r\
+/F/"`echo " echo RAN; }"`"}>
+<$ echo RAN; }>
+<${ echo RAN; }>
+<a ${ echo RAN; } b>
+<${{ echo RAN; }>
+<${\
+{ echo RAN; }>
+<${1\
+/pos/"`echo "{ echo RAN; }"`"}>
+<${!r\
+/F/"`echo "{ echo RAN; }"`"}>
+<${ echo RAN; }>
+<$x";echo RAN;">
+<a $x";echo RAN;" b>
+<${x";echo RAN;">
+<${\
+x\";echo RAN;\">
+<${1\
+/pos/"`echo "x\";echo RAN;\""`"}>
+<${!r\
+/F/"`echo "x\";echo RAN;\""`"}>
+<$x";echo RAN;">
+<$f>
+<a $f b>
+<${f>
+<${\
+f>
+<${1\
+/pos/"`echo "f"`"}>
+<${!r\
+/F/"`echo "f"`"}>
+<$f>
+=== line continuations inside the expansions of a prompt transformation
+foo=1; f=F; arr=(p q); r=f; N=$'\\\\\n'
+for p in "\$${N}f" "\${f${N}oo}" "\${nn${N}:-a}" "\${nn:-${N}a}" "\${f/F${N}/x}" "\${#f${N}}" "\${!r${N}}" "\${arr[${N}1]}" "\${arr[1]${N}#q}" "\$${N}(echo a)" "\$(${N}echo a)" "\$(echo \$${N}f)" "\$((1${N}+1))" "\${f@${N}Q}"; do echo "<${p@P}>"; done 2>/dev/null
+--- 0
+<$f>
+<${f\
+oo}>
+<${nn\
+:-a}>
+<a>
+<x>
+<${#f\
+}>
+<${!r\
+}>
+<q>
+<${arr[1]\
+#q}>
+<$(echo a)>
+<a>
+<F>
+<2>
+<${f@\
+Q}>

@@ -178,6 +178,11 @@ void Parser::skip_blanks() {
 // The position after the line continuations at pos. POSIX removes each
 // backslash-newline before it reads operators and the character after $.
 size_t Parser::skip_continuations(size_t pos) const {
+    // As in Bash, the text that ${name@P} expands has no continuation inside an expansion.
+    // Otherwise a directory name after $ and a continuation could complete $(command).
+    if (template_quotes_ != TemplateQuotes::Off) {
+        return pos;
+    }
     const char* const data = source_.data();
     const size_t size = source_.size();
     const size_t begin = pos;
@@ -478,9 +483,6 @@ void Parser::append_literal(Word& word, size_t begin, size_t end) {
 Word Parser::here_document_word(bool prompt_template) {
     const TemplateQuotesScope quotes(*this,
                                      prompt_template ? TemplateQuotes::Outer : TemplateQuotes::Off);
-    if (prompt_template) {
-        join_names_ = false;  // As in Bash, a line continuation ends a name in the template.
-    }
     Word word;
     word.span = {pos_, source_.size()};
     while (pos_ < source_.size()) {
@@ -1329,9 +1331,15 @@ WordPart Parser::scan_braced_parameter(size_t begin, size_t body, bool in_double
             ++op;
         }
     }
-    // In a template, find the operation after the name of ${!name}.
-    if (template_quotes_ != TemplateQuotes::Off && op + 1 < source_.size() && source_[op] == '!' &&
-        is_valid_identifier_char(source_[op + 1])) {
+    const auto reject_continuation = [&](size_t pos) {
+        if (template_quotes_ != TemplateQuotes::Off && source_.substr(pos, 2) == "\\\n") {
+            fail("bad substitution", begin);
+        }
+    };
+    reject_continuation(op);
+    // In a template, find the operation after the name of ${!name} and ${#name}.
+    if (template_quotes_ != TemplateQuotes::Off && op + 1 < source_.size() &&
+        (source_[op] == '!' || source_[op] == '#') && is_valid_identifier_char(source_[op + 1])) {
         ++op;
     }
     if (op < source_.size() && is_valid_identifier_char(source_[op])) {
@@ -1372,6 +1380,13 @@ WordPart Parser::scan_braced_parameter(size_t begin, size_t body, bool in_double
         } else if (ch == ']' && subscript_depth != 0 && --subscript_depth == 0) {
             op = skip_continuations(pos_ + 1);
         } else if (pos_ == op) {
+            reject_continuation(pos_);
+            // The next character selects the operation of ${name:-word} and ${name@Q}.
+            if (ch == '@' ||
+                (ch == ':' && pos_ + 3 < source_.size() &&
+                 std::string_view("-=?+").find(source_[pos_ + 3]) != std::string_view::npos)) {
+                reject_continuation(pos_ + 1);
+            }
             if (scan_ == nullptr && source_[body] != '(' && rules_.check_zsh_substitutions &&
                 std::string_view("^,~@").find(ch) != std::string_view::npos) {
                 fail("bad substitution", begin);
