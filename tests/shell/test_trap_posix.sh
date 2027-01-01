@@ -495,7 +495,7 @@ else
     fail_test "DEBUG trap: Zsh mode produced '$OUT'"
 fi
 
-# exit with too many operands ends the shell for -c. A script file and standard input continue at
+# exit, return, shift, break and continue with too many operands end the shell for -c. A script file and standard input continue at
 # the next line. The expected output comes from Bash 5.3.20. The rows with a DEBUG, ERR, or USR1 trap
 # come from Bash 5.2.21, with the status 2 of Bash 5.3.20 in place of 1. A DEBUG trap that stays set
 # ends the EXIT trap of Bash 5.2.21. cjsh runs the complete EXIT trap.
@@ -519,19 +519,36 @@ check_abandoned_input() {
             esac
             OUT=$(printf '%s' "$OUT" | tr '\n' ',')
             if [ "$OUT" = "$want" ]; then
-                pass_test "exit with too many operands: $1 ($dialect $form)"
+                pass_test "too many operands: $1 ($dialect $form)"
             else
-                fail_test "exit with too many operands: $1 ($dialect $form, got '$OUT', expected '$want')"
+                fail_test "too many operands: $1 ($dialect $form, got '$OUT', expected '$want')"
             fi
         done
     done
 }
 printf '%s\n' 'exit 1 2; echo no' 'echo no' > "$TRAP_TMP/too-many"
+printf '%s\n' 'return 1 2; echo no' 'echo no' > "$TRAP_TMP/return-many"
 dropped='next 2,0 0 main none'
 while IFS='~' read -r script command others; do
     check_abandoned_input "$script" "$command" "${others:-$dropped}"
 done <<'EOF'
 exit 1 2; echo no~1 0 main none
+f() { return 1 2; echo no; }; f~1 0 main none
+f() { shift 1 2; echo no; }; f a b~1 0 main none
+for i in 1 2; do break 1 2; echo no; done~1 0 main none
+for i in 1 2; do continue 1 2; echo no; done~1 0 main none
+f() { return -- 1 2; }; f || echo no; echo no~1 0 main none
+shift 1 2 || echo no; echo no~1 0 main none
+command shift 1 2; echo no~1 0 main none
+while break 1 2; do echo no; done; echo no~1 0 main none
+f() { for i in 1; do continue 1 2; done; echo no; }; f; echo no~1 0 main none
+eval "shift 1 2; echo no"; echo no~1 0 main none
+. ./return-many; echo no~1 0 main none
+trap "echo no" ERR; shift 1 2~1 0 main none
+trap "shift 1 2; echo no" USR1; kill -USR1 $$; echo no~1 0 main none
+(shift 1 2; echo no); echo "sub $?"~sub 1,next 0,0 0 main none~sub 1,next 0,0 0 main none
+v=$(f() { return 1 2; }; f; echo no); echo "<$v> $?"~<> 1,next 0,0 0 main none~<> 1,next 0,0 0 main none
+(for i in 1; do break 1 2; done; echo no); echo "sub $?"~sub 1,next 0,0 0 main none~sub 1,next 0,0 0 main none
 f() { local A=8; exit 1 2; echo no; }; f x; echo no~1 0 main none
 f() { A=8; exit 1 2; echo no; }; A=5 f x; echo no~1 0 main none
 eval "exit 1 2; echo no"; echo no~1 0 main none
@@ -583,6 +600,9 @@ trap "f; echo clean" EXIT; f() { trap "exit 1 2" RETURN; :; }; :
 trap "kill -USR1 $$; echo clean" EXIT; trap "exit 1 2; echo no" USR1; :
 trap "trap \"exit 1 2\" DEBUG; echo clean" EXIT; :
 v=$(trap "false; echo clean" EXIT; trap "exit 1 2" ERR; :); echo "$v"
+trap "kill -USR1 $$; echo clean" EXIT; trap "shift 1 2; echo no" USR1; :
+trap "f; echo clean" EXIT; f() { trap "return 1 2" RETURN; :; }; :
+trap "false; echo clean" EXIT; trap "for i in 1; do break 1 2; done" ERR; false
 EOF
 STATUS=0
 "$CJSH_PATH" --no-config -c 'trap "exit 1 2; echo no" EXIT; exit 5' > /dev/null 2>&1 || STATUS=$?
@@ -598,6 +618,17 @@ if [ "$OUT" -eq 1 ]; then
 else
     fail_test "exit with too many operands in an interactive shell ($OUT lines)"
 fi
+
+for script in 'shift 1 2' 'f() { return 1 2; }; f' 'for i in 1; do break 1 2; done' \
+    'for i in 1; do continue 1 2; done'; do
+    OUT=$(printf '%s\n' "$script; echo no" 'echo "next $?"' 'exit 3' |
+        "$CJSH_PATH" --no-config -i 2>/dev/null | tr -d '\r' | grep -c -e '^no$' -e '^next 2$')
+    if [ "$OUT" -eq 1 ]; then
+        pass_test "too many operands drop the line of an interactive shell: $script"
+    else
+        fail_test "too many operands in an interactive shell: $script ($OUT lines)"
+    fi
+done
 
 # The function ends before the EXIT trap after an invalid status. A trap action that runs exit does
 # not run again for the commands of the EXIT trap. The expected output comes from Bash 5.3.20.

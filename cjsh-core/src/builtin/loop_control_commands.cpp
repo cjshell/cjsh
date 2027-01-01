@@ -93,8 +93,7 @@ int set_loop_control_level(const std::vector<std::string>& args, const std::stri
         level = static_cast<int>(std::min<long>(value, INT_MAX));
         if (args.size() > first + 1 && !posix) {
             print_error({ErrorType::INVALID_ARGUMENT, command, "too many arguments", {}});
-            interpreter->drop_line();
-            return 1;
+            return interpreter->abandon_input();
         }
     }
 
@@ -163,8 +162,7 @@ int return_command(const std::vector<std::string>& args) {
         }
         if (args.size() > first + 1 && config::dialect_policy().builtin.strict_return) {
             print_error({ErrorType::INVALID_ARGUMENT, "return", "too many arguments", {}});
-            interpreter.drop_line();
-            return 1;
+            return interpreter.abandon_input();
         }
         exit_code = *parsed_status;
     }

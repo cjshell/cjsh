@@ -580,8 +580,7 @@ int shift_command(const std::vector<std::string>& args, Shell* shell) {
         if (config::is_posix_mode()) {
             return 2;
         }
-        shell->get_interpreter()->drop_line();
-        return 1;
+        return shell->get_interpreter()->abandon_input();
     }
 
     auto& interpreter = *shell->get_interpreter();

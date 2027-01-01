@@ -177,7 +177,7 @@ cjsh does not export this value. An empty `PATH` from the environment stays empt
 `eval` and `unset` succeed with no operands. They accept `--` before their operands.
 The `shift`, `return`, and `exit` builtins accept `--` before an optional numeric operand.
 
-In native and `bash` modes, `exit` with more than one operand is an error and stops the commands that run.
+In native and `bash` modes, `exit`, `return`, `shift`, `break`, and `continue` with more than one operand are errors and stop the commands that run.
 With `-c`, the shell then exits with status 1. A subshell also ends with status 1.
 A script file, standard input, and an interactive shell continue at the next line with status 2.
 If the action of another trap makes this error while the `EXIT` trap runs, only that action ends. In Bash, the `EXIT` trap also ends.
