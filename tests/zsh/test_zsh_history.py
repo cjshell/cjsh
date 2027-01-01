@@ -234,16 +234,19 @@ def history_files(binary, reference, flags, keys, files, seed=SEED, setup=""):
     with tempfile.TemporaryDirectory(prefix="cjsh-zsh-files-") as tmp:
         home = Path(tmp).resolve()
         (home / "events").write_text(seed)
+        sample_start = time.monotonic()
         start = time.time()
         before = time.monotonic()
         run_session(binary, home, reference, f"setopt RCS {flags}\n{setup}", keys, {})
-        elapsed = time.monotonic() - before
+        after = time.monotonic()
         end = time.time()
+        sample_end = time.monotonic()
         intervals = [(int(start), end)]
-        if end - start < elapsed:
+        if end - start < after - before:
             # A backward clock adjustment can put valid events outside the wall clock bounds.
-            # Check each event against the session duration on either side of the adjustment.
-            intervals = [(int(start), start + elapsed), (int(end - elapsed), end)]
+            # Include any pause between clock reads when projecting from each end of the session.
+            intervals = [(int(start), start + (after - sample_start)),
+                         (int(end - (sample_end - before)), end)]
         for name, expected in files.items():
             actual = (home / name).read_text()
             if "EXTENDED_HISTORY" in flags:
