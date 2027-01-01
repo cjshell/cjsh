@@ -1500,7 +1500,9 @@ TemporaryEnvAssignmentScope::TemporaryEnvAssignmentScope(
     auto* variables = shell_->get_interpreter() == nullptr
                           ? nullptr
                           : &shell_->get_interpreter()->get_variable_manager();
-    saved_exports_ = variables == nullptr ? 0 : variables->saved_export_count();
+    restores_exports_ = mirror_process_env_ && !config::is_posix_mode() &&
+                        !profile_.policy.variables.typeset_attributes &&
+                        !profile_.policy.variables.scope_prefix_attributes;
 
     if (!persist) {
         // repeated assignments to one name must restore its value from before
@@ -1532,10 +1534,14 @@ TemporaryEnvAssignmentScope::TemporaryEnvAssignmentScope(
             }
             if (variables != nullptr) {
                 backup.hiding = variables->take_hiding_bindings(name);
+                if (restores_exports_) {
+                    backup.outer_exports = variables->take_saved_exports(name, 0, 0);
+                }
             }
             backups_.push_back(std::move(backup));
         }
     }
+    saved_exports_ = variables == nullptr ? 0 : variables->saved_export_count();
     for (const auto& [name, value] : assignments) {
         if (variables != nullptr) {
             const auto tie = variables->parameter_tie(name);
@@ -1633,9 +1639,14 @@ void TemporaryEnvAssignmentScope::restore_visible(Backup& backup) {
         }
         variables.restore_hiding_bindings(backup.name, std::move(backup.hiding));
         variables.correct_saved_export(backup.name, saved_exports_, backup.process_value);
+        variables.restore_saved_exports(backup.name, std::move(backup.outer_exports));
+        if (restores_exports_ && backup.exported && !backup.global && !backup.shell_value &&
+            !backup.process_value) {
+            // An assignment in the function removed the declaration of the unset variable.
+            variables.declare_global_unset(backup.name);
+        }
     }
-    if (profile_.policy.variables.scope_prefix_attributes ||
-        (!config::is_posix_mode() && !profile_.policy.variables.typeset_attributes)) {
+    if (profile_.policy.variables.scope_prefix_attributes || restores_exports_) {
         // declare -g sets the attributes of the global itself, so keep those.
         if (!backup.global) {
             if (backup.exported) {
@@ -1734,6 +1745,11 @@ bool TemporaryEnvAssignmentScope::exported_before_prefix(const std::string& name
     for (auto* scope = active_; scope != nullptr; scope = scope->outer_) {
         const auto* backup = scope->find(name);
         if (!backup || backup->masked || !scope->mirror_process_env_) {
+            continue;
+        }
+        if (!backup->outer_exports.empty()) {
+            // The last entry belongs to the oldest local, so it holds the export of the global.
+            exported = backup->outer_exports.back().value.has_value();
             continue;
         }
         // An exported local keeps the global export in a separate slot.
