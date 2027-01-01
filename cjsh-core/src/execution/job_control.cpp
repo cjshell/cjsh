@@ -1384,9 +1384,8 @@ void JobManager::save_pid_status(pid_t pid, int status, bool waited) {
         const auto reported =
             std::find_if(completed_pid_statuses.begin(), completed_pid_statuses.end(),
                          [](const PidStatus& entry) { return entry.waited; });
-        (void)completed_pid_statuses.erase(reported != completed_pid_statuses.end()
-                                               ? reported
-                                               : completed_pid_statuses.begin());
+        (void)completed_pid_statuses.erase(
+            reported != completed_pid_statuses.end() ? reported : completed_pid_statuses.begin());
     }
     completed_pid_statuses.push_back({pid, status, waited});
 }
