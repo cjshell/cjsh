@@ -153,10 +153,6 @@ void trap_manager_initialize() {
     (void)trap_manager_state();
 }
 
-void trap_manager_discard_inherited_listing() {
-    trap_manager_state().inherited_traps_for_display.reset();
-}
-
 void trap_manager_enter_subshell(TrapSubshell context) {
     auto& state = trap_manager_state();
     const pid_t pid = getpid();
