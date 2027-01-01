@@ -710,6 +710,61 @@ done
 check_exit_prefix bash '0 0 unset' 'A=0; A=5 eval "A=8; exit"'
 check_exit_prefix bash '127 8 8' 'A=0; f() { A=8; exec no-such-command; }; A=5 f'
 
+# unset of element 0 of a prefix variable shows the previous variable again, as unset NAME does.
+# The expected output comes from Bash 5.3.20. In the native mode, unset "NAME[0]" keeps a scalar.
+OUTPUT=$("$CJSH_PATH" --no-config --dialect bash -c '
+c() { echo "$? $(declare -p A 2>/dev/null || echo unset) $(/bin/sh -c "echo \${A-unset}")"; }
+f() { unset "A[0]"; c; }
+A=0; A=5 f; c
+export A=0; A=5 f; c
+unset A; A=5 f; c
+A=(7 8); A=5 f; c
+unset A; A=0; g() { A=6 f; c; f; }; A=5 g; c
+h() { local A=3; A=5 f; c; }; h; c
+g() { declare -n r=A; unset "r[0]"; c; }; A=5 g; c
+g() { A=(1 2); unset "A[0]"; c; }; A=5 g; c
+g() { unset "A[1]"; c; }; A=5 g; c
+A=5 eval "unset \"A[0]\"; c"; c
+g() { unset "A[0]"; A=(1 2); }; A=5 g; c
+' 2>/dev/null)
+EXPECTED='0 declare -- A="0" unset
+0 declare -- A="0" unset
+0 declare -x A="0" 0
+0 declare -x A="0" 0
+0 unset unset
+0 unset unset
+0 declare -a A=([0]="7" [1]="8") unset
+0 declare -a A=([0]="7" [1]="8") unset
+0 declare -x A="5" 5
+0 declare -x A="5" 5
+0 declare -- A="0" unset
+0 declare -- A="0" unset
+0 declare -- A="3" unset
+0 declare -- A="3" unset
+0 declare -- A="0" unset
+0 declare -- A="0" unset
+0 declare -- A="0" unset
+0 declare -ax A=([1]="2") unset
+0 declare -- A="0" unset
+1 declare -x A="5" 5
+0 declare -- A="0" unset
+0 declare -- A="0" unset
+0 declare -- A="0" unset
+0 declare -a A=([0]="1" [1]="2") unset'
+if [ "$OUTPUT" = "$EXPECTED" ]; then
+    pass_test "unset of element 0 shows the variable behind a prefix (bash)"
+else
+    fail_test "unset of element 0 behind a prefix (bash, got '$OUTPUT')"
+fi
+OUTPUT=$("$CJSH_PATH" --no-config -c '
+A=0; f() { unset "A[@]"; echo "${A-unset}"; }; A=5 f; g() { unset "A[0]"; echo "$A"; }; A=5 g' 2>/dev/null)
+if [ "$OUTPUT" = "0
+5" ]; then
+    pass_test "unset of all elements shows the variable behind a prefix (cjsh)"
+else
+    fail_test "unset of all elements behind a prefix (cjsh, got '$OUTPUT')"
+fi
+
 echo ""
 echo "Export Tests Summary:"
 echo "Passed: $TESTS_PASSED"

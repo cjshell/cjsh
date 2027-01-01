@@ -1011,11 +1011,17 @@ bool VariableManager::unset_variable(const std::string& target, bool* invalid_su
             finish_indexed_assignment(parsed.name, find_local_frame(parsed.name), *array);
             return true;
         }
+        const auto unset_scalar = [&] {
+            // As for unset NAME, show the variable behind a prefix assignment again.
+            return (!local_scope && !config::is_posix_mode() &&
+                    cjsh_env::TemporaryEnvAssignmentScope::remove(parsed.name)) ||
+                   unset_variable(parsed.name, invalid_subscript);
+        };
         if (array == nullptr && config::dialect_policy().variables.report_missing_subscript &&
             (variable_is_set(parsed.name) || declared_unset)) {
             // Element 0 of a scalar is the scalar.
             if (!join && evaluate_array_index_expression(parsed.index) == 0) {
-                return unset_variable(parsed.name, invalid_subscript);
+                return unset_scalar();
             }
             print_error({ErrorType::INVALID_ARGUMENT,
                          "unset",
@@ -1027,7 +1033,7 @@ bool VariableManager::unset_variable(const std::string& target, bool* invalid_su
             return false;
         }
         if (join) {
-            return unset_variable(parsed.name, invalid_subscript);
+            return unset_scalar();
         }
         bool out_of_bounds = false;
         const auto index = evaluate_array_index_expression(parsed.index, array, &out_of_bounds);
