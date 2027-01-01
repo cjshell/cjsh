@@ -75,24 +75,28 @@ using namespace cjsh::tree_detail;
 
 namespace {
 
-std::optional<size_t> parse_select_choice(std::string_view reply, size_t item_count) {
+// Read the answer of `select` into REPLY. Return its number, or 0 for an answer without a number.
+// An empty optional means that the input ended.
+std::optional<long> read_select_answer(Shell* shell) {
+    // Read the line as bash does, with the read builtin. Later readers of standard input then
+    // get the bytes after this line.
+    if (read_command({"read"}, shell) != 0) {
+        return std::nullopt;
+    }
+    const std::string answer =
+        shell->get_interpreter()->get_variable_manager().get_variable_value("REPLY");
+    std::string_view reply = answer;
     while (!reply.empty() && std::isspace(static_cast<unsigned char>(reply.front()))) {
         reply.remove_prefix(1);
     }
     while (!reply.empty() && std::isspace(static_cast<unsigned char>(reply.back()))) {
         reply.remove_suffix(1);
     }
-    if (reply.empty() || !std::all_of(reply.begin(), reply.end(), [](char ch) {
-            return std::isdigit(static_cast<unsigned char>(ch)) != 0;
-        })) {
-        return std::nullopt;
-    }
-    long parsed = 0;
-    if (!numeric_utils::parse_long_strict(reply, parsed) || parsed <= 0 ||
-        static_cast<unsigned long>(parsed) > item_count) {
-        return std::nullopt;
-    }
-    return static_cast<size_t>(parsed) - 1;
+    long number = 0;
+    const bool digits = std::all_of(reply.begin(), reply.end(), [](char ch) {
+        return std::isdigit(static_cast<unsigned char>(ch)) != 0;
+    });
+    return digits && numeric_utils::parse_long_strict(reply, number) ? number : 0;
 }
 
 // Move each span of a tree back by offset, for a copy of its source that starts
@@ -762,21 +766,21 @@ int ShellScriptInterpreter::execute_compound(const syntax::Command& command,
                                       ? cjsh_env::get_shell_variable_value("PS3")
                                       : std::string("#? "))
                               << std::flush;
-                    // Read the line as bash does, with the read builtin. Later readers of
-                    // standard input then get the bytes after this line.
-                    if (read_command({"read"}, shell.get()) != 0) {
+                    const auto dialect_answer = config::active_profile().select_answer;
+                    const auto number = dialect_answer ? dialect_answer(shell.get())
+                                                       : read_select_answer(shell.get());
+                    if (!number) {
                         std::cout << '\n' << std::flush;
                         return 1;
                     }
-                    const std::string reply = variable_manager.get_variable_value("REPLY");
-                    if (reply.empty()) {
+                    if (variable_manager.get_variable_value("REPLY").empty()) {
                         show_menu = true;
                         continue;
                     }
                     // A number outside the list selects nothing.
                     std::string selected_value;
-                    if (auto selected_index = parse_select_choice(reply, items.size())) {
-                        selected_value = items[*selected_index];
+                    if (*number > 0 && static_cast<size_t>(*number) <= items.size()) {
+                        selected_value = items[static_cast<size_t>(*number) - 1];
                     }
                     if (!assign_loop_variable(command.name, selected_value)) {
                         return set_last_status(1);

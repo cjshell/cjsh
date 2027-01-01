@@ -412,6 +412,12 @@ print -rn $'x\0y' | { read a; print -r -- ${#a}; }
 print -z 'x y\ z'; read -z a b; show
 print -z 'x y\ z'; getln a b; show
 print -r '  1  ' | { select a in x y; do print -r -- "<$REPLY> <$a>"; break; done 2>/dev/null; }
+choose() { select a in x y; do print -r -- "<$REPLY> <$a>"; break; done 2>/dev/null; }
+for answer in '1 2' '+1' '02b' '-1' '3' 'x' '1\ ' $'1\\\n2' $'\n2' $'\0\n2' $'1\0x' $'a\0b'; do
+  print -r -- "$answer" | choose
+done
+print -r '1\' | IFS='\' choose
+print -rn '2' | choose
 --- 0
 0 <> <> <x  y  z>
 0 <x> <y  z> <>
@@ -444,3 +450,17 @@ y
 0 <x> <y z> <>
 0 <x> <y z> <>
 <  1  > <x>
+<1 2> <x>
+<+1> <x>
+<02b> <y>
+<-1> <>
+<3> <>
+<x> <>
+<1\ > <x>
+<1\> <x>
+<2> <y>
+<2> <y>
+<1> <x>
+<a> <>
+<1\> <x>
+<2> <y>

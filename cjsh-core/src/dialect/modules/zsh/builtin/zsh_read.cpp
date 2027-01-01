@@ -33,6 +33,7 @@
 #include <csignal>
 #include <cstddef>
 #include <cstdio>
+#include <cstdlib>
 #include <iostream>
 #include <memory>
 #include <optional>
@@ -448,4 +449,22 @@ int zsh_read(Built_ins& builtins, const std::vector<std::string>& args) {
     const bool assigned =
         status != ReadInputStatus::Error && assign_fields(names, std::move(input), options, shell);
     return complete && assigned ? 0 : 1;
+}
+
+// Zsh keeps the line as it is, up to a NUL byte. The number at its start selects the item.
+std::optional<long> config::zsh_select_answer(Shell* shell) {
+    ReadOptions options;
+    options.raw_mode = true;
+    std::string line;
+    const auto status = read_record(options, line);
+    // The last line of the input does not need a newline.
+    if (read_ended_by_interrupt() ||
+        (status != ReadInputStatus::Success && status != ReadInputStatus::EndOfFile)) {
+        return std::nullopt;
+    }
+    line.resize(std::min(line.size(), line.find('\0')));
+    if (!assign_read_variable("REPLY", line, shell)) {
+        return std::nullopt;
+    }
+    return std::strtol(line.c_str(), nullptr, 10);
 }
