@@ -32,7 +32,6 @@
 #include <cstddef>
 #include <string>
 #include <string_view>
-#include <vector>
 
 namespace completion_utils {
 
@@ -51,7 +50,6 @@ struct CompletedPath {
 // A directory ends with '/'. A file closes any open quote and ends with a space.
 CompletedPath complete_path_component(std::string_view raw_word, std::string_view name,
                                       bool directory);
-std::vector<std::string> tokenize_command_line(const std::string& line);
 size_t find_last_unquoted_space(const std::string& str);
 std::string normalize_for_comparison(const std::string& value);
 

@@ -480,10 +480,6 @@ void ScopedDialect::discard_captured_options() {
     discard_options_ = true;
 }
 
-StickyDialectPtr ScopedDialect::sticky_context() const {
-    return context_;
-}
-
 ScopedDialect::~ScopedDialect() {
     if (!active_) {
         return;

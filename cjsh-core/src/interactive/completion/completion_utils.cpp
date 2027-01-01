@@ -37,7 +37,6 @@
 #include <vector>
 
 #include "cjsh_completions.h"
-#include "command_line_utils.h"
 #include "string_utils.h"
 #include "word_scanner.h"
 
@@ -342,10 +341,6 @@ CompletedPath complete_path_component(std::string_view raw_word, std::string_vie
         result.closing_quote = quote_char(decoded.mode);
     }
     return result;
-}
-
-std::vector<std::string> tokenize_command_line(const std::string& line) {
-    return command_line_utils::tokenize_shell_words(line);
 }
 
 size_t find_last_unquoted_space(const std::string& str) {

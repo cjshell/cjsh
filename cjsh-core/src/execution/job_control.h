@@ -36,6 +36,7 @@
 #include <string>
 #include <unordered_map>
 #include <unordered_set>
+#include <utility>
 #include <vector>
 
 #include "dialect.h"
@@ -107,6 +108,16 @@ class JobManager {
     void clear_all_jobs();
     std::optional<int> consume_completed_pid_status(pid_t pid);
 
+    // Native and Bash modes keep the status of a process after wait reports it.
+    static bool keeps_waited_statuses();
+    void save_pid_status(pid_t pid, int status, bool waited);
+    // Read a status for wait. The mode decides if a later wait can read it again.
+    std::optional<int> read_pid_status(pid_t pid);
+    std::optional<int> peek_pid_status(pid_t pid) const;
+    bool is_waited_pid(pid_t pid) const;
+    // Forget all statuses except the one that a wait without operands must keep.
+    void forget_pid_statuses(const std::optional<std::pair<pid_t, int>>& kept);
+
    private:
     friend class JobSlotScope;
     JobManager() = default;
@@ -126,7 +137,14 @@ class JobManager {
     };
     std::unordered_map<int, WaitedJob> waited_jobs;
     void fill_job_marks();
-    std::unordered_map<pid_t, int> completed_pid_statuses;
+    struct PidStatus {
+        pid_t pid;
+        int status;
+        bool waited;
+    };
+    // The oldest status is first. save_pid_status limits the size.
+    std::vector<PidStatus> completed_pid_statuses;
+    std::vector<PidStatus>::const_iterator find_pid_status(pid_t pid) const;
     std::unordered_set<pid_t> disowned_pids;
     Shell* shell = nullptr;
     bool allow_deferred_notifications = false;

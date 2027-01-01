@@ -47,7 +47,6 @@ struct CompletionTracker {
     CompletionTracker(ic_completion_env_t* env, const char* prefix);
 
     std::string calculate_final_result(const char* completion_text, long delete_before = 0) const;
-    bool would_create_duplicate(const char* completion_text, long delete_before = 0);
 
    private:
     bool has_reached_completion_limit() const;
