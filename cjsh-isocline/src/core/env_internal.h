@@ -32,6 +32,7 @@
 #define IC_INTERNAL_ENV_H
 
 #include "common.h"
+#include "isocline.h"
 
 ic_private alloc_t ic_default_allocator(void);
 ic_private void ic_env_set_string(ic_env_t* env, char** field, const char* value);
