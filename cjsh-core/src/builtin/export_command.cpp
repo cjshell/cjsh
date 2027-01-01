@@ -185,8 +185,8 @@ int export_command(const std::vector<std::string>& args, Shell* shell) {
         const auto operand = parse_assignment_operand(args[i], "export");
         bool append = false;
         std::string name = operand.name;
-        if (!config::is_posix_mode() && operand.has_assignment && !name.empty() &&
-            name.back() == '+') {
+        if (config::active_profile().grammar.append_assignment && operand.has_assignment &&
+            !name.empty() && name.back() == '+') {
             append = true;
             name.pop_back();
         }
@@ -322,8 +322,14 @@ int export_command(const std::vector<std::string>& args, Shell* shell) {
             continue;
         }
         if (sets_value) {
-            // Only POSIX mode gets here, and it has no += operand.
-            const std::string& value = operand.value;
+            std::string value = operand.value;
+            if (append) {
+                std::string current = interpreter != nullptr
+                                          ? interpreter->get_variable_value(name)
+                                          : cjsh_env::get_shell_variable_value(name);
+                current.append(value);
+                value = std::move(current);
+            }
             if (interpreter != nullptr && interpreter->is_local_variable(name)) {
                 (void)interpreter->get_variable_manager().assign_variable(name, value, false);
                 interpreter->mark_local_as_exported(name);

@@ -130,7 +130,7 @@ COMMAND_PLAN = [
         "description": "Traverse directories using subshells or directory stack",
     },
 ]
-BASELINE_SHELLS = ["cjsh", "bash", "zsh", "fish", "nu", "osh", "yash", "elvish", "ion", "shed"]
+BASELINE_SHELLS = ["cjsh", "bash", "zsh", "dash", "fish", "nu", "osh", "yash", "elvish", "ion", "shed"]
 CJSH_BINARY = "./build/release/cjsh"
 
 NATIVE = "./cjsh --dialect cjsh"

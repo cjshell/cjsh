@@ -272,6 +272,7 @@ struct PendingManPage {
     std::string target;
     std::filesystem::path cache_path;
     DocumentationClock::time_point deadline;
+    std::optional<ManLookupSettings> settings;
     exec_utils::SpawnedOutput child;
     std::string output;
 };
@@ -295,9 +296,35 @@ void cancel_man_reader(PendingManPage& reader) {
     reader.child = {};
 }
 
+void start_man_reader(PendingManPage& reader) {
+    reap_cancelled_completion_reader();
+    if (cancelled_man_reader > 0) {
+        // Keep the menu waiting for candidates until a later poll can start the reader.
+        return;
+    }
+    reader.child = exec_utils::spawn_output_reader(
+        man_page_args(reader.settings->program, reader.target), reader.settings->environment, true);
+    reader.settings.reset();
+    if (reader.child.fd >= 0) {
+        const int flags = fcntl(reader.child.fd, F_GETFL);
+        if (flags < 0 || fcntl(reader.child.fd, F_SETFL, flags | O_NONBLOCK) < 0) {
+            cancel_man_reader(reader);
+        }
+    }
+}
+
 bool poll_man_reader(PendingManPage& reader, bool cancel) {
-    if (cancel || reader.child.pid < 0 || DocumentationClock::now() >= reader.deadline) {
+    if (cancel || DocumentationClock::now() >= reader.deadline) {
         cancel_man_reader(reader);
+        return true;
+    }
+    if (reader.settings) {
+        start_man_reader(reader);
+        if (reader.settings) {
+            return false;
+        }
+    }
+    if (reader.child.pid < 0) {
         return true;
     }
 
@@ -372,28 +399,21 @@ void defer_man_reader(ic_completion_env_t* cenv, const std::string& target,
     if (config::secure_mode || target.empty() || target.front() == '-') {
         return;
     }
-    reap_cancelled_completion_reader();
-    if (cancelled_man_reader > 0) {
-        return;
-    }
-    const auto settings = read_man_lookup_settings();
+    auto settings = read_man_lookup_settings();
     if (settings.program.empty()) {
         return;
     }
-    auto reader = std::make_unique<PendingManPage>(PendingManPage{
-        target, cache_path, DocumentationClock::now() + std::chrono::seconds(3), {}, {}});
+    auto reader = std::make_unique<PendingManPage>(
+        PendingManPage{target,
+                       cache_path,
+                       DocumentationClock::now() + std::chrono::seconds(3),
+                       std::move(settings),
+                       {},
+                       {}});
     if (!ic_set_completion_poll(cenv, update_man_reader, reader.get(), adds_candidates)) {
         return;
     }
-    PendingManPage* pending = reader.release();
-    pending->child = exec_utils::spawn_output_reader(man_page_args(settings.program, target),
-                                                     settings.environment, true);
-    if (pending->child.fd >= 0) {
-        const int flags = fcntl(pending->child.fd, F_GETFL);
-        if (flags < 0 || fcntl(pending->child.fd, F_SETFL, flags | O_NONBLOCK) < 0) {
-            cancel_man_reader(*pending);
-        }
-    }
+    start_man_reader(*reader.release());
 }
 
 CommandDoc load_entries_for_target(const std::string& doc_target, bool allow_fetch,

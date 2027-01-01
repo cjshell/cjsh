@@ -108,6 +108,7 @@ struct DialectPolicy {
         bool require_indexed_read = false;
         bool reusable_symbolic_mask = false;
         bool scoped_eval_and_source = false;
+        bool shopt_use_set_option_errors = false;
         bool show_errexit_severity = false;
         bool signal_table = false;
         bool smart_cd = false;
@@ -225,6 +226,7 @@ struct DialectPolicy {
         bool posix_signal_defaults = false;
         bool preserve_ignored_signals = false;
         bool defer_foreground_interrupt = false;
+        bool exit_trap_in_function = false;
         bool exit_trap_on_signal = true;
         bool prefix_signal_names = false;
         bool print_job_syntax = false;

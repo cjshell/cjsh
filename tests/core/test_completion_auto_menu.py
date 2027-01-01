@@ -43,7 +43,6 @@ import tempfile
 import termios
 import time
 
-from pty_support import open_fifo_writer
 from test_idle_hook_interactive import IdleHookSession, normalize_terminal_output
 
 
@@ -145,8 +144,8 @@ def check_status_below_menu(binary: str, home: Path, commands: Path) -> None:
 
 
 def open_loading_menu(binary: str, home: Path, commands: Path, files: Path,
-                      man: Path) -> IdleHookSession | None:
-    """Return a session whose menu had candidates and now waits, or None if it did not wait."""
+                      man: Path) -> IdleHookSession:
+    """Edit the prefix while the first manual page reader still runs."""
     session = IdleHookSession(
         binary, str(home), editor_args=["--no-syntax-highlighting", "--no-history"],
         terminal_size=(24, 120),
@@ -173,13 +172,11 @@ def open_loading_menu(binary: str, home: Path, commands: Path, files: Path,
         start = len(session.output)
         session.write(b"-")
         session.wait_for_normalized(b"cjsh> automenu-tool1 -", start)
-        if b"Loading completion options..." in session.output[start:]:
-            return session
+        session.wait_for(b"Loading completion options...", start)
+        return session
     except BaseException:
         session.close()
         raise
-    session.close()
-    return None
 
 
 def check_loading_menu_keys(binary: str, root: Path, commands: Path) -> None:
@@ -203,40 +200,32 @@ def check_loading_menu_keys(binary: str, root: Path, commands: Path) -> None:
         ("wheel down", b"\x1b[<65;5;3M", line),
         ("wheel up", b"\x1b[<64;5;3M", line),
         ("digit", b"1", line + "1"),
+        ("rapid edits", b"1abc\x7f\x7f", line + "1a"),
         ("arrival", b"\t\x1b[B\x1b[6~", "automenu-tool1 --second"),
     )
     for index, (name, keys, expected) in enumerate(cases):
-        for attempt in range(5):
-            # A new home has no cached documentation, so each attempt starts a reader.
-            home = root / f"loading-home{index}-{attempt}"
-            home.mkdir()
-            gate = home / "gate"
-            os.mkfifo(gate)
-            man = home / "held-man"
-            # The editor does not wait again until the previous reader ends. Let the main process
-            # end immediately, and let its child keep the pipe open.
-            executable(
-                man,
-                "#!/bin/sh\n"
-                f"{{ read -r line < {shlex.quote(str(gate))}\n"
-                "printf 'NAME\\n    automenu-tool1 - fixture command\\n"
-                "OPTIONS\\n    --first    First option\\n    --second    Second option\\n'\n"
-                "} &\n"
-                f": > {shlex.quote(str(home / 'reader-started'))}\n",
-            )
-            session = None
-            writer = None
-            try:
-                session = open_loading_menu(binary, home, commands, files, man)
-                if session is None:
-                    continue
+        home = root / f"loading-home{index}"
+        home.mkdir()
+        gate = home / "gate"
+        os.mkfifo(gate)
+        man = home / "held-man"
+        executable(
+            man,
+            "#!/bin/sh\n"
+            f": > {shlex.quote(str(home / 'reader-started'))}\n"
+            f"read -r line < {shlex.quote(str(gate))}\n"
+            "printf 'NAME\\n    automenu-tool1 - fixture command\\n"
+            "OPTIONS\\n    --first    First option\\n    --second    Second option\\n'\n",
+        )
+        # Keep the FIFO open across cancellations so the next reader can receive the reply.
+        writer = os.open(gate, os.O_RDWR)
+        try:
+            with contextlib.closing(open_loading_menu(binary, home, commands, files, man)) as session:
                 result = home / "result"
                 start = len(session.output)
                 if name == "arrival":
                     session.write(keys)
-                    # Each reader takes one line.
-                    writer = open_fifo_writer(gate)
-                    os.write(writer, b"\n" * 8)
+                    os.write(writer, b"\n")
                     session.wait_for(b"esc:cancel", start)
                     session.write(b"\x1b[B\r")
                 else:
@@ -248,20 +237,11 @@ def check_loading_menu_keys(binary: str, root: Path, commands: Path) -> None:
                 kept = result.read_text().strip() if result.exists() else None
                 if kept != expected:
                     raise AssertionError(f"the editor kept the line {kept!r}")
-                break
-            except AssertionError as error:
-                raise AssertionError(f"loading menu, {name}: {error}") from error
-            finally:
-                if session is not None:
-                    session.close()
-                if writer is None:
-                    with contextlib.suppress(AssertionError):
-                        writer = open_fifo_writer(gate, 1.0)
-                        os.write(writer, b"\n" * 8)
-                if writer is not None:
-                    os.close(writer)
-        else:
-            raise AssertionError(f"loading menu, {name}: the menu did not wait for candidates")
+        except AssertionError as error:
+            raise AssertionError(f"loading menu, {name}: {error}") from error
+        finally:
+            os.write(writer, b"\n")
+            os.close(writer)
 
 
 def main(binary: str) -> None:
@@ -462,7 +442,7 @@ def main(binary: str) -> None:
             session.close()
         check_status_below_menu(os.path.abspath(binary), home, commands)
         check_loading_menu_keys(os.path.abspath(binary), root, commands)
-    print("All 32 automatic completion menu integration tests passed")
+    print("All 33 automatic completion menu integration tests passed")
 
 
 if __name__ == "__main__":
