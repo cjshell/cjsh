@@ -415,6 +415,7 @@ The initializer of a new local reads the outer variable, as in `local -a args=("
 In the native and Bash dialects, `declare -gx NAME=value` sets and exports a global
 scalar. Use `declare -gx NAME` to export the global without changing its value or
 `declare -g +x NAME` to remove its export. Both leave local variables unchanged.
+`declare -g` also ignores a local nameref with the same name, and follows a global nameref.
 A prefix assignment such as `NAME=value function` is also local to the function.
 `declare -g` changes the global behind it, and the function keeps the prefix value.
 An element such as `declare -g 'NAME[1]=value'` follows the same rule. Bash 5.2 changes the visible variable instead.
