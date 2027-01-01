@@ -43,7 +43,7 @@ Command substitutions clear `errexit` unless you run `shopt -s inherit_errexit` 
 The `bash` dialect rejects cjsh's errexit severity options and the `&^` and `&^!` operators.
 
 In `bash` mode, cjsh populates `BASH_VERSINFO` for version checks such as `fzf --bash`, while leaving `BASH_VERSION` and `BASH` unset so scripts can distinguish cjsh from GNU Bash when required.
-The `bash` dialect disables builtin `--help` interception, enables `patsub_replacement` by default, and bridges `bind -x`, `complete`, and `compgen` to the cjsh editor and completion engine.
+The `bash` dialect enables `patsub_replacement` by default, and bridges `bind -x`, `complete`, and `compgen` to the cjsh editor and completion engine.
 
 ### Additional `shopt` options
 
@@ -64,6 +64,8 @@ In `bash` mode, `PPID` is read-only and cjsh provides these dynamic and compatib
 
 ### Builtin, alias, and formatting differences
 
+- `--help` prints the cjsh help text on standard output and returns status 2. Most builtins also accept it after other options, such as `cd -P --help`.
+  `:`, `[`, `echo`, `false`, `test`, and `true` do not treat `--help` as an option. `cjshopt NAME --help` returns status 0.
 - For a command name with a slash, `command -v` prints the name as given.
 - For `type`, the last of `-t`, `-p`, and `-P` selects the output format. `-P` still forces a `PATH` search when `-t` comes last.
 - `printf %q` escapes with backslashes (native `cjsh` uses single quotes).

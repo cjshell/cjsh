@@ -117,6 +117,7 @@ date where available and the tag date otherwise, in the tag's local time zone.
 - Separate the values of an operation such as `"${array[@]^}"` with a space when `IFS` is empty and the context gives one word.
   In `case`, `[[`, patterns, replacements, subscripts, arithmetic, and here-documents, a space separates the values for each `IFS`.
 - Describe the `-C` and `-c` options in the help for `mapfile` and `readarray`.
+- In Bash mode, print the help of a builtin for `--help` and return status 2, as Bash does. `echo`, `test`, and the other builtins without options keep `--help` as data.
 - `NAME+=VALUE` appends in POSIX mode, as in Bash. It no longer ends the script, so libtool scripts that use `set -o posix` can run.
 - Use the last of `-t`, `-p`, and `-P` to select the output format of `type` in Bash mode.
 - In native, POSIX, and Bash modes, `wait "$!"` reports the rightmost failed stage of a background pipeline that started with `pipefail` enabled.

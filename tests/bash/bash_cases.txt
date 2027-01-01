@@ -296,6 +296,134 @@ compgen -A enabled . ; compgen -A builtin '['; compgen -A keyword '{'; compgen -
 [
 {
 !
+=== builtins print help
+h() { local out status; out=$("$@" 2>/dev/null); status=$?; echo "$* $status${out:+ output}"; }; for b in . alias bg bind break builtin caller cd command compgen complete compopt continue declare dirs disown enable eval exec exit export fc fg getopts hash help history jobs kill let local logout mapfile popd printf pushd pwd read readarray readonly return set shift shopt source suspend times trap type typeset ulimit umask unalias unset wait; do h $b --help; h $b --help foo; done | grep -v ' 2 output$'; for b in . cd eval exit export let printf set shopt; do h $b --help; done; cd --help 2>&1 >/dev/null; h command cd --help; h builtin cd --help
+--- 0
+. --help 2 output
+cd --help 2 output
+eval --help 2 output
+exit --help 2 output
+export --help 2 output
+let --help 2 output
+printf --help 2 output
+set --help 2 output
+shopt --help 2 output
+command cd --help 2 output
+builtin cd --help 2 output
+=== builtins that read --help as data
+h() { local out status; out=$("$@" 2>/dev/null); status=$?; echo "$* $status${out:+ output}"; }; for b in : true false echo test; do h $b --help; done; h [ --help ]; echo --help; coproc --help 2>/dev/null; echo "coproc $?"
+--- 0
+: --help 0
+true --help 0
+false --help 1
+echo --help 0 output
+test --help 0
+[ --help ] 0
+--help
+coproc 0
+=== help option after other options
+h() { local out status; out=$("$@" 2>/dev/null); status=$?; echo "$* $status${out:+ output}"; }; h alias -p --help; h unalias -a --help; h cd -P --help; h cd -PL --help; h declare -a --help; h declare +x --help; h type -t --help; h read -p x --help; h read -px --help; h read -p --help; h printf -v V --help; h set -o --help; h set -o errexit --help; h set +f --help; h ulimit -n --help; h ulimit -n 100 --help; h exec -a n --help; h hash -p /x --help; h fc -e true --help; h bind -q --help
+--- 0
+alias -p --help 2 output
+unalias -a --help 2 output
+cd -P --help 2 output
+cd -PL --help 2 output
+declare -a --help 2 output
+declare +x --help 2 output
+type -t --help 2 output
+read -p x --help 2 output
+read -px --help 2 output
+read -p --help 1
+printf -v V --help 2 output
+set -o --help 2 output
+set -o errexit --help 2 output
+set +f --help 2 output
+ulimit -n --help 2 output
+ulimit -n 100 --help 2 output
+exec -a n --help 2 output
+hash -p /x --help 2 output
+fc -e true --help 2 output
+bind -q --help 1
+=== option values before the help option
+h() { local out status; out=$("$@" 2>/dev/null); status=$?; echo "$* $status${out:+ output}"; }; h mapfile -t --help; h mapfile -n 2 --help; h mapfile -n x --help; h mapfile -s x --help; h mapfile -c 0 --help; h mapfile -O x --help; h mapfile -u 99 --help; h read -n 2 --help; h read -n x --help; h read -N x --help; h read -t -1 --help; h read -u 99 --help; h read -a 1x --help; h read -t '' --help; h printf -v 1 --help; h printf -v 'a[' --help; h printf -va --help; h printf -v a -v 1 --help; h compgen -A file --help; h compgen -A x --help; h compgen -o x --help; h compgen -F 'a;b' --help; h compgen -V 1 --help; h compgen -V a --help; h compgen -D --help; h compgen -p --help; h compgen -W --help; h complete -A x --help; h complete -o x --help; h complete -D --help; h complete -W --help; h compopt -o default --help; h compopt -o x --help; h compopt +o x --help; h jobs -l --help; h jobs -x --help; h jobs -x -l --help; h jobs -l -x --help; h jobs -n -x --help; h jobs -px --help; h jobs -r -x --help; h jobs -s -x --help; h jobs -rx --help; h set -r --help; h set -o bogus --help; h ulimit -n bad --help; h wait -p 1x --help; h hash -p '' --help; read -n x --help 2>&1 | grep -c Usage; set -r --help >/dev/null; cd / && echo "not restricted"
+--- 0
+mapfile -t --help 2 output
+mapfile -n 2 --help 2 output
+mapfile -n x --help 1
+mapfile -s x --help 1
+mapfile -c 0 --help 1
+mapfile -O x --help 1
+mapfile -u 99 --help 1
+read -n 2 --help 2 output
+read -n x --help 1
+read -N x --help 1
+read -t -1 --help 1
+read -u 99 --help 1
+read -a 1x --help 2 output
+read -t  --help 2 output
+printf -v 1 --help 2
+printf -v a[ --help 2
+printf -va --help 2 output
+printf -v a -v 1 --help 2
+compgen -A file --help 2 output
+compgen -A x --help 2
+compgen -o x --help 2
+compgen -F a;b --help 2
+compgen -V 1 --help 2
+compgen -V a --help 2 output
+compgen -D --help 2
+compgen -p --help 2
+compgen -W --help 0 output
+complete -A x --help 2
+complete -o x --help 2
+complete -D --help 2 output
+complete -W --help 2
+compopt -o default --help 2 output
+compopt -o x --help 2
+compopt +o x --help 2
+jobs -l --help 2 output
+jobs -x --help 2 output
+jobs -x -l --help 2 output
+jobs -l -x --help 1
+jobs -n -x --help 1
+jobs -px --help 1
+jobs -r -x --help 2 output
+jobs -s -x --help 2 output
+jobs -rx --help 2 output
+set -r --help 2 output
+set -o bogus --help 2 output
+ulimit -n bad --help 2 output
+wait -p 1x --help 2 output
+hash -p  --help 2 output
+0
+not restricted
+=== help text that is not an option
+h() { local out status; out=$("$@" 2>/dev/null); status=$?; echo "$* $status${out:+ output}"; }; h cd -- --help; h cd foo --help; h cd -Z --help; h shopt --helpx; h type foo --help; h printf -- --help; h printf %s --help; h dirs -v --help; h pushd -n --help; h popd -n --help; h kill -s TERM --help; h shift 1 --help; h set -- --help; h export foo --help
+--- 0
+cd -- --help 1
+cd foo --help 2
+cd -Z --help 2
+shopt --helpx 2
+type foo --help 1
+printf -- --help 0 output
+printf %s --help 0 output
+dirs -v --help 2
+pushd -n --help 2
+popd -n --help 2
+kill -s TERM --help 1
+shift 1 --help 1
+set -- --help 0
+export foo --help 1
+=== help status in lists and functions
+f() { local --help >/dev/null; echo "local $?"; return --help >/dev/null; echo "return $?"; }; f; for i in 1 2; do break --help >/dev/null; echo "break $?"; done; exit --help >/dev/null; echo "exit $?"; eval "cd --help >/dev/null; true"; echo "eval $?"; cd --help >/dev/null || echo or; set -e; cd --help >/dev/null; echo no
+--- 2
+local 2
+return 2
+break 2
+break 2
+exit 2
+eval 0
+or
 === empty IFS
 IFS=; compgen -W 'a b	c'
 --- 0
