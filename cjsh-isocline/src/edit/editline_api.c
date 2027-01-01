@@ -50,6 +50,20 @@ ic_public bool ic_set_vi_mode(ic_vi_mode_t mode) {
     return true;
 }
 
+ic_public bool ic_enable_buffer_refresh(bool enable) {
+    ic_env_t* env = ic_get_env_if_initialized();
+    if (env == NULL || env->current_editor == NULL) {
+        return false;
+    }
+    editor_t* eb = env->current_editor;
+    const bool previous = !eb->defer_buffer_refresh;
+    eb->defer_buffer_refresh = !enable;
+    if (enable && !previous && !env->readline_terminal_suspended) {
+        edit_refresh(env, eb);
+    }
+    return previous;
+}
+
 ic_public bool ic_set_buffer(const char* buffer) {
     ic_env_t* env = ic_get_env();
     if (env == NULL || env->current_editor == NULL) {
@@ -68,7 +82,7 @@ ic_public bool ic_set_buffer(const char* buffer) {
 
     eb->modified = true;
 
-    if (!env->readline_terminal_suspended) {
+    if (!env->readline_terminal_suspended && !eb->defer_buffer_refresh) {
         edit_refresh(env, eb);
     }
 
@@ -192,7 +206,7 @@ ic_public bool ic_set_cursor_pos(size_t pos) {
     }
 
     eb->pos = (ssize_t)pos;
-    if (!env->readline_terminal_suspended) {
+    if (!env->readline_terminal_suspended && !eb->defer_buffer_refresh) {
         edit_refresh(env, eb);
     }
     return true;
@@ -305,7 +319,9 @@ ic_public ic_readline_disposition_t ic_recursive_edit(void) {
     const bool dispatch = eb->main_key_dispatch;
     eb->request_submit = false;
     eb->request_interrupt = false;
+    const bool refresh = ic_enable_buffer_refresh(true);
     const code_t key = edit_read_keys(env, eb, false, true);
+    (void)ic_enable_buffer_refresh(refresh);
     eb->main_key_dispatch = dispatch;
     eb->request_submit = submit;
     eb->request_interrupt = interrupt;
