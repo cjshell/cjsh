@@ -1284,6 +1284,16 @@ void Parser::scan_nested_construct(std::vector<WordPart>& parts, bool in_double_
 }
 
 namespace {
+bool has_unescaped_slash(std::string_view text) {
+    for (size_t i = 0; i < text.size(); ++i) {
+        if (text[i] == '/') {
+            return true;
+        }
+        i += text[i] == '\\' ? 1 : 0;
+    }
+    return false;
+}
+
 // True if the quote at the start of TEXT closes before the } that ends the parameter expansion.
 bool closes_before_brace(std::string_view text) {
     std::string open;
@@ -1304,16 +1314,9 @@ bool closes_before_brace(std::string_view text) {
             open += '`';
         }
     }
-    return false;
-}
-bool has_unescaped_slash(std::string_view text) {
-    for (size_t i = 0; i < text.size(); ++i) {
-        if (text[i] == '/') {
-            return true;
-        }
-        i += text[i] == '\\' ? 1 : 0;
-    }
-    return false;
+    // The evaluator reports an open expansion in a quote that a slash divides.
+    const size_t close = text.find('\'', 1);
+    return close != std::string_view::npos && has_unescaped_slash(text.substr(0, close));
 }
 }  // namespace
 

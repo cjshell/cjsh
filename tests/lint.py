@@ -79,7 +79,7 @@ DIALECT_NAME_EXCEPTIONS = {
     "cjsh-core/src/expansion/parameter_expansion_evaluator.h": 4,
     "cjsh-core/src/expansion/parser.cpp": 25,
     "cjsh-core/src/expansion/parser.h": 2,
-    "cjsh-core/src/expansion/pattern_matcher.cpp": 27,
+    "cjsh-core/src/expansion/pattern_matcher.cpp": 26,
     "cjsh-core/src/interactive/completion/builtins_completions_handler.cpp": 2,
     "cjsh-core/src/interactive/prompt.cpp": 1,
     "cjsh-core/src/interactive/prompt.h": 1,
