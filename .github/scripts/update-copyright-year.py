@@ -38,6 +38,8 @@ import subprocess
 import sys
 
 COPYRIGHT_PATTERN = re.compile(r"([Cc]opyright \(c\) |© )(\d{4})( Caden Finley)")
+# The startup title puts the year after the name.
+TITLE_PATTERN = re.compile(r"(Caden J Finley \(c\) )\d{4}")
 
 
 def validate_year(value: str) -> str:
@@ -88,7 +90,9 @@ def tracked_files(repo: Path, excludes: tuple[str, ...] = ()) -> list[Path]:
 
 
 def update_text(text: str, year: str) -> tuple[str, int]:
-    return COPYRIGHT_PATTERN.subn(rf"\g<1>{year}\g<3>", text)
+    text, notices = COPYRIGHT_PATTERN.subn(rf"\g<1>{year}\g<3>", text)
+    text, titles = TITLE_PATTERN.subn(rf"\g<1>{year}", text)
+    return text, notices + titles
 
 
 def update_repository(
