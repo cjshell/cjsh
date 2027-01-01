@@ -138,7 +138,8 @@ class ShellScriptInterpreter {
     std::vector<SyntaxError> validate_input(const std::string& source);
     std::vector<SyntaxError> validate_script_syntax(const std::vector<std::string>& lines);
 
-    std::vector<SyntaxError> validate_comprehensive_syntax(const std::vector<std::string>& lines);
+    std::vector<SyntaxError> validate_comprehensive_syntax(const std::vector<std::string>& lines,
+                                                           bool check_structure = true);
 
     std::vector<SyntaxError> validate_variable_usage(const std::vector<std::string>& lines,
                                                      bool include_usage = true);
@@ -282,6 +283,10 @@ class ShellScriptInterpreter {
     // Assign the array literal that a declaration utility received as text.
     bool assign_array_text(const std::string& text, const std::string& name, bool append,
                            bool force_global);
+    // Expand the elements of TEXT, a list such as "(a b)". The text cannot run a command.
+    std::vector<VariableManager::ArrayElement> expand_array_text(const std::string& text,
+                                                                 const std::string& name,
+                                                                 bool associative);
     // Stop the commands of the input line after a fatal error.
     void abandon_line();
     void clear_input_stop() {
@@ -564,6 +569,9 @@ class ShellScriptInterpreter {
     PatternMatcher pattern_matcher;
     bool match_pattern(const std::string& text, const std::string& pattern,
                        bool top_level_alternatives = false);
+    // Set MATCH, match, and their offsets for the bytes from BEGIN to END of TEXT.
+    void store_pattern_match(const PatternMatcher::Captures& captures, std::string_view text,
+                             size_t begin, size_t end);
     bool skip_validation_mode = false;
     bool run_next_subshell_in_place_ = false;
     // Only a subshell can replace its process with an external command.

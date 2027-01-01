@@ -416,6 +416,9 @@ The initializer of a new local reads the outer variable, as in `local -a args=("
 In the native and Bash dialects, `declare -gx NAME=value` sets and exports a global
 scalar. Use `declare -gx NAME` to export the global without changing its value or
 `declare -g +x NAME` to remove its export. Both leave local variables unchanged.
+A prefix assignment such as `NAME=value function` is also local to the function.
+`declare -g` changes the global behind it, and the function keeps the prefix value.
+An element such as `declare -g 'NAME[1]=value'` follows the same rule. Bash 5.2 changes the visible variable instead.
 A bare `local NAME` hides the global from the function, but child processes still
 see the nearest exported value. An exported local with an assigned value, even
 an empty string, takes precedence over the global in child processes. When the
@@ -428,6 +431,10 @@ that declared the variable. Without a local variable, `readonly` marks the globa
 
 - Only one coprocess connection is retained by the parent shell at a time. Starting another
   coprocess closes the parent's previous coprocess descriptors.
+- After a coprocess ends, the shell closes its descriptors and unsets `NAME` and `NAME_PID`. Native mode first lets the
+  script read the output to its end. A child of the coprocess that keeps the output open also keeps the variables set.
+  Bash mode discards the output, as Bash does. Save the process ID in another variable if the script waits for the
+  coprocess later.
 - Associative-array enumeration is deterministic and key-sorted in CJSH. Scripts should not depend
   on Bash or Zsh producing the same enumeration order.
 - Assigning `"${map[*]}"` to a variable preserves separators for empty associative-array values.

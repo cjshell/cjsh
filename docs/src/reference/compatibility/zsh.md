@@ -303,7 +303,8 @@ Use `setopt NULL_GLOB` to remove unmatched patterns. Use `unsetopt NOMATCH` to k
 - Use `for x (a b) print "$x"` to iterate over a parenthesized list.
 - Use `for x y (a b c d) print "$x:$y"` to assign each pair of values. The last group gets empty values for missing items.
 - Use `foreach x (a b)` with a list of commands and `end`.
-- `SHORT_LOOPS` enables short bodies for loops and conditions such as `if [[ -n $x ]] print "$x"`.
+- `SHORT_LOOPS` enables short bodies for loops and conditions such as `if [[ -n $x ]] print "$x"`
+  or `for ((i = 0; i < 3; i++)) print $i`.
   `SHORT_REPEAT` permits a short `repeat` body when `SHORT_LOOPS` is off.
 - Use `f() print "$1"` to define a function with a single command.
 - `typeset -f name` and `declare -f name` return status 1 silently for a missing function.
@@ -474,6 +475,7 @@ Use `setopt NULL_GLOB` to remove unmatched patterns. Use `unsetopt NOMATCH` to k
 - Use `(#b)` and `(#B)` with `EXTENDED_GLOB` to start and stop capture of parenthesized patterns.
   Read `match`, `mbegin`, and `mend` for each capture and its character positions.
   Use `(#m)` to record the whole match in `MATCH`, `MBEGIN`, and `MEND`.
+  The replacement in `${name//pattern/text}` can read these parameters. Zsh mode expands it again for each match.
 - Use `setopt KSH_ZERO_SUBSCRIPT` to make subscript zero select the first element in a one-based array.
   `KSH_ARRAYS` starts array indices at zero and makes an unsubscripted array reference select one element.
   Both options keep `$1` as the first positional parameter.
