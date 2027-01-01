@@ -89,6 +89,7 @@ date where available and the tag date otherwise, in the tag's local time zone.
   cjsh does not wait for a detached process that keeps the output of the executor open.
 - Let the command of `<(command)` finish after its reader ends. Before, the shell stopped it, and its later work was lost.
 - An agent executor gets one interrupt for each `Ctrl+C`, not a continuous series.
+- In Zsh mode, let the replacement in `${name//pattern/text}` read the match of `(#m)` and `(#b)`. For example, `${x//(#m)[aeiou]/${(U)MATCH}}` changes vowels to uppercase.
 - Limit the output that cjsh keeps from an agent executor to 4 MiB for each stream. cjsh stops an executor that writes more to standard output.
 - Accept an agent response after log lines such as `[INFO] loading model` or JSON log records.
 - Unset `COPROC`, `COPROC_PID` and the variables of a named coprocess after the coprocess ends, as Bash does. Native mode keeps them until the script reads the output to its end.
