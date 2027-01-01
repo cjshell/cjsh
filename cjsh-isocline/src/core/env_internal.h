@@ -46,6 +46,9 @@ ic_private const char* ic_env_get_history_search_prompt(ic_env_t* env);
 ic_private const char* ic_env_get_command_palette_prompt(ic_env_t* env);
 ic_private bool ic_env_apply_line_wrap_marker(ic_env_t* env, const char* marker);
 
+// Replace an unknown mouse clicking mode with the default mode.
+ic_private ic_mouse_clicking_mode_t ic_normalize_mouse_clicking_mode(ic_mouse_clicking_mode_t mode);
+
 // Shared prompt rendering helpers
 ic_private void ic_emit_continuation_indent(ic_env_t* env, const char* prompt_text);
 
