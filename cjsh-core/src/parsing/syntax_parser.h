@@ -286,6 +286,7 @@ class Parser {
     Word scan_word();
     size_t compact_literal_end(size_t begin, size_t& braces) const;
     void scan_word_discard_ast(Token& token);
+    bool after_assignment_operator(size_t begin, size_t literal_end) const;
     bool at_zsh_glob_group() const;
     bool at_zsh_qualifier(size_t begin) const;
     size_t skip_expansion_group(size_t begin) const;
@@ -388,6 +389,8 @@ class Parser {
     bool in_regex_group_ = false;  // # is text inside the parentheses of a regular expression
     bool allow_assignment_subscript_spaces_ = false;
     bool literal_delimiter_ = false;
+    // A continuation in $name joins the name, except in a word list, as in Bash.
+    bool join_names_ = true;
     bool array_element_ = false;  // the next word is an element of an array literal
     bool compact_function_brace_body_ = false;
     bool nofork_body_ = false;  // the tokens are in the body of a ${ list; } substitution

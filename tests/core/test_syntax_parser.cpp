@@ -588,6 +588,7 @@ void test_dialect_rules() {
              Case{"cjshopt dialect bash '{'", true, true},
              Case{"function f { :; }", true, false},
              Case{"for ((i = 0; i < 2; i++)); do :; done", true, false},
+             Case{"for ((i = 0; i < 2; i++)) echo $i", false, false},
              Case{"select x in a; do :; done", true, false},
              Case{"a=(1 2) b[1]=(3) c+=(4)", true, false},
              Case{"declare -a d=(1 2)", true, false},
@@ -769,6 +770,9 @@ void test_native_line_continuations() {
     for (const char* source : {
              "(\\\n(1 + (2)))",
              "for (\\\n(i = 0; i < 1; i++)); do :; done",
+             "a=\\\n(1 2)",
+             "a\\\n+=\\\n\\\n(1 2)",
+             "declare -A a\\\nb=\\\n([k]=v)",
              "cat <\\\n(echo) >\\\n(cat)",
          }) {
         const std::string error = error_of(source, native());
@@ -863,6 +867,10 @@ void test_completeness() {
              Row{"cat <<E; cat <<F\nx\nE\ny\nF\n", "....C"},
              Row{"echo a \\\nb\n", ".C"},
              Row{"echo a\\\\\n", "C"},
+             Row{"echo $x\\\nc\n", ".C"},
+             Row{"echo \"$x\\\n\\\nc\"\n", "..C"},
+             Row{"themes=\\\n(\n  a\n)\n", "...C"},
+             Row{"declare -a x\\\n=\\\n(1\n2)\n", "...C"},
              Row{"# comment \\\necho b\n", "CC"},
              Row{"echo 'a\nb'\n", ".C"},
              Row{"x=$(\necho a\n)\n", "..C"},

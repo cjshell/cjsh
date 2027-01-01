@@ -73,6 +73,7 @@ struct DialectPolicy {
         bool command_any_match = false;
         bool compact_umask = false;
         bool directory_stack_options = false;
+        bool discard_coprocess_output = false;
         bool discard_special_assignments = false;
         bool echo_escapes = false;
         bool extended_escapes = true;

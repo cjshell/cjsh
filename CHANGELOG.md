@@ -81,30 +81,41 @@ date where available and the tag date otherwise, in the tag's local time zone.
 
 ### Fixed
 
+- Expand a slice with a negative length to an empty value when the parameter is unset or the offset is outside the list.
+  `"${1:0:-1}"` without an argument no longer stops the line. Zsh mode still reports an error.
 - Keep the exit status of a process after `wait` reports it. In native and Bash modes, a second `wait "$pid"` returns the same status, not 127.
 - Keep Bash `extglob` separate from Zsh `extendedglob` when a scoped command or a sticky function switches dialects.
 - `Ctrl+C` stops an agent executor that ignores the interrupt. The executor has two seconds to exit, and a second `Ctrl+C` stops it immediately.
   cjsh does not wait for a detached process that keeps the output of the executor open.
+- Let the command of `<(command)` finish after its reader ends. Before, the shell stopped it, and its later work was lost.
 - An agent executor gets one interrupt for each `Ctrl+C`, not a continuous series.
+- In Zsh mode, let the replacement in `${name//pattern/text}` read the match of `(#m)` and `(#b)`. For example, `${x//(#m)[aeiou]/${(U)MATCH}}` changes vowels to uppercase.
 - Limit the output that cjsh keeps from an agent executor to 4 MiB for each stream. cjsh stops an executor that writes more to standard output.
 - Accept an agent response after log lines such as `[INFO] loading model` or JSON log records.
+- Unset `COPROC`, `COPROC_PID` and the variables of a named coprocess after the coprocess ends, as Bash does. Native mode keeps them until the script reads the output to its end.
 - Accept an agent response that wraps the suggestion list in a `commands` field.
 - Print `''` for a `printf %q` directive without an operand, as Bash does. The `zsh` dialect prints nothing, as Zsh does.
 - Keep empty arguments in the agent executor command and in `BROWSER`.
 - Keep an escaped space at the end of a suggested command.
 - Use only commands of the current session for `!!`, `!$`, `!-N`, and `^old^new`. Previously, a command from another terminal could replace the previous command.
 - `cjshopt agent-mode set` reports an option without a value. It no longer ignores the option.
+- Name the input and the line in errors from `shopt`, `test`, and `[`. Errors from `test` and `[` no longer contain `syntax error`.
+- Ignore selection keys while the completion menu waits for candidates. In a debug build, `Tab` and then `Enter` stopped the shell.
+  `Enter` closes the waiting menu and keeps the line, because this key accepts a candidate in the menu.
 - Count whole characters for `read -n` and `read -N` in native and Bash modes when the locale supports them.
 - Keep the elements of an associative array when `read -a` or `compgen -V` rejects it.
 - `NAME+=VALUE` appends in POSIX mode, as in Bash. It no longer ends the script, so libtool scripts that use `set -o posix` can run.
 - Keep the array when `mapfile -u` names a closed descriptor.
 - Enable `dotglob` when `GLOBIGNORE` contains only colons.
+- With `set -T`, run the `DEBUG` trap once more when a function starts, before its first command, as Bash does.
 - Match `.` and `..` only in a directory when `globskipdots` is off.
 - Preserve the input of a Zsh pipeline. Check descriptor changes in the order of the redirections.
 - Treat completion options that differ only in case as different options. For example, `set -e` no longer hides `-E`.
 - Stop offering `globstar` and `huponexit` for `set -o`, which rejects them. `ulimit` completions show only the limits that the platform supports.
 - List all builtins in the `help` overview. Show `-P` and `-T` in the help for `cjsh` and `set`, and `on` in the usage of `completion-preview` and `history-preview`.
 - Show the word movement keys that work on macOS in the `F1` help.
+- Separate the values of an operation such as `"${array[@]^}"` with a space when `IFS` is empty and the context gives one word.
+  In `case`, `[[`, patterns, replacements, subscripts, arithmetic, and here-documents, a space separates the values for each `IFS`.
 - Describe the `-C` and `-c` options in the help for `mapfile` and `readarray`.
 - Use the last of `-t`, `-p`, and `-P` to select the output format of `type` in Bash mode.
 - In native, POSIX, and Bash modes, `wait "$!"` reports the rightmost failed stage of a background pipeline that started with `pipefail` enabled.

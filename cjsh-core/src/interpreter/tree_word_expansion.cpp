@@ -439,14 +439,29 @@ size_t operand_prefix(const syntax::Word& word, std::string_view source) {
         return assignment_prefix(word, source, config::active_profile().grammar.append_assignment);
     }
     const auto text = source.substr(word.span.begin, word.span.end - word.span.begin);
-    return declaration_operand_prefix(text);
+    // Zsh mode reads the source text. No reference result shows what Zsh does with a continuation.
+    if (config::dialect_policy().variables.typeset_attributes ||
+        text.find("\\\n") == std::string_view::npos) {
+        return declaration_operand_prefix(text);
+    }
+    // Find the prefix without line continuations, and return its length in the source.
+    size_t size = declaration_operand_prefix(syntax::join_word_prefix(word, source, word.span.end));
+    for (const auto& part : word.parts) {
+        const size_t width = part.span.end - part.span.begin;
+        if (size <= width) {
+            return size ? part.span.begin + size - word.span.begin : 0;
+        }
+        size -= width;
+    }
+    return 0;
 }
 
 // The ( words ) of a declaration operand such as name=(a b), or null.
 const syntax::WordPart* array_operand(const syntax::Word& word, size_t prefix) {
-    if (word.parts.size() != 2 || word.parts.front().kind != syntax::WordPartKind::Literal ||
-        word.parts.front().span.end != word.span.begin + prefix ||
-        word.parts.back().kind != syntax::WordPartKind::ArrayLiteral) {
+    if (word.parts.size() < 2 || word.parts.back().kind != syntax::WordPartKind::ArrayLiteral ||
+        word.parts.end()[-2].span.end != word.span.begin + prefix ||
+        !std::all_of(word.parts.begin(), word.parts.end() - 1,
+                     [](const auto& part) { return part.kind == syntax::WordPartKind::Literal; })) {
         return nullptr;
     }
     return &word.parts.back();
@@ -1514,7 +1529,8 @@ void ShellScriptInterpreter::expand_arguments(const syntax::Command& command,
                         return arg.size() < 2 || (arg[0] != '-' && arg[0] != '+') || arg == "--";
                     };
                     const auto last = std::find_if(utility + 1, prepared.args.end(), is_operand);
-                    std::string target(source.substr(word.span.begin, prefix));
+                    std::string target =
+                        syntax::join_word_prefix(word, source, word.span.begin + prefix);
                     if (config::dialect_policy().variables.typeset_attributes) {
                         const auto index = prepared.args.size() - first;
                         const std::string name = target.substr(0, target.size() - 1);
@@ -1527,7 +1543,7 @@ void ShellScriptInterpreter::expand_arguments(const syntax::Command& command,
                             std::any_of(utility + 1, last, [](const auto& option) {
                                 return option.find('A') != std::string::npos;
                             });
-                        auto elements = expand_array_assignment(*array, source, associative);
+                        auto elements = expand_array_assignment(*array, source, associative, true);
                         if (traces()) {
                             trace_words();
                             declaration_trace += " " + target;
@@ -1580,7 +1596,7 @@ void ShellScriptInterpreter::expand_arguments(const syntax::Command& command,
             const size_t prefix = operand_prefix(word, source);
             if (const auto* array = prefix ? array_operand(word, prefix) : nullptr) {
                 // The utility reads the literal as text.
-                std::string text(source.substr(word.span.begin, prefix));
+                std::string text = syntax::join_word_prefix(word, source, word.span.begin + prefix);
                 text += '(';
                 for (const auto& element : std::get<syntax::WordPart::Elements>(array->payload)) {
                     (void)expand_word_value(element, source, element.span.begin, text);

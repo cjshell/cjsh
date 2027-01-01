@@ -1082,7 +1082,7 @@ int declare_command(const std::vector<std::string>& args, Shell* shell,
             variable_manager.save_local_options(true);
             continue;
         }
-        const auto operand = parse_assignment_operand(args[i], command_name);
+        auto operand = parse_assignment_operand(args[i], command_name);
         bool append = false;
         std::string normalized_target = normalize_assignment_target(operand.name, append);
         std::string base_name = assignment_target_base_name(normalized_target);
@@ -1115,6 +1115,49 @@ int declare_command(const std::vector<std::string>& args, Shell* shell,
 
         const auto literal = arrays.find(i);
         const bool has_array = literal != arrays.end();
+        std::optional<cjsh_env::TemporaryEnvAssignmentScope::HiddenGlobal> hidden_global;
+        if (global && !config::dialect_policy().variables.typeset_attributes &&
+            cjsh_env::TemporaryEnvAssignmentScope::HiddenGlobal::any_prefix()) {
+            hidden_global.emplace(opts.nameref_action == AttributeAction::NoChange
+                                      ? variable_manager.write_target_name(base_name)
+                                      : base_name);
+        }
+        std::vector<VariableManager::ArrayElement> visible_elements;
+        const bool array_text =
+            operand.value.size() > 1 && operand.value.front() == '(' && operand.value.back() == ')';
+        const bool changes_hidden = hidden_global && hidden_global->exists();
+        if (changes_hidden) {
+            const bool integer =
+                opts.integer_action == AttributeAction::Set ||
+                (opts.integer_action == AttributeAction::NoChange && hidden_global->is_integer());
+            const bool map =
+                opts.associative_action == AttributeAction::Set ||
+                (opts.array_action != AttributeAction::Set && hidden_global->is_associative());
+            // The expressions read the visible variables, such as the prefix value.
+            if (array_text &&
+                (opts.array_action == AttributeAction::Set ||
+                 opts.associative_action == AttributeAction::Set || hidden_global->is_array())) {
+                visible_elements = interpreter->expand_array_text(operand.value, base_name, map);
+                VariableManager::evaluate_elements(visible_elements, integer, !map);
+            } else if (integer && !operand.value.empty()) {
+                operand.value = std::to_string(VariableManager::evaluate_integer(operand.value));
+            }
+            if (target_has_index(normalized_target) && normalized_target.back() == ']') {
+                std::string index = normalized_target.substr(
+                    base_name.size() + 1, normalized_target.size() - base_name.size() - 2);
+                if (!map) {
+                    std::vector<VariableManager::ArrayElement> target{{{}, index}};
+                    VariableManager::evaluate_elements(target, false, true);
+                    index = *target.front().key;
+                } else if (index.find_first_of("$`") != std::string::npos) {
+                    index =
+                        cjsh_env::quote_shell_value(interpreter->expand_subscript(index, false));
+                }
+                normalized_target = base_name;
+                normalized_target.append(1, '[').append(index).append(1, ']');
+            }
+            hidden_global->show();
+        }
         const bool keeps_type = !local_scope || reuse_local || was_current_local;
         const bool associative = opts.associative_action == AttributeAction::Set ||
                                  (has_array && opts.array_action != AttributeAction::Set &&
@@ -1319,8 +1362,9 @@ int declare_command(const std::vector<std::string>& args, Shell* shell,
                                                  force_global_scope);
         }
 
-        if (!local_scope && (opts.export_action == AttributeAction::Set ||
-                             opts.readonly_action == AttributeAction::Set)) {
+        if (!local_scope && !changes_hidden &&
+            (opts.export_action == AttributeAction::Set ||
+             opts.readonly_action == AttributeAction::Set)) {
             (void)cjsh_env::TemporaryEnvAssignmentScope::keep(
                 base_name,
                 operand.has_assignment ? std::optional<std::string>(operand.value) : std::nullopt,
@@ -1360,10 +1404,12 @@ int declare_command(const std::vector<std::string>& args, Shell* shell,
                 } else if (!local_scope && special == Kind::None) {
                     variable_manager.declare_global_unset(base_name);
                 }
-            } else if (operand.value.size() > 1 && operand.value.front() == '(' &&
-                       operand.value.back() == ')' && is_array()) {
-                assignment_ok = interpreter->assign_array_text(operand.value, base_name, append,
-                                                               force_global_scope);
+            } else if (array_text && is_array()) {
+                assignment_ok = changes_hidden
+                                    ? variable_manager.assign_array_literal(
+                                          base_name, visible_elements, append, true)
+                                    : interpreter->assign_array_text(operand.value, base_name,
+                                                                     append, force_global_scope);
             } else {
                 assignment_ok = assign_value_for_scope(variable_manager, force_global_scope,
                                                        normalized_target, operand.value, append);
