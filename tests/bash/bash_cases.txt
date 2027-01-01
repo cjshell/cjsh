@@ -345,7 +345,7 @@ hash -p /x --help 2 output
 fc -e true --help 2 output
 bind -q --help 1
 === option values before the help option
-h() { local out status; out=$("$@" 2>/dev/null); status=$?; echo "$* $status${out:+ output}"; }; h mapfile -t --help; h mapfile -n 2 --help; h mapfile -n x --help; h mapfile -s x --help; h mapfile -c 0 --help; h mapfile -O x --help; h mapfile -u 99 --help; h read -n 2 --help; h read -n x --help; h read -N x --help; h read -t -1 --help; h read -u 99 --help; h read -a 1x --help; h read -t '' --help; h printf -v 1 --help; h printf -v 'a[' --help; h printf -va --help; h printf -v a -v 1 --help; h compgen -A file --help; h compgen -A x --help; h compgen -o x --help; h compgen -F 'a;b' --help; h compgen -V 1 --help; h compgen -V a --help; h compgen -D --help; h compgen -p --help; h compgen -W --help; h complete -A x --help; h complete -o x --help; h complete -D --help; h complete -W --help; h compopt -o default --help; h compopt -o x --help; h compopt +o x --help; h jobs -l --help; h jobs -x --help; h jobs -x -l --help; h jobs -l -x --help; h set -r --help; h set -o bogus --help; h ulimit -n bad --help; h wait -p 1x --help; h hash -p '' --help; read -n x --help 2>&1 | grep -c Usage; set -r --help >/dev/null; cd / && echo "not restricted"
+h() { local out status; out=$("$@" 2>/dev/null); status=$?; echo "$* $status${out:+ output}"; }; h mapfile -t --help; h mapfile -n 2 --help; h mapfile -n x --help; h mapfile -s x --help; h mapfile -c 0 --help; h mapfile -O x --help; h mapfile -u 99 --help; h read -n 2 --help; h read -n x --help; h read -N x --help; h read -t -1 --help; h read -u 99 --help; h read -a 1x --help; h read -t '' --help; h printf -v 1 --help; h printf -v 'a[' --help; h printf -va --help; h printf -v a -v 1 --help; h compgen -A file --help; h compgen -A x --help; h compgen -o x --help; h compgen -F 'a;b' --help; h compgen -V 1 --help; h compgen -V a --help; h compgen -D --help; h compgen -p --help; h compgen -W --help; h complete -A x --help; h complete -o x --help; h complete -D --help; h complete -W --help; h compopt -o default --help; h compopt -o x --help; h compopt +o x --help; h jobs -l --help; h jobs -x --help; h jobs -x -l --help; h jobs -l -x --help; h jobs -n -x --help; h jobs -px --help; h jobs -r -x --help; h jobs -s -x --help; h jobs -rx --help; h set -r --help; h set -o bogus --help; h ulimit -n bad --help; h wait -p 1x --help; h hash -p '' --help; read -n x --help 2>&1 | grep -c Usage; set -r --help >/dev/null; cd / && echo "not restricted"
 --- 0
 mapfile -t --help 2 output
 mapfile -n 2 --help 2 output
@@ -385,6 +385,11 @@ jobs -l --help 2 output
 jobs -x --help 2 output
 jobs -x -l --help 2 output
 jobs -l -x --help 1
+jobs -n -x --help 1
+jobs -px --help 1
+jobs -r -x --help 2 output
+jobs -s -x --help 2 output
+jobs -rx --help 2 output
 set -r --help 2 output
 set -o bogus --help 2 output
 ulimit -n bad --help 2 output

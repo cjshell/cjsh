@@ -446,18 +446,19 @@ int jobs_command(const std::vector<std::string>& args) {
                    "  -s  Show stopped jobs only", "  -Z  Set the process title"})) {
         return 0;
     }
-    bool other_option = false;
+    // -x rejects an earlier option that selects an output format.
+    bool has_format = false;
     const auto before_help = builtin_options_before_help(args);
     for (size_t i = 1; i < before_help.size(); ++i) {
         for (const char option : before_help[i].substr(1)) {
-            if (option == 'x' && other_option) {
+            if (option == 'x' && has_format) {
                 print_error({ErrorType::INVALID_ARGUMENT,
                              "jobs",
                              "no other options allowed with `-x'",
                              {}});
                 return 1;
             }
-            other_option = other_option || option != 'x';
+            has_format = has_format || option == 'l' || option == 'n' || option == 'p';
         }
     }
     if (!zsh && builtin_handle_help(
