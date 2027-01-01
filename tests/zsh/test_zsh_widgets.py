@@ -1671,7 +1671,7 @@ def exercise(binary, home, config, keys_to_send, expected, locale='C', reference
 
 def main(binary):
     if UTF8_LOCALE == "C":
-        sys.exit("The widget tests need a UTF-8 locale, such as C.UTF-8. 'locale -a' lists none.")
+        sys.exit("The widget tests need the locale C.UTF-8 or en_US.UTF-8. 'locale -a' lists neither.")
     checks = 0
     with tempfile.TemporaryDirectory(prefix="cjsh-widgets-") as tmp:
         checks += exercise(binary, Path(tmp).resolve(), RESTORE_INPUT, (b"j\x12",),
