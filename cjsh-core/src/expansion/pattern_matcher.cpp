@@ -585,8 +585,14 @@ class GlobPatternParser {
             close < pattern_.size() && PatternMatcher::negates_bracket(pattern_[close]);
         close += negated ? 1 : 0;
         if (!config::active_profile().expansion || close >= pattern_.size() ||
-            pattern_[close] != ']' || pattern_.find(']', close + 1) != std::string::npos) {
+            pattern_[close] != ']') {
             return false;
+        }
+        for (size_t i = close + 1; i < pattern_.size(); ++i) {
+            if (pattern_[i] == ']') {
+                return false;
+            }
+            i += pattern_[i] == '\\' ? 1 : 0;
         }
         node.kind = negated ? PatternNodeKind::AnyCharacter : PatternNodeKind::CharacterClass;
         node.bracket = pattern_.substr(position_, close + 1 - position_);

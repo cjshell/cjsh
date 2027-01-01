@@ -755,13 +755,24 @@ std::string ShellScriptInterpreter::expand_split_quote(const syntax::WordPart& p
             closed = source[i] == '"' ? !closed : closed;
             i += source[i] == '\\' ? 1 : 0;
         }
+        const auto read = [](std::string_view input, const char* message) {
+            try {
+                return syntax::Parser(
+                           input, syntax::with_runtime_extensions(syntax::current_grammar_rules()))
+                    .here_document_word();
+            } catch (const syntax::SyntaxError&) {
+                throw InterpreterError(message, InterpreterError::Kind::InputAbort);
+            }
+        };
+        // Zsh reads the complete quote before it expands the text. If only the text after the
+        // slash has an error, the slash divides a backquote.
+        constexpr const char* kUnmatched = "unmatched \"";
+        (void)read(source.substr(part.span.begin, part.span.end - part.span.begin), kUnmatched);
         if (!closed) {
-            throw InterpreterError("unmatched \"", InterpreterError::Kind::InputAbort);
+            throw InterpreterError(kUnmatched, InterpreterError::Kind::InputAbort);
         }
-        syntax::Parser reader(text,
-                              syntax::with_runtime_extensions(syntax::current_grammar_rules()));
         std::string value;
-        for (const auto& item : reader.here_document_word().parts) {
+        for (const auto& item : read(text, "failed to find end of command substitution").parts) {
             if (item.kind != syntax::WordPartKind::Literal) {
                 (void)expand_value_part(item, text, true, value);
                 continue;
@@ -825,7 +836,19 @@ std::string ShellScriptInterpreter::expand_parameter_operand(
                 split = syntax->split_pattern(*divided, source, span);
             }
             if (split.literal) {
-                return std::string(source.substr(begin, end - begin));
+                // A backslash quotes only a pattern character here. Before other text, it is text.
+                std::string text;
+                for (size_t i = begin; i < end; ++i) {
+                    text += source[i];
+                    if (source[i] == '\\' && i + 1 < end) {
+                        const bool quotes =
+                            std::string_view("\\/'<>()|^#~[]*?=-!").find(source[i + 1]) !=
+                            std::string_view::npos;
+                        text += quotes ? "" : "\\";
+                        text += source[++i];
+                    }
+                }
+                return text;
             }
             if (!split.error.empty() && !split.expand) {
                 throw InterpreterError(split.error, InterpreterError::Kind::InputAbort);

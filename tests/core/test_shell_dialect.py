@@ -10246,12 +10246,17 @@ SCRIPT_CASES = {
          'ab ab ab\nend\n'),
         (r'''x="k'\""; print -r -- "${x/'"/"'/Y}" "${x/'"/"b"c"'/Y}"; x="k'a"; print -r -- "${x/'a/b\'/Y}"''',
          "k'/Y kbc'/Y\nkb\\'/Y\n"),
+        # In the plain text, a backslash stays unless it quotes a pattern character.
+        (r'''x='"\$b'; y='"$b'; print -r -- "${x/"\$b/c"/Y}" "${y/"\$b/c"/Y}"; x='"\*b'; y='"*b'; print -r -- "${x/"\*b/c"/Y}" ${y/"\*b/c"/Y}''',
+         'c/Y "$b\n"\\*b c/Y\n'),
         # A bracket expression can be empty when no later bracket closes it.
         ('''x='a[]'; print -r -- "${x/[]b/Y}" "${x/(a|[])/Y}" "${x/[]/Y}" "${x/[^]/Y}" "${x/[!]/Y}"''',
          'a[] Y[] a[] Y[] Y[]\n'),
         ('x=xab; print -r -- "${x/[^]a/Y}" "${x/[^]a]/Y}" "${x//[^]/Y}"; [[ ab = [^]b ]]; print $?; [[ a = []b ]]; print $?',
          'Yb Yab YYY\n0\n1\n'),
         ("x='a('; emulate ksh; echo \"${x/@(a/Y}\"", 'a(\n'),
+        (r'''x='a[]'; p=']'; print -r -- "${x/[]$p/Y}" "${x/[]\]/Y}"; x='a[1]'; print -r -- "${x/[^]"[1]"/Y}"; x='a]'; print -r -- "${x/[^]\]/Y}" "${x/[^]\]]/Y}"''',
+         'a[] a[]\nY\nY Y]\n'),
         # An unset parameter or an empty array still expands both operands once.
         ('i=0; print -r -- "${u/$((++i))/Y$((++i))}" $i; print -r -- "${u/#/b}" "${u/x/b}" "${u/*/b}"',
          ' 2\nb  b\n'),
@@ -11833,6 +11838,11 @@ g'''
             ('x=ab; print "${x/${$x:-a/b}/Y}"', 'bad substitution'),
             ('x=ab; print "${x/${"$x":-a/b}/Y}"', 'bad substitution'),
             ('''x="k'a"; print "${x/'a/"b'/Y}"''', 'unmatched "'),
+            ('''x=ab; print "${x/'`print a/b`'/Y}"''', 'failed to find end of command substitution'),
+            ('''x=ab; y="${x/'`a/b`'/Y}"''', 'failed to find end of command substitution'),
+            ('''x=ab; print "${x/'a/b`c'/Y}"''', 'unmatched "'),
+            ('''x=ab; print "${x/'`print a/b'/Y}"''', 'unmatched "'),
+            ('''x=ab; print "${x/'a/${'/Y}"''', 'unmatched "'),
         ]:
             status, out, err = run(program, flags, script + "; print unreachable")
             check(f"Zsh replacement delimiter {program} {script}",
