@@ -663,6 +663,7 @@ const std::unordered_map<std::string, CommandDoc>& builtin_command_docs() {
                  make_value_option("-t", {}, "Set a timeout in seconds", ValueRequirement::Required,
                                    ValueType::Text, "TIMEOUT"),
                  make_option("-e", "Accept the Bash line editing option"),
+                 make_option("-E", "Accept the Bash line editing option"),
                  make_value_option("-i", {}, "Accept the Bash initial text option",
                                    ValueRequirement::Required, ValueType::Text, "TEXT"),
                  make_option("-z", "Read a saved editor line in Zsh mode")});

@@ -11976,3 +11976,83 @@ k=p f; declare -p k; n=p g; declare -p n; f; declare -p k
 declare -A k=(["X Y"]="X Y" )
 declare -a n=([0]="X:Y" [1]="zX" [2]="Y")
 declare -A k=(["X Y"]="X Y" )
+=== read -E
+r() { read "$@"; echo "$? $x"; }; echo 'a b' | { read -rE x y; echo "$? $x,$y"; }; echo 'a b' | { read -E -a z; echo "$? ${z[1]}"; }; echo abc | r -E -n 2 x; echo abc | r -E -d b x; echo abc | r -E -i zz x; echo abc | r -eE -s -p P -t 1 x; x=old; r -E -t 0 x </dev/null; r -E -u 99 x 2>/dev/null
+--- 0
+0 a,b
+0 b
+0 ab
+0 a
+0 abc
+0 abc
+0 old
+1 old
+=== read timeouts with a plus sign or without digits
+for t in +1 +0.5 +.5 +1. +0 + . +. '' +99999999999999999999 ++1 +-1 -+1 ' +1' '+1 ' '+ 1' +1x +1e1 +0x1 1.5.5 +1.5.5; do x=old; read -t "$t" x 2>/dev/null <<< hi; echo "[$t] $? $x"; done; read -t+2 x <<< a; echo "$? $x"; read -rt+2 x <<< b; echo "$? $x"
+--- 0
+[+1] 0 hi
+[+0.5] 0 hi
+[+.5] 0 hi
+[+1.] 0 hi
+[+0] 0 old
+[+] 0 old
+[.] 0 old
+[+.] 0 old
+[] 0 old
+[+99999999999999999999] 0 hi
+[++1] 1 old
+[+-1] 1 old
+[-+1] 1 old
+[ +1] 1 old
+[+1 ] 1 old
+[+ 1] 1 old
+[+1x] 1 old
+[+1e1] 1 old
+[+0x1] 1 old
+[1.5.5] 1 old
+[+1.5.5] 1 old
+0 a
+0 b
+=== compopt special flags with a plus sign
+e() { compopt "$@" 2>/dev/null; echo "$* $?"; }; e +D; e +E; e +I; e +DE -o nospace; e +x; e +Dx; e +D+; e +; e -- +D; complete -D -W d; complete -E -W e; complete -I -W i; complete -W y foo; compopt +D; e +D -o nospace; e +E -o nosort; e +Io filenames; complete -p -D; complete -p -E; complete -p -I; e +D +o nospace foo; complete -p -D; complete -p foo
+--- 0
++D 1
++E 1
++I 1
++DE -o nospace 1
++x 2
++Dx 2
++D+ 2
++ 1
+-- +D 1
+compopt +o bashdefault +o default +o dirnames +o filenames +o fullquote +o noquote +o nosort +o nospace +o plusdirs -D
++D -o nospace 0
++E -o nosort 0
++Io filenames 0
+complete -o nospace -W 'd' -D
+complete -o nosort -W 'e' -E
+complete -W 'i' -I
++D +o nospace foo 0
+complete -W 'd' -D
+complete -W 'y' foo
+=== compopt reads no options after a name
+complete -W y foo; complete -D -W d; compopt foo -o nospace 2>/dev/null; echo $?; compopt foo +D 2>/dev/null; echo $?; compopt -o nosort foo --help 2>/dev/null; echo $?; complete -p foo; complete -p -D
+--- 0
+compopt +o bashdefault +o default +o dirnames +o filenames +o fullquote +o noquote +o nosort +o nospace +o plusdirs foo
+1
+compopt +o bashdefault +o default +o dirnames +o filenames +o fullquote +o noquote +o nosort +o nospace +o plusdirs foo
+1
+1
+complete -o nosort -W 'y' foo
+complete -W 'd' -D
+=== help after read and compopt options
+h() { local out status; out=$("$@" 2>/dev/null); status=$?; echo "$* $status${out:+ output}"; }; h read -E --help; h read -t +1 --help; h read -t + --help; h read -t ++1 --help; h compopt +D --help; h compopt +DE -I --help; h compopt +x --help; h compopt foo --help
+--- 0
+read -E --help 2 output
+read -t +1 --help 2 output
+read -t + --help 2 output
+read -t ++1 --help 1
+compopt +D --help 2 output
+compopt +DE -I --help 2 output
+compopt +x --help 2
+compopt foo --help 1

@@ -147,8 +147,8 @@ An interactive shell saves each line at once. There, `-a` and `-n` do not accept
 `hash -t NAME` prints the path without quoting it.
 `printf` supports `%(fmt)T` date formatting in non-POSIX modes.
 `read` supports `-N` and `-s` in non-POSIX modes.
-`read` accepts `-e`, but the terminal supplies the line editing.
-`read` ignores `-i` as Bash does without `-e` or without a terminal. With both, `read` reports an error.
+`read` accepts `-e` and `-E`, but the terminal supplies the line editing.
+`read` ignores `-i` as Bash does without `-e` or `-E`, or without a terminal. With both, `read` reports an error.
 `kill -L` prints a numbered signal table.
 `help [BUILTIN ...]` displays usage for named builtins.
 `set -o vi` and `set -o emacs` toggle Vi and Emacs line-editing modes.

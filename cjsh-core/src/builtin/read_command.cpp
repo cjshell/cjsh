@@ -159,7 +159,7 @@ class ScopedReadTerminalMode {
 
 const std::vector<std::string>& read_help_lines() {
     static const std::vector<std::string> kHelpLines = {
-        "Usage: read [-ers] [-a array] [-d delim] [-i text] [-n nchars] [-N nchars] [-p prompt] "
+        "Usage: read [-Eers] [-a array] [-d delim] [-i text] [-n nchars] [-N nchars] [-p prompt] "
         "[-t timeout] [-u fd] [name ...]",
         "Read a line from standard input and split it into fields.",
         "With no name or array, assign the record to REPLY without splitting it.",
@@ -168,7 +168,8 @@ const std::vector<std::string>& read_help_lines() {
         "  -r            do not allow backslashes to escape any characters",
         "  -s            do not echo input coming from a terminal",
         "  -e            accept for Bash scripts, the terminal supplies the line editing",
-        "  -i text       accept for Bash scripts, but fail with -e on a terminal",
+        "  -E            same as -e",
+        "  -i text       accept for Bash scripts, but fail with -e or -E on a terminal",
         "  -a array      assign each field to an array element",
         "  -p prompt     output PROMPT without a trailing newline before reading",
         "  -n nchars     read up to NCHARS characters before the delimiter",
@@ -199,9 +200,9 @@ int parse_read_options(const std::vector<std::string>& args, size_t& start_index
                 return std::string_view("rseEAnpkqdtuz").find(option) != std::string_view::npos;
             }
 
-            return option == 'r' || option == 's' || option == 'e' || option == 'i' ||
-                   option == 'a' || option == 'n' || option == 'N' || option == 'p' ||
-                   option == 'd' || option == 't' || option == 'u';
+            return option == 'r' || option == 's' || option == 'e' || option == 'E' ||
+                   option == 'i' || option == 'a' || option == 'n' || option == 'N' ||
+                   option == 'p' || option == 'd' || option == 't' || option == 'u';
         },
         [zsh](char option) {
             if (option == 'p') {
@@ -312,19 +313,24 @@ int parse_read_options(const std::vector<std::string>& args, size_t& start_index
                     option_value.empty() ? std::string(1, '\0') : option_value.substr(0, 1);
                 break;
             case 't': {
-                if (before_help && option_value.empty()) {
-                    break;
+                // like bash, accept one optional plus sign, then digits with one optional
+                // fraction. A value without digits is zero. stod would also accept nan, inf,
+                // exponents, and trailing text, and a nan or infinite deadline is undefined when
+                // converted to a clock duration.
+                std::string_view number = option_value;
+                if (!zsh && !number.empty() && number.front() == '+') {
+                    number.remove_prefix(1);
                 }
-                // like bash, accept digits with one optional fraction. stod would also
-                // accept nan, inf, exponents, and trailing text, and a nan or infinite
-                // deadline is undefined when converted to a clock duration.
+                const bool has_digits = !number.empty() && number != ".";
                 const bool valid_syntax =
-                    !option_value.empty() && option_value != "." &&
-                    option_value.find_first_not_of("0123456789.") == std::string::npos &&
-                    std::count(option_value.begin(), option_value.end(), '.') <= 1;
-                double seconds = 0.0;
+                    (has_digits || !zsh) &&
+                    number.find_first_not_of("0123456789.") == std::string_view::npos &&
+                    std::count(number.begin(), number.end(), '.') <= 1;
+                double seconds = valid_syntax ? 0.0 : -1.0;
                 try {
-                    seconds = valid_syntax ? std::stod(option_value) : -1.0;
+                    if (valid_syntax && has_digits) {
+                        seconds = std::stod(std::string(number));
+                    }
                 } catch (const std::exception&) {
                     seconds = -1.0;
                 }
@@ -1059,7 +1065,7 @@ int read_command(const std::vector<std::string>& args, Shell* shell) {
     if (const auto before_help = builtin_options_before_help(args); !before_help.empty()) {
         size_t end = 1;
         ReadOptions ignored;
-        // Bash checks an array name and an empty timeout only after it reads all options.
+        // Bash checks an array name only after it reads all options.
         if (const int status = parse_read_options(before_help, end, ignored, true); status != 0) {
             return status;
         }
