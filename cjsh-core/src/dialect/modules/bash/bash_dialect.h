@@ -31,6 +31,7 @@
 
 #include <optional>
 #include <string>
+#include <string_view>
 #include "dialect.h"
 #include "dialect_profile.h"
 #include "shell_option.h"
@@ -39,12 +40,14 @@ namespace config {
 
 void complete_bash_host(ic_completion_env_s* cenv, const std::string& prefix);
 std::optional<std::string> bash_prompt_callback(const std::string& text);
+std::optional<std::string_view> bash_help_options(std::string_view name);
 
 constexpr DialectProfile bash_profile(DialectProfile profile) {
     profile.enable_extensions();
     profile.enable_shell_parameters();
     profile.prompt_callback = bash_prompt_callback;
     profile.complete_word = complete_bash_host;
+    profile.help_options = bash_help_options;
     profile.enable({DialectFeature::ExtensionBuiltins, DialectFeature::ShoptOptions,
                     DialectFeature::CdableVars});
     auto& policy = profile.policy;

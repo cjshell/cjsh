@@ -40,6 +40,12 @@
 #include "variable_manager.h"
 
 int compgen_command(const std::vector<std::string>& args, Shell* shell) {
+    const auto before_help = builtin_options_before_help(args);
+    programmable_completion::ParsedCompArgs ignored;
+    if (!before_help.empty() &&
+        !programmable_completion::parse_comp_args(before_help, false, "compgen", ignored)) {
+        return 2;
+    }
     if (builtin_handle_help(
             args, {"Usage: compgen [-V varname] [-abcdefgjksuv] [-o option] [-A action] [-G "
                    "globpat] [-W wordlist] "

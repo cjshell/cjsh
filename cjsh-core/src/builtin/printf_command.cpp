@@ -1051,7 +1051,25 @@ int printf_format(const std::vector<std::string>& args, size_t format_index,
     return format_index < args.size() ? format_output(args, format_index, false, rules) : 2;
 }
 
+// Return the name of the variable or array in the operand of -v.
+static std::string printf_target_name(const std::string& variable) {
+    const size_t open_bracket = variable.find('[');
+    const bool is_array_target = open_bracket != std::string::npos && variable.back() == ']' &&
+                                 open_bracket > 0 && open_bracket + 1 < variable.size() - 1;
+    return is_array_target ? variable.substr(0, open_bracket) : variable;
+}
+
 int printf_command(const std::vector<std::string>& args) {
+    const auto before_help = builtin_options_before_help(args);
+    for (size_t i = 1; i < before_help.size(); ++i) {
+        const std::string& option = before_help[i];
+        const std::string target = option == "-v" ? before_help[++i] : option.substr(2);
+        if (!is_valid_identifier(printf_target_name(target))) {
+            print_error(
+                {ErrorType::INVALID_ARGUMENT, "printf", "invalid or missing variable name", {}});
+            return 2;
+        }
+    }
     if (builtin_handle_help(
             args,
             {"Usage: printf [-v VAR] [--] FORMAT [ARGUMENT]...",
@@ -1098,10 +1116,7 @@ int printf_command(const std::vector<std::string>& args) {
             return 2;
         }
         variable = args[2];
-        const size_t open_bracket = variable.find('[');
-        const bool is_array_target = open_bracket != std::string::npos && variable.back() == ']' &&
-                                     open_bracket > 0 && open_bracket + 1 < variable.size() - 1;
-        const std::string base_name = is_array_target ? variable.substr(0, open_bracket) : variable;
+        const std::string base_name = printf_target_name(variable);
         if (!is_valid_identifier(base_name)) {
             if (config::dialect_policy().builtin.multibyte_printf && shell &&
                 shell->get_interpreter()) {

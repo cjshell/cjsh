@@ -185,7 +185,7 @@ CASES = [
     Case("local bare and attributes", 'f() { local a=1; local -i n=2+3; local -l s=Hi; local | sort; }; f'),
     Case("builtin empty and dashdash", 'builtin; echo "empty=$?"; builtin --; echo "dd=$?"; builtin -- echo ok'),
     Case("unset falls back to function", 'myfn() { echo hi; }; unset myfn; declare -F myfn 2>/dev/null; echo "rc=$?"'),
-    Case("no help intercept in bash mode", 'echo --help; printf "%s\\n" --help; test --help; echo "rc=$?"'),
+    Case("no help intercept for data builtins", 'echo --help; printf "%s\\n" --help; test --help; echo "rc=$?"'),
     Case("physical cd and pwd option", 'mkdir real_dir; ln -s real_dir link_dir; set -P; cd link_dir; [[ $PWD == */real_dir ]] && echo ok; pwd | grep -q "/real_dir$" && echo pwd_ok'),
     Case("debug trap functrace gating", 'c=0; trap "c=$((c+1))" DEBUG; f() { :; }; f; echo "$c"'),
     Case("debug trap with functrace", 'set -T; c=0; trap "c=$((c+1))" DEBUG; f() { :; }; f; [[ $c -ge 4 ]] && echo ok'),
