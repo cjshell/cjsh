@@ -115,6 +115,7 @@ Native and `bash` modes keep a written value in some cases where GNU Bash 5.3 lo
 - If `NAME` is a global array, `declare -g NAME=7` in `NAME=5 function` changes the array. Bash changes the prefix variable, which ends with the function.
 - `NAME=1 declare -ax NAME=3` stores `3`. Bash stores the value of the prefix.
 - If `REF` is a name reference to `NAME`, `REF=2 declare -a REF=3` stores `3` in `NAME`. Bash does not change `NAME`.
+- If `REF` is a global name reference without a target, `REF=1 declare 'REF[2]=3'` and `REF=1 declare -a REF=3` outside a function make `REF` an array with the value `3`. `declare -g 'REF[2]=3'` in `REF=1 function` does the same. Bash loses the value.
 - In `map=([key]=a [key]+=b)` for an associative array, `+=` adds to the value from the same list. The result is `ab`. Bash stores only `b`.
 
 ## Bash prompt and directory tools

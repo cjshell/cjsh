@@ -343,8 +343,6 @@ class VariableManager {
     // True if NAME is a reference without a target. GLOBAL ignores locals.
     bool is_empty_nameref(const std::string& name, bool global = false) const;
     bool is_valid_nameref_target(const std::string& name, const std::string& value) const;
-    // True if NAME is a reference without a target. GLOBAL ignores locals.
-    bool is_empty_nameref(const std::string& name, bool global = false) const;
     // Report an assignment to an element of a reference without a target, as Bash does. Return
     // false if the failed assignment to TARGET has another cause.
     bool report_element_of_nameref(const std::string& target, bool stops_line) const;

@@ -289,6 +289,7 @@ class TemporaryEnvAssignmentScope {
     static void end_own(const std::string& name = {});
     // True if that prefix hides a global variable NAME that has a value.
     static bool own_hides(const std::string& name);
+    static bool own_hides_global_array(const std::string& name);
     // True if that prefix hides an array NAME of the current function.
     static bool own_hides_local_array(const std::string& name);
     // The prefix belongs to a function call, so a local of the function can take its place.

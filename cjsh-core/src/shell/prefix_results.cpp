@@ -72,11 +72,16 @@ void TemporaryEnvAssignmentScope::runs_builtin(const std::vector<std::string>& c
 bool TemporaryEnvAssignmentScope::own_hides(const std::string& name) {
     const Backup* backup =
         active_ == nullptr || !active_->can_end_early_ ? nullptr : active_->find(name);
+    return backup != nullptr && (backup->shell_value || own_hides_global_array(name));
+}
+
+bool TemporaryEnvAssignmentScope::own_hides_global_array(const std::string& name) {
+    const Backup* backup =
+        active_ == nullptr || !active_->can_end_early_ ? nullptr : active_->find(name);
     return backup != nullptr &&
-           (backup->shell_value ||
-            std::any_of(backup->hiding.begin(), backup->hiding.end(), [](const auto& binding) {
-                return binding.is_global() && (binding.indexed || binding.associative);
-            }));
+           std::any_of(backup->hiding.begin(), backup->hiding.end(), [](const auto& binding) {
+               return binding.is_global() && (binding.indexed || binding.associative);
+           });
 }
 
 bool TemporaryEnvAssignmentScope::own_hides_local_array(const std::string& name) {

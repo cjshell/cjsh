@@ -267,17 +267,6 @@ bool VariableManager::is_valid_nameref_target(const std::string& name,
     return !target.empty() && name != value && parse_array_reference(target, parsed);
 }
 
-bool VariableManager::is_empty_nameref(const std::string& name, bool global) const {
-    if (!config::dialect_policy().variables.namerefs) {
-        return false;
-    }
-    if (global) {
-        const auto it = global_nameref_variables.find(name);
-        return it != global_nameref_variables.end() && it->second.empty();
-    }
-    return is_nameref(name) && get_nameref_target(name).empty();
-}
-
 bool VariableManager::report_element_of_nameref(const std::string& target, bool stops_line) const {
     const size_t bracket = target.find('[');
     if (bracket == std::string::npos || !has_any_nameref() ||

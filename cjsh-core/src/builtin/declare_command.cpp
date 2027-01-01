@@ -1099,11 +1099,20 @@ int declare_command(const std::vector<std::string>& args, Shell* shell,
             // As in Bash, a declaration without -n changes the target of a name reference.
             const std::string resolved =
                 variable_manager.declaration_target(normalized_target, force_global_scope);
-            const bool element = operand.has_assignment && normalized_target != base_name;
-            if (element && !local_scope && !readonly_manager_is(base_name) &&
-                !config::dialect_policy().variables.typeset_attributes &&
-                variable_manager.is_empty_nameref(assignment_target_base_name(resolved),
-                                                  force_global_scope)) {
+            const bool element = normalized_target != base_name;
+            const bool makes_array = operand.has_assignment && arrays.count(i) == 0 &&
+                                     !local_scope && !readonly_manager_is(base_name) &&
+                                     (element || opts.array_action == AttributeAction::Set ||
+                                      opts.associative_action == AttributeAction::Set) &&
+                                     !config::dialect_policy().variables.typeset_attributes &&
+                                     variable_manager.is_empty_nameref(
+                                         assignment_target_base_name(resolved), force_global_scope);
+            if (makes_array && !force_global_scope) {
+                // The array must stay after the prefix of this declaration.
+                cjsh_env::TemporaryEnvAssignmentScope::end_own(
+                    element ? base_name : assignment_target_base_name(resolved));
+            }
+            if (makes_array && element) {
                 // An element has no reference to follow, so the first name becomes the array.
                 variable_manager.replace_nameref_with_array(base_name, force_global_scope);
             } else {
@@ -1465,6 +1474,10 @@ int declare_command(const std::vector<std::string>& args, Shell* shell,
         bool assignment_ok = true;
 
         if (opts.nameref_action == AttributeAction::Set) {
+            if (!local_scope &&
+                cjsh_env::TemporaryEnvAssignmentScope::own_hides_global_array(base_name)) {
+                continue;  // As in Bash, the array behind the prefix does not change.
+            }
             const bool is_array_here =
                 local_scope ? variable_manager.is_current_local_variable(base_name) &&
                                   (variable_manager.is_indexed_array(base_name) ||

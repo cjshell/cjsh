@@ -671,7 +671,21 @@ check 'local -n with the name of a global array' 'a=(x y); f() { local -n a=b; a
     'declare -a a=([0]="x" [1]="y")
 declare -- b="3"'
 
+check 'declare -n of an array with its own prefix' 'a=(1 2); a=Q declare -n a=b; echo $?; declare -p a' \
+    '0
+declare -a a=([0]="1" [1]="2")'
+check 'local -n with its own prefix and the name of a global array' 'a=(1 2); f() { a=Q declare -n a=b; declare -p a; }; f' \
+    'declare -nx a="b"'
+check 'an array for a reference with its own prefix' 'declare -n V; V=Q declare V=(1 2); declare -p V' \
+    'declare -a V=([0]="1" [1]="2")'
+
 # Bash loses the written value in these cases. cjsh keeps it on purpose.
+check 'declare -g of an element for a reference behind a prefix' 'declare -n V; f() { declare -g "V[1]=2"; }; V=Q f; declare -p V' \
+    'declare -a V=([1]="2")'
+check 'declare of an element for a reference with its own prefix' 'declare -n V; V=Q declare "V[1]=2"; declare -p V' \
+    'declare -a V=([1]="2")'
+check 'declare -a with a value for a reference with its own prefix' 'declare -n V; V=Q declare -a V=3; declare -p V' \
+    'declare -a V=([0]="3")'
 check 'export keeps the value of a reference with its own prefix' 'declare -n V=W; W=1; V=2 command export V=3; declare -p W' \
     'declare -x W="3"'
 check 'declare -g changes the array behind a prefix' 'A=(5 6); f() { declare -g A=7; echo $A; }; A=5 f; declare -p A' \
