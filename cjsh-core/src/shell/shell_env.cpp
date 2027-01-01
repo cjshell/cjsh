@@ -1636,6 +1636,9 @@ void TemporaryEnvAssignmentScope::restore_visible(Backup& backup) {
             if (backup.global->declared_readonly) {
                 readonly_manager_set(backup.name);
             }
+        } else {
+            // An array assignment changed the type of the prefix variable, not of the old one.
+            variables.discard_global_arrays(backup.name);
         }
         variables.restore_hiding_bindings(backup.name, std::move(backup.hiding));
         variables.correct_saved_export(backup.name, saved_exports_, backup.process_value);

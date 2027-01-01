@@ -600,6 +600,87 @@ k=unset'
     fi
 done
 
+# An array assignment to the prefix variable ends with the call, also for a builtin.
+# The expected output comes from Bash 5.3.20.
+for mode in cjsh bash; do
+    OUTPUT=$("$CJSH_PATH" --no-config --dialect "$mode" -c '
+c() { declare -p A 2>/dev/null || echo unset; /bin/sh -c "echo \"child=\${A-unset}\""; }
+f() { A=(1 2); }
+A=0; A=5 f; c
+A=0; f2() { A=(1 2); export A; }; A=5 f2; c
+unset A; A=5 f; c
+export A=0; A=5 f; c
+unset A; A=0; g() { local A=(1 2); A+=(3); echo "${A[*]}"; }; A=5 g; c
+g() { A[3]=x; echo "${A[*]}"; }; A=5 g; c
+g() { A+=(1 2); echo "${A[*]}"; }; A=5 g; c
+g() { A=(1); A=6 f; echo "${A[*]}"; }; A=5 g; c
+g() { A=(1 2); unset A; }; A=5 g; c
+g() { read -r -a A <<< "x y"; echo "${A[*]}"; }; A=5 g; c
+A=5 read -r -a A <<< "x y"; c
+h() { local A=3; A=5 f; c; }; h; c
+h() { local -a A=(7); A=5 f; c; }; h; c
+g() { declare -ga A=(1 2); }; A=5 g; c
+unset A; A=(7 8); A=5 f; c
+unset A; declare -A A=([k]=v); A=5 f; c
+unset A; A=0; g() { unset A; A=(1 2); }; A=5 g; c
+' 2>/dev/null)
+    EXPECTED='declare -- A="0"
+child=unset
+declare -- A="0"
+child=unset
+unset
+child=unset
+declare -x A="0"
+child=0
+1 2 3
+declare -- A="0"
+child=unset
+5 x
+declare -- A="0"
+child=unset
+5 1 2
+declare -- A="0"
+child=unset
+1
+declare -- A="0"
+child=unset
+declare -- A="0"
+child=unset
+x y
+declare -- A="0"
+child=unset
+declare -- A="0"
+child=unset
+declare -- A="3"
+child=unset
+declare -- A="0"
+child=unset
+declare -a A=([0]="7")
+child=unset
+declare -- A="0"
+child=unset
+declare -a A=([0]="1" [1]="2")
+child=unset
+declare -a A=([0]="7" [1]="8")
+child=unset
+declare -A A=([k]="v" )
+child=unset
+declare -a A=([0]="1" [1]="2")
+child=unset'
+    if [ "$OUTPUT" = "$EXPECTED" ]; then
+        pass_test "an array assignment to a prefix variable ends with the call ($mode)"
+    else
+        fail_test "array assignments to a prefix variable ($mode, got '$OUTPUT')"
+    fi
+done
+
+OUTPUT=$("$CJSH_PATH" --no-config --dialect bash -c 'A=0; A=5 eval "A=(1 2)"; declare -p A' 2>/dev/null)
+if [ "$OUTPUT" = 'declare -- A="0"' ]; then
+    pass_test "an array assignment in a prefixed eval ends with the command in Bash mode"
+else
+    fail_test "array assignment in a prefixed eval (got '$OUTPUT')"
+fi
+
 echo ""
 echo "Export Tests Summary:"
 echo "Passed: $TESTS_PASSED"
