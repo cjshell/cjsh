@@ -185,8 +185,8 @@ int export_command(const std::vector<std::string>& args, Shell* shell) {
         const auto operand = parse_assignment_operand(args[i], "export");
         bool append = false;
         std::string name = operand.name;
-        if (!config::is_posix_mode() && operand.has_assignment && !name.empty() &&
-            name.back() == '+') {
+        if (config::active_profile().grammar.append_assignment && operand.has_assignment &&
+            !name.empty() && name.back() == '+') {
             append = true;
             name.pop_back();
         }

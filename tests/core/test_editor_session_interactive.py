@@ -127,8 +127,12 @@ class EditorSessionTests(unittest.TestCase):
             session.wait_for_normalized(b"command palette: " + title, start)
             start = len(session.output)
             session.write(b"\r")
-            session.wait_for_prompt(start)
+            # The editor draws the prompt when the palette closes, before the command runs.
+            deadline = time.monotonic() + 4
+            while self.result(name) != f"{name}\n" and time.monotonic() < deadline:
+                session.pump()
             self.assertEqual(self.result(name), f"{name}\n")
+            session.wait_for_prompt(start)
 
     def test_expansion_can_print_without_execution(self):
         session = self.session("--no-completions")

@@ -77,6 +77,7 @@ In `bash` mode, `PPID` is read-only and cjsh provides these dynamic and compatib
 - Like POSIX mode, the `bash` dialect expands aliases in each complete command before parsing, re-reads command substitution bodies when they run, and stops self-nesting through a command substitution after 128 levels (`alias: maximum nesting depth exceeded`).
 - For `command`, the name of the utility must be the first word, as in Bash.
 - `cd -- -/sub` names the directory `-/sub`.
+- In `"${name:-$'text'}"`, Bash reads the decoded text again as shell syntax. It expands a `$` there and reports an error for an unmatched quote. cjsh keeps the decoded text as data.
 - `~\/x` keeps `~/x` rather than ending the tilde prefix at the escaped slash.
 - `umask -S MODE` prints the new mask, as Bash does.
 
@@ -140,5 +141,5 @@ Only use initialization commands from tools you trust.
 
 - `BASH_VERSION` and `BASH` remain unset intentionally. `BASH_VERSINFO` is populated for version checks.
 - Subscripts supplied from a value (`read`, `printf -v`, `unset`, `test -v`, `${!name}`, namerefs) can use parameters and arithmetic, but for safety cannot run commands.
-- The `shopt` registry supports a broad subset of Bash options. Unknown options fail.
+- `shopt` reports unknown option names and returns 1. Like Bash, `shopt -so` and `shopt -uo` report unknown names but return 0.
 - For shared extensions and runtime behavior inherited from native mode, see [Native (cjsh)](cjsh.md).

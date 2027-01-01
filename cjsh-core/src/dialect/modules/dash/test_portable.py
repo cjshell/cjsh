@@ -129,6 +129,8 @@ COMMANDS = {
         (0, b'127\n', b'dash: 1: foo: Permission denied\n', {'foo': (0o100644, b'')}),
     'command invalid local': (2, b'', b'dash: 1: err+: bad variable name\n', {}),
     'command line assignment second command': (127, b'', b'dash: 1: missing: not found\n', {}),
+    'append assignment is a command name':
+        (2, b'127:a\n', b'dash: 1: x+=b: not found\ndash: 1: x+=b: not found\ndash: 1: export: x+: bad variable name\n', {}),
     'command line assignment then expansion': (2, b'', b'dash: 2: x: unset\n', {}),
     'command line assignment with math':
         (2, b'', b'dash: 2: arithmetic expression: division by zero: "1/0"\n', {}),

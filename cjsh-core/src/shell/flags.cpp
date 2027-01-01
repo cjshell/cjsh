@@ -709,6 +709,9 @@ ScopedPositionalParameters::~ScopedPositionalParameters() {
         positional_assigned = false;
         return;
     }
+    if (cjsh_env::exit_keeps_function_context()) {
+        return;
+    }
     positional_parameters.swap(saved_);
     positional_offset = saved_offset_;
     positional_assigned = saved_assigned_;

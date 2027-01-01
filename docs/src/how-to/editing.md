@@ -193,6 +193,9 @@ The editor ignores malformed option names and subcommands. It quotes each sugges
 In Bash mode, host aliases can contain ASCII letters, digits, dots, hyphens, and underscores.
 Menus replace invalid UTF-8 and terminal controls with spaces. They preserve tabs and line breaks.
 
+You can keep typing while the active menu shows `Loading completion options...`.
+During this wait, `Enter` closes the menu and keeps your input. Press `Enter` again to run the command.
+
 When a command's spec gives the type of the value under the cursor, the type controls the file
 candidates. A file slot shows files. A directory slot shows only directories. A branch, choice,
 command, or process slot shows no files, even when the word contains `/`. A slot from a man page

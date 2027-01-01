@@ -116,10 +116,12 @@ date where available and the tag date otherwise, in the tag's local time zone.
 - Separate the values of an operation such as `"${array[@]^}"` with a space when `IFS` is empty and the context gives one word.
   In `case`, `[[`, patterns, replacements, subscripts, arithmetic, and here-documents, a space separates the values for each `IFS`.
 - Describe the `-C` and `-c` options in the help for `mapfile` and `readarray`.
+- `NAME+=VALUE` appends in POSIX mode, as in Bash. It no longer ends the script, so libtool scripts that use `set -o posix` can run.
 - Use the last of `-t`, `-p`, and `-P` to select the output format of `type` in Bash mode.
 - In native, POSIX, and Bash modes, `wait "$!"` reports the rightmost failed stage of a background pipeline that started with `pipefail` enabled.
 - Export the global variable with `declare -gx` in native and Bash modes when a local variable has the same name. The local variable does not change.
 - Keep the input editable when the prompt is wider than the terminal.
+- In native and Bash modes, an `EXIT` trap sees the parameters and local variables of the function that runs `exit` or fails with `set -e`, as in Bash.
 - Scan Windows drives in the WSL `PATH` in the background. The scan no longer delays the first key at a prompt, even with `completion-auto-menu` on.
 - Stop drawing an outdated line when new input arrives.
 - Expand a word that mixes quoted text and many brace ranges such as `{1..1}` in one pass. Each range no longer causes a new scan of the word.

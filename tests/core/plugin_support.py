@@ -109,9 +109,14 @@ def plugin_environment(home: Path, tool: str, binary: str, *,
                           '"segments":[{"type":"text","style":"plain","template":"POSH_MARK"}]}]}')
         env["POSH_CONFIG"] = str(config)
     if tool == "direnv":
+        def encode(value):
+            return base64.urlsafe_b64encode(zlib.compress(json.dumps(value).encode())).decode()
+
         # Ask direnv to undo a previous environment. The fixture needs no .envrc.
         diff = {"p": {"PLUGIN_VALUE": "earlier"}, "n": {"PLUGIN_VALUE": "current"}}
-        encoded = base64.urlsafe_b64encode(zlib.compress(json.dumps(diff).encode())).decode()
+        # direnv 2.32 also checks the previous file and its watch list.
+        encoded, watches = encode(diff), encode([])
         env.update(DIRENV_DIFF=encoded, DIRENV_DIR="-" + str(home / "previous"),
-                   PLUGIN_VALUE="current", TEST_DIFF=encoded)
+                   DIRENV_FILE=str(home / "previous/.envrc"), DIRENV_WATCHES=watches,
+                   PLUGIN_VALUE="current", TEST_DIFF=encoded, TEST_WATCHES=watches)
     return env

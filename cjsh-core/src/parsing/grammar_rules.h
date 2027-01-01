@@ -65,7 +65,8 @@ struct GrammarFlags {
     bool short_repeat = false;
     bool brace_loop_body = false;            // for name in words; { list; }
     bool select_loop = false;                // select name in words; do list; done
-    bool array_assignment = false;           // name=( words ), name+=value, name[i]=value
+    bool array_assignment = false;           // name=( words ), name[i]=value
+    bool append_assignment = true;           // name+=value
     bool here_string = false;                // <<< word
     bool pipe_stderr = false;                // |&
     bool redirect_output_and_error = false;  // &> and &>>
@@ -95,6 +96,8 @@ struct GrammarFlags {
     // In "${name-word}", a single quote is a quote character. POSIX quotes only
     // after the pattern operators # and %.
     bool quotes_in_double_quoted_parameter = false;
+    // In "${name-word}", $'...' is a quoted string. Bash reads it as literal text in POSIX mode.
+    bool dollar_quotes_in_quoted_operand = false;
     // A function name must not be a special builtin, such as eval() { ...; }.
     bool reject_special_builtin_function = true;
     // POSIX mode accepts local NAME and local NAME=VALUE, but no option of local.

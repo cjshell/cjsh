@@ -509,7 +509,22 @@ bool test_zsh_input_validation() {
         config::set_shell_dialect(config::ShellDialect::Bash);
         ok = expect(has_error(source), (std::string("Bash rejects ") + source).c_str()) && ok;
     }
+    // Outside Zsh mode, ;| in an expansion or a group does not end a clause.
+    for (const auto dialect : {config::ShellDialect::Cjsh, config::ShellDialect::Bash}) {
+        config::set_shell_dialect(dialect);
+        for (const char* source :
+             {"case a in a) if true; then echo ${PATH:-;|}; fi;; esac",
+              "echo $(case a in a) [[ 'a;' =~ (a;|b) ]] ;; esac); y=1; echo $y"}) {
+            ok = expect(interpreter->validate_input(source).empty(),
+                        (std::string("no diagnostic for ") + source).c_str()) &&
+                 ok;
+        }
+    }
     config::set_shell_dialect(config::ShellDialect::Zsh);
+    for (const char* source : {"case ab in a*) print 1 ;| *b) print 2 ;; esac",
+                               "print $(case ab in a*) print 1 ;| *b) print 2 ;; esac)"}) {
+        ok = expect(!has_error(source), (std::string("Zsh accepts ") + source).c_str()) && ok;
+    }
     for (const char* source : {"for ((i = 0; i < 2; i++))", "if true", "done"}) {
         ok = expect(has_error(source), (std::string("Zsh rejects ") + source).c_str()) && ok;
     }

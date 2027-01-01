@@ -50,6 +50,7 @@
 #include "double_bracket_command.h"
 #include "exec.h"
 #include "shell.h"
+#include "shell_dialect.h"
 #include "shell_env.h"
 #include "status_line.h"
 #include "suggestion_utils.h"
@@ -450,6 +451,17 @@ bool test_case_pattern_status() {
                         .find("Unknown command: " + esac_pattern_unknown) != std::string::npos,
                 "status treats parenthesized esac as a pattern") &&
          ok;
+    const auto previous = config::shell_dialect();
+    config::set_shell_dialect(config::ShellDialect::Zsh);
+    ok = expect(status_for("case value in v*) : ;| " + pattern + ") : ;; esac")
+                        .find("Unknown command") == std::string::npos,
+                "a Zsh pattern after ;| does not appear as an unknown command") &&
+         ok;
+    ok = expect(status_for("case value in v*) : ;| *e) " + unknown + " ;; esac")
+                        .find("Unknown command: " + unknown) != std::string::npos,
+                "status reports an unknown command after a pattern that follows ;|") &&
+         ok;
+    config::set_shell_dialect(previous);
     return ok;
 }
 

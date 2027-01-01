@@ -30,7 +30,6 @@
 #include "dialect_expansion.h"
 #include "dialect_syntax.h"
 
-#include <dirent.h>
 #include <fnmatch.h>
 #include <sys/stat.h>
 #include <algorithm>
@@ -46,7 +45,6 @@
 #include <filesystem>
 #include <iterator>
 #include <limits>
-#include <memory>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -56,6 +54,7 @@
 #include <utility>
 #include <vector>
 
+#include "directory_stream.h"
 #include "interpreter_error.h"
 #include "parser_utils.h"
 #include "pattern_matcher.h"
@@ -122,7 +121,7 @@ std::optional<std::vector<std::string>> expand_simple_glob(const std::string& pa
         }
     }
     const std::string directory = prefix.empty() ? "." : prefix;
-    std::unique_ptr<DIR, decltype(&closedir)> entries(opendir(directory.c_str()), &closedir);
+    auto entries = cjsh_filesystem::open_directory(directory.c_str());
     if (!entries) {
         return std::nullopt;
     }

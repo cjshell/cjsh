@@ -177,8 +177,9 @@
         "CJSH_REQUIRE_CONFORMANCE": "ON",
         "CMAKE_C_COMPILER": "clang",
         "CMAKE_CXX_COMPILER": "clang++",
-        "CMAKE_C_FLAGS": "-O1 -fprofile-instr-generate -fcoverage-mapping -mllvm -enable-single-byte-coverage",
-        "CMAKE_CXX_FLAGS": "-O1 -fprofile-instr-generate -fcoverage-mapping -mllvm -enable-single-byte-coverage"
+        "CMAKE_C_FLAGS": "-O1 -fprofile-instr-generate",
+        "CMAKE_CXX_FLAGS": "-O1 -fprofile-instr-generate",
+        "CJSH_COVERAGE_COMPILE_OPTIONS": "-fcoverage-mapping;-mllvm;-enable-single-byte-coverage"
       },
       "condition": {
         "type": "equals",

@@ -89,10 +89,10 @@ inline bool is_redirection_operator(std::string_view op) {
     }
 }
 
-// The position of '=' in NAME=value. With bash assignments, also NAME+=value and
-// NAME[subscript]=value.
-inline std::optional<size_t> assignment_equals(std::string_view text, bool allow_append,
-                                               bool zsh = false) {
+// The position of '=' in NAME=value. With allow_index, also NAME[subscript]=value. With
+// allow_append, also NAME+=value.
+inline std::optional<size_t> assignment_equals(std::string_view text, bool allow_index,
+                                               bool zsh = false, bool allow_append = true) {
     const bool numeric = zsh && !text.empty() && is_digit(text.front());
     if (text.empty() || (!numeric && !is_valid_identifier_start(text[0]))) {
         return std::nullopt;
@@ -101,7 +101,7 @@ inline std::optional<size_t> assignment_equals(std::string_view text, bool allow
     while (i < text.size() && (numeric ? is_digit(text[i]) : is_valid_identifier_char(text[i]))) {
         ++i;
     }
-    if (!numeric && allow_append && i < text.size() && text[i] == '[') {
+    if (!numeric && allow_index && i < text.size() && text[i] == '[') {
         int depth = 0;
         char quote = '\0';
         while (i < text.size()) {
