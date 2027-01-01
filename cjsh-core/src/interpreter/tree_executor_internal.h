@@ -41,6 +41,7 @@
 
 #include "dialect_syntax.h"
 #include "interpreter.h"
+#include "interpreter_error.h"
 #include "parameter_expansion_evaluator.h"
 #include "parser.h"
 #include "parser_utils.h"
@@ -147,6 +148,9 @@ inline bool process_substitution(const syntax::Word& word) {
     return word.parts.size() == 1 &&
            word.parts.front().kind == syntax::WordPartKind::ProcessSubstitution;
 }
+
+// In Zsh, an error in a command word keeps the status of the last command if it failed.
+void keep_failed_status(InterpreterError& error);
 
 // The text that an Escape part gives. A line continuation gives nothing. A backslash at the
 // end of the input gives a backslash, as in Bash.

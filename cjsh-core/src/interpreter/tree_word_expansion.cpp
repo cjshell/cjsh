@@ -570,6 +570,14 @@ std::vector<std::string> split_expansion(std::string_view text, std::string_view
     return words;
 }
 
+void keep_failed_status(InterpreterError& error) {
+    const int status = pipeline_status_utils::last_status();
+    if (config::dialect_policy().execution.stop_failed_expansion &&
+        error.kind == InterpreterError::Kind::InputAbort && status != 0) {
+        error.exit_status = status;
+    }
+}
+
 }  // namespace cjsh::tree_detail
 
 std::vector<std::string> ShellScriptInterpreter::expand_word_list(std::string text) {
@@ -1692,12 +1700,7 @@ void ShellScriptInterpreter::expand_arguments(const syntax::Command& command,
             expand_operand(word);
         }
     } catch (InterpreterError& error) {
-        // In Zsh, an error in a command word keeps the status of the last command if it failed.
-        const int status = pipeline_status_utils::last_status();
-        if (config::dialect_policy().execution.stop_failed_expansion &&
-            error.kind == InterpreterError::Kind::InputAbort && status != 0) {
-            error.exit_status = status;
-        }
+        keep_failed_status(error);
         throw;
     }
 

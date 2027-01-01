@@ -1571,8 +1571,9 @@ std::optional<syntax::Span> ShellScriptInterpreter::apply_array_operation(
             };
             const auto expand_pattern = [&](const std::string& pattern) {
                 const bool doubled = operation.size() > 1 && operation.front() == operation[1];
-                auto span = operand_span(part, source, operation.size() - (doubled ? 2 : 1));
-                span.end = span.begin + pattern.size();
+                const size_t size = operation.size() - (doubled ? 2 : 1);
+                auto span = operand_span(part, source, size);
+                span.end = operand_span(part, source, size - pattern.size()).begin;
                 return expand_parameter_operand(part, source, false, span, {}, true);
             };
             const std::string name = array.name.empty() || array.name == "#" ? "@" : array.name;

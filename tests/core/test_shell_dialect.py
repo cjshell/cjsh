@@ -10264,6 +10264,10 @@ SCRIPT_CASES = {
         # A " in a single-quoted part of the pattern pairs with the next " in the replacement.
         (r'''x='a"b'; p=q; print -r -- "${x//'"'/'"'}" "${x/'"b'/'"c'}" "${x//'"'/a}b $p \" "}" "${x//'"'/"z"w"}" "${x/$'"'/Y"}" "${${x}//'"'/'"'} $x" "${x//'"'/${x//'"'/'"'}"}"; x='$a'; print -r -- "${x/'"'/Y'"'}"''',
          "a''b a'c' aa}b q \" b azwb aYb a''b a\"b aa''bb\n$a\n"),
+        # A line continuation after the anchor of a nested target is not part of the pattern.
+        ("""x=ab; y=a; print -r -- "${${x}/%\\\n'b'/Y}" "${${x}/#\\\n'a'/Y}" "${${x}/%\\\nb/Y}" """
+         """"${$(print -r -- "$x")/%\\\n'$y'?/}" ${${x}/%\\\n\\\n$(print b)/Y} "${${x}/b\\\n/Y}\"""",
+         "aY Yb aY ab aY aY\n"),
         # The third slash of ${name///text} ends an empty pattern.
         ('''x=ab; print -r -- "${x///$'b'}" "${x///$'/'}" "${x////_}" "${x///it's}"''',
          "$'b'a$'b'b $'/'a$'/'b /_a/_b it'sait'sb\n"),
@@ -11916,6 +11920,10 @@ g'''
             ('print "${x/$(exit 5)${v:-a/b}/Y}"', 5), ('(exit 9); print ${u/${z/a/b}/Y}', 9),
             ('print "$(exit 5)${x/(a/Y}"', 5), ('(exit 9); typeset y=${x/[a/Y}', 9),
             ('(exit 9); { print ${x/[a/Y} } always { : }', 9),
+            ('(exit 9); echo "${x/(/Y}"', 9), ('(exit 9); printf "%s" "${x/${u/a/b}/Y}"', 9),
+            ('(exit 9); : "${x/(/Y}"', 9), ('(exit 9); true ${x/[a/Y}', 9),
+            ('(exit 9); test "${x/(/Y}"', 9), ('(exit 9); [ "${x/(/Y}" ]', 9),
+            ('(exit 9); return "${x/(/Y}"', 9), ('echo "$(exit 5)${x/(/Y}"', 5),
             ('(exit 9); print $(:) ${x/[a/Y}', 1), ('(exit 9); y=${x/[a/Y}', 1),
             ('(exit 9); a=(${x/[a/Y})', 1), ('(exit 9); y=${x/[a/Y} print a', 1),
             ('(exit 9); print a > ${x/[a/Y}', 1),

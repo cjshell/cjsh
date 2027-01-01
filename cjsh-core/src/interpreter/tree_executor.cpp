@@ -702,8 +702,13 @@ int ShellScriptInterpreter::execute_tree_list(
                                 args.reserve(stage.words.size());
                                 try {
                                     args.emplace_back(cmd_name);
-                                    for (size_t w = 1; w < stage.words.size(); ++w) {
-                                        expand_command_word(stage.words[w], source, args);
+                                    try {
+                                        for (size_t w = 1; w < stage.words.size(); ++w) {
+                                            expand_command_word(stage.words[w], source, args);
+                                        }
+                                    } catch (InterpreterError& error) {
+                                        keep_failed_status(error);
+                                        throw;
                                     }
                                     shell->mark_terminal_dirty();
                                     const auto builtin_status =
