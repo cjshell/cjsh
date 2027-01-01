@@ -100,6 +100,15 @@ PROMPT_COMMAND=('printf "first=%s;" "$?"' '' 'printf "second=%s;" "$?"')
             run(b"PROMPT_COMMAND=()", marker)
             run(b"PS0='$(printf BEFORE)'", marker)
             run(b"true", b"BEFORE")
+            start = len(session.output)
+            session.run_command(b"PS1=PLAINMARK; recurse() { recurse; }; PROMPT_COMMAND=recurse")
+            if b"maximum nesting depth exceeded" not in session.output[start:]:
+                raise AssertionError("PROMPT_COMMAND did not hit the nesting limit")
+            session.run_command(b'for i in 1 2; do echo "$i" >> result; done')
+            session.run_command(b'echo "$?" >> result; unset PROMPT_COMMAND')
+            if (home / "result").read_text() != "1\n2\n0\n":
+                raise AssertionError("The loop after the prompt error did not run successfully")
+            checks += 1
         if "zoxide" in tools:
             run(b"cd 'dir with spaces'", marker)
             run(b"cd ..", marker)
