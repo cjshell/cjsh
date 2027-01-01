@@ -320,6 +320,7 @@ Use `setopt NULL_GLOB` to remove unmatched patterns. Use `unsetopt NOMATCH` to k
 - Use `local -a` to declare a local array. Use `typeset -ga` to declare a global array from a function.
 - Use `{ ... } always { ... }` to run cleanup after a group, including after `return` or `break`.
   The first group sets the status. In the cleanup group, assign zero to `TRY_BLOCK_ERROR` to handle an expansion error.
+  An error inside `eval` or a sourced file ends there, so the next command of the first group runs and `TRY_BLOCK_ERROR` stays zero.
   In Zsh mode, `TRY_BLOCK_ERROR` and `TRY_BLOCK_INTERRUPT` default to `-1` outside cleanup, including in scoped scripts.
   Each cleanup group temporarily sets its own flags. An explicit `unset` removes the selected flag.
   A command can return status 130 without interrupting the shell. In that case, `TRY_BLOCK_INTERRUPT` stays zero during cleanup.
