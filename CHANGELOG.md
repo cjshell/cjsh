@@ -103,8 +103,8 @@ date where available and the tag date otherwise, in the tag's local time zone.
 - Show the word movement keys that work on macOS in the `F1` help.
 - Describe the `-C` and `-c` options in the help for `mapfile` and `readarray`.
 - Use the last of `-t`, `-p`, and `-P` to select the output format of `type` in Bash mode.
-- Report the rightmost failed stage when `wait` collects a background pipeline that started with `pipefail` enabled.
-- Export the global variable with `declare -gx` when a local variable has the same name. The local variable does not change.
+- In native, POSIX, and Bash modes, `wait "$!"` reports the rightmost failed stage of a background pipeline that started with `pipefail` enabled.
+- Export the global variable with `declare -gx` in native and Bash modes when a local variable has the same name. The local variable does not change.
 - Keep the input editable when the prompt is wider than the terminal.
 - Scan Windows drives in the WSL `PATH` in the background. The scan no longer delays the first key at a prompt, even with `completion-auto-menu` on.
 - Stop drawing an outdated line when new input arrives.

@@ -44,7 +44,7 @@ and the [test guide](../tests/README.md) for regression-test placement.
 | `cjsh.cpp` | Process entry point, startup orchestration, and invocation dispatch |
 | `dialect/` | Profile registry, policy settings, shell services, and scope restoration |
 | `dialect/builtin/` | Shared extensions such as `bind`, `mapfile`, and `shopt` |
-| `dialect/execution/` | Job numbers that a dialect reserves for groups, functions, and sourced files |
+| `dialect/execution/` | Job numbers that a dialect reserves, and the checks for active jobs at exit |
 | `dialect/interactive/` | Readline key bindings and programmable completion |
 | `dialect/interpreter/` | Dynamic parameters, tied variables, and shared parameter attributes |
 | `shell/` | Shell lifecycle, invocation flags, environment, startup files, hooks, and error reporting |
