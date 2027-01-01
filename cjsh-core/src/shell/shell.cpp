@@ -629,7 +629,9 @@ int Shell::execute_script_content(const std::string& content, const std::string&
         ShellScriptInterpreter& interpreter;
         const std::string& previous_error_source;
         ~SourceScope() {
-            interpreter.pop_call_frame();
+            if (!cjsh_env::exit_keeps_function_context() || !interpreter.in_function_scope()) {
+                interpreter.pop_call_frame();
+            }
             interpreter.pop_source_scope();
             interpreter.set_error_source(previous_error_source);
         }

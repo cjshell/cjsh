@@ -338,6 +338,52 @@ else
     fail_test "cjsh trap nesting guard failed (--dialect zsh, got $status '$OUT')"
 fi
 
+# An EXIT trap sees the function in which the shell exits, as in Bash. Each row gives the result of
+# native and Bash modes, then the result of the other dialects.
+while IFS='~' read -r name script expected others; do
+    for dialect in cjsh bash posix dash zsh; do
+        # A build can omit the Dash module.
+        "$CJSH_PATH" --no-config --dialect "$dialect" -c : 2>/dev/null || continue
+        case $dialect in cjsh | bash) want=$expected ;; *) want=$others ;; esac
+        OUT=$("$CJSH_PATH" --no-config --dialect "$dialect" -c "
+            trap 'echo \"\$? \$1 \$#\"' EXIT; set -- main
+            $script" 2>/dev/null)
+        if [ "$OUT" = "$want" ]; then
+            pass_test "EXIT trap parameters: $name ($dialect)"
+        else
+            fail_test "EXIT trap parameters: $name ($dialect) produced '$OUT'"
+        fi
+    done
+done <<'EOF'
+exit in a function~f() { exit 3; }; f arg x~3 arg 2~3 main 1
+exit in a nested function~g() { exit 4; }; f() { g x y z; }; f arg~4 x 3~4 main 1
+exit in eval~f() { eval "exit 5"; }; f arg x~5 arg 2~5 main 1
+exit after shift~f() { shift; exit 6; }; f arg x~6 x 1~6 main 1
+exit in a loop~f() { for i in 1 2; do while :; do exit 7; done; done; }; f arg x~7 arg 2~7 main 1
+set -e in a function~set -e; f() { false; echo no; }; f arg x~1 arg 2~1 main 1
+set -e in a nested function~set -e; g() { false; }; f() { g q; echo no; }; f arg x~1 q 1~1 main 1
+set -e after a function~set -e; f() { return 8; }; f arg x~8 main 1~8 main 1
+exit in a signal action~f() { kill -USR1 $$; :; }; trap "exit 9" USR1; f arg x~9 arg 2~9 main 1
+exit outside a function~f() { :; }; f arg x; exit 2~2 main 1~2 main 1
+the end of the script~f() { :; }; f arg x~0 main 1~0 main 1
+EOF
+for dialect in cjsh bash; do
+    OUT=$("$CJSH_PATH" --no-config --dialect "$dialect" -c "
+        trap 'echo \"\$1 \$#\"' EXIT; set -- main
+        set -u; f() { echo \$nope; }; f arg x" 2>/dev/null)
+    INNER=$("$CJSH_PATH" --no-config --dialect "$dialect" -c '
+        v=global; f() { local v=inner; exit; }; trap "echo \"\$v \${FUNCNAME[0]-none}\"" EXIT; f
+        ' 2>/dev/null)
+    SUBSHELL=$("$CJSH_PATH" --no-config --dialect "$dialect" -c '
+        f() { exit 3; }; set -- main; (trap "echo \$1 \$#" EXIT; f arg x); echo "$? $1"; f' 2>/dev/null)
+    if [ "$OUT" = "main 1" ] && [ "$INNER" = "inner f" ] && [ "$SUBSHELL" = "arg 2
+3 main" ]; then
+        pass_test "EXIT trap context after set -u, with local variables, and in a subshell ($dialect)"
+    else
+        fail_test "EXIT trap context ($dialect) produced '$OUT' '$INNER' '$SUBSHELL'"
+    fi
+done
+
 while IFS='|' read -r script expected_status diagnostic; do
     status=0
     OUT=$("$CJSH_PATH" --no-config -c "$script" 2>&1) || status=$?
