@@ -50,6 +50,7 @@
 #include <atomic>
 #include <cerrno>
 #include <csignal>
+#include <cstddef>
 #include <cstdint>
 #include <cstring>
 #include <iomanip>
@@ -1378,14 +1379,14 @@ void JobManager::save_pid_status(pid_t pid, int status, bool waited) {
     if (const auto saved = find_pid_status(pid); saved != completed_pid_statuses.end()) {
         (void)completed_pid_statuses.erase(saved);
     }
-    constexpr size_t max_saved_statuses = 256;
-    if (completed_pid_statuses.size() >= max_saved_statuses) {
-        // Keep a status that no wait reported longer than the others.
-        const auto reported =
-            std::find_if(completed_pid_statuses.begin(), completed_pid_statuses.end(),
-                         [](const PidStatus& entry) { return entry.waited; });
+    // Reported and unreported statuses have separate limits, so neither group can replace the
+    // other.
+    constexpr std::ptrdiff_t max_statuses_per_group = 256;
+    const auto same_group = [waited](const PidStatus& entry) { return entry.waited == waited; };
+    if (std::count_if(completed_pid_statuses.begin(), completed_pid_statuses.end(), same_group) >=
+        max_statuses_per_group) {
         (void)completed_pid_statuses.erase(
-            reported != completed_pid_statuses.end() ? reported : completed_pid_statuses.begin());
+            std::find_if(completed_pid_statuses.begin(), completed_pid_statuses.end(), same_group));
     }
     completed_pid_statuses.push_back({pid, status, waited});
 }

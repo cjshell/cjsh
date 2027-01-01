@@ -1413,7 +1413,7 @@ check_saved_status "a process that is not a child has no status" 'pid=1; again; 
 check_saved_status "foreground commands do not replace a saved status" \
     '(exit 7) & pid=$!; again; i=0; while [ "$i" -lt 300 ]; do (exit 1); i=$((i + 1)); done; again' \
     "7 7" "7 127"
-# The shell saves 256 statuses and then forgets the oldest one.
+# The shell saves 256 reported statuses and 256 others. It then forgets the oldest one of that group.
 check_saved_status "the number of saved statuses has a limit" \
     '(exit 7) & first=$!; wait "$first"; (exit 8) & second=$!; wait "$second"
      i=0; while [ "$i" -lt 255 ]; do (exit 9) & wait "$!"; i=$((i + 1)); done
@@ -1421,6 +1421,10 @@ check_saved_status "the number of saved statuses has a limit" \
 check_saved_status "reported statuses do not replace an unreported one" \
     '(exit 7) & pid=$!; ended "$pid"; jobs >/dev/null
      i=0; while [ "$i" -lt 260 ]; do (exit 9) & wait "$!"; i=$((i + 1)); done; again' "7" "7"
+check_saved_status "unreported statuses do not replace a reported one" \
+    'i=0; while [ "$i" -lt 260 ]; do : & ended "$!"; jobs >/dev/null; i=$((i + 1)); done
+     (exit 7) & a=$!; (exit 8) & b=$!; pid=$a; again; pid=$b; again; pid=$a; again; pid=$b; again' \
+    "7 8 7 8" "7 8 127 127"
 
 wait_status=$("$CJSH_PATH" --no-config -c 'false & wait %+; echo "$? [$PIPESTATUS]"
 (exit 3) & wait $!; echo "$? [$PIPESTATUS]"')
