@@ -776,10 +776,10 @@ void ShellScriptInterpreter::assign_declaration_array(const std::string& utility
         const bool associative = flags.find('A') != std::string::npos;
         const bool declares = makes_local ? (!global || !flags.empty()) : !flags.empty();
         const bool local = makes_local ? !global : is_local_variable(name);
-        // A new local does not get the type of the variable that it hides, unless -I copies it.
-        const bool hides_type = declares && makes_local && local &&
-                                !variable_manager.is_current_local_variable(name) &&
-                                flags.find('I') == std::string::npos;
+        // The type of a hidden variable does not change how the elements of a new local expand.
+        // As in Bash, this is also true when the local inherits that type.
+        const bool hides_type =
+            declares && makes_local && local && !variable_manager.is_current_local_variable(name);
         const bool has_associative_type = declares && !local
                                               ? variable_manager.is_global_associative_array(name)
                                               : variable_manager.is_associative_array(name);
