@@ -540,7 +540,9 @@ int ShellScriptInterpreter::execute_function_call(
         TailContext tail_exec;
         ~PopCallFrame() {
             interp.tail_context_ = tail_exec;
-            interp.pop_call_frame();
+            if (!cjsh_env::exit_keeps_function_context()) {
+                interp.pop_call_frame();
+            }
         }
     } pop_call_frame_guard{*this, saved_tail_exec};
 
@@ -595,7 +597,9 @@ ShellScriptInterpreter::LocalScope::LocalScope(ShellScriptInterpreter& owner, Ki
 }
 
 ShellScriptInterpreter::LocalScope::~LocalScope() {
-    owner_.variable_manager.pop_scope();
+    if (!cjsh_env::exit_keeps_function_context()) {
+        owner_.variable_manager.pop_scope();
+    }
     owner_.local_scope_ = parent_;
     if (kind_ == Kind::Command) {
         --owner_.command_scope_depth_;
