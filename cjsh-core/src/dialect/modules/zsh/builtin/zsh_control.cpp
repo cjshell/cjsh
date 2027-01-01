@@ -29,7 +29,6 @@
 #include <unistd.h>
 
 #include <algorithm>
-#include <climits>
 #include <cstddef>
 #include <filesystem>
 #include <optional>
@@ -62,9 +61,8 @@ std::filesystem::path find_operand(const std::string& command, const std::string
          (command == "source" && !std::filesystem::is_directory(filename, error)))) {
         return filename;
     }
-    if (filename.empty() ||
-        (explicit_path && (filename.rfind("../", 0) == 0 ||
-                           !shell->get_shell_option(ShellOption::PathDirs)))) {
+    if (filename.empty() || (explicit_path && (filename.rfind("../", 0) == 0 ||
+                                               !shell->get_shell_option(ShellOption::PathDirs)))) {
         return {};
     }
     const std::string path = cjsh_env::get_shell_variable_value("PATH");
@@ -85,6 +83,10 @@ int config::zsh_source(const std::vector<std::string>& args) {
     const size_t first = args.size() > 1 && args[1] == "--" ? 2 : 1;
     if (args.size() <= first) {
         print_error({ErrorType::INVALID_ARGUMENT, command, "missing file operand", {}});
+        return 1;
+    }
+    if (!shell) {
+        print_error({ErrorType::FATAL_ERROR, command, "shell not initialized properly", {}});
         return 1;
     }
     const std::string& filename = args[first];
@@ -125,7 +127,12 @@ int zsh_loop_command(Built_ins& builtins, const std::vector<std::string>& args) 
                                                    "or Nth enclosing loop."})) {
         return 0;
     }
-    auto& interpreter = *builtins.owner_shell()->get_interpreter();
+    auto* owner = builtins.owner_shell();
+    if (!owner || !owner->get_interpreter()) {
+        print_error({ErrorType::FATAL_ERROR, command, "shell not initialized properly", {}});
+        return 1;
+    }
+    auto& interpreter = *owner->get_interpreter();
     const size_t first = args.size() > 1 && args[1] == "--" ? 2 : 1;
     if (args.size() > first + 1) {
         print_error({ErrorType::INVALID_ARGUMENT, command, "too many arguments", {}});

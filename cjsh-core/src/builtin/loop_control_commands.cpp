@@ -40,7 +40,6 @@
 #include "error_out.h"
 #include "exit_command.h"
 #include "interpreter.h"
-#include "interpreter_error.h"
 #include "numeric_utils.h"
 #include "shell.h"
 #include "shell_dialect.h"

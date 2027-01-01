@@ -208,24 +208,21 @@ eval 'case 5 in 5) print wrong ;; }' 2>/dev/null; print $?
 --- 0
 1
 1
-
 === evaluate the operand of break and continue as arithmetic
 for i in 1 2 3; do for j in 1 2; do print $i$j; break 1+1; done; done
 for i in 1 2; do for j in 1 2; do print $i$j; continue 3-1; done; done
-for i in 1 2; do break 1 2; print $?; done
+for i in 1 2; do break 1 2 2>/dev/null; print $?; done
 --- 0
 11
 11
 21
 1
 1
-
 === accept the builtin prefix without a command
 builtin
 print $?
 --- 0
 0
-
 === find a plain name for source and dot in different directories
 d=$(mktemp -d) && mkdir $d/bin $d/bin/sub && cd $d
 print 'print current $#' > file
@@ -238,7 +235,7 @@ source file a
 . sub/file 2>/dev/null || print $?
 setopt path_dirs
 . sub/file
-cjshopt dialect source zsh bin
+cjshopt dialect source zsh bin 2>/dev/null
 print $?
 cd / && rm -r $d
 --- 0
