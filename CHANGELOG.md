@@ -82,6 +82,10 @@ date where available and the tag date otherwise, in the tag's local time zone.
 
 ### Fixed
 
+- Give `RANDOM`, `SECONDS`, `LINENO` and other computed variables a plain value behind a command prefix, as in `SECONDS=5 f`. `A=5 declare -x` no longer lists its own prefix variable.
+- Export a readonly variable even when `export NAME=value` cannot assign the value, as Bash does.
+- Print the message when a declaration fails in a pipeline or a background job, as in `declare -i V; export V=1/0 | cat`.
+- In native mode, `V=2+3 export V` evaluates the value of an integer variable.
 - Match Bash 5.3 for a local variable behind a command prefix such as `A=5 f`. In native and Bash modes, `local A` in a nested function gets `5`, and `unset A` shows the variable from before the prefix.
   The prefix variable no longer has the integer or case attribute of the old variable. `A=5 command eval "export A"` no longer changes `A` after `eval`.
 - In native and Bash modes, let a local variable hide the readonly local variable of a caller. A readonly global still prevents the declaration.

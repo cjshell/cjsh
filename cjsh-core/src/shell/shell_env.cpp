@@ -1544,6 +1544,7 @@ TemporaryEnvAssignmentScope::TemporaryEnvAssignmentScope(
                 backup.has_reference =
                     depth_ != 0 && variables->has_binding_in_frame(name, depth_ - 1);
                 if (restores_exports_) {
+                    backup.hides_dynamic = variables->hide_dynamic_parameter(name);
                     backup.outer_exports = variables->take_saved_exports(name, 0, 0);
                 }
             }
@@ -1568,10 +1569,22 @@ TemporaryEnvAssignmentScope::TemporaryEnvAssignmentScope(
             (void)variables->assign_variable(name, value);
             continue;
         }
-        if (persist && variables != nullptr && variables->is_local_variable(name)) {
-            (void)variables->assign_variable(name, value);
+        // A persistent prefix is an ordinary assignment, so it uses the attributes of the variable.
+        std::string stored = value;
+        if (persist && restores_exports_ && variables != nullptr) {
+            try {
+                stored = variables->assigned_value(name, value);
+            } catch (...) {
+                active_ = outer_;  // No destructor runs after this error.
+                throw;
+            }
+        }
+        if (persist && variables != nullptr &&
+            (variables->is_local_variable(name) ||
+             (restores_exports_ && variables->is_assignable_dynamic_scalar(name)))) {
+            (void)variables->assign_variable(name, stored);
         } else {
-            g_env_vars[name] = value;
+            g_env_vars[name] = stored;
             if (persist) {
                 export_again(name);
             }
@@ -1580,7 +1593,7 @@ TemporaryEnvAssignmentScope::TemporaryEnvAssignmentScope(
             invalidate_special_var_cache();
         }
         if (mirror_process_env_) {
-            (void)cjsh_env::set_process_env(name.c_str(), value.c_str(), 1);
+            (void)cjsh_env::set_process_env(name.c_str(), stored.c_str(), 1);
         }
         variable_changed(name);
     }
@@ -1649,6 +1662,9 @@ void TemporaryEnvAssignmentScope::restore_visible(Backup& backup) {
     std::optional<size_t> new_local;
     if (shell_->get_interpreter() != nullptr) {
         auto& variables = shell_->get_interpreter()->get_variable_manager();
+        if (backup.hides_dynamic) {
+            variables.show_dynamic_parameter(backup.name);
+        }
         new_local = end_new_local(backup);
         if (backup.owns_attributes) {
             backup.kept_attributes = variables.take_global_attributes(backup.name);

@@ -106,6 +106,14 @@ Use `declare -gx NAME` to export the global without changing its value or `decla
 - For a name reference, `local -I` and `localvar_inherit` copy the target name as text. The new local has no reference attribute.
 - With `shopt -s localvar_unset`, an outer local that a nested function unsets continues to hide the global variable.
 - `readonly` in a function marks the visible local variable if one exists, or the global variable otherwise.
+- `export NAME=value` for a readonly variable fails, but it still exports the variable with its old value.
+- If `NAME` is a name reference without a target, `declare NAME=value` fails for an invalid target and removes a global `NAME`.
+
+Native and `bash` modes keep a written value in some cases where GNU Bash 5.3 loses it. These differences are intended.
+
+- If `REF` is a name reference to `NAME`, `REF=2 command export REF=3` exports `NAME` with the value `3`. Bash does not change `NAME`.
+- If `NAME` is a global array, `declare -g NAME=7` in `NAME=5 function` changes the array. Bash changes the prefix variable, which ends with the function.
+- `NAME=1 declare -ax NAME=3` stores `3`. Bash stores the value of the prefix.
 
 ## Bash prompt and directory tools
 

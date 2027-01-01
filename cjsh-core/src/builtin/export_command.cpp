@@ -249,11 +249,16 @@ int export_command(const std::vector<std::string>& args, Shell* shell) {
                 is_readonly ? name + ": readonly variable" : name + ": invalid identifier";
             print_error({ErrorType::INVALID_ARGUMENT, "export", message, {}});
             all_successful = false;
-            continue;
+            if (!is_readonly || !operand.has_assignment || config::is_posix_mode() ||
+                interpreter == nullptr || !is_valid_identifier(name)) {
+                continue;
+            }
+            // As in Bash, only the assignment fails. The variable still gets the attribute.
         }
+        const bool assigns = operand.has_assignment && !is_readonly;
 
         if (unexport_mode) {
-            if (operand.has_assignment) {
+            if (assigns) {
                 if (interpreter != nullptr) {
                     if (!interpreter->get_variable_manager().assign_variable(name, operand.value,
                                                                              append)) {
@@ -277,13 +282,14 @@ int export_command(const std::vector<std::string>& args, Shell* shell) {
             }
             continue;
         }
-        if (cjsh_env::TemporaryEnvAssignmentScope::keep(
+        if (!is_readonly &&
+            cjsh_env::TemporaryEnvAssignmentScope::keep(
                 name,
                 operand.has_assignment ? std::optional<std::string>(operand.value) : std::nullopt,
                 false)) {
             continue;
         }
-        bool sets_value = operand.has_assignment;
+        bool sets_value = assigns;
         if (sets_value && !config::is_posix_mode() && interpreter != nullptr) {
             // Assign by the normal rules, and then export the value that the variable has.
             if (!interpreter->get_variable_manager().assign_variable(name, operand.value, append)) {

@@ -67,6 +67,7 @@
 #include "error_out.h"
 #include "exec_internal.h"
 #include "interpreter.h"
+#include "interpreter_error.h"
 #include "job_control.h"
 #include "parser.h"
 #include "read_command.h"
@@ -355,6 +356,19 @@ CommandExecutionPlan resolve_command_exec_plan(
     exec_utils::exit_child_with_status(status);
 }
 
+// Call this in a handler. Print the message of an error that the child did not report.
+[[noreturn]] void finish_failed_child() {
+    try {
+        throw;
+    } catch (const InterpreterError& error) {
+        if (error.kind != InterpreterError::Kind::SignalExit && shell && shell->get_interpreter()) {
+            finish_shell_child(shell->get_interpreter()->handle_runtime_exception(error));
+        }
+    } catch (...) {
+    }
+    exec_utils::exit_child_after_exception();
+}
+
 [[noreturn]] void exec_builtin_or_external_child(const std::vector<std::string>& cmd_args,
                                                  bool is_builtin,
                                                  const std::string& cached_exec_path) {
@@ -363,7 +377,7 @@ CommandExecutionPlan resolve_command_exec_plan(
         try {
             exit_code = execute_builtin_or_special_command(cmd_args);
         } catch (...) {
-            exec_utils::exit_child_after_exception();
+            finish_failed_child();
         }
         finish_shell_child(exit_code);
     }
@@ -398,9 +412,16 @@ void apply_assignments_to_shell_env(
     }
 
     auto& env_vars = cjsh_env::env_vars();
+    auto* interpreter = shell->get_interpreter();
+    const bool uses_attributes = interpreter != nullptr && !config::is_posix_mode() &&
+                                 !config::dialect_policy().variables.typeset_attributes;
     for (const auto& env : assignments) {
-        env_vars[env.first] = env.second;
-        cjsh_env::mirror_set_to_process_env(env.first, env.second);
+        const std::string value =
+            uses_attributes
+                ? interpreter->get_variable_manager().assigned_value(env.first, env.second)
+                : env.second;
+        env_vars[env.first] = value;
+        cjsh_env::mirror_set_to_process_env(env.first, value);
         if (env.first == "PATH") {
             cjsh_filesystem::reset_path_hash();
         }
@@ -1636,6 +1657,8 @@ int Exec::execute_pipeline(const std::vector<Command>& input_commands) {
                                          !runs_function && builtin_retains_assignments(cmd.args));
                         if (runs_function) {
                             bindings->calls_function();
+                        } else {
+                            bindings->runs_builtin(cmd.args);
                         }
                     }
                     // POSIX: the redirections of trap end with the command. The EXIT trap action
@@ -1688,7 +1711,7 @@ int Exec::execute_pipeline(const std::vector<Command>& input_commands) {
                     apply_child_redirections(cmd);
                     finish_shell_child(run_stage());
                 } catch (...) {
-                    exec_utils::exit_child_after_exception();
+                    finish_failed_child();
                 }
             }
 

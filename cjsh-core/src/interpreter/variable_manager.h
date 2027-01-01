@@ -165,6 +165,10 @@ class VariableManager {
     void set_display_format(const std::string& name, bool local, std::optional<size_t> width,
                             std::optional<int> base);
     std::string export_value(const std::string& name) const;
+    // VALUE as an assignment to NAME stores it, with the integer and case attributes.
+    std::string assigned_value(const std::string& name, const std::string& value) const {
+        return transform_assigned_value(name, find_local_frame(name), {}, value, false);
+    }
     // The value of TEXT for a variable with the integer attribute.
     static long long evaluate_integer(const std::string& text, int* base = nullptr);
     // Replace the expressions in ELEMENTS with their values: each value of an integer array, and
@@ -328,6 +332,10 @@ class VariableManager {
     bool declare_array_attribute(const std::string& name, bool associative, bool local_scope,
                                  bool force_global);
     bool set_nameref(const std::string& name, const std::string& target, bool force_global = false);
+    // False if a declaration assigns VALUE to a reference without a target, and VALUE cannot be a
+    // target. A value that the declaration EVALUATES is a number. A global reference also ends.
+    bool accepts_first_target(const std::string& name, const std::string& value, bool global,
+                              bool evaluates);
     // Remove the nameref attribute while keeping its target string as a plain scalar value.
     bool clear_nameref_attribute(const std::string& name, bool force_global = false);
     // Mark a variable readonly. A local variable stays readonly until its function scope ends.
@@ -462,8 +470,15 @@ class VariableManager {
     long long subshell_level() const {
         return subshell_level_;
     }
+    bool is_assignable_dynamic_scalar(std::string_view name) const;
     bool dynamic_parameter_unset(std::string_view name) const {
         return unset_dynamic_scalars_.count(name) != 0;
+    }
+    // A prefix assignment gives a computed variable, such as RANDOM, a plain value for the command.
+    // Return false if NAME is not such a variable, or if an outer prefix already did that.
+    bool hide_dynamic_parameter(const std::string& name);
+    void show_dynamic_parameter(const std::string& name) {
+        (void)plain_dynamic_parameters_.erase(name);
     }
     const std::string& command_text() const {
         return command_text_;
@@ -569,6 +584,7 @@ class VariableManager {
     long long seconds_offset_ = 0;
     // The dynamic variables that lost their special meaning because of unset.
     std::set<std::string, std::less<>> unset_dynamic_scalars_;
+    std::set<std::string, std::less<>> plain_dynamic_parameters_;
     long long subshell_level_ = 0;
     // State of the RANDOM generator. It has no value before the first use in each shell process.
     mutable std::optional<std::uint32_t> random_state_;
@@ -622,7 +638,6 @@ class VariableManager {
                              bool append = false);
     bool is_dynamic_scalar(std::string_view name) const;
     // True for a dynamic scalar that an assignment changes and that unset removes.
-    bool is_assignable_dynamic_scalar(std::string_view name) const;
     // True for LINENO while the name has its special meaning.
     bool is_line_number(std::string_view name) const;
     std::uint32_t next_random() const;
