@@ -135,7 +135,7 @@ int exit_command(const std::vector<std::string>& args) {
                          command_name,
                          "invalid numeric argument: " + value,
                          {"Use a signed integer exit status."}});
-            cjsh_env::request_exit();
+            cjsh_env::request_command_exit();
             cjsh_env::set_exit_code(2);
             return 2;
         }
@@ -246,7 +246,7 @@ int exit_with_status(std::optional<int> status, bool force_exit) {
     if (shell && config::active_profile().hooks.exit) {
         shell->dialect_state.explicit_exit = true;
     }
-    cjsh_env::request_exit();
+    cjsh_env::request_command_exit();
     cjsh_env::set_exit_code(exit_code);
 
     // the exit command itself will return 0 on a successful exit request and exit code set. this is

@@ -681,6 +681,33 @@ else
     fail_test "array assignment in a prefixed eval (got '$OUTPUT')"
 fi
 
+# As in Bash 5.3.20, the EXIT trap sees the prefix variables of a function that runs exit.
+# After set -e or an expansion error, it sees the old variables.
+check_exit_prefix() {
+    OUTPUT=$("$CJSH_PATH" --no-config --dialect "$1" -c '
+trap '"'"'echo "$? ${A[*]-unset} $(/bin/sh -c "echo \${A-unset}")"'"'"' EXIT
+'"$3" 2>/dev/null)
+    if [ "$OUTPUT" = "$2" ]; then
+        pass_test "EXIT trap behind a prefix: $3 ($1)"
+    else
+        fail_test "EXIT trap behind a prefix: $3 ($1, expected '$2', got '$OUTPUT')"
+    fi
+}
+for mode in cjsh bash; do
+    check_exit_prefix "$mode" '0 8 8' 'A=0; f() { A=8; exit; }; A=5 f'
+    check_exit_prefix "$mode" '3 5 5' 'A=0; f() { exit 3; }; A=5 f'
+    check_exit_prefix "$mode" '0 1 2 unset' 'A=0; f() { A=(1 2); exit; }; A=5 f'
+    check_exit_prefix "$mode" '3 1 2 unset' 'unset A; f() { A=(1 2); exit 3; }; A=5 f'
+    check_exit_prefix "$mode" '0 6 6' 'A=0; f() { local A=1; A=6 g; }; g() { exit; }; f'
+    check_exit_prefix "$mode" '0 7 7' 'A=0; f() { A=6 g; A=7; exit; }; g() { :; }; A=5 f'
+    check_exit_prefix "$mode" '1 0 unset' 'A=0; f() { A=8; set -e; false; }; A=5 f'
+    check_exit_prefix "$mode" '1 0 unset' 'A=0; f() { A=(1 2); set -e; false; }; A=5 f'
+    check_exit_prefix "$mode" '3 8 8' 'A=0; f() { A=8; set -e; exit 3; }; A=5 f'
+    check_exit_prefix "$mode" '127 0 unset' 'A=0; f() { A=8; : "${Z?}"; }; A=5 f'
+done
+check_exit_prefix bash '0 0 unset' 'A=0; A=5 eval "A=8; exit"'
+check_exit_prefix bash '127 8 8' 'A=0; f() { A=8; exec no-such-command; }; A=5 f'
+
 echo ""
 echo "Export Tests Summary:"
 echo "Passed: $TESTS_PASSED"
