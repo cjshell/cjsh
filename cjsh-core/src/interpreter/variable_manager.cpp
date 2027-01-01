@@ -1423,8 +1423,8 @@ const std::string* VariableManager::prompt_text(std::string_view expansion) cons
     if (prompt_texts_.empty() ||
         expansion.substr(0, prompt_text_prefix.size()) != prompt_text_prefix ||
         !numeric_utils::parse_long_strict(
-            std::string(expansion.substr(prompt_text_prefix.size(),
-                                         expansion.size() - prompt_text_prefix.size() - 1)),
+            expansion.substr(prompt_text_prefix.size(),
+                             expansion.size() - prompt_text_prefix.size() - 1),
             index) ||
         index < 0 || static_cast<size_t>(index) >= prompt_texts_.size()) {
         return nullptr;
