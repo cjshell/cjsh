@@ -28,6 +28,7 @@
 
 #include "parser_utils.h"
 #include "dialect_builtins.h"
+#include "grammar_rules.h"
 #include "interpreter_error.h"
 #include "quote_state.h"
 #include "shell_dialect.h"
@@ -59,6 +60,11 @@ void append_utf8(std::string& out, std::uint32_t code_point) {
     while (tail-- > 0) {
         out += static_cast<char>(0x80U | ((code_point >> (6U * tail)) & 0x3FU));
     }
+}
+
+std::string decode_dollar_quotes(std::string_view text) {
+    const size_t body = text.find('\'') + 1;
+    return decode_ansi_c_escapes(text.substr(body, text.size() - body - 1), true);
 }
 
 std::string decode_ansi_c_escapes(std::string_view text, bool dollar_quote) {
@@ -937,7 +943,8 @@ size_t find_matching_delimiter(const std::string& text, size_t start_pos, char o
                 continue;
             }
             if (top == 2 && c == ';' && i + 1 < source.size() &&
-                (source[i + 1] == ';' || source[i + 1] == '&')) {
+                (source[i + 1] == ';' || source[i + 1] == '&' ||
+                 (source[i + 1] == '|' && syntax::current_grammar_rules().zsh_groups))) {
                 cases.back() = 1;
                 ++i;
                 continue;

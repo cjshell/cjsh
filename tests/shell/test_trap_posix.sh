@@ -338,6 +338,85 @@ else
     fail_test "cjsh trap nesting guard failed (--dialect zsh, got $status '$OUT')"
 fi
 
+# A function that inherits the DEBUG trap runs it once more before its body, as in Bash.
+DEBUG_TMP=$(mktemp -d) || exit 1
+trap 'rm -rf "$DEBUG_TMP"' EXIT
+check_debug() {
+    printf '%s\n' "$2" > "$DEBUG_TMP/script"
+    for dialect in cjsh bash; do
+        OUT=$("$CJSH_PATH" --no-config --dialect "$dialect" "$DEBUG_TMP/script" 2>&1)
+        if [ "$OUT" = "$3" ]; then
+            pass_test "DEBUG trap: $1 ($dialect)"
+        else
+            fail_test "DEBUG trap: $1 ($dialect) produced '$OUT'"
+        fi
+    done
+}
+check_debug "nested functions with set -T" 'set -T
+trap '\''echo "$BASH_COMMAND|${FUNCNAME[0]#main}|$LINENO|$1"'\'' DEBUG
+g() { : g; }
+f()
+{
+  g x
+}
+
+f y' 'f y||9|
+f y|f|5|y
+g x|f|6|y
+g x|g|3|x
+: g|g|3|x'
+check_debug "no inheritance without set -T" 'trap '\''echo "$BASH_COMMAND"'\'' DEBUG
+f() { :; }
+f' 'f'
+check_debug "no run for a later function after a function sets the trap" 'f() { trap '\''[ "$BASH_COMMAND" != g ] || echo "D g"'\'' DEBUG; }
+g() { echo body; }
+f
+g' 'D g
+body'
+check_debug "a nonzero status at the function entry skips the body" 'shopt -s extdebug
+trap '\''[ "$BASH_COMMAND" != "f a" ] || [ "${FUNCNAME[0]}" != f ]'\'' DEBUG
+f() { echo body; }
+f a; echo "status $?"
+f b; echo "status $?"' 'status 1
+body
+status 0'
+check_debug "the skipped call gets the status of the action" 'shopt -s extdebug
+h() { [ "$BASH_COMMAND:${FUNCNAME[1]}" != "f a:f" ] || return 42; }
+trap h DEBUG
+f() { echo body; }
+f a; echo "status $?"' 'status 42'
+check_debug "return in the action does not end the caller" 'shopt -s extdebug
+trap '\''[ "$BASH_COMMAND:${FUNCNAME[0]}" != "f a:f" ] || return 7'\'' DEBUG
+f() { echo body; }
+g() { f a; echo "in g $?"; }
+g; echo "after g $?"
+f a; echo "status $?"' 'in g 7
+after g 0
+status 7'
+check_debug "return in the action runs the RETURN trap, and a skipped call does not" 'shopt -s extdebug
+trap "echo RET" RETURN
+trap '\''case "$n:$BASH_COMMAND:${FUNCNAME[0]}" in ":f a:f") n=1; return 3 ;; "1:f b:f") n=2; false ;; esac'\'' DEBUG
+f() { echo body; }
+f a; echo "status $?"
+f b; echo "status $?"' 'RET
+status 3
+status 1'
+check_debug "a function as the action" 'set -T
+h() { echo "h $BASH_COMMAND"; }
+trap h DEBUG
+f() { :; }
+f' 'h f
+h f
+h :'
+OUT=$("$CJSH_PATH" --no-config --dialect zsh -c 'trap "echo D" DEBUG; f() { :; }; f' 2>&1)
+if [ "$OUT" = "D
+D
+D" ]; then
+    pass_test "DEBUG trap: Zsh mode has no run for the function entry"
+else
+    fail_test "DEBUG trap: Zsh mode produced '$OUT'"
+fi
+
 while IFS='|' read -r script expected_status diagnostic; do
     status=0
     OUT=$("$CJSH_PATH" --no-config -c "$script" 2>&1) || status=$?

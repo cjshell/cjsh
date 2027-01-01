@@ -790,7 +790,7 @@ void ShellScriptInterpreter::assign_declaration_array(const std::string& utility
         std::optional<HiddenGlobal> hidden_global;
         if (makes_local && flags.find('g') != std::string::npos && HiddenGlobal::any_prefix()) {
             // The elements read the prefix value, so expand them before the global replaces it.
-            const std::string resolved = variable_manager.write_target_name(name);
+            const std::string resolved = variable_manager.write_target_name(name, true);
             const bool indexed = !associative && (flags.find('a') != std::string::npos ||
                                                   !HiddenGlobal(resolved).is_associative());
             if (HiddenGlobal(resolved).exists()) {
@@ -811,9 +811,11 @@ void ShellScriptInterpreter::assign_declaration_array(const std::string& utility
         // As in Bash, this is also true when the local inherits that type.
         const bool hides_type =
             declares && makes_local && local && !variable_manager.is_current_local_variable(name);
-        const bool has_associative_type = declares && !local
-                                              ? variable_manager.is_global_associative_array(name)
-                                              : variable_manager.is_associative_array(name);
+        const bool has_associative_type =
+            declares && !local
+                ? variable_manager.is_global_associative_array(
+                      makes_local ? variable_manager.resolve_global_reference(name) : name)
+                : variable_manager.is_associative_array(name);
         // Expand the values first. They can read the variable that the new local hides.
         const auto expansion =
             visible_expansion

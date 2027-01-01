@@ -451,9 +451,7 @@ bool Parser::at_list_end() {
         case TokenKind::Newline:
             return false;
         case TokenKind::Operator:
-            return token.text == ")" ||
-                   (!token.text.empty() && token.text[0] == ';' &&
-                    (token.text == ";;" || token.text == ";&" || token.text == ";;&"));
+            return token.text == ")" || is_case_terminator(token.text);
         case TokenKind::Word:
             return token.literal && (!closing_word_opener(token.text).empty() ||
                                      (rules_.zsh_loops && token.text == "end"));
@@ -1661,7 +1659,7 @@ Command Parser::parse_case() {
         expect_operator(")", Keywords::Ignore);
         allow_zsh_glob_word_ = previous_glob;
         item.body = std::make_shared<List>(parse_list(false));
-        if (peek_operator(";;") || peek_operator(";&") || peek_operator(";;&")) {
+        if (peek().kind == TokenKind::Operator && is_case_terminator(peek().text)) {
             const Token terminator = next();
             item.terminator = std::string(terminator.text);
             skip_newlines();

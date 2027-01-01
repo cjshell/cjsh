@@ -106,6 +106,7 @@ date where available and the tag date otherwise, in the tag's local time zone.
 - Keep the elements of an associative array when `read -a` or `compgen -V` rejects it.
 - Keep the array when `mapfile -u` names a closed descriptor.
 - Enable `dotglob` when `GLOBIGNORE` contains only colons.
+- With `set -T`, run the `DEBUG` trap once more when a function starts, before its first command, as Bash does.
 - Match `.` and `..` only in a directory when `globskipdots` is off.
 - Preserve the input of a Zsh pipeline. Check descriptor changes in the order of the redirections.
 - Treat completion options that differ only in case as different options. For example, `set -e` no longer hides `-E`.

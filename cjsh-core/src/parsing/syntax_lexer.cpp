@@ -270,6 +270,10 @@ std::string_view Parser::match_operator(size_t& end) {
                     end = p1 + 1;
                     return ";&";
                 }
+                if (data[p1] == '|' && rules_.zsh_groups) {
+                    end = p1 + 1;
+                    return ";|";
+                }
             }
             end = p0 + 1;
             return ";";
@@ -481,6 +485,7 @@ void Parser::append_literal(Word& word, size_t begin, size_t end) {
 }
 
 Word Parser::here_document_word(bool prompt_template) {
+    decode_quoted_operands_ = false;
     const TemplateQuotesScope quotes(*this,
                                      prompt_template ? TemplateQuotes::Outer : TemplateQuotes::Off);
     Word word;
@@ -510,76 +515,6 @@ Word Parser::here_document_word(bool prompt_template) {
     }
     finish_word(word);
     return word;
-}
-
-std::vector<Word> Parser::word_list(std::string_view delimiters) {
-    join_names_ = false;
-    std::vector<Word> words;
-    Word word;
-    const auto finish_word = [&] {
-        if (!word.parts.empty()) {
-            word.span = {word.parts.front().span.begin, word.parts.back().span.end};
-            words.push_back(std::move(word));
-            word = Word();
-        }
-    };
-    const std::string stops = std::string("\\'\"`$").append(delimiters);
-    while (pos_ < source_.size()) {
-        const size_t begin = pos_;
-        const char ch = source_[begin];
-        if (ch == '\\' && source_.substr(begin + 1, 1) == "\n") {
-            pos_ += 2;
-        } else if (ch == '\\') {
-            WordPart part;
-            part.kind = WordPartKind::Escape;
-            pos_ = std::min(begin + 2, source_.size());
-            part.span = {begin, pos_};
-            word.parts.push_back(std::move(part));
-        } else if (ch == '\'') {
-            word.parts.push_back(scan_single_quoted(begin, WordPartKind::SingleQuoted));
-        } else if (ch == '"') {
-            word.parts.push_back(scan_double_quoted());
-        } else if (ch == '`') {
-            word.parts.push_back(scan_backquote(false));
-        } else if (delimiters.find(ch) != std::string_view::npos) {
-            finish_word();
-            ++pos_;
-        } else {
-            // As in Bash, $ before a quote is literal here.
-            const bool before_quote = begin + 1 < source_.size() &&
-                                      (source_[begin + 1] == '\'' || source_[begin + 1] == '"');
-            auto part = ch == '$' && !before_quote ? scan_dollar(false) : std::nullopt;
-            if (part) {
-                word.parts.push_back(std::move(*part));
-            } else {
-                pos_ = std::min(source_.find_first_of(stops, begin + 1), source_.size());
-                append_literal(word, begin, pos_);
-            }
-        }
-    }
-    finish_word();
-    return words;
-}
-
-std::vector<WordPart> Parser::prompt_expansions() {
-    std::vector<WordPart> parts;
-    while ((pos_ = source_.find_first_of("$\\", pos_)) != std::string_view::npos) {
-        if (source_[pos_] == '\\') {
-            if (source_.substr(pos_, 3) == "\\D{") {
-                const auto end = source_.find('}', pos_ + 3);
-                if (end != std::string_view::npos) {
-                    pos_ = end + 1;
-                    continue;
-                }
-            }
-            pos_ += 2;
-        } else if (auto part = scan_dollar(true)) {
-            parts.push_back(std::move(*part));
-        } else {
-            ++pos_;
-        }
-    }
-    return parts;
 }
 
 // Skip the expansion at BEGIN, a $( ), ${ } or ` ` group. Return BEGIN if there is no closed group.
@@ -1047,6 +982,7 @@ WordPart Parser::scan_single_quoted(size_t begin, WordPartKind kind) {
     pos_ = std::min(pos_ + 1, source_.size());
     WordPart part;
     part.kind = kind;
+    part.decode_in_quotes = rules_.dollar_quotes_in_quoted_operand;
     part.span = {begin, pos_};
     record(kind == WordPartKind::SingleQuoted ? RegionKind::SingleQuoted
                                               : RegionKind::DollarSingleQuoted,
@@ -1427,6 +1363,14 @@ WordPart Parser::scan_braced_parameter(size_t begin, size_t body, bool in_double
             }
         } else if (ch == '\'') {
             ++pos_;
+        } else if (const size_t quote = skip_continuations(pos_ + 1);
+                   ch == '$' && quoted_value && decode_quoted_operands_ &&
+                   rules_.dollar_quotes_in_quoted_operand && source_.substr(quote, 1) == "'") {
+            const size_t dollar = std::exchange(pos_, quote);
+            auto quoted = scan_single_quoted(dollar, WordPartKind::DollarSingleQuoted);
+            if (!discard_ast_) {
+                parts.push_back(std::move(quoted));
+            }
         } else {
             const bool opens_quotes = pattern || replacement || slice || subscript_depth != 0;
             const TemplateQuotesScope quotes(*this,
@@ -1614,6 +1558,8 @@ WordPart Parser::scan_nested_list(size_t begin, size_t body_begin, WordPartKind 
     // A ) closes this body, so a } is not the end of a ${ list; } substitution here.
     const RestoreFlag restore_nofork{nofork_body_, std::exchange(nofork_body_, false)};
     const RestoreFlag restore_names{join_names_, std::exchange(join_names_, true)};
+    const RestoreFlag restore_operands{decode_quoted_operands_,
+                                       std::exchange(decode_quoted_operands_, true)};
     // A newline inside the substitution reads only the here-documents that
     // start inside it. The body of an earlier here-document on the enclosing
     // line starts after the line that ends the enclosing command.
@@ -1670,6 +1616,8 @@ WordPart Parser::scan_nofork_substitution(size_t begin, size_t body_begin, bool 
     const bool in_double_bracket = std::exchange(in_double_bracket_, false);
     const RestoreFlag restore_nofork{nofork_body_, std::exchange(nofork_body_, true)};
     const RestoreFlag restore_names{join_names_, std::exchange(join_names_, true)};
+    const RestoreFlag restore_operands{decode_quoted_operands_,
+                                       std::exchange(decode_quoted_operands_, true)};
     const RestoreFlag restore_reserved{reserved_ok_, std::exchange(reserved_ok_, true)};
     auto enclosing = std::exchange(pending_here_documents_, {});
     const size_t regions = scan_ != nullptr ? scan_->regions.size() : 0;

@@ -41,46 +41,6 @@
 
 namespace syntax {
 
-WordScan Parser::scan(std::string_view source, const GrammarRules& rules, bool keep_tokens) {
-    WordScan result;
-    if (keep_tokens) {
-        result.tokens.reserve(std::min<size_t>(source.size() / 4 + 4, 256));
-    }
-    try {
-        Parser parser(source, rules);
-        parser.scan_ = &result;
-        parser.scan_tokens(keep_tokens ? &result.tokens : nullptr, false);
-    } catch (const SyntaxError&) {
-        result.complete = false;  // For example, the input nests too deeply.
-    }
-    sort_regions(result.regions);
-    return result;
-}
-
-std::vector<Region> Parser::scan_here_document(std::string_view body, const GrammarRules& rules) {
-    WordScan result;
-    try {
-        Parser parser(body, rules);
-        parser.scan_ = &result;
-        (void)parser.here_document_word();
-    } catch (const SyntaxError&) {
-        // The regions before the error stay.
-    }
-    sort_regions(result.regions);
-    return std::move(result.regions);
-}
-
-// The lexer records a region when the region ends, so inner regions come first.
-void Parser::sort_regions(std::vector<Region>& regions) {
-    const auto region_order = [](const Region& left, const Region& right) {
-        return left.span.begin != right.span.begin ? left.span.begin < right.span.begin
-                                                   : left.span.end > right.span.end;
-    };
-    if (!std::is_sorted(regions.begin(), regions.end(), region_order)) {
-        std::stable_sort(regions.begin(), regions.end(), region_order);
-    }
-}
-
 WordScan scan_words(std::string_view text, const GrammarRules& rules) {
     return Parser::scan(text, rules);
 }
@@ -140,11 +100,14 @@ void QuoteMap::paint(std::string_view text) {
                                         ? Quote::DollarSingle
                                     : region.kind == RegionKind::DoubleQuoted ? Quote::Double
                                                                               : Quote::None;
-                const size_t opener = region.kind == RegionKind::DollarSingleQuoted ? 2 : 1;
-                for (size_t i = begin; i < begin + opener; ++i) {
+                // Line continuations can separate $ and the quote.
+                const size_t body = region.kind == RegionKind::DollarSingleQuoted
+                                        ? text.find('\'', begin) + 1
+                                        : begin + 1;
+                for (size_t i = begin; i < body; ++i) {
                     set_mark(i);
                 }
-                fill(begin + opener, region.closed ? end - 1 : end, quote);
+                fill(body, region.closed ? end - 1 : end, quote);
                 if (region.closed) {
                     set_mark(end - 1);
                 }
@@ -230,6 +193,118 @@ std::vector<std::string> split_words(std::string_view text, bool remove_quotes) 
         previous_end = token.span.end;
     }
     return words;
+}
+
+WordScan Parser::scan(std::string_view source, const GrammarRules& rules, bool keep_tokens) {
+    WordScan result;
+    if (keep_tokens) {
+        result.tokens.reserve(std::min<size_t>(source.size() / 4 + 4, 256));
+    }
+    try {
+        Parser parser(source, rules);
+        parser.scan_ = &result;
+        parser.scan_tokens(keep_tokens ? &result.tokens : nullptr, false);
+    } catch (const SyntaxError&) {
+        result.complete = false;  // For example, the input nests too deeply.
+    }
+    sort_regions(result.regions);
+    return result;
+}
+
+std::vector<Region> Parser::scan_here_document(std::string_view body, const GrammarRules& rules) {
+    WordScan result;
+    try {
+        Parser parser(body, rules);
+        parser.scan_ = &result;
+        (void)parser.here_document_word();
+    } catch (const SyntaxError&) {
+        // The regions before the error stay.
+    }
+    sort_regions(result.regions);
+    return std::move(result.regions);
+}
+
+// The lexer records a region when the region ends, so inner regions come first.
+void Parser::sort_regions(std::vector<Region>& regions) {
+    const auto region_order = [](const Region& left, const Region& right) {
+        return left.span.begin != right.span.begin ? left.span.begin < right.span.begin
+                                                   : left.span.end > right.span.end;
+    };
+    if (!std::is_sorted(regions.begin(), regions.end(), region_order)) {
+        std::stable_sort(regions.begin(), regions.end(), region_order);
+    }
+}
+
+std::vector<Word> Parser::word_list(std::string_view delimiters) {
+    join_names_ = false;
+    decode_quoted_operands_ = false;
+    std::vector<Word> words;
+    Word word;
+    const auto finish_word = [&] {
+        if (!word.parts.empty()) {
+            word.span = {word.parts.front().span.begin, word.parts.back().span.end};
+            words.push_back(std::move(word));
+            word = Word();
+        }
+    };
+    const std::string stops = std::string("\\'\"`$").append(delimiters);
+    while (pos_ < source_.size()) {
+        const size_t begin = pos_;
+        const char ch = source_[begin];
+        if (ch == '\\' && source_.substr(begin + 1, 1) == "\n") {
+            pos_ += 2;
+        } else if (ch == '\\') {
+            WordPart part;
+            part.kind = WordPartKind::Escape;
+            pos_ = std::min(begin + 2, source_.size());
+            part.span = {begin, pos_};
+            word.parts.push_back(std::move(part));
+        } else if (ch == '\'') {
+            word.parts.push_back(scan_single_quoted(begin, WordPartKind::SingleQuoted));
+        } else if (ch == '"') {
+            word.parts.push_back(scan_double_quoted());
+        } else if (ch == '`') {
+            word.parts.push_back(scan_backquote(false));
+        } else if (delimiters.find(ch) != std::string_view::npos) {
+            finish_word();
+            ++pos_;
+        } else {
+            // As in Bash, $ before a quote is literal here.
+            const bool before_quote = begin + 1 < source_.size() &&
+                                      (source_[begin + 1] == '\'' || source_[begin + 1] == '"');
+            auto part = ch == '$' && !before_quote ? scan_dollar(false) : std::nullopt;
+            if (part) {
+                word.parts.push_back(std::move(*part));
+            } else {
+                pos_ = std::min(source_.find_first_of(stops, begin + 1), source_.size());
+                append_literal(word, begin, pos_);
+            }
+        }
+    }
+    finish_word();
+    return words;
+}
+
+std::vector<WordPart> Parser::prompt_expansions() {
+    decode_quoted_operands_ = false;
+    std::vector<WordPart> parts;
+    while ((pos_ = source_.find_first_of("$\\", pos_)) != std::string_view::npos) {
+        if (source_[pos_] == '\\') {
+            if (source_.substr(pos_, 3) == "\\D{") {
+                const auto end = source_.find('}', pos_ + 3);
+                if (end != std::string_view::npos) {
+                    pos_ = end + 1;
+                    continue;
+                }
+            }
+            pos_ += 2;
+        } else if (auto part = scan_dollar(true)) {
+            parts.push_back(std::move(*part));
+        } else {
+            ++pos_;
+        }
+    }
+    return parts;
 }
 
 }  // namespace syntax

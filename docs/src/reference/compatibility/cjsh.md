@@ -51,7 +51,7 @@ All dialects enable `hashall` by default. Use `set +h` to disable automatic comm
 | Named file descriptors | Supported extension | Supports `{fd}>file`, `{fd}<file`, and `{fd}>&-` to allocate and close descriptors `>= 10` dynamically. Disabled in POSIX mode. |
 | No-fork command substitution | Supported extension | Supports `$(< file)`, `${ cmd; }`, and `${| cmd; }` without forking a subshell. As in Bash, the `}` closes the substitution where a reserved word can be, also before other text. Disabled in POSIX mode. |
 | `shopt` options | Supported extension | Native mode supports `autocd`, `dotglob`, `expand_aliases`, `extdebug`, `extglob`, `failglob`, `globskipdots`, `globstar`, `huponexit`, `nocaseglob`, `nocasematch`, and `nullglob`. Use `shopt -o` for `set -o` options. See [Bash](bash.md) for additional Bash-mode options. |
-| `DEBUG` and `RETURN` traps | Supported extension | `trap COMMAND DEBUG` runs before commands and `trap COMMAND RETURN` runs after functions or sourced files in native and `bash` modes. Functions inherit `DEBUG` and `RETURN` traps only when `set -T` (`functrace`) is active. `shopt -s extdebug` also enables `functrace` and `errtrace`. A nonzero `DEBUG` trap then skips the next command. Rejected in POSIX mode. |
+| `DEBUG` and `RETURN` traps | Supported extension | `trap COMMAND DEBUG` runs before commands and `trap COMMAND RETURN` runs after functions or sourced files in native and `bash` modes. Functions inherit `DEBUG` and `RETURN` traps only when `set -T` (`functrace`) is active. An inherited `DEBUG` trap also runs once when the function starts, before its first command. `BASH_COMMAND` then contains the call. `shopt -s extdebug` also enables `functrace` and `errtrace`. A nonzero `DEBUG` trap then skips the next command, or the function that starts. The skipped function call gets the status of the trap. Rejected in POSIX mode. |
 | Case continuation | POSIX.1-2024 and extension | `;&` executes the next clause body without testing its pattern and is available in POSIX mode. `;;&` continues testing subsequent patterns and is rejected in POSIX mode. |
 | ANSI-C and locale quoting | POSIX.1-2024 and extension | `$'…'` decodes escapes such as `\n`, `\t`, `\e`, `\x41`, `\101`, `\u00e9`, `\U0001F600`, `\'`, and `\cA` in all dialects. The `$` that ends `$$` does not start one, so `$$'x'` is the process ID followed by `x`. `$"…"` performs double-quoted expansion in non-POSIX modes. |
 | Brace range strides | Supported extension | Numeric and character ranges accept `{start..end..stride}`. Direction is inferred, and numeric zero padding is preserved. |
@@ -85,6 +85,7 @@ A scalar parameter such as `${name:-word}` expands its operand only when the ope
 Native and POSIX modes allow a line continuation in a scalar assignment name or before its equals sign.
 Native and Bash modes also allow it in an array assignment, and between the equals sign and the opening parenthesis.
 Quoted parts of a default word stay together during field splitting.
+Native and Bash modes decode `$'…'` in a quoted default such as `"${name:-$'\t'}"`. POSIX mode and here-documents keep the literal text.
 In UTF-8 locales, native and POSIX modes split fields on whole `IFS` characters.
 Quoted `"$*"` joins positional parameters with the first `IFS` character.
 In prefix and suffix removal, ANSI-C quotes preserve literal pattern characters.
@@ -420,6 +421,7 @@ The initializer of a new local reads the outer variable, as in `local -a args=("
 In the native and Bash dialects, `declare -gx NAME=value` sets and exports a global
 scalar. Use `declare -gx NAME` to export the global without changing its value or
 `declare -g +x NAME` to remove its export. Both leave local variables unchanged.
+`declare -g` also ignores a local nameref with the same name, and follows a global nameref.
 A prefix assignment such as `NAME=value function` is also local to the function.
 `declare -g` changes the global behind it, and the function keeps the prefix value.
 An element such as `declare -g 'NAME[1]=value'` follows the same rule. Bash 5.2 changes the visible variable instead.

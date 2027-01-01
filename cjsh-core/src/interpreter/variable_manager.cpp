@@ -248,9 +248,9 @@ void VariableManager::mark_readonly(const std::string& name) {
     readonly_manager_set(name);
 }
 
-std::string VariableManager::write_target_name(const std::string& target) const {
+std::string VariableManager::write_target_name(const std::string& target, bool global) const {
     ParsedArrayReference parsed;
-    const std::string resolved = resolve_nameref_reference(target);
+    const std::string resolved = resolve_nameref_reference(target, nullptr, global);
     return parse_array_reference(resolved, parsed) ? parsed.name : resolved;
 }
 
@@ -753,14 +753,16 @@ bool VariableManager::assign_variable(const std::string& target, const std::stri
 
 bool VariableManager::assign_global_variable(const std::string& target, const std::string& value,
                                              bool append) {
-    if (is_valid_identifier(target) && is_nameref(target) && get_nameref_target(target).empty()) {
+    const auto reference = global_nameref_variables.find(target);
+    if (reference != global_nameref_variables.end() && reference->second.empty() &&
+        config::dialect_policy().variables.namerefs) {
         if (append) {
             return false;
         }
         return set_nameref(target, value, true);
     }
     bool circular = false;
-    std::string resolved_target = resolve_nameref_reference(target, &circular);
+    std::string resolved_target = resolve_global_reference(target, &circular);
     if (circular) {
         return false;
     }

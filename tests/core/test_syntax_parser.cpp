@@ -607,6 +607,8 @@ void test_dialect_rules() {
              Case{"cat <(echo) >(cat)", true, false},
              Case{"case a in a) :;& b) :;; esac", true, true},
              Case{"case a in a) :;;& b) :;; esac", true, false},
+             Case{"case a in a) :;| b) :;; esac", false, false},
+             Case{"cjshopt dialect zsh { case a in a) :;| b) :;; esac; }", true, true},
              Case{"! ! true", true, false},
              Case{"foo-bar() { :; }", true, false},
              Case{"eval() { :; }", true, false},

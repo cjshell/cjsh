@@ -509,7 +509,22 @@ bool test_zsh_input_validation() {
         config::set_shell_dialect(config::ShellDialect::Bash);
         ok = expect(has_error(source), (std::string("Bash rejects ") + source).c_str()) && ok;
     }
+    // Outside Zsh mode, ;| in an expansion or a group does not end a clause.
+    for (const auto dialect : {config::ShellDialect::Cjsh, config::ShellDialect::Bash}) {
+        config::set_shell_dialect(dialect);
+        for (const char* source :
+             {"case a in a) if true; then echo ${PATH:-;|}; fi;; esac",
+              "echo $(case a in a) [[ 'a;' =~ (a;|b) ]] ;; esac); y=1; echo $y"}) {
+            ok = expect(interpreter->validate_input(source).empty(),
+                        (std::string("no diagnostic for ") + source).c_str()) &&
+                 ok;
+        }
+    }
     config::set_shell_dialect(config::ShellDialect::Zsh);
+    for (const char* source : {"case ab in a*) print 1 ;| *b) print 2 ;; esac",
+                               "print $(case ab in a*) print 1 ;| *b) print 2 ;; esac)"}) {
+        ok = expect(!has_error(source), (std::string("Zsh accepts ") + source).c_str()) && ok;
+    }
     for (const char* source : {"for ((i = 0; i < 2; i++))", "if true", "done"}) {
         ok = expect(has_error(source), (std::string("Zsh rejects ") + source).c_str()) && ok;
     }
@@ -663,28 +678,42 @@ bool test_lexer_quotes() {
     }
     // One scan for each line. A line 4 times as long must take less than 8 times as
     // long. A scan for each occurrence takes about 16 times as long.
-    const auto line_of = [](const char* item, int count) {
-        std::string line = "true";
+    const auto line_of = [](std::string line, const char* item, int count) {
         for (int i = 0; i < count; ++i) {
             line += item;
         }
         return line;
     };
-    const auto grows_linearly = [&](const char* item, auto&& validate) {
-        return paired_growth(line_of(item, 750), line_of(item, 3000),
-                             [&](std::string_view line) { (void)validate(std::string(line)); }) < 8;
+    const auto grows_linearly = [&](const char* item, auto&& validate, const char* prefix = "true",
+                                    int count = 750) {
+        // Use longer samples to reduce the effect of a single slow call on the ratio.
+        const double ratio =
+            paired_growth<5>(line_of(prefix, item, count), line_of(prefix, item, 4 * count),
+                             [&](std::string_view line) { (void)validate(std::string(line)); });
+        if (ratio < 8) {
+            return true;
+        }
+        (void)std::fprintf(stderr,
+                           "%d occurrences of '%s' took %.2f times as long as %d (limit 8)\n",
+                           4 * count, item, ratio, count);
+        return false;
     };
-    ok = expect(grows_linearly(" \\$(a",
-                               [&](const std::string& line) {
-                                   return interpreter->validate_parameter_expansions({line});
-                               }),
+    // At 750 escapes, only the larger input needed new memory pages on Linux.
+    const auto escaped = [&](const std::string& line) {
+        return interpreter->validate_parameter_expansions({line});
+    };
+    ok = expect(grows_linearly(" \\$(a", escaped, "true", 3000),
                 "escaped substitutions validate in linear time") &&
          ok;
-    ok = expect(grows_linearly(" >/dev/null",
-                               [&](const std::string& line) {
-                                   return interpreter->validate_redirection_syntax({line});
-                               }),
+    const auto redirections = [&](const std::string& line) {
+        return interpreter->validate_redirection_syntax({line});
+    };
+    ok = expect(grows_linearly(" >/dev/null", redirections),
                 "redirections validate in linear time") &&
+         ok;
+    // One substitution forces the validator to map its end once for the whole line.
+    ok = expect(grows_linearly(" >/dev/null", redirections, "true >$(echo out)", 3000),
+                "redirections share one substitution scan per line") &&
          ok;
     ok = expect(grows_linearly(" a=(1)",
                                [&](const std::string& line) {
