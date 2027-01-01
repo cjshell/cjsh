@@ -11841,3 +11841,26 @@ ${y/"`echo "\W"`"/k} ${y%"`echo "\W"`"} => <Z Z>
 ${arr["`printf 1 "\W"`"]} ${H["`printf k "\W"`"]} => <q v>
 E]8;;uE\W
 Ex\";echo RAN;\"
+=== remove the quotes of a directory name after a literal backslash
+for d in '$(echo RAN)' '";echo RAN #' '\";echo RAN #' ok; do mkdir "$d"; cd "$d"; while IFS= read -r p; do echo "$p => <${p@P}>"; done <<'E'
+\\\W a\\\\\W \\W
+`echo "\\\W"`
+`echo "\W"` ${nn:-`echo "\\\W"`}
+E
+cd ..; done 2>/dev/null
+--- 0
+\\\W a\\\\\W \\W => <\RAN a\$(echo RAN) \W>
+`echo "\\\W"` => <$(echo RAN)>
+`echo "\W"` ${nn:-`echo "\\\W"`} => <RAN $(echo RAN)>
+\\\W a\\\\\W \\W => <\";echo RAN # a\";echo RAN # \W>
+`echo "\\\W"` => <";echo RAN #>
+`echo "\W"` ${nn:-`echo "\\\W"`} => <";echo RAN # ";echo RAN #>
+\\\W a\\\\\W \\W => <\\";echo RAN # a\\";echo RAN # \W>
+`echo "\\\W"` => <\
+RAN>
+`echo "\W"` ${nn:-`echo "\\\W"`} => <\
+RAN \
+RAN>
+\\\W a\\\\\W \\W => <\ok a\ok \W>
+`echo "\\\W"` => <\ok>
+`echo "\W"` ${nn:-`echo "\\\W"`} => <ok \ok>

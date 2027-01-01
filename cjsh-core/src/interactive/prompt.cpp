@@ -121,22 +121,18 @@ enum class PromptContext : uint8_t {
     Template,
 };
 
-// Append text from outside the prompt, so that a later expansion gives the same text.
-void append_template_data(std::string& result, const std::string& text) {
-    constexpr std::string_view special = "$`\"\\";
-    if (!text.empty() && special.find(text.front()) != std::string_view::npos) {
-        // A decoded backslash before the text would quote the first backslash that protects it.
-        // Bash does not quote that backslash, so \\\W can run a directory name there.
-        const size_t last = result.find_last_not_of('\\');
-        const size_t count = result.size() - (last == std::string::npos ? 0 : last + 1);
-        result.append(count % 2, '\\');
-    }
+// Quote text from outside the prompt, so that a later expansion gives the same text.
+// As in Bash, a decoded backslash directly before the text can quote the first backslash here.
+std::string quote_template_data(const std::string& text) {
+    std::string result;
+    result.reserve(text.size());
     for (const char ch : text) {
-        if (special.find(ch) != std::string_view::npos) {
+        if (std::string_view("$`\"\\").find(ch) != std::string_view::npos) {
             result.push_back('\\');
         }
         result.push_back(ch);
     }
+    return result;
 }
 
 struct GitDirInfo {
@@ -1093,11 +1089,7 @@ std::string expand_prompt_string(
             append_outside(caret_notation(value, false));
         } else if (transform) {
             const std::string text = caret_notation(value, false);
-            if (as_template) {
-                append_template_data(result, text);
-            } else {
-                result += text;
-            }
+            result += as_template ? quote_template_data(text) : text;
         } else {
             result += literal_prompt_text(value);
         }
@@ -1155,11 +1147,7 @@ std::string expand_prompt_string(
                     if (closing != std::string::npos) {
                         std::string fmt = templ.substr(i + 2, closing - (i + 2));
                         const std::string time = format_time(fmt.c_str());
-                        if (as_template) {
-                            append_template_data(result, time);
-                        } else {
-                            result += time;
-                        }
+                        result += as_template ? quote_template_data(time) : time;
                         i = closing;
                         break;
                     }
@@ -1232,7 +1220,7 @@ std::string expand_prompt_string(
                     if (trace) {
                         append_outside(std::move(git_text));
                     } else {
-                        append_template_data(result, git_text);
+                        result += quote_template_data(git_text);
                     }
                 } else {
                     append_git_segment(result, context);

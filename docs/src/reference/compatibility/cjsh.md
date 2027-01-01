@@ -138,7 +138,8 @@ Non-POSIX modes also provide `let`, `mapfile`, `readarray`, `caller`, `logout`, 
 For a command name with a slash, `command -v` prints an absolute path.
 `${var@P}` decodes the prompt escapes of the value. Then it expands parameters, commands, and arithmetic, as in Bash.
 Use it only with values that you trust, because a command substitution in the value runs.
-Do not put an escape such as `\w` inside a command substitution, because the directory name becomes part of the command. With `--secure`, it decodes only the escapes.
+Do not put an escape such as `\w` inside a command substitution, because the directory name becomes part of the command.
+Do not put a literal backslash directly before such an escape, as in `\\\w`, because the directory name then loses its quotes. With `--secure`, it decodes only the escapes.
 In non-POSIX modes, `declare -p`, `set`, the `@Q`, `@A`, and `@K` transforms, and the `set -x` trace print values in the Bash 5.3 formats.
 In the `cjsh` dialect, `printf %q` uses single quotes.
 `history` supports `-c`, `-d OFFSET`, `-a`, `-w`, `-r`, `-n`, `-s`, and `-p`.
