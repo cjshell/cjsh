@@ -93,16 +93,6 @@ std::string CompletionTracker::calculate_final_result(const char* completion_tex
     return prefix_str + completion_text;
 }
 
-bool CompletionTracker::would_create_duplicate(const char* completion_text, long delete_before) {
-    if (added_completions.size() >= tracker_entry_cap()) {
-        return true;
-    }
-
-    std::string final_result = calculate_final_result(completion_text, delete_before);
-    std::string canonical_result = canonicalize_final_result(final_result);
-    return added_completions.find(canonical_result) != added_completions.end();
-}
-
 bool CompletionTracker::add_completion_prim_with_source_if_unique(
     const char* completion_text, const char* display, const char* help, const char* source,
     long delete_before, long delete_after) {

@@ -43,6 +43,7 @@
 #include <vector>
 
 #include "grammar_rules.h"
+#include "history_command.h"
 #include "history_expansion.h"
 #include "parser_utils.h"
 #include "shell.h"
@@ -125,7 +126,8 @@ Parser::HistoryExpansionResult Parser::perform_history_expansion(const std::stri
     }
     auto history_entries = HistoryExpansion::read_history_entries();
     // the interactive loop records commands after execution; the current input is not staged.
-    auto expansion = HistoryExpansion::expand(command, history_entries);
+    auto expansion =
+        HistoryExpansion::expand(command, history_entries, history_command_session_entries());
 
     if (expansion.has_error) {
         result.has_error = true;

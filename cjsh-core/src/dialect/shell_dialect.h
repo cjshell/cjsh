@@ -148,7 +148,6 @@ class ScopedDialect {
     // Discard captured init-time option overrides (for example, after a failed
     // scoped eval or source).
     void discard_captured_options();
-    StickyDialectPtr sticky_context() const;
 
    private:
     bool active_ = false;

@@ -309,6 +309,10 @@ void Exec::wait_for_job(int job_id) {
         }
     }
     if (job->completed()) {
+        // wait cannot name a foreground job, so its status must not replace a saved one.
+        for (const pid_t pid : job->pids) {
+            (void)JobManager::instance().consume_completed_pid_status(pid);
+        }
         ForegroundWait::child_finished(job->last_status);
     }
 

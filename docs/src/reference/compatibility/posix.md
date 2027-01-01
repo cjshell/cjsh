@@ -131,6 +131,7 @@ In `--posix` mode, `set -e` also ends an interactive shell after a command fails
 - An interactive POSIX shell ignores untrapped `TERM`.
 - A pending `CHLD` action stops `wait` with status 128 plus the signal number when `wait` must wait longer.
 - `wait` stops at an operand that is not a number or a job ID.
+- `wait` discards the status of each process that it reports. A second `wait "$pid"` returns 127, as in `bash --posix`.
 - In an interactive top-level POSIX shell, `exit` asks for confirmation only when it has a stopped job.
 
 ## Variable scope
