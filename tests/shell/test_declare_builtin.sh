@@ -206,6 +206,55 @@ code:1
 declare -f f_named
 declare -f f_named'
 
+# Except where a comment says otherwise, GNU Bash 5.3.20 gives these results.
+run_both_modes() {
+    for mode in cjsh bash; do
+        OUT=$("$CJSH_PATH" --no-config --dialect "$mode" -c "$2" 2>/dev/null)
+        if [ "$OUT" = "$3" ]; then
+            pass_test "$1 ($mode)"
+        else
+            fail_test "$1 ($mode, got '$OUT', expected '$3')"
+        fi
+    done
+}
+
+run_both_modes "a declaration without -A splits the words of a key and value list" \
+    'x="a b"; declare -A m=([key]=v); declare m=(k $x); echo "${#m[@]}:${m[k]}:${m[b]-unset}"
+     typeset m=($x c); echo "${#m[@]}:${m[a]}:${m[c]-unset}"; set -- p q r; declare m=("$@")
+     echo "${#m[@]}:${m[p]}:${m[r]-unset}"; declare m=(k "$x" {1..2}); echo "${#m[@]}:${m[k]}:${m[1]}"' \
+    '2:a:
+2:b:
+2:q:
+2:a b:2'
+run_both_modes "local, export, readonly and declare -g also split the words" \
+    'x="a b"; f() { local -A m=([key]=v); local m=(k $x); echo "${m[k]}:${m[b]-unset}"; }; f
+     declare -A e=([key]=v) g=([key]=v) r=([key]=v); export e=(k $x); echo "${e[k]}:${e[b]-unset}"
+     f() { declare -g g=(k $x); }; f; echo "${g[k]}:${g[b]-unset}"
+     readonly r=(k $x); echo "${r[k]}:${r[b]-unset}"' \
+    'a:
+a:
+a:
+a:'
+run_both_modes "an assignment, declare -A or a key in brackets does not split the words" \
+    'x="a b"; declare -A m=([key]=v); m=(k $x); declare -p m; declare -A m=(k $x); declare -p m
+     declare m=([k]=$x); declare -p m; readonly -A m=(k $x); declare -p m' \
+    'declare -A m=([k]="a b" )
+declare -A m=([k]="a b" )
+declare -A m=([k]="a b" )
+declare -Ar m=([k]="a b" )'
+# Bash reads the array from before the assignment for +=, so it stores only q and loses "a b".
+run_both_modes "+= in an associative array list adds to the value from the same list" \
+    'declare -A m; m=([a b]="a b" [a b]+=q); declare -p m' 'declare -A m=(["a b"]="a bq" )'
+run_both_modes "readonly NAME+=VALUE uses the integer attribute" \
+    'declare -i n=7; readonly n+=5; declare -p n
+     declare -ai a=(7 8); readonly a+=5; declare -p a;  declare -i l=7; f() { local -i l=3; readonly l+=5*1; echo $l; }; f; echo $l
+     declare -u u=a; readonly u+=b; s=7; readonly s+=5; readonly new+=5; echo $u $s $new' \
+    'declare -ir n="12"
+declare -air a=([0]="12" [1]="8")
+8
+7
+AB 75 5'
+
 echo ""
 echo "Declare Builtin Tests Summary:"
 echo "Passed: $TESTS_PASSED"

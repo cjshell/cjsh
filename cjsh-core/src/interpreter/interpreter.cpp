@@ -390,6 +390,12 @@ ShellScriptInterpreter::ShellScriptInterpreter() : parser(nullptr) {
         variable_manager.set_variable_attribute("KEYTIMEOUT", VariableManager::AttrInteger, true,
                                                 false, true);
     }
+    // As in Bash, an assignment to OPTIND evaluates an arithmetic expression.
+    if (!config::is_posix_mode() && !config::dialect_policy().variables.typeset_attributes &&
+        !config::active_profile().parse_optind) {
+        variable_manager.set_variable_attribute("OPTIND", VariableManager::AttrInteger, true, false,
+                                                true);
+    }
 }
 
 ShellScriptInterpreter::~ShellScriptInterpreter() = default;

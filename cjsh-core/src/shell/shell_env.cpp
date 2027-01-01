@@ -996,12 +996,13 @@ void mirror_unset_from_process_env(const std::string& name) {
 
 // The variable manager resolves subscripts and local bindings before assignment.
 bool set_shell_or_local_variable_value(Shell* shell, const std::string& name,
-                                       const std::string& value) {
+                                       const std::string& value, bool append) {
     auto* interpreter = shell != nullptr ? shell->get_interpreter() : nullptr;
     if (interpreter == nullptr) {
-        return set_shell_variable_value(name, value);
+        return set_shell_variable_value(name,
+                                        append ? get_shell_variable_value(name) + value : value);
     }
-    if (!interpreter->get_variable_manager().assign_variable(name, value)) {
+    if (!interpreter->get_variable_manager().assign_variable(name, value, append)) {
         return false;
     }
     variable_changed(name);

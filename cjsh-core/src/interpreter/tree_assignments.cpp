@@ -611,7 +611,8 @@ bool ShellScriptInterpreter::expand_assignment_target(const syntax::Word& target
 }
 
 std::vector<VariableManager::ArrayElement> ShellScriptInterpreter::expand_array_assignment(
-    const syntax::WordPart& array, std::string_view source, bool associative, bool declaration) {
+    const syntax::WordPart& array, std::string_view source, bool associative, bool declaration,
+    bool splits_pairs) {
     const auto& words = std::get<syntax::WordPart::Elements>(array.payload);
 
     const bool keyed = !words.empty() && syntax::array_element_key(words.front(), source);
@@ -622,7 +623,8 @@ std::vector<VariableManager::ArrayElement> ShellScriptInterpreter::expand_array_
     std::vector<std::string> fields;
     for (const auto& word : words) {
         const auto key = pairs ? std::nullopt : syntax::array_element_key(word, source);
-        if (!key && (!associative || config::dialect_policy().variables.dense_arrays)) {
+        if (!key && (!associative || (pairs && splits_pairs) ||
+                     config::dialect_policy().variables.dense_arrays)) {
             fields.clear();
             expand_word_fields(word, source, fields, nullptr,
                                config::dialect_policy().variables.dense_arrays
@@ -812,7 +814,8 @@ void ShellScriptInterpreter::assign_declaration_array(const std::string& utility
             const bool indexed = !associative && (flags.find('a') != std::string::npos ||
                                                   !HiddenGlobal(resolved).is_associative());
             if (HiddenGlobal(resolved).exists()) {
-                visible_expansion = expand_array_assignment(array, source, !indexed, true);
+                visible_expansion =
+                    expand_array_assignment(array, source, !indexed, true, !associative);
             }
             // A substitution that runs in this shell can remove the prefix. Look it up again.
             hidden_global.emplace(resolved);
@@ -835,11 +838,13 @@ void ShellScriptInterpreter::assign_declaration_array(const std::string& utility
                       makes_local ? variable_manager.resolve_global_reference(name) : name)
                 : variable_manager.is_associative_array(name);
         // Expand the values first. They can read the variable that the new local hides.
+        // As in Bash, a command without -A expands the words before it finds the array type.
         const auto expansion =
             visible_expansion
                 ? std::move(*visible_expansion)
-                : expand_array_assignment(
-                      array, source, associative || (!hides_type && has_associative_type), true);
+                : expand_array_assignment(array, source,
+                                          associative || (!hides_type && has_associative_type),
+                                          true, !associative);
         std::optional<VariableManager::GlobalReadonly> global_readonly;
         if (changes_global && !(hidden_global && hidden_global->exists())) {
             global_readonly.emplace(variable_manager, name);

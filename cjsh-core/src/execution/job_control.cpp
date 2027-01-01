@@ -1376,7 +1376,9 @@ bool JobManager::keeps_waited_statuses() {
 }
 
 void JobManager::save_pid_status(pid_t pid, int status, bool waited) {
+    bool repeats = false;
     if (const auto saved = find_pid_status(pid); saved != completed_pid_statuses.end()) {
+        repeats = waited && saved->repeats;
         (void)completed_pid_statuses.erase(saved);
     }
     // Reported and unreported statuses have separate limits, so neither group can replace the
@@ -1388,7 +1390,7 @@ void JobManager::save_pid_status(pid_t pid, int status, bool waited) {
         (void)completed_pid_statuses.erase(
             std::find_if(completed_pid_statuses.begin(), completed_pid_statuses.end(), same_group));
     }
-    completed_pid_statuses.push_back({pid, status, waited});
+    completed_pid_statuses.push_back({pid, status, waited, repeats});
 }
 
 std::optional<int> JobManager::read_pid_status(pid_t pid) {
@@ -1410,6 +1412,19 @@ std::optional<int> JobManager::peek_pid_status(pid_t pid) const {
 bool JobManager::is_waited_pid(pid_t pid) const {
     const auto it = find_pid_status(pid);
     return it != completed_pid_statuses.end() && it->waited;
+}
+
+void JobManager::repeat_pid_status(pid_t pid) {
+    const auto it = find_pid_status(pid);
+    if (it != completed_pid_statuses.end()) {
+        completed_pid_statuses[static_cast<size_t>(it - completed_pid_statuses.begin())].repeats =
+            true;
+    }
+}
+
+bool JobManager::repeats_pid_status(pid_t pid) const {
+    const auto it = find_pid_status(pid);
+    return it != completed_pid_statuses.end() && it->repeats;
 }
 
 void JobManager::forget_pid_statuses(const std::optional<std::pair<pid_t, int>>& kept) {
