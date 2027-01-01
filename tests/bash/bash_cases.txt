@@ -249,6 +249,36 @@ zz1
 compgen -V arr -W 'a b' ; echo "${arr[@]}"
 --- 0
 a b
+=== a local that inherits an array splits its initializer
+declare -A m=([key]="v w"); x="a b"; f() { local -I m=(k $x); declare -p m; }; f; shopt -s localvar_inherit; f() { local m=(k $x); declare -p m; }; f
+--- 0
+declare -A m=([k]="a" [b]="" )
+declare -A m=([k]="a" [b]="" )
+=== local array initializers read the outer variable
+args=(one "two words" ""); for d in local "local -a" "declare -a" "typeset -a"; do eval "f() { $d args=(\"\${args[@]}\" extra); printf '<%s>' \"\${#args[@]}\" \"\${args[@]}\"; }"; f; echo " ${#args[@]}"; done
+g() { local -a a=("${a[@]}" z); printf '<%s>' "${a[@]}"; }; f() { local -a a=(x "y y"); g; echo "${#a[@]}"; }; a=(global); f; echo "${a[*]}"
+declare -A m=([key]="v w"); f() { local -A m=([copy]="${m[key]}"); echo "${!m[*]}=${m[*]}"; }; f; echo "${!m[*]}=${m[*]}"
+f() { local -A m=(["${m[key]}"]=q); echo "${!m[*]}=${m[*]}"; }; f; f() { local -A m=(k "${m[key]}"); echo "${!m[*]}=${m[*]}"; }; f
+s=x; f() { local -a s=("$s" y); echo "${s[*]}"; }; f; echo "$s"; i=5; f() { local -a i=($((i++)) $((i))); echo "${i[*]}"; }; f; echo "$i"
+n=3; f() { local -a n=([n]=x); echo "${!n[*]}"; }; f; b=(x y); f() { local -aI b+=("${b[@]}" z); echo "${b[*]}"; }; f; echo "${b[*]}"
+--- 0
+<4><one><two words><><extra> 3
+<4><one><two words><><extra> 3
+<4><one><two words><><extra> 3
+<4><one><two words><><extra> 3
+<x><y y><z>2
+global
+copy=v w
+key=v w
+v w=q
+k=v w
+x y
+x
+5 6
+6
+0
+x y x y z
+x y
 === visible local variables
 export V1=1; V2=2; compgen -A export V; compgen -A variable V; f() { local V3=1; compgen -v V; }; f; unset V1; compgen -v V
 --- 0
@@ -1942,6 +1972,28 @@ HOME/d
 === aliases in structures
 shopt -s expand_aliases; alias hi='echo hello' two='echo a; echo b' tr_='echo x ' nx='y'; hi there; two; tr_ nx; if true; then hi; fi; for i in 1; do hi $i; done; { hi; }; (hi); f() { hi; }; f; case a in a) hi;; esac; hi | cat; hi && hi; ! hi; \hi 2>/dev/null; echo $?; 'hi' 2>/dev/null; echo $?; x=$(hi sub); echo $x; eval hi e; while hi; do break; done; if hi; then :
 --- 2
+=== wait again for the same process
+w() { wait "$pid" 2>/dev/null; printf ' %s' "$?"; }; ended() { while kill -0 "$1" 2>/dev/null; do :; done; }
+(exit 7) & pid=$!; w; w; w; echo
+(exit 7) & pid=$!; wait -n; w; w; w; echo
+(exit 7) & pid=$!; wait %%; w; w; w; echo
+(exit 7) & pid=$!; ended "$pid"; wait; w; w; w; echo
+(sleep 1; exit 7) & pid=$!; wait; w; w; w; echo
+(exit 7) & a=$!; (exit 8) & b=$!; ended "$a"; ended "$b"; wait; pid=$a; w; pid=$b; w; echo
+(exit 7) & pid=$!; w; wait; w; echo
+(exit 7) & pid=$!; w; (w); echo "$(w)"; w; echo
+set -o pipefail; (exit 7) | true & pid=$!; w; w; echo
+--- 0
+ 7 7 7
+ 7 7 7
+ 7 7 7
+ 7 7 7
+ 127 127 127
+ 127 8
+ 7 127
+ 7 127 7
+ 7
+ 7 7
 === wait options and ids
 sleep 0.1 & wait -n $!; echo $?; (exit 4) & p=$!; wait -n -p id $p; echo $?; [ "$id" = "$p" ]; echo $?; echo $?; kill %2; wait; wait -n; echo $?; wait -Z; echo $?; wait 1; echo $?; wait %9; echo $?; (exit 6) & wait -f $!; echo $?; trap 'echo usr' USR1; (sleep 0.2; kill -USR1 $$) & wait; [ $? -eq $((128 + $(kill -l USR1))) ]; echo $?; wait
 --- 0
