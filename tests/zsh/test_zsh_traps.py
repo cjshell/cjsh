@@ -78,6 +78,13 @@ loop 2
 usr1
 loop 3
 true 0
+completion
+usr1
+loop 4
+true 0
+hook
+usr1
+loop 5
 """
 
 
@@ -128,6 +135,15 @@ def main(binary):
             os.kill(session.process.pid, signal.SIGUSR2)
             session.run_command(b"for i in 3; do log loop $i; done")
             session.run_command(b"true; log true $?")
+            session.run_command(b"c() { log completion; kill -USR1 $$; log no; }")
+            session.run_command(b"zle -C c .complete-word c; bindkey '^T' c")
+            session.write(b"\x14")
+            wait_for_event(session, home, "completion\nusr1\n")
+            session.run_command(b"for i in 4; do log loop $i; done")
+            session.run_command(b"true; log true $?")
+            # An eval in a hook does not end the interrupt before the hook ends.
+            session.run_command(b"precmd() { log hook; eval 'kill -USR1 $$; log no'; log no; }")
+            session.run_command(b"unfunction precmd; for i in 5; do log loop $i; done")
             session.enter_text(b"exit 0")
             if session.process.wait(timeout=8) != 0:
                 raise AssertionError("The shell did not exit with status 0.")

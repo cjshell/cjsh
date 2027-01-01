@@ -268,7 +268,7 @@ int ShellScriptInterpreter::stop_failed_expansion(int status) {
 
 void ShellScriptInterpreter::interrupt_evaluation(int status) {
     (void)set_last_status(status);
-    if (active_input_depth_ == 0 && function_scope_depth() == 0) {
+    if (evaluation_depth_ == 0) {
         return;
     }
     interrupt_status_ = status;
@@ -492,6 +492,18 @@ int ShellScriptInterpreter::execute_function_call(
                                InterpreterError::Kind::Nesting);
     }
 
+    // A hook, a widget, a completion function, or a trap at the prompt runs outside an input.
+    // An interrupt there ends with that function.
+    struct FunctionEvaluationScope {
+        ShellScriptInterpreter& self;
+        ~FunctionEvaluationScope() {
+            if (--self.evaluation_depth_ == 0 && self.interrupt_status_) {
+                self.clear_line_error();
+            }
+        }
+    } evaluation_scope{*this};
+    ++evaluation_depth_;
+
     if (function.second->loader) {
         const std::string name = function.first;
         if (!load_function(name, parameters)) {
@@ -499,18 +511,6 @@ int ShellScriptInterpreter::execute_function_call(
         }
         return execute_function_call(*functions.find(name), std::move(parameters), explicit_return);
     }
-
-    // A hook, a widget, or a trap at the prompt runs outside an input. An interrupt there ends
-    // with that function.
-    struct InterruptScope {
-        ShellScriptInterpreter& self;
-        bool outermost;
-        ~InterruptScope() {
-            if (outermost && self.interrupt_status_) {
-                self.clear_line_error();
-            }
-        }
-    } interrupt_scope{*this, active_input_depth_ == 0 && function_scope_depth() == 0};
 
     // keep the active definition alive if the body unsets or redefines itself.
     const auto function_definition = function.second;

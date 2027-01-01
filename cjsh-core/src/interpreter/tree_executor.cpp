@@ -1595,7 +1595,7 @@ int ShellScriptInterpreter::execute_source(const std::string& source, size_t fir
         bool previous_eof;
         ~InputScope() {
             self.active_input_depth_ = previous_depth;
-            if (previous_depth == 0) {
+            if (--self.evaluation_depth_ == 0) {
                 self.interrupt_status_.reset();
             }
             self.input_pid_ = previous_pid;
@@ -1613,6 +1613,7 @@ int ShellScriptInterpreter::execute_source(const std::string& source, size_t fir
                   input_from_file_,
                   std::exchange(input_line_, 0),
                   std::exchange(input_eof_, false)};
+    ++evaluation_depth_;
     if (sourced_file) {
         ++sourced_file_depth;
     }

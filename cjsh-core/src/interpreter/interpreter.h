@@ -568,6 +568,7 @@ class ShellScriptInterpreter {
     // path stops the rest of its input only after a block that it called itself.
     int input_stop_depth = 0;
     int active_input_depth_ = 0;
+    int evaluation_depth_ = 0;  // active inputs and function calls
     int arithmetic_recursion_depth_ = 0;
     std::optional<int> pending_assignment_exit_status;
     ControlFlowState control_flow;
