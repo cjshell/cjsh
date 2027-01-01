@@ -249,6 +249,36 @@ zz1
 compgen -V arr -W 'a b' ; echo "${arr[@]}"
 --- 0
 a b
+=== a local that inherits an array splits its initializer
+declare -A m=([key]="v w"); x="a b"; f() { local -I m=(k $x); declare -p m; }; f; shopt -s localvar_inherit; f() { local m=(k $x); declare -p m; }; f
+--- 0
+declare -A m=([k]="a" [b]="" )
+declare -A m=([k]="a" [b]="" )
+=== local array initializers read the outer variable
+args=(one "two words" ""); for d in local "local -a" "declare -a" "typeset -a"; do eval "f() { $d args=(\"\${args[@]}\" extra); printf '<%s>' \"\${#args[@]}\" \"\${args[@]}\"; }"; f; echo " ${#args[@]}"; done
+g() { local -a a=("${a[@]}" z); printf '<%s>' "${a[@]}"; }; f() { local -a a=(x "y y"); g; echo "${#a[@]}"; }; a=(global); f; echo "${a[*]}"
+declare -A m=([key]="v w"); f() { local -A m=([copy]="${m[key]}"); echo "${!m[*]}=${m[*]}"; }; f; echo "${!m[*]}=${m[*]}"
+f() { local -A m=(["${m[key]}"]=q); echo "${!m[*]}=${m[*]}"; }; f; f() { local -A m=(k "${m[key]}"); echo "${!m[*]}=${m[*]}"; }; f
+s=x; f() { local -a s=("$s" y); echo "${s[*]}"; }; f; echo "$s"; i=5; f() { local -a i=($((i++)) $((i))); echo "${i[*]}"; }; f; echo "$i"
+n=3; f() { local -a n=([n]=x); echo "${!n[*]}"; }; f; b=(x y); f() { local -aI b+=("${b[@]}" z); echo "${b[*]}"; }; f; echo "${b[*]}"
+--- 0
+<4><one><two words><><extra> 3
+<4><one><two words><><extra> 3
+<4><one><two words><><extra> 3
+<4><one><two words><><extra> 3
+<x><y y><z>2
+global
+copy=v w
+key=v w
+v w=q
+k=v w
+x y
+x
+5 6
+6
+0
+x y x y z
+x y
 === visible local variables
 export V1=1; V2=2; compgen -A export V; compgen -A variable V; f() { local V3=1; compgen -v V; }; f; unset V1; compgen -v V
 --- 0
