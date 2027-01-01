@@ -541,6 +541,35 @@ check_printf 'printf formats all floating conversion specifiers with flags' \
     "LC_ALL=C; printf '[%.1F][%.3g][%.3G][%'\\''d]' 2.5 12.3 12.3 1000" \
     '[2.5][12.3][12.3][1000]'
 
+for DIALECT in cjsh bash posix; do
+    OUT=$("$CJSH_PATH" --no-config --dialect "$DIALECT" -c \
+        'printf "[%q][%q]\n" a; printf "[%q]\n"; printf "[%5q]\n"; printf "[%-5q]\n"
+printf "[%q]\n" ""; printf "[%s][%5s]\n"; printf "[%2\$q]\n" a' 2>&1)
+    EXPECTED="[a]['']
+['']
+[   '']
+[''   ]
+['']
+[][     ]
+['']"
+    if [ "$OUT" = "$EXPECTED" ]; then
+        pass_test "printf %q quotes a missing operand in the $DIALECT dialect"
+    else
+        fail_test "printf %q without an operand in the $DIALECT dialect (got '$OUT')"
+    fi
+done
+
+for DIALECT in cjsh bash; do
+    OUT=$("$CJSH_PATH" --no-config --dialect "$DIALECT" -c \
+        'printf -v value "%q:%q" a; printf -v other "%q"; printf "%s\n" "$value" "$other"' 2>&1)
+    if [ "$OUT" = "a:''
+''" ]; then
+        pass_test "printf -v quotes a missing %q operand in the $DIALECT dialect"
+    else
+        fail_test "printf -v %q without an operand in the $DIALECT dialect (got '$OUT')"
+    fi
+done
+
 echo ""
 echo "Printf Comprehensive Tests Summary:"
 echo "Passed: $TESTS_PASSED"

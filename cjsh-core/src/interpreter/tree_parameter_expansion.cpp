@@ -445,14 +445,6 @@ bool is_plain_ascii_literal_pattern(std::string_view text) {
     });
 }
 
-bool is_ascii_byte_safe(std::string_view text) {
-    if (MB_CUR_MAX == 1) {
-        return true;
-    }
-    return std::all_of(text.begin(), text.end(),
-                       [](char ch) { return ch != '\0' && static_cast<unsigned char>(ch) < 128; });
-}
-
 }  // namespace
 
 namespace cjsh::tree_detail {
@@ -808,7 +800,7 @@ std::string ShellScriptInterpreter::expand_tree_parameter(
                         if (val.empty()) {
                             return {};
                         }
-                        if (is_ascii_byte_safe(val)) {
+                        if (string_utils::is_byte_matchable(val)) {
                             if (op0 == '#') {
                                 if (simple_lit) {
                                     return val.compare(0, pat.size(), pat) == 0

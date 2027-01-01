@@ -83,6 +83,15 @@ inline size_t single_byte_run(std::string_view text, const std::mbstate_t& state
     return length;
 }
 
+// Reports whether a pattern can match the text by byte instead of by character.
+inline bool is_byte_matchable(std::string_view text) {
+    if (MB_CUR_MAX == 1) {
+        return true;
+    }
+    return std::all_of(text.begin(), text.end(),
+                       [](char ch) { return ch != '\0' && static_cast<unsigned char>(ch) < 128; });
+}
+
 inline std::string_view first_character(std::string_view text) {
     std::mbstate_t state{};
     return text.empty() ? text : text.substr(0, character_length(text, state));
