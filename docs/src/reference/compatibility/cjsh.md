@@ -378,7 +378,7 @@ In native, POSIX, and Bash modes, `(wait "$pid")` returns 127 for a job of the p
 The same rule applies to a job ID.
 The parent keeps the exit status, even if the child finished before the subshell started.
 In native and Bash modes, each `wait "$pid"` for the same process returns its saved status. The shell saves the 256 most recent statuses that a `wait` reported, and the 256 most recent others.
-`wait -n` first reports a process that no `wait` reported before. If no operand can still end, it repeats the saved status of the first process ID that an earlier `wait -n` reported. Bash 5.3 can repeat a status before it reports the other processes.
+`wait -n` first reports a process that no `wait` reported before. If no operand can still end, it repeats the saved status of the first process ID that an earlier `wait -n` reported. Bash 5.3 can repeat a status before it reports the other processes. Remove each reported process ID from the list before you call `wait -n` in a loop.
 In POSIX mode, `wait "$pid"` returns a saved status one time. After `wait %job`, the shell keeps the status for one `wait "$pid"`.
 `wait` without operands discards the saved statuses. It keeps the status of `$!` if that job ended before this `wait` and no earlier `wait` reported it.
 `fg` and `bg` in a subshell fail for a job of the parent shell.

@@ -622,8 +622,11 @@ std::vector<VariableManager::ArrayElement> ShellScriptInterpreter::expand_array_
     out.reserve(words.size());
     std::vector<std::string> fields;
     for (const auto& word : words) {
-        const auto key = pairs ? std::nullopt : syntax::array_element_key(word, source);
-        if (!key && (!associative || (pairs && splits_pairs) ||
+        const auto element_key = syntax::array_element_key(word, source);
+        const auto key = pairs ? std::nullopt : element_key;
+        // In k=(key [x]=$y), the last word is a value. It has the form of an element, so it does
+        // not split.
+        if (!key && (!associative || (pairs && splits_pairs && !element_key) ||
                      config::dialect_policy().variables.dense_arrays)) {
             fields.clear();
             expand_word_fields(word, source, fields, nullptr,

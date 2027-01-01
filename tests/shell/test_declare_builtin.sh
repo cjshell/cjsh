@@ -242,6 +242,20 @@ run_both_modes "an assignment, declare -A or a key in brackets does not split th
 declare -A m=([k]="a b" )
 declare -A m=([k]="a b" )
 declare -Ar m=([k]="a b" )'
+run_both_modes "a word with the form of an element does not split in a key and value list" \
+    'y="c d"; declare -A m=([key]=v); declare m=(k [j]=$y); echo "${#m[@]}:${m[k]}"
+     declare m=(k v [j]=$y w); echo "${#m[@]}:${m["[j]=c d"]}"
+     declare m=(k v [j]+=$y w); echo "${#m[@]}:${m["[j]+=c d"]}"
+     declare m=(k [$y]=1); echo "${m[k]}"; f() { local -A l=([key]=v); local l=(k [j]=$y); echo "${l[k]}"; }; f
+     declare m=(k z=$y); echo "${#m[@]}:${m[k]}"
+     cd "$(mktemp -d)" && : >j=q.txt; declare m=(k [j]=*.txt); echo "${m[k]}"; rm j=q.txt; rmdir "$PWD"' \
+    '1:[j]=c d
+2:w
+2:w
+[c d]=1
+[j]=c d
+2:z=c
+[j]=*.txt'
 # Bash reads the array from before the assignment for +=, so it stores only q and loses "a b".
 run_both_modes "+= in an associative array list adds to the value from the same list" \
     'declare -A m; m=([a b]="a b" [a b]+=q); declare -p m' 'declare -A m=(["a b"]="a bq" )'
