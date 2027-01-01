@@ -63,9 +63,12 @@ for dialect in "" --posix; do
     check "$label: control backslash followed by text" "$(printf '\034a')" "printf '%s' \$'\\c\\\\a'" $dialect
     check "$label: double quotes stay literal" "\$'x'" "printf '%s' \"\$'x'\"" $dialect
 done
+# Bash 3.2 is /bin/sh on macOS. It decodes $'...' of a here-document inside $( ), so functions
+# print the texts.
 # In "${name-word}", native and Bash modes decode $'...' in the word. GNU Bash 5.2 gave
 # each expected result. Its POSIX mode and Dash keep the text, so POSIX mode does too.
-operands=$(cat <<'END'
+operands_text() {
+    cat <<'END'
 w=1
 printf '[%s]' "${u-$'a\tb'}" "${u:-$'a\tb'}" "${w+$'\x41'}" "${w:+$'\x41'}"
 printf '[%s]' "${v=$'x\ny'}" "${v2:=$'x\ny'}" "$v" "$v2"
@@ -74,19 +77,22 @@ printf '[%s]' "${z[@]:-$'\x41'}" "${u:-$(echo "${t:-$'\x42'}")}"
 x="${u:-$'a\tb'}"; printf '[%s]' "$x"
 f() { printf '[%s]' "${u:-$'f\tg'}"; }; eval "$(declare -f f)"; f
 END
-)
+}
+operands=$(operands_text)
 decoded="[a${tab}b][a${tab}b][A][A][x
 y][x
 y][x
 y][x
 y][aAbcB][A][a${tab}b][a  b][A][B][a${tab}b][f${tab}g]"
-literal=$(cat <<'END'
+literal_text() {
+    cat <<'END'
 printf '[%s]' "$'x'" "${u:-"$'q'"}" "${u:-\$'x'}" "${u:-'$'x''}"
 cat <<E
 ${u:-$'x'} ${u:-"${t:-$'y'}"} $(printf '%s' "${u:-$'z'}")
 E
 END
-)
+}
+literal=$(literal_text)
 kept="[\$'x'][\$'q'][\$'x']['\$'x'']\$'x' \$'y' z"
 for dialect in cjsh bash; do
     check "$dialect: quoted parameter operands" "$decoded" "$operands" --dialect "$dialect"
