@@ -1521,9 +1521,7 @@ TemporaryEnvAssignmentScope::TemporaryEnvAssignmentScope(
             Backup backup{name, std::nullopt, std::nullopt};
             backup.masked = config::hidden_dialect_binding(name) != nullptr;
             backup.exported = is_marked_exported(name);
-            if (profile_.policy.variables.scope_prefix_attributes) {
-                backup.readonly = readonly_manager_is_declared(name);
-            }
+            backup.readonly = readonly_manager_is_declared(name);
             if (mirror_process_env_ && process_env_may_have(name)) {
                 if (const char* process_value = getenv(name.c_str())) {
                     backup.process_value = process_value;
@@ -1636,13 +1634,19 @@ void TemporaryEnvAssignmentScope::restore_visible(Backup& backup) {
         variables.restore_hiding_bindings(backup.name, std::move(backup.hiding));
         variables.correct_saved_export(backup.name, saved_exports_, backup.process_value);
     }
-    if (profile_.policy.variables.scope_prefix_attributes) {
-        if (backup.exported) {
-            mark_exported(backup.name);
-        } else {
-            forget_exported(backup.name);
+    if (profile_.policy.variables.scope_prefix_attributes ||
+        (!config::is_posix_mode() && !profile_.policy.variables.typeset_attributes)) {
+        // declare -g sets the attributes of the global itself, so keep those.
+        if (!backup.global) {
+            if (backup.exported) {
+                mark_exported(backup.name);
+            } else {
+                forget_exported(backup.name);
+            }
         }
-        if (!backup.readonly && readonly_manager_is_declared(backup.name)) {
+        const bool readonly =
+            backup.readonly || (backup.global && backup.global->declared_readonly);
+        if (!readonly && readonly_manager_is_declared(backup.name)) {
             readonly_manager_clear(backup.name);
         }
     }
