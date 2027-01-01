@@ -41,7 +41,7 @@ import time
 from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "core"))
-from pty_support import open_fifo_writer
+from pty_support import open_fifo_writer, release_fifo_reader
 from test_agent_mode_interactive import PROMPT_INPUT_START, Session
 
 
@@ -364,7 +364,7 @@ zle -N prepare watch
 zle -N update change
 zle -N inspect show
 bindkey '^T' prepare '^R' inspect
-exec {channel}< <(printf 'pipe\0')
+exec {channel}< <(printf 'pipe\0'; IFS= read -r release <gate)
 zle -F "$channel" receive
 """
 DESCRIPTOR_KEYS = (b"abc\x14", b"\x12")
@@ -441,7 +441,9 @@ CLOSED = r"""PS1='WATCH> '
 integer count=0
 invalid() {
   (( ++count ))
+  print -r -- "invalid:$#:$1:$2" >>log
   zle -F "$1"
+  print INVALID-HANDLED
 }
 check() {
   zle -FL >>log
@@ -1583,7 +1585,7 @@ show:abcX:4:replay:main
 def exercise(binary, home, config, keys_to_send, expected, locale='C', reference=False):
     recursive = config.startswith(RECURSIVE_INPUT)
     gated = any(isinstance(keys, DuringCallback) for keys in keys_to_send)
-    if gated:
+    if gated or config == DESCRIPTORS:
         os.mkfifo(home / "gate")
     (home / "config").write_text(config)
     env = {"PATH": "/usr/bin:/bin", "HOME": str(home), "LC_ALL": locale, "PS1": "INIT> "}
@@ -1607,7 +1609,17 @@ def exercise(binary, home, config, keys_to_send, expected, locale='C', reference
     try:
         session.wait_for(b"INIT> " if reference else PROMPT_INPUT_START, timeout=12)
         session.write(b"source ./config\r")
-        wait_for_editor(b"READY-1")
+        try:
+            wait_for_editor(b"READY-1")
+        finally:
+            # Keep the writer open until the handler reads the data. Otherwise Linux
+            # Zsh can also report a hangup in the same notification.
+            if config == DESCRIPTORS:
+                release_fifo_reader(home / "gate")
+        if reference and sys.platform.startswith("linux") and config == CLOSED:
+            # Linux Zsh reports POLLNVAL. macOS Zsh and cjsh keep the registration.
+            session.wait_for(b"INVALID-HANDLED")
+            expected = "invalid:2:73:nval\nattempts:1\n"
         if recursive:
             modes = termios.tcgetattr(session.master_fd)
         count = 1
