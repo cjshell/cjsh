@@ -57,6 +57,7 @@ date where available and the tag date otherwise, in the tag's local time zone.
 - Support indirect Zsh parameters with `(P)`, nested subscripts, more parameter flags, equals expansion, and numeric sorting of filenames.
 - Support Zsh `MULTIOS` redirections, `NULLCMD`, and `READNULLCMD`.
 - Support the Zsh `-` and `noglob` command prefixes, `ARGV0`, arguments to `source` and `.`, and `PATH_DIRS`.
+- Run Zsh trap functions such as `TRAPUSR1`, `TRAPEXIT`, `TRAPZERR`, and `TRAPDEBUG`.
 - Disown Zsh jobs with `&!` or `&|`. Support `NOTIFY`, `CHECK_JOBS`, `CHECK_RUNNING_JOBS`, `AUTO_CONTINUE`, and `jobs -Z`.
 - Add a 3D playground and a demo for each feature to the documentation site.
 - Offer completions for the options of `bind`, `compgen`, `complete`, `compopt`, `enable`, and `mapfile`.

@@ -534,7 +534,19 @@ Scoped Zsh scripts keep their own emulation and option changes. A local trap res
 
 If `LOCAL_OPTIONS` is active when a function returns, Zsh restores the options from function entry.
 If `LOCAL_TRAPS` is active at the first change to a signal, the function restores that trap on return.
-An `EXIT` trap that a function sets runs when the function returns.
+An `EXIT` trap that a function sets runs when the function returns or executes `exit`. The trap of the caller runs later.
+
+Define a function named `TRAP` and a condition to handle that condition, such as `TRAPUSR1`, `TRAPEXIT`, `TRAPZERR`, or `TRAPDEBUG`.
+
+- The function gets the signal number in `$1`. The number is 0 for `EXIT`, 32 for `ZERR`, and 33 for `DEBUG`.
+- `return` with a nonzero status stops the current evaluation with that status. Otherwise the shell continues and keeps its previous status.
+- An empty function ignores the signal.
+- A condition has one trap. `trap` replaces a trap function, and a trap function replaces a `trap` action.
+- `unfunction TRAPUSR1` removes the trap. `trap - USR1` removes the function.
+- A subshell keeps the trap functions for signals. It resets the actions that `trap` set.
+- `TRAPEXIT`, `TRAPZERR`, and `TRAPDEBUG` do not run inside another trap.
+
+Other dialects treat these names as ordinary functions.
 
 Options for scripts include `ALIASES`, `ALL_EXPORT`, `AUTO_CD`, `ERR_EXIT`, `FUNCTION_ARGZERO`, `KSH_ARRAYS`, `KSH_ZERO_SUBSCRIPT`, `PIPE_FAIL`, `SH_WORD_SPLIT`, `UNSET`, `VERBOSE`, and `XTRACE`.
 For filename generation, use `BAD_PATTERN`, `CASE_GLOB`, `EXTENDED_GLOB`, `GLOB`, `GLOB_DOTS`, `GLOB_SUBST`, `KSH_GLOB`, `NOMATCH`, or `NULL_GLOB`.

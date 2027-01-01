@@ -33,6 +33,7 @@
 #include <string>
 
 #include "exec.h"
+#include "interpreter.h"
 #include "shell.h"
 #include "shell_env.h"
 #include "signal_handler.h"
@@ -91,7 +92,9 @@ std::optional<int> collect_pending_signal_exit_code_slow() {
         return cjsh_env::get_exit_code().value_or(exit_code < 0 ? 0 : exit_code);
     }
     if (exit_code < 0) {
-        return std::nullopt;
+        // A Zsh trap function can stop the evaluation.
+        const auto* interpreter = shell->get_interpreter();
+        return interpreter ? interpreter->interrupt_status() : std::nullopt;
     }
     return exit_code;
 }

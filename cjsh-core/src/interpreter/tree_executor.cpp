@@ -1597,6 +1597,9 @@ int ShellScriptInterpreter::execute_source(const std::string& source, size_t fir
         bool previous_eof;
         ~InputScope() {
             self.active_input_depth_ = previous_depth;
+            if (--self.evaluation_depth_ == 0) {
+                self.interrupt_status_.reset();
+            }
             self.input_pid_ = previous_pid;
             self.input_from_file_ = previous_file;
             self.input_line_ = previous_line;
@@ -1612,6 +1615,7 @@ int ShellScriptInterpreter::execute_source(const std::string& source, size_t fir
                   input_from_file_,
                   std::exchange(input_line_, 0),
                   std::exchange(input_eof_, false)};
+    ++evaluation_depth_;
     if (sourced_file) {
         ++sourced_file_depth;
     }
@@ -1849,6 +1853,9 @@ int ShellScriptInterpreter::execute_source(const std::string& source, size_t fir
                 tail_context_ = TailContext::ZshCommand;
             }
             status = execute_tree_list(*command, view, begin - base, text_line, true);
+            if (interrupt_status_) {
+                status = set_last_status(*interrupt_status_);
+            }
             list_abort_ = false;
             expanded_alias_source = previous_source;
         }
@@ -1872,27 +1879,6 @@ int ShellScriptInterpreter::execute_source(const std::string& source, size_t fir
                          syntax::with_runtime_extensions(rules));
         }
     }
-}
-
-// Run the ERR trap after a command that returned status. True when errexit ends the shell.
-bool ShellScriptInterpreter::failure_stops_shell(int status) {
-    if (status == 0) {
-        return false;
-    }
-    // Bash skips the trap after an expansion error. After an arithmetic error it also
-    // ignores errexit and continues at the next line.
-    const bool line_dropped = list_abort_;
-    if (!line_dropped || !config::dialect_policy().execution.assignment_failure_aborts_list) {
-        // Zsh runs ERR once for a failure that propagates through function calls.
-        if (!zsh_err_handled_ && !shell->errexit_suppressed()) {
-            zsh_err_handled_ = trap_manager_execute_err_trap(status) &&
-                               config::dialect_policy().execution.scoped_traps;
-        }
-        list_abort_ = line_dropped;
-    } else if (arithmetic_abort_) {
-        return false;
-    }
-    return shell->should_abort_on_nonzero_exit(status);
 }
 
 ShellScriptInterpreter::BashCommandScope::BashCommandScope(ShellScriptInterpreter& interpreter)
@@ -1923,11 +1909,6 @@ int ShellScriptInterpreter::execute_eval(const std::string& source) {
     // With set -v, Bash also writes the text that eval reads. Zsh does not.
     return execute_source(source, line > 0 ? line - 1 : 0, false, false, false,
                           config::dialect_policy().builtin.verbose_eval);
-}
-
-bool ShellScriptInterpreter::run_debug_trap() {
-    return !trap_manager_has_active_debug_trap() || trap_manager_execute_debug_trap() == 0 ||
-           !shell->get_shell_option(ShellOption::Extdebug);
 }
 
 // Set BASH_COMMAND and run the DEBUG trap for each command that the pipeline itself starts. A

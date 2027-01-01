@@ -575,8 +575,13 @@ int ShellScriptInterpreter::execute_compound(const syntax::Command& command,
             }
             // A Zsh always list runs before a return, break, or continue takes effect.
             const auto outer_error = std::exchange(zsh_try_error_, false);
-            const int status = run(command.lists.front());
+            int status = run(command.lists.front());
             const bool error = *std::exchange(zsh_try_error_, outer_error);
+            const auto interrupt = error ? interrupt_status_ : std::nullopt;
+            if (interrupt) {
+                clear_line_error();
+                status = *interrupt;
+            }
             if (cjsh_env::exit_requested() || parameter_expansion_failed()) {
                 return status;
             }
@@ -611,6 +616,12 @@ int ShellScriptInterpreter::execute_compound(const syntax::Command& command,
                 control_flow = pending;
             } else if (control_flow.consume_return()) {
                 control_flow.request_return(status);
+            }
+            if (unhandled && interrupt) {
+                if (!cjsh_env::exit_requested()) {
+                    interrupt_evaluation(*interrupt);
+                }
+                return *interrupt;
             }
             return unhandled ? stop_failed_expansion() : status;
         }
@@ -929,6 +940,7 @@ int ShellScriptInterpreter::execute_compound(const syntax::Command& command,
             }
             for (const auto& name : names) {
                 functions[name] = definition;
+                trap_manager_function_defined(name, definition);
                 if (config::dialect_policy().execution.functions_replace_hash) {
                     (void)cjsh_filesystem::remove_path_hash_entry(name);
                 }

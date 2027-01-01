@@ -211,6 +211,10 @@ if(Python3_Interpreter_FOUND)
             COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/zsh/test_zsh_hooks.py"
                     $<TARGET_FILE:cjsh>)
         set_tests_properties(zsh.hooks PROPERTIES LABELS "zsh" ENVIRONMENT "TERM=xterm-256color")
+        cjsh_add_test(NAME zsh.traps
+            COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/zsh/test_zsh_traps.py"
+                    $<TARGET_FILE:cjsh>)
+        set_tests_properties(zsh.traps PROPERTIES LABELS "zsh" ENVIRONMENT "TERM=xterm-256color")
     endif()
 endif()
 
