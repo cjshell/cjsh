@@ -96,8 +96,20 @@ class ShellScriptInterpreter {
         return std::exchange(input_eof_, false);
     }
     std::string expand_prompt_substitutions(std::string text, bool diagnose = false);
-    // Expand TEXT as double-quoted text. Report an error and keep TEXT when it is invalid.
-    std::string expand_prompt_template(std::string text);
+    // A decoded value of ${name@P}. In SHELL_TEXT, one character stands for each prompt escape.
+    struct PromptTemplate {
+        struct Escape {
+            size_t offset;
+            std::string text;
+            std::string command_text;  // the text in a command substitution, with backslashes
+        };
+        std::string shell_text;
+        std::vector<Escape> escapes;
+    };
+    // Expand the value as double-quoted text. The text of an escape is data: it cannot start,
+    // complete, or change an expansion. Only a command substitution of the value reads it as
+    // command text, as in Bash. Report an error and keep the decoded text when it is invalid.
+    std::string expand_prompt_template(const PromptTemplate& prompt);
     std::string expand_subscript(std::string_view text, bool quoted);
     // Text from a value, such as a subscript or PS4, cannot run a command. In this scope,
     // ${name@P} decodes the prompt escapes and expands no substitutions.
@@ -370,7 +382,8 @@ class ShellScriptInterpreter {
         int empty_command_status = 0;
     };
 
-    std::string expand_prompt_text(std::string text, bool diagnose, bool double_quoted);
+    std::string expand_prompt_parts(const PromptTemplate& prompt,
+                                    const VariableManager::PromptTextScope& texts);
     // Expand the body of a here-document. SOURCE is the text that holds the body, when the
     // body comes from a redirection. With DOUBLE_QUOTED, a backslash also quotes a double quote and
     // a newline.

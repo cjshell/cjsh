@@ -50,6 +50,8 @@ struct DialectArrayWriter;
 
 class VariableManager {
    public:
+    static constexpr std::string_view prompt_text_prefix = "__CJSH_PROMPT_TEXT_";
+
     using VariableMap = std::unordered_map<std::string, std::optional<std::string>>;
     using VariableStack = std::vector<VariableMap>;
     using IndexedArray = std::map<long long, std::string>;
@@ -396,6 +398,28 @@ class VariableManager {
         command_text_ = std::move(text);
     }
 
+    // In this scope, each of TEXTS is the value of an internal parameter. The expansion of
+    // ${name@P} uses them for the text of prompt escapes, which the shell must not parse.
+    class PromptTextScope {
+       public:
+        PromptTextScope(VariableManager& variables, const std::vector<std::string>& texts)
+            : texts_(variables.prompt_texts_), base_(texts_.size()) {
+            texts_.insert(texts_.end(), texts.begin(), texts.end());
+        }
+        ~PromptTextScope() {
+            texts_.resize(base_);
+        }
+        PromptTextScope(const PromptTextScope&) = delete;
+        PromptTextScope& operator=(const PromptTextScope&) = delete;
+        std::string reference(size_t index) const {
+            return "${" + std::string(prompt_text_prefix) + std::to_string(base_ + index) + "}";
+        }
+
+       private:
+        std::vector<std::string>& texts_;
+        size_t base_;
+    };
+
    private:
     // Depth zero denotes the global scope. Local ties stay with their declaring function.
     bool module_association(const std::string& name) const;
@@ -589,6 +613,8 @@ class VariableManager {
     void replace_global_scalar_with_array(const std::string& name);
 
     std::string get_special_variable(const std::string& var_name) const;
+
+    std::vector<std::string> prompt_texts_;
 };
 
 #endif  // CJSH_CORE_SRC_INTERPRETER_VARIABLE_MANAGER_H

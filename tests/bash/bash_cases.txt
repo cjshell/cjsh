@@ -6861,10 +6861,9 @@ $y '$x' $x $X
 A B C 3
 === quote characters in a prompt transformation
 x=value
-for p in '\$x \\$x \\\$x \\\\$x' '\044x \044(echo hi) \140echo hi\140' '\`echo hi\` \\`echo hi\\`' '\"q\" "q" \\"q\\"' '\q \z $x\' '\[$x\]\n$x' '$' 'a$ $$x' $'a\\\\\nb$x' '\D{$x `echo`}' "~ * '\$x'"; do [ "$p" = 'a$ $$x' ] || echo "[${p@P}]"; done
+for p in '\$x \\$x \\\\$x' '\`echo hi\` \\`echo hi\\`' '\"q\" "q" \\"q\\"' '\q \z $x\' '\[$x\]\n$x' '$' 'a$ $$x' $'a\\\\\nb$x' '\D{$x `echo`}' "~ * '\$x'"; do [ "$p" = 'a$ $$x' ] || echo "[${p@P}]"; done
 --- 0
-[$x $x \value \value]
-[value hi hi]
+[$x $x \value]
 [`echo hi` `echo hi`]
 ["q" "q" "q"]
 [\q \z value\]
@@ -12078,55 +12077,47 @@ ${arr[@]/p/"`echo \"a\"`"} => <a q>
 y=Z; r=y; arr=(p q); declare -A H=([k]=v); mkdir 'x\";echo RAN;\"' '$(echo RAN)' '`echo RAN`'
 for d in */; do cd "$d"; while IFS= read -r p; do nn=; echo "$p => <${p@P}>"; done <<'E'
 \W ${nn:-\W} ${y/Z/\W}
-${y/Z/"`echo "\W"`"}
-${!r/Z/"`echo "\W"`"}
 ${y/"`echo "\W"`"/k} ${y%"`echo "\W"`"}
 ${arr["`printf 1 "\W"`"]} ${H["`printf k "\W"`"]}
 E
 for p in $'\e]8;;u\e\\\\W' $'\e\\W'; do echo "${p@P}" | tr '\033' E; done; cd ..; done
 --- 0
 \W ${nn:-\W} ${y/Z/\W} => <$(echo RAN) $(echo RAN) $(echo RAN)>
-${y/Z/"`echo "\W"`"} => <RAN>
-${!r/Z/"`echo "\W"`"} => <RAN>
 ${y/"`echo "\W"`"/k} ${y%"`echo "\W"`"} => <Z Z>
 ${arr["`printf 1 "\W"`"]} ${H["`printf k "\W"`"]} => <q v>
 E]8;;uE\W
 E$(echo RAN)
 \W ${nn:-\W} ${y/Z/\W} => <`echo RAN` `echo RAN` `echo RAN`>
-${y/Z/"`echo "\W"`"} => <RAN>
-${!r/Z/"`echo "\W"`"} => <RAN>
 ${y/"`echo "\W"`"/k} ${y%"`echo "\W"`"} => <Z Z>
 ${arr["`printf 1 "\W"`"]} ${H["`printf k "\W"`"]} => <q v>
 E]8;;uE\W
 E`echo RAN`
 \W ${nn:-\W} ${y/Z/\W} => <x\";echo RAN;\" x\";echo RAN;\" x\";echo RAN;\">
-${y/Z/"`echo "\W"`"} => <x";echo RAN;">
-${!r/Z/"`echo "\W"`"} => <x";echo RAN;">
 ${y/"`echo "\W"`"/k} ${y%"`echo "\W"`"} => <Z Z>
 ${arr["`printf 1 "\W"`"]} ${H["`printf k "\W"`"]} => <q v>
 E]8;;uE\W
 Ex\";echo RAN;\"
-=== remove the quotes of a directory name after a literal backslash
+=== keep a directory name after a literal backslash as data in a prompt transformation
 for d in '$(echo RAN)' '";echo RAN #' '\";echo RAN #' ok; do mkdir "$d"; cd "$d"; while IFS= read -r p; do echo "$p => <${p@P}>"; done <<'E'
-\\\W a\\\\\W \\W
+\\W
 `echo "\\\W"`
 `echo "\W"` ${nn:-`echo "\\\W"`}
 E
 cd ..; done 2>/dev/null
 --- 0
-\\\W a\\\\\W \\W => <\RAN a\$(echo RAN) \W>
+\\W => <\W>
 `echo "\\\W"` => <$(echo RAN)>
 `echo "\W"` ${nn:-`echo "\\\W"`} => <RAN $(echo RAN)>
-\\\W a\\\\\W \\W => <\";echo RAN # a\";echo RAN # \W>
+\\W => <\W>
 `echo "\\\W"` => <";echo RAN #>
 `echo "\W"` ${nn:-`echo "\\\W"`} => <";echo RAN # ";echo RAN #>
-\\\W a\\\\\W \\W => <\\";echo RAN # a\\";echo RAN # \W>
+\\W => <\W>
 `echo "\\\W"` => <\
 RAN>
 `echo "\W"` ${nn:-`echo "\\\W"`} => <\
 RAN \
 RAN>
-\\\W a\\\\\W \\W => <\ok a\ok \W>
+\\W => <\W>
 `echo "\\\W"` => <\ok>
 `echo "\W"` ${nn:-`echo "\\\W"`} => <ok \ok>
 === end a name at a line continuation in a prompt transformation
@@ -12222,3 +12213,18 @@ oo}>
 <2>
 <${f@\
 Q}>
+=== decode the edge cases of prompt escapes in a prompt transformation
+say() { :; }; for p in '\44 \101 \1011 \12x \41' 'a\000b' '\D' '\D{}' '\D{%Y' '\\$x \\$(echo no) \\`echo no\\`'; do v=${p@P}
+case $p in '\D{}') [[ $v == *:*:* ]]; echo $?;; '\D{%Y') [[ $v == 2??? ]]; echo $?;; *) echo "[$v]";; esac; done
+x='$(echo a b >/dev/null)'; say before; : "$_${x@P}" "$_"; say arg; echo "${x@P}$_"
+shopt -s expand_aliases 2>/dev/null
+alias hi='echo alias'; x='$(hi)'; echo "${x@P}"
+--- 0
+[\44 A A1 \12x !]
+[ab]
+[\D]
+0
+0
+[$x $(echo no) `echo no`]
+arg
+alias

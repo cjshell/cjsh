@@ -117,13 +117,12 @@ enum class PromptContext : uint8_t {
     Trace,
     // ${name@P} gives text without markup processing.
     Value,
-    // The shell expands the result as double-quoted text. Data has backslashes.
+    // The shell expands the value as double-quoted text, and the text of each escape is data.
     Template,
 };
 
-// Quote text from outside the prompt, so that a later expansion gives the same text.
-// As in Bash, a decoded backslash directly before the text can quote the first backslash here.
-std::string quote_template_data(const std::string& text) {
+// Quote the text of an escape for a command substitution that contains the escape.
+std::string quote_command_text(const std::string& text) {
     std::string result;
     result.reserve(text.size());
     for (const char ch : text) {
@@ -1072,7 +1071,8 @@ char to_ascii(std::uint8_t value) {
 
 std::string expand_prompt_string(
     const std::string& templ, PromptContext context,
-    const std::vector<ShellScriptInterpreter::PromptExpansion>& expansions = {}) {
+    const std::vector<ShellScriptInterpreter::PromptExpansion>& expansions = {},
+    std::vector<ShellScriptInterpreter::PromptTemplate::Escape>* escapes = nullptr) {
     std::string result;
     result.reserve(templ.size() + 16);
     const bool trace = context == PromptContext::Trace;
@@ -1088,8 +1088,7 @@ std::string expand_prompt_string(
         if (trace) {
             append_outside(caret_notation(value, false));
         } else if (transform) {
-            const std::string text = caret_notation(value, false);
-            result += as_template ? quote_template_data(text) : text;
+            result += caret_notation(value, false);
         } else {
             result += literal_prompt_text(value);
         }
@@ -1121,7 +1120,7 @@ std::string expand_prompt_string(
         // Preserve the String Terminator used by raw OSC sequences (ESC + '\\').
         // External prompt renderers such as Oh My Posh emit OSC 8 hyperlinks in
         // this form; interpreting the backslash as a PS1 escape corrupts them.
-        // Bash decodes the backslash in ${name@P}, so its data gets the correct quotes.
+        // Bash decodes the backslash in ${name@P}.
         if (!transform && i > 0 && templ[i - 1] == '\033') {
             result.push_back(ch);
             continue;
@@ -1134,6 +1133,8 @@ std::string expand_prompt_string(
         }
 
         char code = templ[i];
+        const size_t escape_begin = result.size();
+        bool keeps_source = code == '\\';
         switch (code) {
             case 'a':
                 result.push_back('\a');
@@ -1144,13 +1145,22 @@ std::string expand_prompt_string(
             case 'D': {
                 if (i + 1 < templ.size() && templ[i + 1] == '{') {
                     size_t closing = templ.find('}', i + 2);
+                    if (closing == std::string::npos && transform) {
+                        closing = templ.size();  // Bash reads the format to the end.
+                    }
                     if (closing != std::string::npos) {
                         std::string fmt = templ.substr(i + 2, closing - (i + 2));
-                        const std::string time = format_time(fmt.c_str());
-                        result += as_template ? quote_template_data(time) : time;
+                        if (fmt.empty() && transform) {
+                            fmt = "%X";
+                        }
+                        result += format_time(fmt.c_str());
                         i = closing;
                         break;
                     }
+                }
+                if (transform) {
+                    result.push_back('\\');
+                    keeps_source = true;
                 }
                 result.push_back('D');
                 break;
@@ -1170,6 +1180,9 @@ std::string expand_prompt_string(
                 break;
             case 'l':
                 append_data(get_terminal_name());
+                if (transform && result.size() == escape_begin) {
+                    result += "tty";
+                }
                 break;
             case 'n':
                 result.push_back('\n');
@@ -1214,22 +1227,15 @@ std::string expand_prompt_string(
                 result += status_symbol();
                 break;
             case 'g':
-                if (trace || as_template) {
+                if (trace) {
                     std::string git_text;
                     append_git_segment(git_text, context);
-                    if (trace) {
-                        append_outside(std::move(git_text));
-                    } else {
-                        result += quote_template_data(git_text);
-                    }
+                    append_outside(std::move(git_text));
                 } else {
                     append_git_segment(result, context);
                 }
                 break;
             case '$':
-                if (as_template) {
-                    result.push_back('\\');
-                }
                 result.push_back(prompt_dollar());
                 break;
             case '!':
@@ -1246,7 +1252,11 @@ std::string expand_prompt_string(
             case ']':
                 break;
             default: {
-                if (code >= '0' && code <= '7') {
+                // Bash requires three octal digits, or the end of the value.
+                const std::string_view digits_text = std::string_view(templ).substr(i, 3);
+                if (code >= '0' && code <= '7' &&
+                    (!transform ||
+                     digits_text.find_first_not_of("01234567") == std::string_view::npos)) {
                     int value = code - '0';
                     int digits = 1;
                     while (digits < 3 && (i + 1) < templ.size()) {
@@ -1258,17 +1268,40 @@ std::string expand_prompt_string(
                         ++i;
                         ++digits;
                     }
-                    result.push_back(to_ascii(static_cast<std::uint8_t>(value & 0xFF)));
+                    if (!transform || (value & 0xFF) != 0) {
+                        result.push_back(to_ascii(static_cast<std::uint8_t>(value & 0xFF)));
+                    }
                 } else {
                     // Like Bash, ${name@P} keeps the backslash of an unknown escape. It can
                     // also quote a character of the template.
                     if (transform) {
                         result.push_back('\\');
+                        keeps_source = true;
                     }
                     result.push_back(code);
                 }
                 break;
             }
+        }
+        if (as_template && !keeps_source) {
+            std::string text = result.substr(escape_begin);
+            const bool octal = code >= '0' && code <= '7';
+            std::string command_text = octal ? text : quote_command_text(text);
+            result.resize(escape_begin);
+            // A backslash before the escape does not quote the character that stands for it.
+            const size_t own_text = escapes->empty() ? 0 : escapes->back().offset + 1;
+            size_t backslashes = 0;
+            while (result.size() - backslashes > own_text &&
+                   result[result.size() - backslashes - 1] == '\\') {
+                ++backslashes;
+            }
+            if (backslashes % 2 == 1) {
+                result.pop_back();
+                text.insert(0, 1, '\\');
+                command_text.insert(0, 1, '\\');
+            }
+            escapes->push_back({result.size(), std::move(text), std::move(command_text)});
+            result.push_back('\1');
         }
     }
 
@@ -1364,8 +1397,9 @@ std::string expand_prompt_value(const std::string& text) {
         throw InterpreterError("prompt expansion: maximum nesting depth exceeded",
                                InterpreterError::Kind::Parameter);
     }
-    return shell->get_interpreter()->expand_prompt_template(
-        expand_prompt_string(text, PromptContext::Template));
+    ShellScriptInterpreter::PromptTemplate prompt;
+    prompt.shell_text = expand_prompt_string(text, PromptContext::Template, {}, &prompt.escapes);
+    return shell->get_interpreter()->expand_prompt_template(prompt);
 }
 
 static std::optional<std::string> prompt_callback(const std::string& text) {

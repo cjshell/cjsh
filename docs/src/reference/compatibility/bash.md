@@ -134,9 +134,10 @@ Only use initialization commands from tools you trust.
 - `PS1` and `PS2` accept a single function call such as `PS1='$(render)'`. cjsh treats the function output as data.
 - `shopt -u promptvars` disables these prompt substitutions.
 - `${value@P}` decodes prompt escapes. Then it expands parameters, commands, and arithmetic in the value, unless `promptvars` is off.
-  The text of an escape such as `\w` is data, so a command in a directory name does not run.
+  The text of an escape such as `\w` or `\044` is data. It cannot start, complete, or change an expansion, whatever text is next to it.
+  Bash is less strict. For example, a directory named `(command)` runs `command` in Bash when the value is `$\w`.
+  The one exception matches Bash: `\\` directly before `$` or a backquote of the value quotes that character, so `\\$(command)` runs nothing.
   Do not put such an escape inside a command substitution. There, the directory name becomes part of the command, as in Bash.
-  Do not put a literal backslash directly before such an escape, as in `\\\w`. The directory name then loses its quotes, as in Bash.
 - `shopt -u checkwinsize` disables the size check before each prompt. Resize signals still update the terminal size.
 - `RANDOM` supplies values from 0 through 32767 by default. An assignment seeds the generator.
 

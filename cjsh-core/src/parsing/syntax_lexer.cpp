@@ -1381,11 +1381,13 @@ WordPart Parser::scan_braced_parameter(size_t begin, size_t body, bool in_double
             op = skip_continuations(pos_ + 1);
         } else if (pos_ == op) {
             reject_continuation(pos_);
-            // The next character selects the operation of ${name:-word} and ${name@Q}.
-            if (ch == '@' ||
-                (ch == ':' && pos_ + 3 < source_.size() &&
-                 std::string_view("-=?+").find(source_[pos_ + 3]) != std::string_view::npos)) {
+            // The next characters select the operation of ${name:-word} and ${name@Q}.
+            const size_t selector = ch == ':' ? 3 : 1;
+            if (ch == '@' || (pos_ + selector < source_.size() && ch == ':' &&
+                              std::string_view("-=?+").find(source_[pos_ + selector]) !=
+                                  std::string_view::npos)) {
                 reject_continuation(pos_ + 1);
+                reject_continuation(std::min(pos_ + 2, source_.size()));
             }
             if (scan_ == nullptr && source_[body] != '(' && rules_.check_zsh_substitutions &&
                 std::string_view("^,~@").find(ch) != std::string_view::npos) {
@@ -1594,7 +1596,8 @@ WordPart Parser::scan_backquote(bool in_double_quotes) {
                 append_items(*body, std::move(*command));
             }
         }
-        part.payload = WordPart::Substitution{std::move(body), std::move(text)};
+        part.payload = WordPart::Substitution{std::move(body), std::move(text), 0,
+                                              false,           false,           in_double_quotes};
     } catch (const SyntaxError& error) {
         fail(std::string(error.what()) + " in backquote substitution", begin,
              std::make_shared<SubstitutionError>(SubstitutionError{std::move(text), error}));

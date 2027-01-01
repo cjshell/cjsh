@@ -563,22 +563,13 @@ std::string ShellScriptInterpreter::expand_substitutions(std::string text) {
 }
 
 std::string ShellScriptInterpreter::expand_prompt_substitutions(std::string text, bool diagnose) {
-    return expand_prompt_text(std::move(text), diagnose, false);
-}
-
-std::string ShellScriptInterpreter::expand_prompt_template(std::string text) {
-    return expand_prompt_text(std::move(text), true, true);
-}
-
-std::string ShellScriptInterpreter::expand_prompt_text(std::string text, bool diagnose,
-                                                       bool double_quoted) {
     const auto saved = pending_assignment_exit_status;
     const pipeline_status_utils::ScopedStatus status;
     try {
-        expand_here_document(text, {}, double_quoted);
+        expand_here_document(text);
     } catch (const syntax::SyntaxError& error) {
-        if (diagnose && !print_dialect_syntax_error(error, text) && double_quoted) {
-            print_error({ErrorType::SYNTAX_ERROR, "", error.what(), {}});
+        if (diagnose) {
+            (void)print_dialect_syntax_error(error, text);
         }
     } catch (const std::runtime_error& error) {
         if (diagnose) {
@@ -587,6 +578,197 @@ std::string ShellScriptInterpreter::expand_prompt_text(std::string text, bool di
     }
     pending_assignment_exit_status = saved;
     return text;
+}
+
+namespace {
+
+// The text of a part of a prompt template, where the escapes have their final form.
+class PromptPartText {
+   public:
+    PromptPartText(const ShellScriptInterpreter::PromptTemplate& prompt,
+                   const VariableManager::PromptTextScope& texts)
+        : prompt_(prompt), texts_(texts) {
+    }
+
+    bool has_escape(const syntax::Span& span) const {
+        const auto next = first_escape(span.begin);
+        return next != prompt_.escapes.end() && next->offset < span.end;
+    }
+
+    std::string operator()(const syntax::WordPart& part) const {
+        std::string out;
+        append(part, out);
+        return out;
+    }
+
+   private:
+    using Escapes = std::vector<ShellScriptInterpreter::PromptTemplate::Escape>;
+
+    Escapes::const_iterator first_escape(size_t offset) const {
+        return std::lower_bound(
+            prompt_.escapes.begin(), prompt_.escapes.end(), offset,
+            [](const auto& escape, size_t value) { return escape.offset < value; });
+    }
+
+    // Replace each escape between BEGIN and END with the text that REPLACE gives.
+    template <typename Replace>
+    void copy(size_t begin, size_t end, std::string& out, const Replace& replace) const {
+        for (auto next = first_escape(begin); next != prompt_.escapes.end() && next->offset < end;
+             ++next) {
+            out.append(prompt_.shell_text, begin, next->offset - begin);
+            out += replace(*next);
+            begin = next->offset + 1;
+        }
+        out.append(prompt_.shell_text, begin, end - begin);
+    }
+
+    void append(const syntax::WordPart& part, std::string& out) const {
+        const auto reference = [&](const auto& escape) {
+            return texts_.reference(static_cast<size_t>(&escape - prompt_.escapes.data()));
+        };
+        // The text of the other parts ends here.
+        size_t own_text = out.size();
+        // A $ of the value must not join the $ of the reference to become $$.
+        const auto quoted_reference = [&](const auto& escape) {
+            if (out.size() > own_text && out.back() == '$') {
+                size_t backslashes = out.size() - 1;
+                while (backslashes > own_text && out[backslashes - 1] == '\\') {
+                    --backslashes;
+                }
+                if ((out.size() - 1 - backslashes) % 2 == 0) {
+                    out.insert(out.size() - 1, 1, '\\');
+                }
+            }
+            return reference(escape);
+        };
+        switch (part.kind) {
+            case syntax::WordPartKind::CommandSubstitution:
+            case syntax::WordPartKind::ProcessSubstitution:
+            case syntax::WordPartKind::Backquote: {
+                const auto* body = std::get_if<syntax::WordPart::Substitution>(&part.payload);
+                const bool unescapes_quotes = body != nullptr && body->unescapes_quotes;
+                copy(part.span.begin, part.span.end, out, [&](const auto& escape) {
+                    if (!unescapes_quotes) {
+                        return escape.command_text;
+                    }
+                    // These backquotes remove one more layer of backslashes.
+                    std::string text;
+                    for (const char ch : escape.command_text) {
+                        if (std::string_view("$`\"\\").find(ch) != std::string_view::npos) {
+                            text += '\\';
+                        }
+                        text += ch;
+                    }
+                    return text;
+                });
+                return;
+            }
+            case syntax::WordPartKind::SingleQuoted:
+            case syntax::WordPartKind::DollarSingleQuoted: {
+                const std::string open =
+                    part.kind == syntax::WordPartKind::SingleQuoted ? "'" : "$'";
+                copy(part.span.begin, part.span.end, out,
+                     [&](const auto& escape) { return "'\"" + reference(escape) + "\"" + open; });
+                return;
+            }
+            default:
+                break;
+        }
+        size_t pos = part.span.begin;
+        for (const auto& child : part.parts()) {
+            copy(pos, child.span.begin, out, quoted_reference);
+            append(child, out);
+            own_text = out.size();
+            pos = child.span.end;
+        }
+        copy(pos, part.span.end, out, quoted_reference);
+    }
+
+    const ShellScriptInterpreter::PromptTemplate& prompt_;
+    const VariableManager::PromptTextScope& texts_;
+};
+
+}  // namespace
+
+std::string ShellScriptInterpreter::expand_prompt_template(const PromptTemplate& prompt) {
+    const auto saved = pending_assignment_exit_status;
+    const pipeline_status_utils::ScopedStatus status;
+    const std::string last_argument = variable_manager.get_variable_value("_");
+    std::vector<std::string> values;
+    values.reserve(prompt.escapes.size());
+    for (const auto& escape : prompt.escapes) {
+        values.push_back(escape.text);
+    }
+    const VariableManager::PromptTextScope texts(variable_manager, values);
+    std::optional<std::string> expanded;
+    try {
+        expanded = expand_prompt_parts(prompt, texts);
+    } catch (const syntax::SyntaxError& error) {
+        if (!print_dialect_syntax_error(error, prompt.shell_text)) {
+            print_error({ErrorType::SYNTAX_ERROR, "", error.what(), {}});
+        }
+    } catch (const std::runtime_error& error) {
+        // Show the text of the escapes, not the names of the internal parameters.
+        std::string message = error.what();
+        for (size_t i = 0; i < values.size(); ++i) {
+            const std::string name = texts.reference(i);
+            for (size_t at = 0; (at = message.find(name, at)) != std::string::npos;
+                 at += values[i].size()) {
+                message.replace(at, name.size(), values[i]);
+            }
+        }
+        print_error({ErrorType::RUNTIME_ERROR, "", message, {}});
+    }
+    cjsh_env::set_underscore_variable(last_argument);
+    pending_assignment_exit_status = saved;
+    if (!expanded) {
+        expanded = prompt.shell_text;
+        for (auto escape = prompt.escapes.rbegin(); escape != prompt.escapes.rend(); ++escape) {
+            expanded->replace(escape->offset, 1, escape->command_text);
+        }
+    }
+    return *expanded;
+}
+
+std::string ShellScriptInterpreter::expand_prompt_parts(
+    const PromptTemplate& prompt, const VariableManager::PromptTextScope& texts) {
+    const PromptPartText part_text(prompt, texts);
+    const std::string& source = prompt.shell_text;
+    syntax::Parser reader(source, syntax::with_runtime_extensions(syntax::current_grammar_rules()));
+    const auto word = reader.here_document_word(true);
+    std::string expanded;
+    auto escape = prompt.escapes.begin();
+    for (const auto& part : word.parts) {
+        if (part.kind != syntax::WordPartKind::Literal) {
+            // Aliases apply to the commands of the value, so its source is not an expanded one.
+            std::string text =
+                part_text.has_escape(part.span)
+                    ? part_text(part)
+                    : source.substr(part.span.begin, part.span.end - part.span.begin);
+            expand_here_document(text, "", true);
+            expanded += text;
+            continue;
+        }
+        for (size_t i = part.span.begin; i < part.span.end; ++i) {
+            while (escape != prompt.escapes.end() && escape->offset < i) {
+                ++escape;
+            }
+            if (escape != prompt.escapes.end() && escape->offset == i) {
+                expanded += escape->text;
+                continue;
+            }
+            const char next = i + 1 < part.span.end ? source[i + 1] : '\0';
+            if (source[i] == '\\' && (next == '"' || next == '\n')) {
+                if (next == '"') {
+                    expanded += next;
+                }
+                ++i;
+                continue;
+            }
+            expanded += source[i];
+        }
+    }
+    return expanded;
 }
 
 std::optional<std::string> ShellScriptInterpreter::expand_line_as_word(std::string_view line) {

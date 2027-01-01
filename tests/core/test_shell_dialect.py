@@ -31,6 +31,7 @@
 import argparse
 import os
 from pathlib import Path
+import re
 import shlex
 import shutil
 import signal
@@ -11053,6 +11054,62 @@ SCRIPT_CASES = {
 }
 
 
+def check_prompt_escape_data(cjsh, check, dialects):
+    """Check that the text of a prompt escape is data, whatever text is next to it."""
+    escapes = (r"\W", r"\w", r"\u", r"\s", r"\g", r"\l", r"\D{}", r"\D{$(echo RAN >&2)}", r"\e",
+               r"\n", r"\[", r"\$", r"\!", r"\?", r"\S", r"\044", r"\140", r"\134", r"\000", r"\44",
+               r"\q")
+    before = ("", "$", "$$", r"\\", r"$\\", '"', "'", "${", "${q", "${q@", "${q/", "${q/Z/$",
+              "${nn:-$", '${nn:-"$', "${nn:-'", "${!", "${#", "${arr[", '${H["', "$((", "$[",
+              "$\\\\\n", "${q\\\\\n", "${q@P", r"$\[", r"$\D{}", r"\044", r"\140")
+    after = ("", "}", '"}', "]}", "))", "(echo RAN >&2)", r"\W", r"\W}")
+    names = ("(echo RAN >&2)", "$(echo RAN >&2)", "{ echo RAN >&2; }", "q@P}", "`echo RAN >&2`",
+             "arr[$(echo RAN >&2)]", '";echo RAN >&2 #')
+    values = [first + escape + last for first in before for escape in escapes for last in after]
+    # A value of this form starts its own command substitution.
+    values = [value for value in values if "$(echo" not in re.sub(r"\\D\{[^}]*\}|\\.", "", value)]
+    commands = "arr=(Z y); declare -A H=([k]=v); q='$(echo RAN >&2)'\n" + "".join(
+        f"p={shlex.quote(value)}; echo '<{index}>' >&2; : \"${{p@P}}\"\n"
+        for index, value in enumerate(values))
+    # In each output, NAME stands for the directory name.
+    outputs = {r"${nn:-$\W}": "$NAME", r"\\\W": r"\NAME", r"$\W": "$NAME", r"${nn:-'\W'}": "'NAME'",
+               r"${nn:-\W$}": "NAME$", r'${q/Z/"$\W"}': "$NAME", r"${q#Z\W}": "Z",
+               r"$\D{}(x)": None, r"\\$(echo no)": "$(echo no)", r"\044(echo no)": "$(echo no)"}
+    texts = "q=Z\n" + "".join(f"p={shlex.quote(value)}; echo \"${{p@P}}\"\n" for value in outputs)
+
+    def start(dialect, name, script):
+        with tempfile.TemporaryDirectory(prefix="cjsh-dialect-test-") as tmp:
+            root = Path(tmp)
+            work = root / name
+            work.mkdir()
+            (root / "script").write_text(script)
+            return subprocess.run([cjsh, "--no-config", "--dialect", dialect, str(root / "script")],
+                                  cwd=work, env={**os.environ, "USER": name, "HOME": str(root)},
+                                  stdin=subprocess.DEVNULL, capture_output=True, text=True,
+                                  errors="replace", timeout=120, check=False)
+
+    for dialect in dialects:
+        for name in names:
+            result = start(dialect, name, commands)
+            value, ran, count = "", [], 0
+            for line in result.stderr.splitlines():
+                if re.fullmatch(r"<\d+>", line):
+                    value = values[int(line[1:-1])]
+                    count += 1
+                # The value ${q@P} expands the command substitution in q.
+                elif line == "RAN" and not value.startswith("${q@P"):
+                    ran.append(value)
+            check(f"{dialect} prompt escapes run no command {name!r}",
+                  (result.returncode, count, ran[:5], "__CJSH" in result.stderr),
+                  (0, len(values), [], False))
+            actual = start(dialect, name, texts).stdout.splitlines()
+            expected = [None if text is None else text.replace("NAME", name)
+                        for text in outputs.values()]
+            if len(actual) == len(expected):
+                actual = [None if want is None else line for line, want in zip(actual, expected)]
+            check(f"{dialect} prompt escapes keep their text {name!r}", actual, expected)
+
+
 def runtime(cjsh, check, configured):
     modules = Path(__file__).resolve().parents[2] / "cjsh-core/src/dialect/modules"
     if not configured:
@@ -11647,7 +11704,10 @@ g'''
     native("secure prompt transformation", "x=1; p='$x $(echo ran)'; echo \"${p@P}\"", "$x $(echo ran)\n",
            flags=("--secure",))
     result = run(cjsh, ["--no-config"], "p='${p@P}'; echo \"${p@P}\"; echo next")
-    check("recursive prompt transformation", (result[0], result[1]), (0, "${p@P}\nnext\n"))
+    check("recursive prompt transformation",
+          (result[0], result[1], "maximum nesting depth exceeded" in result[2]),
+          (0, "${p@P}\nnext\n", True))
+    check_prompt_escape_data(cjsh, check, [name for name in ("cjsh", "bash") if name in configured])
     native("Bash option condition", "[[ -o history ]] && exit 1; set -o pipefail; [[ -o pipefail ]]", "", flags=bash)
     native("Bash random values", 'n=$RANDOM; [[ -n $n && $n -ge 0 && $n -le 32767 ]]', "", flags=bash)
     native("native RANDOM stays unset", 'echo "${RANDOM-unset}"', "unset\n")
