@@ -1741,6 +1741,9 @@ int ShellScriptInterpreter::execute_source(const std::string& source, size_t fir
                     status = execute_source(expanded, line, true, skip_validation);
                     if (evaluation_depth_ == 1 && resume_input()) {
                         status = set_last_status(2);
+                        if (cjsh_env::startup_active() || trap_manager_action_running()) {
+                            return status;
+                        }
                     }
                     if (control_flow.pending() || cjsh_env::exit_requested() ||
                         input_stop_depth == block_depth() + 1 ||

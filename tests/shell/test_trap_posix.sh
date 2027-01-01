@@ -497,8 +497,8 @@ fi
 
 # exit with too many operands ends the shell for -c. A script file and standard input continue at
 # the next line. The expected output comes from Bash 5.3.20. The rows with a DEBUG, ERR, or USR1 trap
-# come from Bash 5.2.21, with the status 2 of Bash 5.3.20 in place of 1. With -c, a DEBUG trap that
-# stays set ends the EXIT trap of Bash 5.2.21. cjsh runs the EXIT trap.
+# come from Bash 5.2.21, with the status 2 of Bash 5.3.20 in place of 1. A DEBUG trap that stays set
+# ends the EXIT trap of Bash 5.2.21. cjsh runs the complete EXIT trap.
 check_abandoned_input() {
     printf '%s\n' "trap 'echo \"\$? \$A \$1 \${FUNCNAME[0]-none}\"' EXIT; A=0; set -- main" "$1" \
         'echo "next $?"' > "$TRAP_TMP/abandoned"
@@ -556,7 +556,7 @@ trap "trap - DEBUG; exit 1 2" DEBUG; for ((i = 0; i < 2; i++)); do echo no; done
 trap "trap - DEBUG; exit 1 2" DEBUG; case x in x) echo no ;; esac; echo no~1 0 main none
 trap "trap - DEBUG; exit 1 2" DEBUG; v=1; echo no~1 0 main none
 f() { trap "trap - DEBUG; exit 1 2" DEBUG; false; echo no; }; f; echo no~1 0 main none
-trap "echo D; exit 1 2" DEBUG; echo no~D,1 0 main none~D,D,D
+trap "echo D; exit 1 2" DEBUG; echo no~D,1 0 main none~D,D,D,2 0 main none
 v=$(trap "echo clean" EXIT; exit 1 2; echo no); echo "$v"~clean,next 0,0 0 main none~clean,next 0,0 0 main none
 { trap "echo clean" EXIT; exit 1 2; echo no; } | cat~clean,next 0,0 0 main none~clean,next 0,0 0 main none
 { trap "echo clean" EXIT; exit 1 2; echo no; } & wait~clean,next 0,0 0 main none~clean,next 0,0 0 main none
@@ -564,6 +564,25 @@ cat <(trap "echo clean" EXIT; exit 1 2; echo no)~clean,next 0,0 0 main none~clea
 trap "echo E; exit 1 2" ERR; false; echo no~E,1 0 main none~E,next 2,0 0 main none
 trap "exit 1 2; echo no" ERR; false; echo no~1 0 main none
 trap "echo T; exit 1 2; echo no" USR1; v=$(kill -USR1 $$); echo no; echo no~T,1 0 main none~T,next 2,0 0 main none
+EOF
+# The action of another trap does not end the EXIT trap. Bash 5.2.21 prints nothing for these scripts.
+while IFS= read -r script; do
+    printf '%s\n' "$script" > "$TRAP_TMP/cleanup"
+    for dialect in cjsh bash; do
+        OUT=$("$CJSH_PATH" --no-config --dialect "$dialect" "$TRAP_TMP/cleanup" 2>/dev/null)
+        OUT="$OUT,$("$CJSH_PATH" --no-config --dialect "$dialect" -c "$script" 2>/dev/null)"
+        if [ "$OUT" = "clean,clean" ]; then
+            pass_test "EXIT trap runs completely: $script ($dialect)"
+        else
+            fail_test "EXIT trap runs completely: $script ($dialect, got '$OUT')"
+        fi
+    done
+done <<'EOF'
+trap "false; echo clean" EXIT; trap "exit 1 2" ERR; false
+trap "f; echo clean" EXIT; f() { trap "exit 1 2" RETURN; :; }; :
+trap "kill -USR1 $$; echo clean" EXIT; trap "exit 1 2; echo no" USR1; :
+trap "trap \"exit 1 2\" DEBUG; echo clean" EXIT; :
+v=$(trap "false; echo clean" EXIT; trap "exit 1 2" ERR; :); echo "$v"
 EOF
 STATUS=0
 "$CJSH_PATH" --no-config -c 'trap "exit 1 2; echo no" EXIT; exit 5' > /dev/null 2>&1 || STATUS=$?

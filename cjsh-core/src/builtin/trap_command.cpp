@@ -202,7 +202,13 @@ int execute_trap_body(Shell& owner, std::string_view command, int entry_status,
     if (function) {
         return run_trap_function(*interpreter, *function, signal, exits_shell);
     }
-    return owner.execute(owned_command, false, first_line);
+    const int status = owner.execute(owned_command, false, first_line);
+    if (!exit_action && owner.running_exit_handlers()) {
+        // Bash also ends the EXIT trap after an exit with too many operands in the action of
+        // another trap. Here it continues, because a script uses it to remove its files.
+        (void)interpreter->resume_input();
+    }
+    return status;
 }
 
 }  // namespace

@@ -76,6 +76,15 @@ main" ]; then
 else
     fail_test "exit with too many operands in .cjshenv (got '$OUT')"
 fi
+printf '%s\n' 'alias s="if true; then"' 'echo env' 's exit 1 2; echo no; fi' 'echo no' > "$TEST_HOME/.cjshenv"
+OUT=$("$CJSH_PATH" -c 'echo main' 2>/dev/null)
+if [ "$OUT" = "env
+main" ]; then
+    pass_test "exit with too many operands after an alias ends .cjshenv"
+else
+    fail_test "exit with too many operands after an alias in .cjshenv (got '$OUT')"
+fi
+printf '%s\n' 'echo env; exit 1 2; echo no' 'echo no' > "$TEST_HOME/.cjshenv"
 echo 'echo main' > "$TEST_HOME/script"
 OUT=$("$CJSH_PATH" "$TEST_HOME/script" 2>/dev/null)
 if [ "$OUT" = "env
