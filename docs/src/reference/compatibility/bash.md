@@ -114,6 +114,7 @@ Native and `bash` modes keep a written value in some cases where GNU Bash 5.3 lo
 - If `REF` is a name reference to `NAME`, `REF=2 command export REF=3` exports `NAME` with the value `3`. Bash does not change `NAME`.
 - If `NAME` is a global array, `declare -g NAME=7` in `NAME=5 function` changes the array. Bash changes the prefix variable, which ends with the function.
 - `NAME=1 declare -ax NAME=3` stores `3`. Bash stores the value of the prefix.
+- If `REF` is a name reference to `NAME`, `REF=2 declare -a REF=3` stores `3` in `NAME`. Bash does not change `NAME`.
 
 ## Bash prompt and directory tools
 

@@ -508,6 +508,56 @@ declare -a A=([0]="7" [1]="8")'
 check 'declare of an element keeps an associative array' 'declare -A A=([k]=v); A=x declare "A[j]=3"; echo "${A[k]}${A[j]}"' \
     'v3'
 
+# declare -g sets the clock or the generator, not a plain global.
+check 'declare -g of a clock behind a prefix of a function' 'f() { declare -g SECONDS=90; echo $SECONDS; }; SECONDS=70 f; echo $((SECONDS>=90))' \
+    '70
+1'
+check 'a value with += for a local array' 'f() { local -a A=(7 8); A=1 local A+=3; declare -p A; }; f' \
+    'declare -a A=([0]="73" [1]="8")'
+check 'an array value through a reference with its own prefix' 'declare -n V=W; W=1; V=x declare -a V=3; declare -p W' \
+    'declare -a W=([0]="3")'
+check 'declare -g of a clock with its own prefix' 'f() { SECONDS=70 declare -g SECONDS=90; echo $((SECONDS>=90)); }; f; echo $((SECONDS>=90))' \
+    '1
+1'
+check 'declare -g of a clock in eval' 'SECONDS=70 command eval '\''declare -g SECONDS=90; echo $SECONDS'\''; echo $((SECONDS>=90))' \
+    '70
+1'
+check 'declare -g of a clock with a local' 'f() { local SECONDS=3; declare -g SECONDS=90; echo $((SECONDS>=3)); }; SECONDS=70 f; echo $((SECONDS>=90))' \
+    '1
+1'
+check 'declare -g of a clock with two prefixes' 'g() { declare -g SECONDS=90; echo $SECONDS; }; f() { SECONDS=60 g; echo $SECONDS; }; SECONDS=70 f; echo $((SECONDS>=90))' \
+    '60
+70
+1'
+check 'declare -g keeps a clock that the function does not change' 'f() { declare -g SECONDS; echo $SECONDS; }; SECONDS=50; SECONDS=70 f; echo $((SECONDS>=50 && SECONDS<70))' \
+    '70
+1'
+check 'declare -gi of a clock' 'f() { declare -gi SECONDS=80+10; echo $SECONDS; }; SECONDS=70 f; echo $((SECONDS>=90))' \
+    '70
+1'
+check 'export of a clock with its own prefix' 'SECONDS=70 export SECONDS=90; echo $((SECONDS>=90))' \
+    '1'
+check 'declare -g of the generator behind a prefix' 'f() { declare -g RANDOM=42; }; RANDOM=7 f; a=$RANDOM; RANDOM=42; [ $a = $RANDOM ]; echo $?' \
+    '0'
+check 'declare += gives a reference its first target' 'declare -n V; declare V+=W; echo $?; declare -p V' \
+    '0
+declare -n V="W"'
+check 'declare += with an invalid first target' 'declare -n V; declare V+=1x; echo $?; declare -p V' \
+    '1'
+check 'declare -i += with a reference without a target' 'declare -n V; declare -i V+=W; echo $?; declare -p V' \
+    '1'
+check 'declare += without a value for a reference' 'declare -n V; declare V+=; echo $?; declare -p V' \
+    '1'
+check 'local += gives a reference its first target' 'f() { local -n V; local V+=W; echo $?; declare -p V; }; f' \
+    '0
+declare -n V="W"'
+check 'export += gives a reference its first target' 'declare -n V; export V+=W; echo $?; declare -p V' \
+    '0
+declare -n V="W"'
+check 'an assignment with += gives a reference its first target' 'declare -n V; V+=W; echo $?; declare -p V' \
+    '0
+declare -n V="W"'
+
 # A child process prints the message of a failed declaration.
 for mode in cjsh bash zsh; do
     for command in 'export V=1/0 | cat' 'V=1 declare -x V=1/0 | cat' 'V=1 readonly V=1/0 | cat' \

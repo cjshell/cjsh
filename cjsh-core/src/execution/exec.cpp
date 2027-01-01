@@ -67,7 +67,6 @@
 #include "error_out.h"
 #include "exec_internal.h"
 #include "interpreter.h"
-#include "interpreter_error.h"
 #include "job_control.h"
 #include "parser.h"
 #include "read_command.h"
@@ -339,34 +338,6 @@ CommandExecutionPlan resolve_command_exec_plan(
     }
 
     return plan;
-}
-
-// The redirections of the command stay in effect for the EXIT trap of the child, as in Bash.
-// A copy of the replaced descriptors would keep a pipe of the parent open while the child runs.
-[[noreturn]] void finish_shell_child(int status) {
-    if (cjsh_env::exit_requested()) {
-        status = read_exit_code_or(status);
-    }
-    if (shell) {
-        status = shell->run_exit_trap(status);
-    }
-    (void)fflush(stdout);
-    (void)fflush(stderr);
-    read_command_flush_buffer();
-    exec_utils::exit_child_with_status(status);
-}
-
-// Call this in a handler. Print the message of an error that the child did not report.
-[[noreturn]] void finish_failed_child() {
-    try {
-        throw;
-    } catch (const InterpreterError& error) {
-        if (error.kind != InterpreterError::Kind::SignalExit && shell && shell->get_interpreter()) {
-            finish_shell_child(shell->get_interpreter()->handle_runtime_exception(error));
-        }
-    } catch (...) {
-    }
-    exec_utils::exit_child_after_exception();
 }
 
 [[noreturn]] void exec_builtin_or_external_child(const std::vector<std::string>& cmd_args,

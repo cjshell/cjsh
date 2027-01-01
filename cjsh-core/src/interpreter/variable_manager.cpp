@@ -676,7 +676,7 @@ bool VariableManager::assign_variable(const std::string& target, const std::stri
             return assign_scalar_in_frame(target, value, append, frame);
         }
         if (get_nameref_target(target).empty()) {
-            if (append) {
+            if (append && config::dialect_policy().variables.typeset_attributes) {
                 return false;
             }
             const size_t frame = local_variable_stack.empty() ? local_variable_stack.size()
@@ -709,7 +709,7 @@ bool VariableManager::assign_global_variable(const std::string& target, const st
     const auto reference = global_nameref_variables.find(target);
     if (reference != global_nameref_variables.end() && reference->second.empty() &&
         config::dialect_policy().variables.namerefs) {
-        if (append) {
+        if (append && config::dialect_policy().variables.typeset_attributes) {
             return false;
         }
         return set_nameref(target, value, true);

@@ -470,6 +470,7 @@ class VariableManager {
     long long subshell_level() const {
         return subshell_level_;
     }
+    // True for a dynamic scalar that an assignment changes and that unset removes.
     bool is_assignable_dynamic_scalar(std::string_view name) const;
     bool dynamic_parameter_unset(std::string_view name) const {
         return unset_dynamic_scalars_.count(name) != 0;
@@ -637,7 +638,6 @@ class VariableManager {
     void store_global_scalar(const std::string& name, const std::string& value,
                              bool append = false);
     bool is_dynamic_scalar(std::string_view name) const;
-    // True for a dynamic scalar that an assignment changes and that unset removes.
     // True for LINENO while the name has its special meaning.
     bool is_line_number(std::string_view name) const;
     std::uint32_t next_random() const;

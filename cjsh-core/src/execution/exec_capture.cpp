@@ -61,6 +61,7 @@
 #include "cjsh_filesystem.h"
 #include "error_out.h"
 #include "exec_internal.h"
+#include "interpreter.h"
 #include "interpreter_error.h"
 #include "job_control.h"
 #include "parser.h"
@@ -774,3 +775,32 @@ CommandOutput capture_spawned_output(const std::vector<std::string>& args,
 }
 
 }  // namespace exec_utils
+
+namespace exec_internal {
+
+void finish_shell_child(int status) {
+    if (cjsh_env::exit_requested()) {
+        status = read_exit_code_or(status);
+    }
+    if (shell) {
+        status = shell->run_exit_trap(status);
+    }
+    (void)fflush(stdout);
+    (void)fflush(stderr);
+    read_command_flush_buffer();
+    exec_utils::exit_child_with_status(status);
+}
+
+void finish_failed_child() {
+    try {
+        throw;
+    } catch (const InterpreterError& error) {
+        if (error.kind != InterpreterError::Kind::SignalExit && shell && shell->get_interpreter()) {
+            finish_shell_child(shell->get_interpreter()->handle_runtime_exception(error));
+        }
+    } catch (...) {
+    }
+    exec_utils::exit_child_after_exception();
+}
+
+}  // namespace exec_internal

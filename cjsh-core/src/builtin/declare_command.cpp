@@ -1106,10 +1106,10 @@ int declare_command(const std::vector<std::string>& args, Shell* shell,
             config::dialect_policy().variables.namerefs &&
             !variable_manager.accepts_first_target(
                 normalized_target, operand.value, force_global_scope,
-                opts.integer_action == AttributeAction::Set || append)) {
+                opts.integer_action == AttributeAction::Set || (append && operand.value.empty()))) {
             print_error({ErrorType::INVALID_ARGUMENT,
                          command_name,
-                         "invalid assignment target: " + operand.name,
+                         "invalid assignment target: " + normalized_target,
                          {}});
             all_successful = false;
             continue;
