@@ -176,7 +176,8 @@ def exercise(binary, name, home, reference=False, real_picker=False):
             expected += ["recorded", "SELECTED", "SELECTED"]
         elif name == "direnv":
             submit('print -r -- "precmd:$PLUGIN_VALUE" >>"$HOME/trace"')
-            submit('export DIRENV_DIFF=$TEST_DIFF DIRENV_DIR="-$HOME/previous" PLUGIN_VALUE=current; '
+            submit('export DIRENV_DIFF=$TEST_DIFF DIRENV_DIR="-$HOME/previous" '
+                   'DIRENV_FILE="$HOME/previous/.envrc" DIRENV_WATCHES=$TEST_WATCHES PLUGIN_VALUE=current; '
                    'cd "chosen dir"; print -r -- "chpwd:$PLUGIN_VALUE" >>"$HOME/trace"')
             expected += ["precmd:earlier", "chpwd:earlier"]
         elif name == "fzf":
