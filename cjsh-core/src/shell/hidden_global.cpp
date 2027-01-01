@@ -40,6 +40,8 @@
 
 namespace cjsh_env {
 
+const TemporaryEnvAssignmentScope::Backup* TemporaryEnvAssignmentScope::shown_global_ = nullptr;
+
 TemporaryEnvAssignmentScope::HiddenGlobal::HiddenGlobal(const std::string& name) {
     // The oldest prefix holds the global. Newer prefixes hold the values of older ones.
     for (auto* scope = active_; scope != nullptr; scope = scope->outer_) {
@@ -65,6 +67,7 @@ TemporaryEnvAssignmentScope::HiddenGlobal::HiddenGlobal(const std::string& name)
     auto& global = backup_->global.emplace(variables.copy_global_declaration(name));
     global.scalar = backup_->shell_value;
     global.exported = backup_->exported;
+    global.declared_readonly = variables.take_hidden_readonly(name);
     auto& hiding = backup_->hiding;
     if (!hiding.empty() && hiding.back().is_global()) {
         global.indexed = std::move(hiding.back().indexed);
@@ -106,6 +109,7 @@ void TemporaryEnvAssignmentScope::HiddenGlobal::exchange() {
     const std::string& name = backup_->name;
     auto& binding = *backup_->global;
     shown_ = !shown_;
+    shown_global_ = backup_;
     if (shown_) {
         saved_exports_ = variables.take_saved_exports(name, scope_->depth_, scope_->saved_exports_);
         variables.restore_saved_exports(name, std::move(backup_->outer_exports));
@@ -132,6 +136,12 @@ void TemporaryEnvAssignmentScope::HiddenGlobal::exchange() {
     const bool readonly =
         std::exchange(binding.declared_readonly, readonly_manager_is_declared(name));
     readonly ? readonly_manager_set(name) : readonly_manager_clear(name);
+    if (!shown_) {
+        shown_global_ = nullptr;
+        if (backup_->unexported) {
+            show_new_export();
+        }
+    }
     if (name == "PATH") {
         cjsh_filesystem::reset_path_hash();
     }

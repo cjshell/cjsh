@@ -354,11 +354,13 @@ void VariableManager::save_local_getopts_pos(const std::string& name) {
 // Bash inherits the export attribute. Zsh hides the outer environment entry until return.
 void VariableManager::inherit_export(const std::string& name) {
     const size_t frame = local_variable_stack.size() - 1;
+    cjsh_env::TemporaryEnvAssignmentScope::local_created(name, frame);
     const size_t outer = find_local_frame(name, frame);
     if (outer < local_variable_stack.size()
             ? is_exported_local(name, outer)
-            : (cjsh_env::process_env_may_have(name) && getenv(name.c_str()) != nullptr) ||
-                  (config::dialect_policy().variables.retain_local_export &&
+            : cjsh_env::supplies_process_env(name) ||
+                  ((config::dialect_policy().variables.retain_local_export ||
+                    !config::is_posix_mode()) &&
                    cjsh_env::is_marked_exported(name))) {
         if (config::dialect_policy().variables.typeset_attributes) {
             if (const auto* value = std::getenv(name.c_str())) {
@@ -373,7 +375,8 @@ void VariableManager::inherit_export(const std::string& name) {
 
 bool VariableManager::is_exported_local(const std::string& name, size_t frame) const {
     const auto& exported = exported_locals_stack[frame];
-    return std::find(exported.begin(), exported.end(), name) != exported.end();
+    return std::find(exported.begin(), exported.end(), name) != exported.end() &&
+           !cjsh_env::TemporaryEnvAssignmentScope::hides_export(name, frame);
 }
 
 void VariableManager::export_local_value(const std::string& name, size_t frame,
@@ -529,7 +532,8 @@ VariableManager::TempScalarSnapshot VariableManager::bind_temporary_scalar(const
             snapshot.had_value = true;
             snapshot.old_value = it->second;
         }
-        const char* old_env = mirror_export ? getenv(name.c_str()) : nullptr;
+        const char* old_env =
+            mirror_export && cjsh_env::supplies_process_env(name) ? getenv(name.c_str()) : nullptr;
         if (old_env != nullptr) {
             snapshot.had_process_env = true;
             snapshot.old_process_env = old_env;
@@ -901,6 +905,9 @@ bool VariableManager::unset_binding(const std::string& name, size_t frame) {
     (void)local_nameref_stack[frame].erase(name);
     (void)local_attribute_stack[frame].erase(name);
     (void)local_display_stack[frame].erase(name);
+    if (!is_local_variable(name) && take_hidden_readonly(name)) {
+        readonly_manager_set(name);
+    }
     reset_getopts_pos_if_optind(name, std::string_view{});
     return true;
 }
@@ -1186,6 +1193,7 @@ void VariableManager::mark_local_as_exported(const std::string& name) {
 }
 
 void VariableManager::mark_local_as_exported(const std::string& name, size_t frame) {
+    cjsh_env::TemporaryEnvAssignmentScope::export_again(name, frame);
     if (is_exported_local(name, frame)) {
         return;
     }
@@ -1222,14 +1230,17 @@ bool VariableManager::is_exported(const std::string& name) const {
         return is_exported_local(name, frame);
     }
     // Raw getenv here: variable manager mirrors process env.
-    return cjsh_env::is_marked_exported(name) ||
-           (cjsh_env::process_env_may_have(name) && getenv(name.c_str()) != nullptr);
+    return cjsh_env::is_marked_exported(name) || cjsh_env::supplies_process_env(name);
 }
 
 void VariableManager::clear_export(const std::string& name, bool force_global) {
     const size_t frame = force_global ? local_variable_stack.size() : find_local_frame(name);
     if (frame < local_variable_stack.size()) {
         unexport_local(name, frame);
+        (void)cjsh_env::TemporaryEnvAssignmentScope::unexport(name, frame);
+        return;
+    }
+    if (cjsh_env::TemporaryEnvAssignmentScope::unexport(name)) {
         return;
     }
     if (auto* hidden = hidden_export(name, frame)) {

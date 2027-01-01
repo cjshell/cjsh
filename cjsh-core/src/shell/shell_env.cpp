@@ -648,6 +648,7 @@ bool unset_shell_variable_value(const std::string& name) {
 
 void mark_exported(const std::string& name) {
     exported_names.insert(name);
+    TemporaryEnvAssignmentScope::export_again(name);
 }
 
 bool is_marked_exported(const std::string& name) {
@@ -959,16 +960,19 @@ bool process_env_may_have(const std::string& name) {
     return process_env_names().might_contain(name);
 }
 
+bool supplies_process_env(const std::string& name) {
+    return process_env_may_have(name) && getenv(name.c_str()) != nullptr &&
+           !TemporaryEnvAssignmentScope::hides_export(name);
+}
+
 // Preserve inherited and explicit exports. Allexport also exports new assignments.
 void mirror_set_to_process_env(const std::string& name, const std::string& value) {
     const bool explicit_export =
         !exported_names.empty() && exported_names.find(name) != exported_names.end();
     const bool allexport = shell && shell->get_shell_option(ShellOption::Allexport);
-    if ((explicit_export || allexport ||
-         (process_env_may_have(name) && getenv(name.c_str()) != nullptr)) &&
-        is_valid_env_name(name)) {
+    if ((explicit_export || allexport || supplies_process_env(name)) && is_valid_env_name(name)) {
         if (!explicit_export) {
-            exported_names.insert(name);
+            mark_exported(name);
         }
         (void)cjsh_env::set_process_env(name.c_str(), value.c_str(), 1);
         variable_changed(name);
@@ -984,7 +988,7 @@ void mirror_unset_from_process_env(const std::string& name) {
     if (!exported_names.empty()) {
         exported_names.erase(name);
     }
-    if (process_env_may_have(name)) {
+    if (process_env_may_have(name) && !TemporaryEnvAssignmentScope::hides_export(name)) {
         (void)unset_process_env(name);
     }
     variable_changed(name);
@@ -1563,6 +1567,9 @@ TemporaryEnvAssignmentScope::TemporaryEnvAssignmentScope(
             (void)variables->assign_variable(name, value);
         } else {
             g_env_vars[name] = value;
+            if (persist) {
+                export_again(name);
+            }
         }
         if (name == "PIPESTATUS" || name == "_") {
             invalidate_special_var_cache();
@@ -1630,6 +1637,7 @@ void TemporaryEnvAssignmentScope::restore_visible(Backup& backup) {
     if (backup.name == "PIPESTATUS" || backup.name == "_") {
         invalidate_special_var_cache();
     }
+    bool global_readonly = false;
     if (shell_->get_interpreter() != nullptr) {
         auto& variables = shell_->get_interpreter()->get_variable_manager();
         if (backup.global) {
@@ -1639,14 +1647,16 @@ void TemporaryEnvAssignmentScope::restore_visible(Backup& backup) {
             } else {
                 forget_exported(backup.name);
             }
-            if (backup.global->declared_readonly) {
-                readonly_manager_set(backup.name);
-            }
         } else {
             // An array assignment changed the type of the prefix variable, not of the old one.
             variables.discard_global_arrays(backup.name);
         }
         variables.restore_hiding_bindings(backup.name, std::move(backup.hiding));
+        global_readonly = backup.global && backup.global->declared_readonly;
+        if (global_readonly) {
+            variables.set_global_readonly(backup.name);
+            global_readonly = !variables.is_local_variable(backup.name);
+        }
         variables.correct_saved_export(backup.name, saved_exports_, backup.process_value);
         variables.restore_saved_exports(backup.name, std::move(backup.outer_exports));
         if (restores_exports_ && backup.exported && !backup.global && !backup.shell_value &&
@@ -1664,9 +1674,7 @@ void TemporaryEnvAssignmentScope::restore_visible(Backup& backup) {
                 forget_exported(backup.name);
             }
         }
-        const bool readonly =
-            backup.readonly || (backup.global && backup.global->declared_readonly);
-        if (!readonly && readonly_manager_is_declared(backup.name)) {
+        if (!backup.readonly && !global_readonly && readonly_manager_is_declared(backup.name)) {
             readonly_manager_clear(backup.name);
         }
     }
@@ -1698,44 +1706,6 @@ TemporaryEnvAssignmentScope::Backup* TemporaryEnvAssignmentScope::find(const std
     const auto it = std::find_if(backups_.begin(), backups_.end(),
                                  [&](const Backup& backup) { return backup.name == name; });
     return it == backups_.end() ? nullptr : &*it;
-}
-
-bool TemporaryEnvAssignmentScope::keep(const std::string& name,
-                                       const std::optional<std::string>& value,
-                                       bool make_readonly) {
-    Backup* backup = active_ == nullptr ||
-                             active_->profile_.policy.variables.scope_prefix_attributes ||
-                             active_->depth_ != function_depth()
-                         ? nullptr
-                         : active_->find(name);
-    if (backup == nullptr) {
-        return false;
-    }
-    if (backup->global && backup->hiding.empty() && !value) {
-        // declare -g already gave the global its value, so add only the attributes.
-        backup->global->exported = true;
-        backup->global->declared_readonly |= make_readonly;
-        if (backup->global->scalar) {
-            backup->process_value = backup->global->scalar;
-        }
-        return true;
-    }
-    backup->kept_value = value ? *value : g_env_vars[name];
-    backup->make_readonly = make_readonly;
-    return true;
-}
-
-void TemporaryEnvAssignmentScope::keep_after_restore(const Backup& backup) const {
-    auto& variables = shell_->get_interpreter()->get_variable_manager();
-    if (variables.is_local_variable(backup.name)) {
-        variables.mark_local_as_exported(backup.name);
-    } else {
-        mark_exported(backup.name);
-    }
-    (void)variables.assign_variable(backup.name, *backup.kept_value);
-    if (backup.make_readonly) {
-        variables.mark_readonly(backup.name);
-    }
 }
 
 bool TemporaryEnvAssignmentScope::remove(const std::string& name) {

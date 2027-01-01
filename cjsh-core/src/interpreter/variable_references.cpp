@@ -343,6 +343,19 @@ std::string VariableManager::get_nameref_target(const std::string& name) const {
     return binding == refs.end() ? std::string{} : binding->second;
 }
 
+std::string VariableManager::declaration_target(const std::string& target, bool global) const {
+    const std::string name = target.substr(0, target.find('['));
+    const bool found = global                        ? global_nameref_variables.count(name) != 0
+                       : local_nameref_stack.empty() ? is_nameref(name)
+                                                     : local_nameref_stack.back().count(name) != 0;
+    if (!found) {
+        return target;
+    }
+    bool circular = false;
+    std::string resolved = resolve_nameref_reference(target, &circular, global);
+    return circular ? target : resolved;
+}
+
 bool VariableManager::unset_nameref(const std::string& name) {
     const size_t frame = find_local_frame(name);
     if (frame < local_variable_stack.size()) {

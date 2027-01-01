@@ -761,7 +761,7 @@ void ShellScriptInterpreter::assign_declaration_array(const std::string& utility
     const std::string text = target;
     target.pop_back();
     bool append = false;
-    const std::string name = normalize_assignment_target(target, append);
+    std::string name = normalize_assignment_target(target, append);
     const bool makes_local = utility != "export" && utility != "readonly";
     std::string flags;
     for (const auto& option : options) {
@@ -772,17 +772,34 @@ void ShellScriptInterpreter::assign_declaration_array(const std::string& utility
             }
         }
     }
+    if (makes_local && is_valid_identifier(name) && variable_manager.has_any_nameref()) {
+        name = variable_manager.declaration_target(
+            name, in_function_scope() && flags.find('g') != std::string::npos);
+    }
     if (is_valid_identifier(name)) {
         const bool global = flags.find('g') != std::string::npos || !in_function_scope();
         const bool shadows_module = makes_local && !global &&
                                     (config::active_profile().modules != nullptr) &&
                                     config::active_profile().readonly_parameter &&
                                     config::active_profile().readonly_parameter(name);
-        if (readonly_manager_is(name) && !shadows_module) {
+        using HiddenGlobal = cjsh_env::TemporaryEnvAssignmentScope::HiddenGlobal;
+        const bool changes_global = makes_local && flags.find('g') != std::string::npos &&
+                                    !config::dialect_policy().variables.typeset_attributes;
+        const auto is_readonly = [&] {
+            // declare -g does not change a readonly local or prefix variable of the same name.
+            if (!changes_global) {
+                return readonly_manager_is(name);
+            }
+            if (const HiddenGlobal hidden(name); hidden.exists()) {
+                return hidden.is_readonly();
+            }
+            const VariableManager::GlobalReadonly global_readonly(variable_manager, name);
+            return readonly_manager_is(name);
+        };
+        if (is_readonly() && !shadows_module) {
             throw InterpreterError(name + ": readonly variable", InterpreterError::Kind::ListAbort);
         }
         const bool associative = flags.find('A') != std::string::npos;
-        using HiddenGlobal = cjsh_env::TemporaryEnvAssignmentScope::HiddenGlobal;
         std::optional<std::vector<VariableManager::ArrayElement>> visible_expansion;
         std::optional<HiddenGlobal> hidden_global;
         if (makes_local && flags.find('g') != std::string::npos && HiddenGlobal::any_prefix()) {
@@ -819,6 +836,10 @@ void ShellScriptInterpreter::assign_declaration_array(const std::string& utility
                 ? std::move(*visible_expansion)
                 : expand_array_assignment(
                       array, source, associative || (!hides_type && has_associative_type), true);
+        std::optional<VariableManager::GlobalReadonly> global_readonly;
+        if (changes_global && !(hidden_global && hidden_global->exists())) {
+            global_readonly.emplace(variable_manager, name);
+        }
         if (declares) {
             if (makes_local && local && !variable_manager.is_current_local_variable(name)) {
                 variable_manager.declare_local(name, flags.find('I') != std::string::npos);

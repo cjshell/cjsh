@@ -165,7 +165,10 @@ int export_command(const std::vector<std::string>& args, Shell* shell) {
     }
     if (start_index >= args.size()) {
         for (const auto& name : cjsh_env::exported_variable_names()) {
-            if (!cjsh_env::is_valid_env_name(name)) {
+            // The environment can hold an outer value of a variable that is not exported now.
+            if (!cjsh_env::is_valid_env_name(name) ||
+                (shell->get_interpreter() != nullptr &&
+                 !shell->get_interpreter()->get_variable_manager().is_exported(name))) {
                 continue;
             }
             std::cout << "export " << name;
