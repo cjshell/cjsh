@@ -497,7 +497,8 @@ fi
 
 # exit with too many operands ends the shell for -c. A script file and standard input continue at
 # the next line. The expected output comes from Bash 5.3.20. The rows with a DEBUG, ERR, or USR1 trap
-# come from Bash 5.2.21, with the status 2 of Bash 5.3.20 in place of 1.
+# come from Bash 5.2.21, with the status 2 of Bash 5.3.20 in place of 1. With -c, a DEBUG trap that
+# stays set ends the EXIT trap of Bash 5.2.21. cjsh runs the EXIT trap.
 check_abandoned_input() {
     printf '%s\n' "trap 'echo \"\$? \$A \$1 \${FUNCNAME[0]-none}\"' EXIT; A=0; set -- main" "$1" \
         'echo "next $?"' > "$TRAP_TMP/abandoned"
@@ -555,7 +556,11 @@ trap "trap - DEBUG; exit 1 2" DEBUG; for ((i = 0; i < 2; i++)); do echo no; done
 trap "trap - DEBUG; exit 1 2" DEBUG; case x in x) echo no ;; esac; echo no~1 0 main none
 trap "trap - DEBUG; exit 1 2" DEBUG; v=1; echo no~1 0 main none
 f() { trap "trap - DEBUG; exit 1 2" DEBUG; false; echo no; }; f; echo no~1 0 main none
-trap "echo D; exit 1 2" DEBUG; echo no~D,D~D,D,D
+trap "echo D; exit 1 2" DEBUG; echo no~D,1 0 main none~D,D,D
+v=$(trap "echo clean" EXIT; exit 1 2; echo no); echo "$v"~clean,next 0,0 0 main none~clean,next 0,0 0 main none
+{ trap "echo clean" EXIT; exit 1 2; echo no; } | cat~clean,next 0,0 0 main none~clean,next 0,0 0 main none
+{ trap "echo clean" EXIT; exit 1 2; echo no; } & wait~clean,next 0,0 0 main none~clean,next 0,0 0 main none
+cat <(trap "echo clean" EXIT; exit 1 2; echo no)~clean,next 0,0 0 main none~clean,next 0,0 0 main none
 trap "echo E; exit 1 2" ERR; false; echo no~E,1 0 main none~E,next 2,0 0 main none
 trap "exit 1 2; echo no" ERR; false; echo no~1 0 main none
 trap "echo T; exit 1 2; echo no" USR1; v=$(kill -USR1 $$); echo no; echo no~T,1 0 main none~T,next 2,0 0 main none
@@ -599,6 +604,8 @@ f() { trap "exit 4" DEBUG; :; }; f~4 0  f~4
 f() { local A=8; trap "echo D; exit 4" DEBUG; :; }; f x~D,4 8 x f~4
 trap "echo D; exit 4" DEBUG; :; echo no~D,4 0 main none~4
 trap "false; echo T" EXIT; trap "echo E; exit 4" ERR; false; echo no~E,T~4
+trap "f; echo T" EXIT; f() { trap "echo R2" RETURN; :; }; g() { trap "echo R" RETURN; exit; }; g~R2,T~0
+trap "f; echo T" EXIT; set -T; f() { :; }; g() { trap "echo R" RETURN; exit; }; g~R,T~0
 trap "f; echo T" EXIT; f() { trap "echo R; exit 4" RETURN; :; }; f; echo no~R,T~4
 EOF
 OUT=$("$CJSH_PATH" --no-config -c 'trap "echo T" EXIT; trap "echo D" DEBUG; :' 2>/dev/null | tr '\n' ',')

@@ -1867,7 +1867,8 @@ int ShellScriptInterpreter::execute_source(const std::string& source, size_t fir
         }
         if (evaluation_depth_ == 1 && resume_input()) {
             status = set_last_status(2);
-            if (trap_manager_action_running()) {
+            // As in Bash, a startup file ends here.
+            if (cjsh_env::startup_active() || trap_manager_action_running()) {
                 return status;
             }
         }

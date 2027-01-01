@@ -413,15 +413,18 @@ void ShellScriptInterpreter::abandon_line() {
     }
 }
 
-int ShellScriptInterpreter::abandon_input() {
-    g_input_abandoned = true;
-    // An exit handler ends, but the shell keeps its exit status.
-    if ((config::execute_command || SignalHandler::is_forked_child()) &&
+int ShellScriptInterpreter::abandon_input() const {
+    // A startup file ends, but the shell still runs the command of -c. An exit handler ends, but
+    // the shell keeps its exit status.
+    if (((config::execute_command && !cjsh_env::startup_active()) ||
+         SignalHandler::is_forked_child()) &&
         !shell->running_exit_handlers()) {
         cjsh_env::detail::g_exit_reason = cjsh_env::detail::ExitReason::ScriptError;
         cjsh_env::set_exit_code(1);
         return 1;
     }
+    // A substitution in the prompt runs outside an input, so nothing would resume it.
+    g_input_abandoned = evaluation_depth_ > 0;
     return 2;
 }
 

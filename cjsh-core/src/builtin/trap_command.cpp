@@ -144,13 +144,12 @@ int run_trap_function(ShellScriptInterpreter& interpreter, const TrapFunction& f
 // Marks the trap that runs now, so that the commands of its action do not run it again.
 class RunningTrap {
    public:
-    explicit RunningTrap(bool& flag) : flag_(flag) {
+    explicit RunningTrap(bool& flag) : flag_(flag), exits_(cjsh_env::exit_requested()) {
         flag_ = true;
     }
     ~RunningTrap() {
         // As in Bash, the trap stays off for the EXIT trap if its own action ended the shell.
-        // An exit with too many operands does not count.
-        flag_ = cjsh_env::exit_requested() && !ShellScriptInterpreter::input_abandoned() &&
+        flag_ = !exits_ && cjsh_env::exit_requested() &&
                 config::dialect_policy().execution.exit_disables_running_trap;
     }
     RunningTrap(const RunningTrap&) = delete;
@@ -158,6 +157,7 @@ class RunningTrap {
 
    private:
     bool& flag_;
+    const bool exits_;  // the shell ended before the action
 };
 
 int execute_trap_body(Shell& owner, std::string_view command, int entry_status,

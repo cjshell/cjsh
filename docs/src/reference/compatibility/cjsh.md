@@ -178,6 +178,7 @@ The `shift`, `return`, and `exit` builtins accept `--` before an optional numeri
 In native and `bash` modes, `exit` with more than one operand is an error and stops the commands that run.
 With `-c`, the shell then exits with status 1. A subshell also ends with status 1.
 A script file, standard input, and an interactive shell continue at the next line with status 2.
+A startup file ends there, and the shell then runs its command, script, or prompt.
 Bash 5.3 continues after `exit` with an invalid status, such as `exit abc`. cjsh exits with status 2, as Bash 5.2 does.
 Native mode accepts `. -- FILE [ARG ...]` and `source -- FILE [ARG ...]`.
 Omitting the filename gives status 2.

@@ -292,6 +292,15 @@ def main() -> int:
                     f"an exit error in a precmd hook changed the next line: {hook_output!r}"
                 )
             session.run_command(b"hook remove precmd exit_probe")
+            # A substitution in the prompt runs outside an input.
+            session.run_command(b"OLD_PS1=$PS1; PS1='${ exit 1 2; }'$PS1")
+            hook_start = session.run_command(b'echo "NEXT:$((3 + 1))"')
+            hook_output = normalize_terminal_output(bytes(session.output[hook_start:]))
+            if b"\nNEXT:4\n" not in hook_output:
+                raise AssertionError(
+                    f"an exit error in the prompt stopped the next line: {hook_output!r}"
+                )
+            session.run_command(b"PS1=$OLD_PS1")
             session.run_command(b"trap - ERR")
 
             session.run_command(
