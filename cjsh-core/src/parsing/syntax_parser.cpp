@@ -562,13 +562,7 @@ void Parser::unexpected(const Token& token, const std::string& expected, Keyword
 
 List Parser::parse_list(bool top_level) {
     // The commands in a substitution use the normal rules for double quotes.
-    const struct RestoreQuoteRule {
-        bool& flag;
-        bool previous;
-        ~RestoreQuoteRule() {
-            flag = previous;
-        }
-    } restore_quote_rule{quotes_in_backquotes_, std::exchange(quotes_in_backquotes_, false)};
+    const TemplateQuotesScope quotes(*this, TemplateQuotes::Off);
     List list;
     if (!top_level) {
         skip_newlines();

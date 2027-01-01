@@ -232,3 +232,118 @@ mkdir a b; cd a; pushd ../b >/dev/null; dirs +1 +0; echo $?; dirs +9999999999999
 1
 1
 Usage: dirs [-clpv] [+N] [-N]
+=== follow the quote rules of Bash for backquotes in each operand
+y=Z; s=Za; arr=(p q); declare -A H=([k]=v ['"k"']=w); set -- pos; r=y
+while IFS= read -r p; do nn=; echo "$p => <${p@P}>"; done <<'E'
+${nn:-`echo \"a\"`}
+${nn:-"`echo \"a\"`"}
+${nn:="`echo \"a\"`"}
+${y:+"`echo \"a\"`"}
+${y+"`echo \"a\"`"}
+${nn-"`echo \"a\"`"}
+${nn:-x"`echo \"a\"`"y}
+${y/Z/`echo \"a\"`}
+${y/Z/"`echo \"a\"`"}
+${y//Z/x"`echo \"a\"`"}
+${y/"`echo \"Z\"`"/k}
+${y/`echo \"Z\"`/k}
+${y#"`echo \"Z\"`"}
+${y#`echo \"Z\"`}
+${y%%"`echo \"Z\"`"}
+${s%"`echo \"a\"`"}
+${y,"`echo \"Z\"`"}
+${y,`echo \"Z\"`}
+${H["`echo \"k\"`"]}
+${H[`echo \"k\"`]}
+${arr["`echo \"1\"`"]}
+${s:"`echo \"1\"`"}
+${nn:-${y/Z/"`echo \"a\"`"}}
+${y/Z/${nn:-"`echo \"a\"`"}}
+${y/Z/"${nn:-`echo \"a\"`}"}
+${y/Z/"${nn:-"`echo \"a\"`"}"}
+${y/Z/"${nn:-"${nn:-`echo \"a\"`}"}"}
+${nn:-"${y/Z/`echo \"a\"`}"}
+${nn:-"${y/Z/"`echo \"a\"`"}"}
+${y/Z/"${s#`echo \"Z\"`}"}
+${y/Z/"${s#"`echo \"Z\"`"}"}
+$((1+"`echo \"1\"`"))
+$(( ${y/Z/"`echo \"1\"`"} ))
+${y/Z/"$(echo "`echo \"a\"`")"}
+${y/Z/$(echo "`echo \"a\"`")}
+$(echo `echo \"a\"` "`echo \"a\"`")
+${1/pos/"`echo \"a\"`"}
+${!r/Z/"`echo \"a\"`"}
+${arr[@]/p/"`echo \"a\"`"}
+E
+--- 0
+${nn:-`echo \"a\"`} => <"a">
+${nn:-"`echo \"a\"`"} => <"a">
+${nn:="`echo \"a\"`"} => <"a">
+${y:+"`echo \"a\"`"} => <"a">
+${y+"`echo \"a\"`"} => <"a">
+${nn-"`echo \"a\"`"} => <>
+${nn:-x"`echo \"a\"`"y} => <x"a"y>
+${y/Z/`echo \"a\"`} => <"a">
+${y/Z/"`echo \"a\"`"} => <a>
+${y//Z/x"`echo \"a\"`"} => <xa>
+${y/"`echo \"Z\"`"/k} => <k>
+${y/`echo \"Z\"`/k} => <Z>
+${y#"`echo \"Z\"`"} => <>
+${y#`echo \"Z\"`} => <Z>
+${y%%"`echo \"Z\"`"} => <>
+${s%"`echo \"a\"`"} => <Z>
+${y,"`echo \"Z\"`"} => <z>
+${y,`echo \"Z\"`} => <Z>
+${H["`echo \"k\"`"]} => <v>
+${H[`echo \"k\"`]} => <w>
+${arr["`echo \"1\"`"]} => <q>
+${s:"`echo \"1\"`"} => <a>
+${nn:-${y/Z/"`echo \"a\"`"}} => <a>
+${y/Z/${nn:-"`echo \"a\"`"}} => <a>
+${y/Z/"${nn:-`echo \"a\"`}"} => <"a">
+${y/Z/"${nn:-"`echo \"a\"`"}"} => <"a">
+${y/Z/"${nn:-"${nn:-`echo \"a\"`}"}"} => <"a">
+${nn:-"${y/Z/`echo \"a\"`}"} => <"a">
+${nn:-"${y/Z/"`echo \"a\"`"}"} => <a>
+${y/Z/"${s#`echo \"Z\"`}"} => <Za>
+${y/Z/"${s#"`echo \"Z\"`"}"} => <a>
+$((1+"`echo \"1\"`")) => <2>
+$(( ${y/Z/"`echo \"1\"`"} )) => <1>
+${y/Z/"$(echo "`echo \"a\"`")"} => <a>
+${y/Z/$(echo "`echo \"a\"`")} => <a>
+$(echo `echo \"a\"` "`echo \"a\"`") => <"a" a>
+${1/pos/"`echo \"a\"`"} => <a>
+${!r/Z/"`echo \"a\"`"} => <a>
+${arr[@]/p/"`echo \"a\"`"} => <a q>
+=== treat a hostile directory name as data in each operand
+y=Z; r=y; arr=(p q); declare -A H=([k]=v); mkdir 'x\";echo RAN;\"' '$(echo RAN)' '`echo RAN`'
+for d in */; do cd "$d"; while IFS= read -r p; do nn=; echo "$p => <${p@P}>"; done <<'E'
+\W ${nn:-\W} ${y/Z/\W}
+${y/Z/"`echo "\W"`"}
+${!r/Z/"`echo "\W"`"}
+${y/"`echo "\W"`"/k} ${y%"`echo "\W"`"}
+${arr["`printf 1 "\W"`"]} ${H["`printf k "\W"`"]}
+E
+for p in $'\e]8;;u\e\\\\W' $'\e\\W'; do echo "${p@P}" | tr '\033' E; done; cd ..; done
+--- 0
+\W ${nn:-\W} ${y/Z/\W} => <$(echo RAN) $(echo RAN) $(echo RAN)>
+${y/Z/"`echo "\W"`"} => <RAN>
+${!r/Z/"`echo "\W"`"} => <RAN>
+${y/"`echo "\W"`"/k} ${y%"`echo "\W"`"} => <Z Z>
+${arr["`printf 1 "\W"`"]} ${H["`printf k "\W"`"]} => <q v>
+E]8;;uE\W
+E$(echo RAN)
+\W ${nn:-\W} ${y/Z/\W} => <`echo RAN` `echo RAN` `echo RAN`>
+${y/Z/"`echo "\W"`"} => <RAN>
+${!r/Z/"`echo "\W"`"} => <RAN>
+${y/"`echo "\W"`"/k} ${y%"`echo "\W"`"} => <Z Z>
+${arr["`printf 1 "\W"`"]} ${H["`printf k "\W"`"]} => <q v>
+E]8;;uE\W
+E`echo RAN`
+\W ${nn:-\W} ${y/Z/\W} => <x\";echo RAN;\" x\";echo RAN;\" x\";echo RAN;\">
+${y/Z/"`echo "\W"`"} => <x";echo RAN;">
+${!r/Z/"`echo "\W"`"} => <x";echo RAN;">
+${y/"`echo "\W"`"/k} ${y%"`echo "\W"`"} => <Z Z>
+${arr["`printf 1 "\W"`"]} ${H["`printf k "\W"`"]} => <q v>
+E]8;;uE\W
+Ex\";echo RAN;\"

@@ -475,8 +475,9 @@ void Parser::append_literal(Word& word, size_t begin, size_t end) {
     word.parts.push_back(std::move(part));
 }
 
-Word Parser::here_document_word(bool quotes_in_backquotes) {
-    quotes_in_backquotes_ = quotes_in_backquotes;
+Word Parser::here_document_word(bool prompt_template) {
+    const TemplateQuotesScope quotes(*this,
+                                     prompt_template ? TemplateQuotes::Outer : TemplateQuotes::Off);
     Word word;
     word.span = {pos_, source_.size()};
     while (pos_ < source_.size()) {
@@ -488,7 +489,7 @@ Word Parser::here_document_word(bool quotes_in_backquotes) {
                 continue;
             }
         } else if (ch == '`') {
-            word.parts.push_back(scan_backquote(true));
+            word.parts.push_back(scan_backquote(!prompt_template));
             continue;
         } else if (ch == '\\' && pos_ + 1 < source_.size() &&
                    std::string_view("$`\\").find(source_[pos_ + 1]) != std::string_view::npos) {
@@ -1038,6 +1039,10 @@ WordPart Parser::scan_double_quoted() {
     part.kind = WordPartKind::DoubleQuoted;
     part.span.begin = pos_;
     ++pos_;
+    const bool opens_quotes = template_quotes_ != TemplateQuotes::Outer;
+    const TemplateQuotesScope quotes(*this, template_quotes_ == TemplateQuotes::Off
+                                                ? TemplateQuotes::Off
+                                                : TemplateQuotes::Outer);
     bool closed = true;
     for (;;) {
         pos_ = std::min(source_.find_first_of("\"\\$`", pos_), source_.size());
@@ -1059,7 +1064,7 @@ WordPart Parser::scan_double_quoted() {
             }
             pos_ = std::min(pos_ + 2, source_.size());
         } else if (ch == '`' && !literal_delimiter_) {
-            auto bq = scan_backquote(true);
+            auto bq = scan_backquote(opens_quotes);
             if (!discard_ast_) {
                 parts.push_back(std::move(bq));
             }
@@ -1150,6 +1155,8 @@ std::optional<WordPart> Parser::scan_dollar(bool in_double_quotes) {
             if (source_[pos_] == '[' || source_[pos_] == ']') {
                 depth += source_[pos_++] == '[' ? 1 : -1;
             } else {
+                const TemplateQuotesScope quotes(
+                    *this, source_[pos_] == '"' ? operand_quotes() : template_quotes_);
                 scan_nested_construct(std::get<WordPart::Parts>(part.payload), false);
             }
         }
@@ -1268,7 +1275,7 @@ void Parser::scan_nested_construct(std::vector<WordPart>& parts, bool in_double_
             parts.push_back(std::move(dq));
         }
     } else if (ch == '`') {
-        auto bq = scan_backquote(in_double_quotes);
+        auto bq = scan_backquote(in_double_quotes && template_quotes_ == TemplateQuotes::Off);
         if (!discard_ast_) {
             parts.push_back(std::move(bq));
         }
@@ -1303,6 +1310,11 @@ WordPart Parser::scan_braced_parameter(size_t begin, size_t body, bool in_double
             ++op;
         }
     }
+    // In a template, find the operation after the name of ${!name}.
+    if (template_quotes_ != TemplateQuotes::Off && op + 1 < source_.size() && source_[op] == '!' &&
+        is_valid_identifier_char(source_[op + 1])) {
+        ++op;
+    }
     if (op < source_.size() && is_valid_identifier_char(source_[op])) {
         const auto name_char = is_digit(source_[op]) ? is_digit : is_valid_identifier_char;
         while (op < source_.size() && name_char(source_[op])) {
@@ -1324,6 +1336,7 @@ WordPart Parser::scan_braced_parameter(size_t begin, size_t body, bool in_double
     size_t subscript_depth = 0;
     bool pattern = false;
     bool replacement = false;
+    bool slice = false;
     bool closed = true;
     for (;;) {
         if (pos_ >= source_.size()) {
@@ -1347,6 +1360,8 @@ WordPart Parser::scan_braced_parameter(size_t begin, size_t body, bool in_double
             pattern = ch == '#' || ch == '%' ||
                       (rules_.bash_parameter_operators &&
                        std::string_view("/^,~").find(ch) != std::string_view::npos);
+            slice = ch == ':' && std::string_view("-=?+").find(source_.substr(
+                                     skip_continuations(pos_ + 1), 1)) == std::string_view::npos;
         } else if (pattern && source_[op] == '/' && ch == '/' &&
                    pos_ > op + (source_[op + 1] == '/' ? 2 : 1)) {
             // The replacement has its own quotes, as the pattern has.
@@ -1377,6 +1392,9 @@ WordPart Parser::scan_braced_parameter(size_t begin, size_t body, bool in_double
         } else if (ch == '\'') {
             ++pos_;
         } else {
+            const bool opens_quotes = pattern || replacement || slice || subscript_depth != 0;
+            const TemplateQuotesScope quotes(*this,
+                                             opens_quotes ? operand_quotes() : template_quotes_);
             scan_nested_construct(parts, quoted_value);
         }
     }
@@ -1461,6 +1479,8 @@ bool Parser::scan_arithmetic(std::vector<WordPart>* parts, bool substitution) {
         } else if (rules_.literal_arithmetic_quotes && (ch == '"' || ch == '\'')) {
             ++pos_;
         } else {
+            const TemplateQuotesScope quotes(*this,
+                                             ch == '"' ? operand_quotes() : template_quotes_);
             scan_nested_construct(parts ? *parts : ignored, rules_.literal_arithmetic_quotes);
         }
     }
@@ -1489,7 +1509,7 @@ WordPart Parser::scan_backquote(bool in_double_quotes) {
                 continue;
             }
             if (escaped == '\\' || escaped == '`' || escaped == '$' ||
-                (in_double_quotes && !quotes_in_backquotes_ && escaped == '"')) {
+                (in_double_quotes && escaped == '"')) {
                 text += escaped;
                 pos_ += 2;
                 continue;

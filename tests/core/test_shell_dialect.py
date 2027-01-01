@@ -11611,6 +11611,12 @@ g'''
             output = run(cjsh, ["--no-config", *flags], "a=(1); p='$(echo ran >&2)0'; " + script)[2]
             check(f"prompt transformation in a value {flags} {index}",
                   [line for line in output.splitlines() if line == "ran"], [])
+    # Bash runs the name here, because the decoded backslash removes its quotes.
+    for flags in ((), bash):
+        native("backslash before a directory name",
+               r"""d='$(echo ran)'; mkdir "$d"; cd "$d"; for p in '\\\W' '\134\W' 'a\\\\\W' '"\\\W"'; do echo "${p@P}"; done;"""
+               r""" mkdir ok; cd ok; p='\\\W'; echo "${p@P}" """,
+               "\\$(echo ran)\n\\$(echo ran)\na\\$(echo ran)\n\"\\$(echo ran)\"\n\\ok\n", flags=flags)
     native("prompt transformation in a trap", "p='$(echo ran)'; trap 'echo \"${p@P}\"' USR1; kill -USR1 $$",
            "ran\n")
     native("secure prompt transformation", "x=1; p='$x $(echo ran)'; echo \"${p@P}\"", "$x $(echo ran)\n",

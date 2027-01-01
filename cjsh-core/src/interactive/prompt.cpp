@@ -121,17 +121,22 @@ enum class PromptContext : uint8_t {
     Template,
 };
 
-// Quote text from outside the prompt, so that a later expansion gives the same text.
-std::string quote_template_data(const std::string& text) {
-    std::string result;
-    result.reserve(text.size());
+// Append text from outside the prompt, so that a later expansion gives the same text.
+void append_template_data(std::string& result, const std::string& text) {
+    constexpr std::string_view special = "$`\"\\";
+    if (!text.empty() && special.find(text.front()) != std::string_view::npos) {
+        // A decoded backslash before the text would quote the first backslash that protects it.
+        // Bash does not quote that backslash, so \\\W can run a directory name there.
+        const size_t last = result.find_last_not_of('\\');
+        const size_t count = result.size() - (last == std::string::npos ? 0 : last + 1);
+        result.append(count % 2, '\\');
+    }
     for (const char ch : text) {
-        if (std::string_view("$`\"\\").find(ch) != std::string_view::npos) {
+        if (special.find(ch) != std::string_view::npos) {
             result.push_back('\\');
         }
         result.push_back(ch);
     }
-    return result;
 }
 
 struct GitDirInfo {
@@ -1088,7 +1093,11 @@ std::string expand_prompt_string(
             append_outside(caret_notation(value, false));
         } else if (transform) {
             const std::string text = caret_notation(value, false);
-            result += as_template ? quote_template_data(text) : text;
+            if (as_template) {
+                append_template_data(result, text);
+            } else {
+                result += text;
+            }
         } else {
             result += literal_prompt_text(value);
         }
@@ -1120,7 +1129,8 @@ std::string expand_prompt_string(
         // Preserve the String Terminator used by raw OSC sequences (ESC + '\\').
         // External prompt renderers such as Oh My Posh emit OSC 8 hyperlinks in
         // this form; interpreting the backslash as a PS1 escape corrupts them.
-        if (i > 0 && templ[i - 1] == '\033') {
+        // Bash decodes the backslash in ${name@P}, so its data gets the correct quotes.
+        if (!transform && i > 0 && templ[i - 1] == '\033') {
             result.push_back(ch);
             continue;
         }
@@ -1145,7 +1155,11 @@ std::string expand_prompt_string(
                     if (closing != std::string::npos) {
                         std::string fmt = templ.substr(i + 2, closing - (i + 2));
                         const std::string time = format_time(fmt.c_str());
-                        result += as_template ? quote_template_data(time) : time;
+                        if (as_template) {
+                            append_template_data(result, time);
+                        } else {
+                            result += time;
+                        }
                         i = closing;
                         break;
                     }
@@ -1218,7 +1232,7 @@ std::string expand_prompt_string(
                     if (trace) {
                         append_outside(std::move(git_text));
                     } else {
-                        result += quote_template_data(git_text);
+                        append_template_data(result, git_text);
                     }
                 } else {
                     append_git_segment(result, context);

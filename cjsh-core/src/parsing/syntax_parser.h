@@ -205,9 +205,8 @@ class Parser {
     std::optional<List> next_complete_command();
 
     // Read one unquoted here-document body after joining its continued lines.
-    // With QUOTES_IN_BACKQUOTES, a backslash before a double quote stays in each backquote
-    // command of the word and of its parameter operands.
-    Word here_document_word(bool quotes_in_backquotes = false);
+    // With PROMPT_TEMPLATE, backquotes follow the quote rules of TemplateQuotes.
+    Word here_document_word(bool prompt_template = false);
 
     // Read the whole source as words that DELIMITERS separate. Quotes, escapes, and
     // expansions keep their meaning. Every other character is literal.
@@ -396,9 +395,39 @@ class Parser {
     bool reserved_ok_ = false;  // in that body, a reserved word can be the next token
     bool function_body_group_ = false;
     bool open_group_ = false;
-    bool quotes_in_backquotes_ = false;  // see here_document_word
-    bool too_deep_ = false;              // the input passed the nesting limit
-    bool open_here_document_ = false;    // a here-document body ended at the end of the source
+    // The text that ${name@P} expands is quoted, but it has no opening quote. A backquote
+    // command removes the backslash of \" only inside double quotes that open in the text.
+    // Double quotes open in a pattern, a replacement, a subscript, a slice, or arithmetic.
+    // In another operand, such as the word of ${name:-word}, they stay inside the outer quotes.
+    enum class TemplateQuotes : std::uint8_t {
+        Off,     // the text is not a template
+        Outer,   // a double quote does not open quotes
+        Operand  // a double quote opens quotes
+    };
+    TemplateQuotes template_quotes_ = TemplateQuotes::Off;
+    class TemplateQuotesScope {
+       public:
+        TemplateQuotesScope(Parser& parser, TemplateQuotes quotes)
+            : quotes_(parser.template_quotes_),
+              saved_(std::exchange(parser.template_quotes_, quotes)) {
+        }
+        ~TemplateQuotesScope() {
+            quotes_ = saved_;
+        }
+        TemplateQuotesScope(const TemplateQuotesScope&) = delete;
+        TemplateQuotesScope& operator=(const TemplateQuotesScope&) = delete;
+
+       private:
+        TemplateQuotes& quotes_;
+        TemplateQuotes saved_;
+    };
+    // The state inside an operand where a double quote opens quotes.
+    TemplateQuotes operand_quotes() const {
+        return template_quotes_ == TemplateQuotes::Off ? TemplateQuotes::Off
+                                                       : TemplateQuotes::Operand;
+    }
+    bool too_deep_ = false;            // the input passed the nesting limit
+    bool open_here_document_ = false;  // a here-document body ended at the end of the source
     InterruptCheck interrupted_;
     size_t pos_ = 0;
     size_t depth_ = 0;
