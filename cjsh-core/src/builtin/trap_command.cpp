@@ -712,7 +712,8 @@ void trap_manager_execute_return_trap(int status, bool from_source, size_t finis
         return;
     }
     auto it = state.traps.find(-4);
-    if (it == state.traps.end() || state.shell == nullptr) {
+    if (it == state.traps.end() || state.shell == nullptr ||
+        state.shell->get_interpreter()->input_abandoned()) {
         return;
     }
     const size_t active_line = ActiveLineScope::current_line();

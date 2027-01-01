@@ -542,6 +542,8 @@ for i in 1 2; do exit 1 2; echo no; done; echo no~1 0 main none
 set -e; exit 1 2; echo no~1 0 main none
 trap "exit 1 2; echo no" USR1; kill -USR1 $$; echo no~1 0 main none
 trap "echo no" ERR; exit 1 2~1 0 main none
+f() { trap "echo no" RETURN; exit 1 2; }; f~1 0 main none
+trap "echo no" RETURN; . ./too-many~1 0 main none
 (exit 1 2; echo no); echo "sub $?"~sub 1,next 0,0 0 main none~sub 1,next 0,0 0 main none
 v=$(exit 1 2; echo no); echo "<$v> $?"~<> 1,next 0,0 0 main none~<> 1,next 0,0 0 main none
 trap "echo trap; exit 1 2; echo no" EXIT; (exit 5)~next 5,trap~next 5,trap

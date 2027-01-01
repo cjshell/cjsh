@@ -301,6 +301,9 @@ class ShellScriptInterpreter {
     int abandon_input();
     // Make commands run again after abandon_input. Return false if it did not stop them.
     bool resume_input();
+    bool input_abandoned() const {
+        return input_abandoned_;
+    }
     void clear_input_stop() {
         input_stop_depth = 0;
     }
