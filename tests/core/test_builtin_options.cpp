@@ -5,7 +5,7 @@
 
   MIT License
 
-  Copyright (c) 2026 Caden Finley
+  Copyright (c) 2027 Caden Finley
 
   Permission is hereby granted, free of charge, to any person obtaining a copy
   of this software and associated documentation files (the "Software"), to deal
@@ -37,11 +37,12 @@
 #include <vector>
 
 #include "alias_abbr_commands.h"
+#include "builtin.h"
 #include "builtin_option_parser.h"
 #include "command_command.h"
+#include "dialect/modules/zsh/zsh_dialect.h"
 #include "directory_stack_commands.h"
 #include "eval_command.h"
-#include "loop_control_commands.h"
 #include "readonly_command.h"
 #include "runtime_commands.h"
 #include "shell.h"
@@ -98,7 +99,12 @@ static void test_null_shell_builtin_guards(test_support::Counts& counts) {
     };
     check("break", [] {
         config::set_shell_dialect(config::ShellDialect::Zsh);
-        return break_command({"break", "level+1"});
+        Built_ins builtins;
+        return zsh_loop_command(builtins, {"break", "level+1"});
+    });
+    check("source", [] {
+        config::set_shell_dialect(config::ShellDialect::Zsh);
+        return source_command({"source", "file"});
     });
     check("command", [] { return command_command({"command", "echo"}, nullptr); });
     check("eval", [] { return eval_command({"eval", "echo"}, nullptr); });

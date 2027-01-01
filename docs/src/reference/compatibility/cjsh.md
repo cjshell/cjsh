@@ -5,7 +5,7 @@
 
   MIT License
 
-  Copyright (c) 2026 Caden Finley
+  Copyright (c) 2027 Caden Finley
 
   Permission is hereby granted, free of charge, to any person obtaining a copy
   of this software and associated documentation files (the "Software"), to deal
@@ -123,6 +123,8 @@ An indexed array subscript is an arithmetic expression. An associative array sub
 A key can contain spaces, a tilde prefix, quoted text, and the value of a parameter.
 `read`, `printf -v`, `unset`, `test -v`, `${!name}`, and namerefs accept a subscript that comes from a value.
 Such a subscript can use parameters and arithmetic. For safety, it cannot run a command, although Bash allows it.
+If a subscript expands itself until the shell approaches its stack limit, the shell reports a recursion error.
+The next line can read status 1. The recursion check uses the new stack limit after a successful `ulimit -s` change.
 
 The integer, lowercase, and uppercase attributes apply to each assignment.
 Examples are `read`, `printf -v`, `getopts`, and the variable of a `for` or `select` loop.
@@ -419,9 +421,20 @@ In the native and Bash dialects, `declare -gx NAME=value` sets and exports a glo
 scalar. Use `declare -gx NAME` to export the global without changing its value or
 `declare -g +x NAME` to remove its export. Both leave local variables unchanged.
 `declare -g` also ignores a local nameref with the same name, and follows a global nameref.
+A declaration without `-n` or `+n` changes the target of a nameref, including its attributes, unless it creates a new local
+variable. For example, after `declare -n REF=NAME`, `declare -gix REF` makes the global `NAME` an exported integer.
+`declare -g` uses only the readonly attribute of the global. `declare -gr` does not make a local variable of the same name readonly.
 A prefix assignment such as `NAME=value function` is also local to the function.
 `declare -g` changes the global behind it, and the function keeps the prefix value.
+`export -n` or `declare +x` in the function removes only the export of the prefix value. A child process then sees the exported value from before the prefix.
 When the function returns, the old variable returns with its own type, export and readonly attributes.
+The prefix variable does not have the attributes of the variable that it hides, such as the integer attribute.
+`local NAME` takes the place of the prefix variable. The new local gets the value of a prefix of the function or of a caller, and `unset` removes both variables.
+In native and `bash` modes, a local can hide a readonly local of a caller, but not a readonly global. `local -I` also inherits the readonly attribute.
+`export` and `readonly` keep the value of their own prefix. In `NAME=value command eval "export NAME"`, the variable ends with `eval`. A local that `eval` declares behind such a prefix also ends.
+`declare -x` or `declare -r` outside a function keeps the variable after `eval`, as in Bash 5.3.
+If an array is local, `NAME=value declare NAME` does not change it. Bash replaces the array with the prefix value.
+If `printf -v`, `let`, `getopts` or `wait -p` writes to a variable of its own prefix, the old variable also gets the result.
 An element such as `declare -g 'NAME[1]=value'` follows the same rule. Bash 5.2 changes the visible variable instead.
 A bare `local NAME` hides the global from the function, but child processes still
 see the nearest exported value. An exported local with an assigned value, even

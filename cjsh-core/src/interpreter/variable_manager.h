@@ -5,7 +5,7 @@
 
   MIT License
 
-  Copyright (c) 2026 Caden Finley
+  Copyright (c) 2027 Caden Finley
 
   Permission is hereby granted, free of charge, to any person obtaining a copy
   of this software and associated documentation files (the "Software"), to deal
@@ -194,12 +194,37 @@ class VariableManager {
         std::optional<std::optional<std::string>> scalar;
         std::optional<IndexedArray> indexed;
         std::optional<AssociativeArray> associative;
+        std::optional<std::uint16_t> attributes;
+        std::optional<DisplayState> display;
+        bool exported = false;
     };
-    // Take the hiding bindings out, so that a command can see its prefix assignment.
-    std::vector<HidingBinding> take_hiding_bindings(const std::string& name);
+    // Take the hiding bindings out, so that a command can see its prefix assignment. With
+    // ATTRIBUTES, also take the attributes, because a prefix variable has none of its own.
+    std::vector<HidingBinding> take_hiding_bindings(const std::string& name, bool attributes);
+    // The attributes of the variable that a prefix assignment hides.
+    std::uint16_t attributes_behind(const std::string& name,
+                                    const std::vector<HidingBinding>& bindings) const;
     void restore_hiding_bindings(const std::string& name, std::vector<HidingBinding> bindings);
     // Remove the global array that a command gave to a temporary scalar.
     void discard_global_arrays(const std::string& name);
+    // Take out the array that a command gave to a prefix variable.
+    std::vector<HidingBinding> take_global_array(const std::string& name);
+    // Remove the attributes that a command gave to a prefix variable, and return them.
+    std::uint16_t take_global_attributes(const std::string& name);
+    // Give the visible variable more attributes.
+    void add_attributes(const std::string& name, std::uint16_t attributes);
+    bool has_binding_in_frame(const std::string& name, size_t frame) const;
+    // The function scope that owns the visible local NAME. The global has no frame.
+    std::optional<size_t> local_frame(const std::string& name) const;
+    void mark_local_as_exported(const std::string& name, size_t frame);
+    // Remove a local that the end of a command ends, such as a local in A=1 eval "local A". The
+    // caller restores the process environment. EXPORTED is the export attribute of the local that
+    // returns.
+    void discard_local(const std::string& name, size_t frame, bool exported);
+    // Give the process environment the value of an exported local.
+    void refresh_local_export(const std::string& name, size_t frame);
+    // The text of a scalar variable. An array or a variable without a value has none.
+    std::optional<std::string> local_scalar(const std::string& name, size_t frame) const;
     TempScalarSnapshot bind_temporary_scalar(const std::string& name, const std::string& value,
                                              bool mirror_export = true);
     void restore_temporary_scalar(const TempScalarSnapshot& snapshot);
@@ -272,6 +297,8 @@ class VariableManager {
                                          const std::vector<HidingBinding>& bindings);
     void hide_bare_locals(const std::string& name, const std::vector<size_t>& frames);
     static bool global_exported(const std::string& name);
+    // Give a new environment value to a global, also where locals save it.
+    void update_global_export(const std::string& name, const std::string* value);
     void sync_computed_export(const std::string& name);
     static void swap_dialect_binding(const std::string& name, DialectBinding& binding,
                                      bool restore_caller = false);
@@ -306,9 +333,54 @@ class VariableManager {
     // Mark a variable readonly. A local variable stays readonly until its function scope ends.
     void mark_readonly(const std::string& name);
     void shadow_readonly(const std::string& name);
+    // True if a new local NAME hides the readonly local of a caller. It cannot hide a readonly
+    // global. POSIX mode and Zsh have other rules.
+    bool hides_caller_readonly(const std::string& name) const;
+    // True if each new local gets the value and the attributes of the variable that it hides.
+    static bool inherits_locals();
+    // Removes the readonly attribute of the variable of a caller while a declaration creates the
+    // local that hides it. If the declaration fails first, the attribute returns.
+    class CallerReadonly {
+       public:
+        CallerReadonly(VariableManager& variables, std::string name);
+        ~CallerReadonly();
+        CallerReadonly(const CallerReadonly&) = delete;
+        CallerReadonly& operator=(const CallerReadonly&) = delete;
+        bool hidden() const {
+            return hidden_;
+        }
+
+       private:
+        VariableManager& variables_;
+        std::string name_;
+        bool hidden_;
+    };
+    // Make the global variable readonly. If a local hides it, the attribute applies when the oldest
+    // local ends.
+    void set_global_readonly(const std::string& name);
+    // Remove the readonly attribute of a global that a local hides. Return false if it has none.
+    bool take_hidden_readonly(const std::string& name);
+    // Applies the readonly attribute of the global variable while declare -g changes it. A local of
+    // the same name keeps its own attribute.
+    class GlobalReadonly {
+       public:
+        GlobalReadonly(VariableManager& variables, const std::string& name);
+        ~GlobalReadonly();
+        GlobalReadonly(const GlobalReadonly&) = delete;
+        GlobalReadonly& operator=(const GlobalReadonly&) = delete;
+
+       private:
+        VariableManager& variables_;
+        const std::string name_;
+        bool hidden_ = false;
+        bool visible_ = false;
+    };
     void change_scalar_type(const std::string& name);
     // the variable that a write to target changes, after nameref resolution.
     std::string write_target_name(const std::string& target, bool global = false) const;
+    // The variable or element that a declaration changes. It follows a nameref only if it does not
+    // make a new local that hides the nameref. With GLOBAL, only global namerefs apply.
+    std::string declaration_target(const std::string& target, bool global) const;
     bool writable(const std::string& name, const char* command_name = "assignment") const;
     // Give an existing name reference a new target, as a for loop does with its variable.
     bool retarget_nameref(const std::string& name, const std::string& target);
@@ -442,7 +514,6 @@ class VariableManager {
                                    bool format = true) const;
     static std::string apply_case(std::string text, std::uint16_t attrs);
     void export_local_value(const std::string& name, size_t frame, const std::string& value) const;
-    void update_global_export(const std::string& name, const std::string* value);
     VariableLookup lookup_global_scalar(const std::string& name, bool include_value) const;
     ArrayLookup lookup_array_join(const std::string& reference) const;
 
@@ -479,7 +550,16 @@ class VariableManager {
     DisplayMap global_display;
     std::unordered_set<std::string> global_declared_unset;
     std::vector<std::vector<std::string>> local_readonly_stack;
-    std::vector<std::pair<size_t, std::string>> hidden_readonly_;
+    struct HiddenReadonly {
+        // The function depth of the local that hides the variable.
+        size_t depth;
+        std::string name;
+        // The hidden variable is a local of a caller, not the global.
+        bool local;
+    };
+    std::vector<HiddenReadonly> hidden_readonly_;
+    // The local in FRAME ended, so a readonly local of a caller is visible again.
+    void show_caller_readonly(const std::string& name, size_t frame);
     mutable size_t lookup_depth_ = 0;
     // The namerefs whose subscript the shell expands now.
     mutable std::unordered_set<std::string> expanding_namerefs_;
@@ -584,7 +664,6 @@ class VariableManager {
     // A new local variable is exported when the variable that it hides is exported.
     void inherit_export(const std::string& name);
     void save_local_getopts_pos(const std::string& name);
-    void mark_local_as_exported(const std::string& name, size_t frame);
     bool is_exported_local(const std::string& name, size_t frame) const;
     void record_array_write(const std::string& name, size_t frame);
     void unexport_local(const std::string& name, size_t frame);

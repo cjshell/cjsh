@@ -5,7 +5,7 @@
 
   MIT License
 
-  Copyright (c) 2026 Caden Finley
+  Copyright (c) 2027 Caden Finley
 
   Permission is hereby granted, free of charge, to any person obtaining a copy
   of this software and associated documentation files (the "Software"), to deal
@@ -119,7 +119,6 @@ struct DialectPolicy {
         bool unset_functions_by_default = false;
         bool unset_status_zero = false;
         bool verbose_eval = false;
-        bool whence_options = false;
     } builtin;
 
     struct Variables {

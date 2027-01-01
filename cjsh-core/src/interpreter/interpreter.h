@@ -5,7 +5,7 @@
 
   MIT License
 
-  Copyright (c) 2026 Caden Finley
+  Copyright (c) 2027 Caden Finley
 
   Permission is hereby granted, free of charge, to any person obtaining a copy
   of this software and associated documentation files (the "Software"), to deal
@@ -208,6 +208,7 @@ class ShellScriptInterpreter {
     // Evaluate the subscript of an indexed array. Errors throw SubscriptError.
     long long evaluate_subscript(std::string_view expr);
     long long evaluate_value_subscript(std::string_view expr);
+    static void check_subscript_recursion(std::string_view expr);
     config::SubscriptRange subscript_range(std::string_view expr, long long size,
                                            std::string_view target = {},
                                            std::optional<std::string_view> scalar = std::nullopt);
@@ -580,6 +581,7 @@ class ShellScriptInterpreter {
     const char* expanded_alias_source = nullptr;
     size_t eval_execution_depth = 0;
     size_t sourced_file_depth = 0;
+    size_t try_input_depth_ = 0;  // the eval and source levels that enclose a try list
     pid_t input_pid_ = 0;
     bool input_from_file_ = false;
     size_t input_line_ = 0;

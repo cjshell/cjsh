@@ -5,7 +5,7 @@
 
   MIT License
 
-  Copyright (c) 2026 Caden Finley
+  Copyright (c) 2027 Caden Finley
 
   Permission is hereby granted, free of charge, to any person obtaining a copy
   of this software and associated documentation files (the "Software"), to deal
@@ -40,6 +40,8 @@
 
 namespace cjsh_env {
 
+const TemporaryEnvAssignmentScope::Backup* TemporaryEnvAssignmentScope::shown_global_ = nullptr;
+
 TemporaryEnvAssignmentScope::HiddenGlobal::HiddenGlobal(const std::string& name) {
     // The oldest prefix holds the global. Newer prefixes hold the values of older ones.
     for (auto* scope = active_; scope != nullptr; scope = scope->outer_) {
@@ -63,12 +65,21 @@ TemporaryEnvAssignmentScope::HiddenGlobal::HiddenGlobal(const std::string& name)
     }
     auto& variables = scope_->shell_->get_interpreter()->get_variable_manager();
     auto& global = backup_->global.emplace(variables.copy_global_declaration(name));
+    if (backup_->owns_attributes) {
+        global.attributes.reset();
+        global.display.reset();
+    }
     global.scalar = backup_->shell_value;
     global.exported = backup_->exported;
+    global.declared_readonly = variables.take_hidden_readonly(name);
     auto& hiding = backup_->hiding;
     if (!hiding.empty() && hiding.back().is_global()) {
         global.indexed = std::move(hiding.back().indexed);
         global.associative = std::move(hiding.back().associative);
+        if (backup_->owns_attributes) {
+            global.attributes = hiding.back().attributes;
+            global.display = hiding.back().display;
+        }
         hiding.pop_back();
     }
 }
@@ -106,6 +117,7 @@ void TemporaryEnvAssignmentScope::HiddenGlobal::exchange() {
     const std::string& name = backup_->name;
     auto& binding = *backup_->global;
     shown_ = !shown_;
+    shown_global_ = backup_;
     if (shown_) {
         saved_exports_ = variables.take_saved_exports(name, scope_->depth_, scope_->saved_exports_);
         variables.restore_saved_exports(name, std::move(backup_->outer_exports));
@@ -132,6 +144,12 @@ void TemporaryEnvAssignmentScope::HiddenGlobal::exchange() {
     const bool readonly =
         std::exchange(binding.declared_readonly, readonly_manager_is_declared(name));
     readonly ? readonly_manager_set(name) : readonly_manager_clear(name);
+    if (!shown_) {
+        shown_global_ = nullptr;
+        if (backup_->unexported) {
+            show_new_export();
+        }
+    }
     if (name == "PATH") {
         cjsh_filesystem::reset_path_hash();
     }

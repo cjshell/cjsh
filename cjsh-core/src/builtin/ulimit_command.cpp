@@ -5,7 +5,7 @@
 
   MIT License
 
-  Copyright (c) 2026 Caden Finley
+  Copyright (c) 2027 Caden Finley
 
   Permission is hereby granted, free of charge, to any person obtaining a copy
   of this software and associated documentation files (the "Software"), to deal
@@ -32,6 +32,7 @@
 #include "builtin_option_parser.h"
 #include "error_out.h"
 #include "shell_dialect.h"
+#include "shell_env.h"
 #include "string_utils.h"
 
 #include <sys/resource.h>
@@ -380,7 +381,9 @@ bool set_limit(const OptionDescriptor& entry, bool hard_flag, bool soft_flag, rl
         print_error({ErrorType::RUNTIME_ERROR, "ulimit", message, {}});
         return false;
     }
-
+    if (entry.resource == RLIMIT_STACK) {
+        cjsh_env::refresh_stack_budget();
+    }
     return true;
 }
 

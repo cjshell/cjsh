@@ -5,7 +5,7 @@
 
   MIT License
 
-  Copyright (c) 2026 Caden Finley
+  Copyright (c) 2027 Caden Finley
 
   Permission is hereby granted, free of charge, to any person obtaining a copy
   of this software and associated documentation files (the "Software"), to deal
@@ -118,22 +118,14 @@ std::optional<std::set<char>> lookup_flags(const std::vector<std::string>& args,
 }  // namespace
 
 int type_command(const std::vector<std::string>& args, Shell* shell) {
-    const bool whence = args.front() == "whence";
-    const bool zsh = config::dialect_policy().builtin.whence_options;
-
-    if (!whence && !zsh &&
-        builtin_handle_help(args, {"Usage: type [-afptP] NAME [NAME ...]",
+    if (builtin_handle_help(args, {"Usage: type [-afptP] NAME [NAME ...]",
                                    "Display how the shell resolves each NAME."})) {
         return 0;
     }
-    std::string_view allowed = "afptP";
-    if (zsh) {
-        allowed = whence ? "acfpvw" : args.front() == "which" ? "apw" : "afpw";
-    }
     size_t first = 1;
-    const auto flags = lookup_flags(args, first, args.front().c_str(), allowed);
+    const auto flags = lookup_flags(args, first, "type", "afptP");
     if (!flags) {
-        return zsh ? 1 : 2;
+        return 2;
     }
     return describe_commands(args, shell, first, *flags);
 }
@@ -142,33 +134,19 @@ int describe_commands(const std::vector<std::string>& args, Shell* shell, size_t
                       const std::set<char>& flags) {
     const auto& cmd = args.front();
     const bool command = cmd == "command";
-    const bool whence = cmd == "whence";
-
-    const bool zsh = config::dialect_policy().builtin.whence_options;
-    if (first >= args.size()) {
-        return zsh ? 1 : 0;
-    }
     const auto has = [&](char option) { return flags.count(option) != 0; };
     const bool all = has('a');
-    const bool quiet = has('q');
-    const bool which = cmd == "which" || has('c');
-    const bool terse = command ? !has('V') : whence && !has('v');
+    const bool terse = command && !has('V');
     const bool path_only = !command && (has('P') || has('p'));
-    const bool force_path = has('P') || (zsh && path_only);
+    const bool force_path = has('P');
     const bool default_path = command && has('p');
-    const bool verbose = !terse && (!path_only || zsh);
-    const bool display_body = zsh ? which || has('f') : !config::is_posix_mode();
+    const bool verbose = !terse && !path_only;
     const size_t end = args.size();
     int status = 0;
     bool any_found = false;
     for (size_t i = first; i < end; ++i) {
         const std::string& name = args[i];
         const auto resolution = command_lookup::resolve_command(name, shell);
-        const auto global = shell->dialect_state.global_aliases.find(name);
-        const bool global_alias = zsh && global != shell->dialect_state.global_aliases.end();
-        const auto* suffix = zsh && !global_alias && !resolution.has_alias
-                                 ? shell->dialect_state.suffix_alias(name)
-                                 : nullptr;
         bool found = false;
 
         // Report one kind. The result is true when the search for this name stops.
@@ -178,117 +156,52 @@ int describe_commands(const std::vector<std::string>& args, Shell* shell, size_t
             }
             found = true;
             any_found = true;
-            if (quiet) {
-                return !all;
-            }
             if (has('t')) {
                 std::cout << kind << '\n';
-            } else if (has('w')) {
-                const bool suffix_kind = suffix && std::string_view(kind) == "suffix alias";
-                std::cout << (suffix_kind ? suffix->first : name) << ": " << kind << '\n';
-            } else if (!path_only || zsh) {
+            } else if (!path_only) {
                 describe();
             }
             return !all;
         };
         const auto report_alias = [&] {
-            const char* kind = suffix ? "suffix alias" : global_alias ? "global alias" : "alias";
-            return report(resolution.has_alias || global_alias || suffix, kind, [&] {
-                const auto& key = suffix ? suffix->first : name;
-                const auto& value = suffix         ? suffix->second
-                                    : global_alias ? global->second
-                                                   : resolution.alias_value;
-                if (which) {
-                    std::cout << key
-                              << (suffix         ? ": suffix aliased to "
-                                  : global_alias ? ": globally aliased to "
-                                                 : ": aliased to ")
-                              << value << '\n';
-                } else if (terse && command && suffix) {
-                    std::cout << value << '\n';
-                } else if (terse && command) {
-                    std::cout << (global_alias ? "alias -g " : "alias ");
-                    {
-                        std::cout << name << "="
-                                  << (zsh ? cjsh_env::quote_reusable_value(value)
-                                          : cjsh_env::quote_shell_value(value));
-                    }
-                    std::cout << '\n';
-                } else if (zsh) {
-                    if (!terse) {
-                        std::cout << key << (global_alias || suffix ? " is a " : " is an ") << kind
-                                  << " for ";
-                    }
-                    std::cout << value << '\n';
+            return report(resolution.has_alias, "alias", [&] {
+                if (terse) {
+                    std::cout << "alias " << name << '='
+                              << cjsh_env::quote_shell_value(resolution.alias_value) << '\n';
                 } else {
-                    std::cout << name << " is aliased to `" << value << "'\n";
+                    std::cout << name << " is aliased to `" << resolution.alias_value << "'\n";
                 }
             });
         };
         const auto report_keyword = [&] {
-            const bool declaration =
-                zsh &&
-                (name == "typeset" || name == "export" || name == "readonly" || name == "local" ||
-                 name == "declare" || name == "integer" || name == "float");
-            const bool keyword = resolution.is_keyword;
-            return report(keyword || declaration, zsh ? "reserved" : "keyword", [&] {
-                std::cout << name;
-                if (which) {
-                    std::cout << ": shell reserved word";
-                } else if (!terse) {
-                    std::cout << (zsh ? " is a reserved word" : " is a shell keyword");
-                }
-                std::cout << '\n';
+            return report(resolution.is_keyword, "keyword", [&] {
+                std::cout << name << (terse ? "" : " is a shell keyword") << '\n';
             });
         };
         const auto report_function = [&] {
-            return report(resolution.has_function && (zsh || !has('f')), "function", [&] {
-                auto* interpreter = shell->get_interpreter();
-                if (zsh && !display_body && !terse) {
-                    auto origin = interpreter->function_source(name);
-                    if (origin == interpreter->get_variable_value("0")) {
-                        if (config::execute_command) {
-                            origin = config::shell_dialect_name();
-                        } else if (config::commands_from_stdin) {
-                            origin.clear();
-                        }
-                    }
-                    std::cout << name
-                              << (interpreter->autoload_pending(name)
-                                      ? " is an autoload shell function"
-                                      : " is a shell function");
-                    if (!origin.empty()) {
-                        std::cout << " from " << origin;
-                    }
-                    std::cout << '\n';
-                } else if (terse && !which && !(zsh && display_body)) {
-                    std::cout << name << '\n';
+            return report(resolution.has_function && !has('f'), "function", [&] {
+                std::cout << name << (terse ? "" : " is a function") << '\n';
+                if (terse || config::is_posix_mode()) {
                     return;
-                } else if (!zsh) {
-                    std::cout << name << " is a function\n";
                 }
-                if (display_body) {
-                    if (auto body = interpreter->get_function_definition_text(name)) {
-                        std::cout << *body << '\n';
-                    }
+                if (auto body = shell->get_interpreter()->get_function_definition_text(name)) {
+                    std::cout << *body << '\n';
                 }
             });
         };
         const bool special = config::is_posix_mode() && is_posix_special_builtin(name);
         const auto report_builtin = [&] {
             return report(resolution.is_builtin, "builtin", [&] {
-                std::cout << name;
-                if (which) {
-                    std::cout << ": shell built-in command";
-                } else if (!terse) {
-                    std::cout << (special ? " is a special shell builtin" : " is a shell builtin");
-                }
-                std::cout << '\n';
+                std::cout << name
+                          << (terse     ? ""
+                              : special ? " is a special shell builtin"
+                                        : " is a shell builtin")
+                          << '\n';
             });
         };
 
         if (!force_path) {
-            if (command && !zsh) {
+            if (command) {
                 if (report_alias() || report_function() || report_builtin() || report_keyword()) {
                     continue;
                 }
@@ -307,20 +220,16 @@ int describe_commands(const std::vector<std::string>& args, Shell* shell, size_t
             if (path.empty()) {
                 return;
             }
-            if ((command && !zsh && !config::dialect_policy().builtin.command_any_match)) {
+            if (command && !config::dialect_policy().builtin.command_any_match) {
                 path = cjsh_filesystem::absolute_command_path(path);
             }
-            if (!quiet) {
-                if (has('t')) {
-                    std::cout << "file\n";
-                } else if (has('w')) {
-                    std::cout << name << ": command\n";
-                } else {
-                    if (verbose && !which) {
-                        std::cout << name << " is ";
-                    }
-                    std::cout << path << '\n';
+            if (has('t')) {
+                std::cout << "file\n";
+            } else {
+                if (verbose) {
+                    std::cout << name << " is ";
                 }
+                std::cout << path << '\n';
             }
             found = true;
             any_found = true;
@@ -339,12 +248,8 @@ int describe_commands(const std::vector<std::string>& args, Shell* shell, size_t
                 begin = stop + 1;
             }
         }
-        if (!found && !(zsh && all && any_found)) {
-            if (has('w')) {
-                std::cout << name << ": none\n";
-            } else if (zsh && (verbose || which)) {
-                std::cout << name << " not found\n";
-            } else if (verbose && !quiet && !has('t')) {
+        if (!found) {
+            if (verbose && !has('t')) {
                 print_error({ErrorType::UNKNOWN_ERROR,
                              ErrorSeverity::ERROR,
                              cmd,
@@ -354,16 +259,10 @@ int describe_commands(const std::vector<std::string>& args, Shell* shell, size_t
             status = 1;
         }
     }
-    return (command && config::dialect_policy().builtin.command_any_match && any_found) ||
-                   (zsh && all && terse && any_found)
-               ? 0
-               : status;
+    return command && config::dialect_policy().builtin.command_any_match && any_found ? 0 : status;
 }
 
 int which_command(const std::vector<std::string>& args, Shell* shell) {
-    if (config::dialect_policy().builtin.whence_options) {
-        return type_command(args, shell);
-    }
     if (builtin_handle_help(args,
                             {"Usage: which [-as] NAME [NAME ...]",
                              "Show how commands would be resolved in the current environment."})) {

@@ -5,7 +5,7 @@
 
   MIT License
 
-  Copyright (c) 2026 Caden Finley
+  Copyright (c) 2027 Caden Finley
 
   Permission is hereby granted, free of charge, to any person obtaining a copy
   of this software and associated documentation files (the "Software"), to deal
@@ -32,6 +32,7 @@
 
 #include <algorithm>
 #include <cstddef>
+#include <optional>
 #include <string>
 #include <vector>
 #include "error_out.h"
@@ -182,13 +183,14 @@ int getopts_command(const std::vector<std::string>& args, Shell* shell) {
         !local || (interpreter && interpreter->get_variable_manager().variable_is_set("OPTARG"));
     bool invalid_name = false;
     bool readonly = false;
+    using Prefix = cjsh_env::TemporaryEnvAssignmentScope;
     const auto set_name = [&](const std::string& value) {
         if (!is_valid_identifier(name)) {
             invalid_name = true;
         } else if (!readonly_manager_can_assign(name, "getopts")) {
             readonly = true;
         } else {
-            (void)cjsh_env::set_shell_or_local_variable_value(shell, name, value);
+            (void)Prefix::write_result(shell, name, value);
         }
     };
     const auto set_arg = [&](const std::string& value) {
@@ -199,7 +201,7 @@ int getopts_command(const std::vector<std::string>& args, Shell* shell) {
             readonly = true;
             return;
         }
-        (void)cjsh_env::set_shell_or_local_variable_value(shell, "OPTARG", value);
+        (void)Prefix::write_result(shell, "OPTARG", value);
     };
     const auto clear_arg = [&] {
         if (local) {
@@ -208,12 +210,12 @@ int getopts_command(const std::vector<std::string>& args, Shell* shell) {
             readonly = true;
         } else {
             (void)cjsh_env::unset_shell_or_local_variable_value(shell, "OPTARG");
+            Prefix::record_result("OPTARG", std::nullopt);
         }
     };
     const auto save = [&] {
         if (readonly_manager_can_assign("OPTIND", "getopts")) {
-            (void)cjsh_env::set_shell_or_local_variable_value(shell, "OPTIND",
-                                                              std::to_string(cursor.index));
+            (void)Prefix::write_result(shell, "OPTIND", std::to_string(cursor.index));
         }
         (void)cjsh_env::set_shell_variable_value("GETOPTS_POS", std::to_string(cursor.offset));
     };

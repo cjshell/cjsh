@@ -6,7 +6,7 @@
 #
 # MIT License
 #
-# Copyright (c) 2026 Caden Finley
+# Copyright (c) 2027 Caden Finley
 #
 # Permission is hereby granted, free of charge, to any person obtaining a copy
 # of this software and associated documentation files (the "Software"), to deal
@@ -31,6 +31,7 @@
 import argparse
 import os
 from pathlib import Path
+import resource
 import shlex
 import shutil
 import signal
@@ -11950,6 +11951,40 @@ g'''
             result = run(program, flags, script, source)
             allowed = ((0, "stage\n", ""), (0, "sub:stage\n", ""))
             check(f"Zsh shared pipeline input {program} {source} {result!r}", result in allowed, True)
+
+    # Both ulimit builtins must update the stack budget that the shell recorded at startup.
+    hard = resource.getrlimit(resource.RLIMIT_STACK)[1]
+    limit = 2048 if hard == resource.RLIM_INFINITY else min(2048, hard // 1024)
+    reduce_stack = f"ulimit -S -s {limit} || exit 99\n"
+    for mode in ("posix", "dash"):
+        if mode in configured:
+            script = reduce_stack + "f() { f; }\nf"
+            status, output, errors = run(cjsh, ["--no-config", "--dialect", mode], script)
+            check(f"{mode} function recursion after ulimit -s",
+                  (status, output, errors.endswith("maximum nesting depth exceeded\n")),
+                  (2, "", True))
+
+    for mode in ("cjsh", "bash", "zsh"):
+        cycles = [
+            ("x='a[$x]'", "echo $((x))"),
+            (reduce_stack + "x='a[$x]'", "echo $((x))"),
+            ("x='a[$y]'; y='a[$x]'", "echo $((x))"),
+        ]
+        if mode != "zsh":
+            cycles.extend(("x='a[${x@P}]'", use) for use in (
+                "echo $((x))", 'echo "${!x}"', 'printf -v "$x" 3'))
+            cycles.extend(("x='a[${!x}]'", use) for use in (
+                "echo $((x))", 'echo "${!x}"', 'printf -v "$x" 3', '[[ -v $x ]]'))
+            cycles.extend([
+                ("x='a[${!y}]'; y='a[${!x}]'", "echo $((x))"),
+                ("declare -A m; x='m[${!x}]'", 'echo "${!x}"'),
+            ])
+        for setup, use in cycles:
+            script = f"a=(5 6)\n{setup}\n{use}\n" + 'echo "$?:$((2+3)):${a[*]}"'
+            status, output, errors = run(cjsh, ["--no-config", "--dialect", mode], script)
+            check(f"{mode} recursive subscript {setup} {use}",
+                  (status, output, errors.count("\n"), "expression recursion level exceeded" in errors),
+                  (0, "1:5:5 6\n", 1, True))
 
     native("POSIX wildcard patterns keep dot and dot-dot hidden", "echo hi .*", "hi .*\n",
            flags=("--posix",))

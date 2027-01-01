@@ -5,7 +5,7 @@
 
   MIT License
 
-  Copyright (c) 2026 Caden Finley
+  Copyright (c) 2027 Caden Finley
 
   Permission is hereby granted, free of charge, to any person obtaining a copy
   of this software and associated documentation files (the "Software"), to deal
@@ -1169,7 +1169,7 @@ int printf_command(const std::vector<std::string>& args) {
     if (config::dialect_policy().builtin.truncate_printf_nul) {
         value.resize(std::min(value.find('\0'), value.size()));
     }
-    if (!cjsh_env::set_shell_or_local_variable_value(shell.get(), variable, value)) {
+    if (!cjsh_env::TemporaryEnvAssignmentScope::write_result(shell.get(), variable, value)) {
         print_error(
             {ErrorType::INVALID_ARGUMENT, "printf", variable + ": cannot assign variable", {}});
         return 1;

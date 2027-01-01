@@ -6,7 +6,7 @@
 #
 # MIT License
 #
-# Copyright (c) 2026 Caden Finley
+# Copyright (c) 2027 Caden Finley
 #
 # Permission is hereby granted, free of charge, to any person obtaining a copy
 # of this software and associated documentation files (the "Software"), to deal
@@ -709,6 +709,170 @@ for mode in cjsh bash; do
 done
 check_exit_prefix bash '0 0 unset' 'A=0; A=5 eval "A=8; exit"'
 check_exit_prefix bash '127 8 8' 'A=0; f() { A=8; exec no-such-command; }; A=5 f'
+
+# unset of element 0 of a prefix variable shows the previous variable again, as unset NAME does.
+# The expected output comes from Bash 5.3.20. In the native mode, unset "NAME[0]" keeps a scalar.
+OUTPUT=$("$CJSH_PATH" --no-config --dialect bash -c '
+c() { echo "$? $(declare -p A 2>/dev/null || echo unset) $(/bin/sh -c "echo \${A-unset}")"; }
+f() { unset "A[0]"; c; }
+A=0; A=5 f; c
+export A=0; A=5 f; c
+unset A; A=5 f; c
+A=(7 8); A=5 f; c
+unset A; A=0; g() { A=6 f; c; f; }; A=5 g; c
+h() { local A=3; A=5 f; c; }; h; c
+g() { declare -n r=A; unset "r[0]"; c; }; A=5 g; c
+g() { A=(1 2); unset "A[0]"; c; }; A=5 g; c
+g() { unset "A[1]"; c; }; A=5 g; c
+A=5 eval "unset \"A[0]\"; c"; c
+g() { unset "A[0]"; A=(1 2); }; A=5 g; c
+' 2>/dev/null)
+EXPECTED='0 declare -- A="0" unset
+0 declare -- A="0" unset
+0 declare -x A="0" 0
+0 declare -x A="0" 0
+0 unset unset
+0 unset unset
+0 declare -a A=([0]="7" [1]="8") unset
+0 declare -a A=([0]="7" [1]="8") unset
+0 declare -x A="5" 5
+0 declare -x A="5" 5
+0 declare -- A="0" unset
+0 declare -- A="0" unset
+0 declare -- A="3" unset
+0 declare -- A="3" unset
+0 declare -- A="0" unset
+0 declare -- A="0" unset
+0 declare -- A="0" unset
+0 declare -ax A=([1]="2") unset
+0 declare -- A="0" unset
+1 declare -x A="5" 5
+0 declare -- A="0" unset
+0 declare -- A="0" unset
+0 declare -- A="0" unset
+0 declare -a A=([0]="1" [1]="2") unset'
+if [ "$OUTPUT" = "$EXPECTED" ]; then
+    pass_test "unset of element 0 shows the variable behind a prefix (bash)"
+else
+    fail_test "unset of element 0 behind a prefix (bash, got '$OUTPUT')"
+fi
+OUTPUT=$("$CJSH_PATH" --no-config -c '
+A=0; f() { unset "A[@]"; echo "${A-unset}"; }; A=5 f; g() { unset "A[0]"; echo "$A"; }; A=5 g' 2>/dev/null)
+if [ "$OUTPUT" = "0
+5" ]; then
+    pass_test "unset of all elements shows the variable behind a prefix (cjsh)"
+else
+    fail_test "unset of all elements behind a prefix (cjsh, got '$OUTPUT')"
+fi
+
+# printf -v, let, getopts and wait -p write their results also to the variable behind a prefix.
+# The expected output comes from Bash 5.3.20.
+for mode in cjsh bash; do
+    OUTPUT=$("$CJSH_PATH" --no-config --dialect "$mode" -c '
+c() { echo "$? $(declare -p A 2>/dev/null || echo unset) $(/bin/sh -c "echo \${A-unset}")"; unset A; }
+A=0; A=5 printf -v A x; c
+A=0; A=5 let A+=3 A+=1; c
+A=0; A=5 printf -v "A[1]" x; c
+A=0; A=5 let "A[1]=3"; c
+A=0; i=1; A=5 printf -v "A[i++]" x; echo "$i"; c
+A=5 printf -v A x; c
+A=5 let A=3; c
+export A=0; A=5 printf -v A x; c
+A=(7 8); A=5 printf -v "A[1]" x; c
+A=(7 8); A=5 let A=3; c
+A=0; A=5 getopts a A -a; c
+A=0; OPTIND=1; OPTARG=z; OPTARG=q getopts a: A -a v; echo "$OPTARG"; c
+A=0; A=5 wait -p A; c
+A=0; (exit 3) & A=5 wait -p A "$!"; echo "$?"; [ "$A" = "$!" ] && echo pid; unset A
+A=0; A=5 command printf -v A x; c
+A=0; A=5 printf -v A x >/dev/null; c
+A=0; f() { local A=2; A=5 printf -v A x; echo "$A"; }; f; c
+A=0; f() { A=5 let A=3; echo "$A"; }; A=6 f; c
+A=0; f() { printf -v A x; echo "$A"; }; A=5 f; c
+A=0; A=5 read -r A <<< x; c
+A=0; A=5 let B=A+1; echo "$B"; c
+A=5 printf -v "A[1]" x; c
+A=5 let "A[1]=3" A=7; c
+A=5 let A=7 "A[1]=3"; c
+export A; A=5 printf -v "A[1]" x; c
+declare -i A=0; i=1; A=5 printf -v A "i++"; echo "$i"; c
+declare -ai A=(1 2); i=1; A=5 printf -v "A[1]" "i+=2"; echo "$i"; c
+declare -A A=([k]=v); A=5 let A=3; c
+declare -i A=0; f() { local A=2; A=5 printf -v A x; echo "$A"; A=5 printf -v A 1+1; echo "$A"; }; f; c
+declare -i A=0; f() { local A=2; A=5 getopts ab A -b; echo "$A"; A=5 let A=3+1; echo "$A"; }; OPTIND=1; f; c
+A=0; f() { local -i A=2; i=1; A=5 printf -v A "i++"; echo "$A $i"; }; f; c
+' 2>/dev/null)
+    EXPECTED='0 declare -- A="x" unset
+0 declare -- A="9" unset
+0 declare -a A=([0]="0" [1]="x") unset
+0 declare -a A=([0]="0" [1]="3") unset
+2
+0 declare -a A=([0]="0" [1]="x") unset
+0 declare -- A="x" unset
+0 declare -- A="3" unset
+0 declare -x A="x" x
+0 declare -a A=([0]="7" [1]="x") unset
+0 declare -a A=([0]="3" [1]="8") unset
+0 declare -- A="a" unset
+v
+0 declare -- A="a" unset
+0 unset unset
+3
+pid
+0 declare -- A="x" unset
+0 declare -- A="x" unset
+x
+0 declare -- A="0" unset
+3
+0 declare -- A="0" unset
+x
+0 declare -- A="0" unset
+0 declare -- A="0" unset
+6
+0 declare -- A="0" unset
+0 unset unset
+0 unset unset
+0 declare -a A=([0]="7" [1]="3") unset
+0 declare -ax A=([1]="x") unset
+2
+0 declare -i A="1" unset
+3
+0 declare -ai A=([0]="1" [1]="3") unset
+0 declare -A A=([0]="3" [k]="v" ) unset
+x
+1+1
+0 declare -i A="0" unset
+b
+4
+0 declare -i A="0" unset
+1 2
+0 declare -- A="0" unset'
+    if [ "$OUTPUT" = "$EXPECTED" ]; then
+        pass_test "results of builtins stay after a prefix ($mode)"
+    else
+        fail_test "results of builtins after a prefix ($mode, got '$OUTPUT')"
+    fi
+done
+OUTPUT=$("$CJSH_PATH" --no-config --dialect bash -c 'A=0; A=5 eval "printf -v A x"; echo "$A"')
+if [ "$OUTPUT" = 0 ]; then
+    pass_test "the prefix of eval does not keep the results of its commands (bash)"
+else
+    fail_test "results in a prefixed eval (bash, got '$OUTPUT')"
+fi
+# Bash 5.3.20 replaces the old associative array with an indexed array here. cjsh keeps its data.
+OUTPUT=$("$CJSH_PATH" --no-config -c 'declare -A A=([k]=v); A=5 printf -v "A[k]" x; declare -p A')
+if [ "$OUTPUT" = 'declare -A A=([k]="v" )' ]; then
+    pass_test "an element result behind a prefix keeps an associative array"
+else
+    fail_test "associative array behind a prefix (got '$OUTPUT')"
+fi
+# POSIX mode restores the old value, as before.
+OUTPUT=$("$CJSH_PATH" --no-config --posix -c 'A=0; A=5 getopts a A -a; echo "$A"')
+if [ "$OUTPUT" = 0 ]; then
+    pass_test "POSIX mode restores the variable of getopts after a prefix"
+else
+    fail_test "getopts behind a prefix in POSIX mode (got '$OUTPUT')"
+fi
 
 echo ""
 echo "Export Tests Summary:"

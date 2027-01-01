@@ -5,7 +5,7 @@
 
   MIT License
 
-  Copyright (c) 2026 Caden Finley
+  Copyright (c) 2027 Caden Finley
 
   Permission is hereby granted, free of charge, to any person obtaining a copy
   of this software and associated documentation files (the "Software"), to deal
@@ -1091,6 +1091,13 @@ int declare_command(const std::vector<std::string>& args, Shell* shell,
                                  variable_manager.is_local_variable(base_name);
         const bool force_global_scope = in_function_scope && global && !reuse_local;
         const bool local_scope = in_function_scope && !force_global_scope;
+        if (opts.nameref_action == AttributeAction::NoChange &&
+            config::dialect_policy().variables.namerefs) {
+            // As in Bash, a declaration without -n changes the target of a name reference.
+            normalized_target =
+                variable_manager.declaration_target(normalized_target, force_global_scope);
+            base_name = assignment_target_base_name(normalized_target);
+        }
         using Kind = DialectModules::Parameter;
         const auto special = (config::active_profile().modules != nullptr) && !local_scope &&
                                      !variable_manager.has_parameter_binding(base_name)
@@ -1118,9 +1125,7 @@ int declare_command(const std::vector<std::string>& args, Shell* shell,
         std::optional<cjsh_env::TemporaryEnvAssignmentScope::HiddenGlobal> hidden_global;
         if (global && !config::dialect_policy().variables.typeset_attributes &&
             cjsh_env::TemporaryEnvAssignmentScope::HiddenGlobal::any_prefix()) {
-            hidden_global.emplace(opts.nameref_action == AttributeAction::NoChange
-                                      ? variable_manager.write_target_name(base_name, true)
-                                      : base_name);
+            hidden_global.emplace(base_name);
         }
         std::vector<VariableManager::ArrayElement> visible_elements;
         const bool array_text =
@@ -1157,6 +1162,10 @@ int declare_command(const std::vector<std::string>& args, Shell* shell,
                 normalized_target.append(1, '[').append(index).append(1, ']');
             }
             hidden_global->show();
+        }
+        std::optional<VariableManager::GlobalReadonly> global_readonly;
+        if (force_global_scope && !changes_hidden) {
+            global_readonly.emplace(variable_manager, base_name);
         }
         const bool keeps_type = !local_scope || reuse_local || was_current_local;
         const bool associative = opts.associative_action == AttributeAction::Set ||
@@ -1201,6 +1210,10 @@ int declare_command(const std::vector<std::string>& args, Shell* shell,
                                    InterpreterError::Kind::InputAbort);
         }
         const bool creates_local = local_scope && !reuse_local && !was_current_local;
+        std::optional<VariableManager::CallerReadonly> caller_readonly;
+        if (creates_local) {
+            caller_readonly.emplace(variable_manager, base_name);
+        }
         const bool hide_special =
             creates_local && config::dialect_policy().variables.typeset_attributes &&
             (opts.hide == AttributeAction::Set ||
@@ -1250,7 +1263,11 @@ int declare_command(const std::vector<std::string>& args, Shell* shell,
         } else if (readonly_manager_is_declared(base_name) &&
                    (operand.has_assignment || local_scope || associative || indexed ||
                     opts.readonly_action == AttributeAction::Clear ||
-                    opts.nameref_action == AttributeAction::Set)) {
+                    opts.nameref_action == AttributeAction::Set ||
+                    opts.integer_action != AttributeAction::NoChange ||
+                    opts.lowercase_action != AttributeAction::NoChange ||
+                    opts.uppercase_action != AttributeAction::NoChange ||
+                    opts.capitalize_action != AttributeAction::NoChange)) {
             fail(base_name + ": readonly variable");
             continue;
         }
@@ -1259,6 +1276,8 @@ int declare_command(const std::vector<std::string>& args, Shell* shell,
                                       was_current_local &&
                                       !variable_manager.parameter_local(base_name);
         if (creates_local && opts.nameref_action != AttributeAction::Set) {
+            const auto prefix_value = cjsh_env::TemporaryEnvAssignmentScope::value_for_local(
+                base_name, associative || indexed);
             if (hide_special) {
                 variable_manager.declare_local_unset(base_name, true);
                 variable_manager.set_variable_attribute(base_name, VariableManager::AttrOrdinary,
@@ -1266,9 +1285,16 @@ int declare_command(const std::vector<std::string>& args, Shell* shell,
             } else {
                 variable_manager.declare_local(base_name, opts.inherit);
             }
-            if (const auto value =
-                    cjsh_env::TemporaryEnvAssignmentScope::value_for_local(base_name)) {
-                variable_manager.set_local_variable(base_name, *value);
+            if (caller_readonly->hidden() && (opts.inherit || VariableManager::inherits_locals())) {
+                // As in Bash, the local also inherits the readonly attribute.
+                variable_manager.mark_readonly(base_name);
+                if (operand.has_assignment) {
+                    fail(base_name + ": readonly variable");
+                    continue;
+                }
+            }
+            if (prefix_value) {
+                variable_manager.set_local_variable(base_name, *prefix_value);
             }
         }
         const auto is_array = [&] {
@@ -1365,10 +1391,13 @@ int declare_command(const std::vector<std::string>& args, Shell* shell,
         if (!local_scope && !changes_hidden &&
             (opts.export_action == AttributeAction::Set ||
              opts.readonly_action == AttributeAction::Set)) {
-            (void)cjsh_env::TemporaryEnvAssignmentScope::keep(
+            using Prefix = cjsh_env::TemporaryEnvAssignmentScope;
+            const bool make_readonly = opts.readonly_action == AttributeAction::Set;
+            (void)Prefix::keep(
                 base_name,
                 operand.has_assignment ? std::optional<std::string>(operand.value) : std::nullopt,
-                opts.readonly_action == AttributeAction::Set);
+                make_readonly);
+            (void)Prefix::keep_from_command(base_name, make_readonly);
         }
 
         bool assignment_ok = true;

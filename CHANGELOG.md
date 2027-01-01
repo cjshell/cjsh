@@ -5,7 +5,7 @@
 
   MIT License
 
-  Copyright (c) 2026 Caden Finley
+  Copyright (c) 2027 Caden Finley
 
   Permission is hereby granted, free of charge, to any person obtaining a copy
   of this software and associated documentation files (the "Software"), to deal
@@ -82,6 +82,9 @@ date where available and the tag date otherwise, in the tag's local time zone.
 
 ### Fixed
 
+- Match Bash 5.3 for a local variable behind a command prefix such as `A=5 f`. In native and Bash modes, `local A` in a nested function gets `5`, and `unset A` shows the variable from before the prefix.
+  The prefix variable no longer has the integer or case attribute of the old variable. `A=5 command eval "export A"` no longer changes `A` after `eval`.
+- In native and Bash modes, let a local variable hide the readonly local variable of a caller. A readonly global still prevents the declaration.
 - Expand a slice with a negative length to an empty value when the parameter is unset or the offset is outside the list.
   `"${1:0:-1}"` without an argument no longer stops the line. Zsh mode still reports an error.
 - Keep the exit status of a process after `wait` reports it. In native and Bash modes, a second `wait "$pid"` returns the same status, not 127.
@@ -123,12 +126,21 @@ date where available and the tag date otherwise, in the tag's local time zone.
 - Use the last of `-t`, `-p`, and `-P` to select the output format of `type` in Bash mode.
 - In native, POSIX, and Bash modes, `wait "$!"` reports the rightmost failed stage of a background pipeline that started with `pipefail` enabled.
 - Export the global variable with `declare -gx` in native and Bash modes when a local variable has the same name. The local variable does not change.
+- Report an integer error in `NAME=value export NAME=expression` and its `readonly` and `declare` forms. The shell crashed before.
+- Show a child process the exported value from before a command prefix when `export -n` or `declare +x` removes the export of the prefix variable.
+- Apply the attributes of a declaration without `-n` to the target of a nameref, and refuse case and integer attribute changes of a readonly variable.
+- Use only the readonly attribute of the global variable in `declare -g` when a local variable has the same name.
+- Let a local variable inherit the export attribute of a variable that has no scalar value.
+- Apply `export` and `readonly` to a local variable that `eval` declares behind its own command prefix.
+- Use the value of a command prefix in a function or builtin that runs in a pipeline or in the background. In Bash, POSIX, and native modes, `A=1; A=5 f | cat` used the old value in `f`.
+- Keep a variable unset in POSIX mode if `export` or `readonly` follows `unset` behind a command prefix.
 - Keep the input editable when the prompt is wider than the terminal.
 - In native and Bash modes, an `EXIT` trap sees the parameters and local variables of the function that runs `exit` or fails with `set -e`, as in Bash.
 - Scan Windows drives in the WSL `PATH` in the background. The scan no longer delays the first key at a prompt, even with `completion-auto-menu` on.
 - Stop drawing an outdated line when new input arrives.
 - Expand a word that mixes quoted text and many brace ranges such as `{1..1}` in one pass. Each range no longer causes a new scan of the word.
 - Read the outer variable in the initializer of a local array with the same name. For example, `local -a args=("${args[@]}" extra)` now keeps the arguments of the caller.
+- In Zsh mode, an error that `eval` or `source` handles in a try list no longer sets `TRY_BLOCK_ERROR` or stops the commands after the `always` block.
 
 ### Security
 

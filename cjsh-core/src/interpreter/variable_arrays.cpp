@@ -5,7 +5,7 @@
 
   MIT License
 
-  Copyright (c) 2026 Caden Finley
+  Copyright (c) 2027 Caden Finley
 
   Permission is hereby granted, free of charge, to any person obtaining a copy
   of this software and associated documentation files (the "Software"), to deal
@@ -1193,8 +1193,8 @@ bool VariableManager::assign_array_element_value(const std::string& name,
 
 void VariableManager::replace_global_scalar_with_array(const std::string& name) {
     // The check of the name set comes first. PIPESTATUS takes this path after each command.
-    const bool exported = cjsh_env::is_marked_exported(name) ||
-                          (cjsh_env::process_env_may_have(name) && getenv(name.c_str()) != nullptr);
+    const bool exported =
+        cjsh_env::is_marked_exported(name) || cjsh_env::supplies_process_env(name);
     remove_global_scalar_binding(name);
     if (exported) {
         cjsh_env::mark_exported(name);

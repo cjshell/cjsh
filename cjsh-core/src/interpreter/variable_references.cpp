@@ -5,7 +5,7 @@
 
   MIT License
 
-  Copyright (c) 2026 Caden Finley
+  Copyright (c) 2027 Caden Finley
 
   Permission is hereby granted, free of charge, to any person obtaining a copy
   of this software and associated documentation files (the "Software"), to deal
@@ -343,11 +343,31 @@ std::string VariableManager::get_nameref_target(const std::string& name) const {
     return binding == refs.end() ? std::string{} : binding->second;
 }
 
+std::string VariableManager::declaration_target(const std::string& target, bool global) const {
+    const std::string name = target.substr(0, target.find('['));
+    const bool found = global                        ? global_nameref_variables.count(name) != 0
+                       : local_nameref_stack.empty() ? is_nameref(name)
+                                                     : local_nameref_stack.back().count(name) != 0;
+    if (!found) {
+        return target;
+    }
+    bool circular = false;
+    std::string resolved = resolve_nameref_reference(target, &circular, global);
+    return circular ? target : resolved;
+}
+
 bool VariableManager::unset_nameref(const std::string& name) {
     const size_t frame = find_local_frame(name);
     if (frame < local_variable_stack.size()) {
         unexport_local(name, frame);
-        return local_nameref_stack[frame].erase(name) > 0;
+        const bool removed = local_nameref_stack[frame].erase(name) > 0;
+        if (removed && frame == local_variable_stack.size() - 1 && !config::is_posix_mode() &&
+            !config::dialect_policy().variables.typeset_attributes) {
+            // As in Bash, the name stays local without a value.
+            (void)local_variable_stack[frame].emplace(name, std::nullopt);
+        }
+        show_caller_readonly(name, frame);
+        return removed;
     }
     return global_nameref_variables.erase(name) > 0;
 }

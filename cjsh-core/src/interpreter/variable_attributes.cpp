@@ -5,7 +5,7 @@
 
   MIT License
 
-  Copyright (c) 2026 Caden Finley
+  Copyright (c) 2027 Caden Finley
 
   Permission is hereby granted, free of charge, to any person obtaining a copy
   of this software and associated documentation files (the "Software"), to deal
@@ -28,6 +28,7 @@
 
 #include "variable_manager.h"
 
+#include <algorithm>
 #include <cstddef>
 #include <cstdint>
 #include <optional>
@@ -40,6 +41,7 @@
 #include "interpreter.h"
 #include "interpreter_error.h"
 #include "parser_utils.h"
+#include "readonly_command.h"
 #include "shell.h"
 #include "shell_dialect.h"
 #include "string_utils.h"
@@ -192,6 +194,20 @@ std::uint16_t VariableManager::attributes_for_frame(const std::string& name, siz
     return bits;
 }
 
+std::uint16_t VariableManager::attributes_behind(const std::string& name,
+                                                 const std::vector<HidingBinding>& bindings) const {
+    for (auto it = bindings.rbegin(); it != bindings.rend(); ++it) {
+        if (!it->is_global() && (it->scalar || it->indexed || it->associative)) {
+            return static_cast<std::uint16_t>(it->attributes.value_or(AttrNone) |
+                                              attributes_for_frame(name, it->frame));
+        }
+    }
+    const bool global = !bindings.empty() && bindings.back().is_global();
+    return static_cast<std::uint16_t>(
+        (global ? bindings.back().attributes.value_or(AttrNone) : AttrNone) |
+        attributes_for_frame(name, local_variable_stack.size()));
+}
+
 std::string VariableManager::transform_scalar(const std::string& name, size_t frame,
                                               const std::string& current, const std::string& value,
                                               bool append) {
@@ -336,4 +352,92 @@ std::string VariableManager::appended_value(const std::string& name,
     const std::string resolved = resolve_nameref_reference(name);
     return transform_assigned_value(resolved, find_local_frame(resolved),
                                     get_declared_value(resolved), suffix, true);
+}
+
+void VariableManager::shadow_readonly(const std::string& name) {
+    hidden_readonly_.push_back({local_variable_stack.size(), name, is_local_variable(name)});
+    readonly_manager_clear(name);
+}
+
+bool VariableManager::hides_caller_readonly(const std::string& name) const {
+    return !config::is_posix_mode() && !config::dialect_policy().variables.typeset_attributes &&
+           readonly_manager_is_declared(name) && is_local_variable(name) &&
+           !is_current_local_variable(name);
+}
+
+bool VariableManager::inherits_locals() {
+    return config::dialect_policy().variables.inherit_local_attributes && shell &&
+           shell->get_shell_option(ShellOption::LocalvarInherit);
+}
+
+VariableManager::CallerReadonly::CallerReadonly(VariableManager& variables, std::string name)
+    : variables_(variables),
+      name_(std::move(name)),
+      hidden_(variables.hides_caller_readonly(name_)) {
+    if (hidden_) {
+        variables_.shadow_readonly(name_);
+    }
+}
+
+VariableManager::CallerReadonly::~CallerReadonly() {
+    if (!hidden_ || variables_.is_current_local_variable(name_)) {
+        return;
+    }
+    // The declaration failed before it created the local, so the variable of the caller is visible.
+    variables_.show_caller_readonly(name_, variables_.local_variable_stack.size() - 1);
+}
+
+void VariableManager::show_caller_readonly(const std::string& name, size_t frame) {
+    const auto hidden =
+        std::find_if(hidden_readonly_.begin(), hidden_readonly_.end(), [&](const auto& entry) {
+            return entry.local && entry.depth == frame + 1 && entry.name == name;
+        });
+    if (hidden != hidden_readonly_.end() && find_local_frame(name) < frame) {
+        (void)hidden_readonly_.erase(hidden);
+        readonly_manager_set(name);
+    }
+}
+
+bool VariableManager::take_hidden_readonly(const std::string& name) {
+    const auto hidden =
+        std::find_if(hidden_readonly_.begin(), hidden_readonly_.end(),
+                     [&](const auto& entry) { return !entry.local && entry.name == name; });
+    if (hidden == hidden_readonly_.end()) {
+        return false;
+    }
+    (void)hidden_readonly_.erase(hidden);
+    return true;
+}
+
+void VariableManager::set_global_readonly(const std::string& name) {
+    size_t depth = 1;
+    while (depth <= local_variable_stack.size() && find_local_frame(name, depth) >= depth) {
+        ++depth;
+    }
+    if (depth > local_variable_stack.size()) {
+        readonly_manager_set(name);
+        return;
+    }
+    // The entries are in the order of their scopes.
+    const auto next = std::find_if(hidden_readonly_.begin(), hidden_readonly_.end(),
+                                   [&](const auto& entry) { return entry.depth > depth; });
+    (void)hidden_readonly_.insert(next, HiddenReadonly{depth, name, false});
+}
+
+VariableManager::GlobalReadonly::GlobalReadonly(VariableManager& variables, const std::string& name)
+    : variables_(variables), name_(name), hidden_(variables.is_local_variable(name)) {
+    if (hidden_) {
+        visible_ = readonly_manager_is_declared(name_);
+        variables_.take_hidden_readonly(name_) ? readonly_manager_set(name_)
+                                               : readonly_manager_clear(name_);
+    }
+}
+
+VariableManager::GlobalReadonly::~GlobalReadonly() {
+    if (hidden_) {
+        if (readonly_manager_is_declared(name_)) {
+            variables_.set_global_readonly(name_);
+        }
+        visible_ ? readonly_manager_set(name_) : readonly_manager_clear(name_);
+    }
 }

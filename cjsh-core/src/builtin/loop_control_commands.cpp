@@ -5,7 +5,7 @@
 
   MIT License
 
-  Copyright (c) 2026 Caden Finley
+  Copyright (c) 2027 Caden Finley
 
   Permission is hereby granted, free of charge, to any person obtaining a copy
   of this software and associated documentation files (the "Software"), to deal
@@ -40,7 +40,6 @@
 #include "error_out.h"
 #include "exit_command.h"
 #include "interpreter.h"
-#include "interpreter_error.h"
 #include "numeric_utils.h"
 #include "shell.h"
 #include "shell_dialect.h"
@@ -61,12 +60,7 @@ int set_loop_control_level(const std::vector<std::string>& args, const std::stri
     };
     const bool outside_loop = !interpreter || interpreter->enclosing_loop_count() == 0;
 
-    const bool zsh = config::dialect_policy().builtin.arithmetic_exit;
-    if (zsh && !interpreter) {
-        print_error({ErrorType::FATAL_ERROR, command, "shell not initialized properly", {}});
-        return 1;
-    }
-    if (outside_loop && !config::is_posix_mode() && !zsh) {
+    if (outside_loop && !config::is_posix_mode()) {
         print_error({ErrorType::INVALID_ARGUMENT,
                      command,
                      "only meaningful in a `for', `while', `until', or `select' loop",
@@ -77,9 +71,6 @@ int set_loop_control_level(const std::vector<std::string>& args, const std::stri
     const bool posix = config::is_posix_mode();
     const bool regular = posix && !special_builtin_error_is_fatal();
     const auto reject = [&](const std::string& message, int status) {
-        if (zsh) {
-            throw InterpreterError(message, InterpreterError::Kind::InputAbort);
-        }
         print_error({ErrorType::INVALID_ARGUMENT, command, message, {}});
         if (regular) {
             return status;
@@ -89,17 +80,10 @@ int set_loop_control_level(const std::vector<std::string>& args, const std::stri
     };
     int level = 1;
     if (args.size() > first) {
-        if (args.size() > first + 1 && zsh) {
-            print_error({ErrorType::INVALID_ARGUMENT, command, "too many arguments", {}});
-            return 1;
-        }
         const std::string& operand = args[first];
         long value = 0;
 
-        if (zsh) {
-            value = static_cast<long>(
-                std::min<long long>(interpreter->evaluate_arithmetic_expression(operand), INT_MAX));
-        } else if (!numeric_utils::parse_long_strict(operand, value)) {
+        if (!numeric_utils::parse_long_strict(operand, value)) {
             const bool status_one = config::is_posix_mode();
             return reject(operand + ": numeric argument required", status_one ? 1 : 2);
         }
@@ -115,7 +99,7 @@ int set_loop_control_level(const std::vector<std::string>& args, const std::stri
     }
 
     if (outside_loop) {
-        return zsh ? reject(command + ": not in a loop", 1) : 0;
+        return 0;
     }
     interpreter->control_flow_state().request_loop(
         kind, std::min(level, interpreter->enclosing_loop_count()));

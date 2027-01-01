@@ -6,7 +6,7 @@
 #
 # MIT License
 #
-# Copyright (c) 2026 Caden Finley
+# Copyright (c) 2027 Caden Finley
 #
 # Permission is hereby granted, free of charge, to any person obtaining a copy
 # of this software and associated documentation files (the "Software"), to deal
@@ -800,6 +800,29 @@ n
 local
 declare -x V="zn"
 declare -rx V="n"'
+    if [ "$mode" = bash ]; then
+        # Bash 5.3 does not keep the prefix variable of eval after export or readonly.
+        EXPECTED='p
+declare -a V=([0]="o" [1]="x")
+2
+declare -a V=([0]="ay" [1]="b" [2]="x")
+p
+2 x z
+5
+declare -ai V=([0]="1" [1]="8")
+declare -- V="n"
+declare -- V="n"
+declare -- V="n"
+declare -- V="on"
+1 x
+declare -a V=([0]="a" [2]="x")
+local
+declare -- V="n"
+local
+local
+declare -- V="on"
+declare -- V="n"'
+    fi
     if [ "$OUT" = "$EXPECTED" ]; then
         pass_test "declare -g reaches elements and combines with export behind a prefix ($mode)"
     else
@@ -926,6 +949,420 @@ set unset'
         pass_test "a global nameref to an element works behind a prefix ($mode)"
     else
         fail_test "declare -g with a nameref to an element, or coproc ($mode, got '$OUT')"
+    fi
+done
+
+# An error in the value that export or readonly keeps ends the command. Native mode keeps the prefix
+# of a special builtin, so "command" makes both modes use a temporary prefix.
+for mode in cjsh bash; do
+    OUT=$("$CJSH_PATH" --no-config --dialect "$mode" -c '
+(declare -i V=1; V=1 command export V=1/0; echo bad); echo "$?"
+(declare -i V=1; V=1 command readonly V=1/0; echo bad); echo "$?"
+(declare -i V=1; V=1/0 command export V; echo bad); echo "$?"
+(f() { local -i V=1; V=1 command export V=1/0; echo bad; }; f; echo bad); echo "$?"
+(declare -i V=5; V=1 command export V=V+1; echo bad); echo "$?"
+(declare -i V=1; V=1 declare -x V=1/0; echo bad); echo "$?"
+declare -i V=5; V=1 command export V=2+3; declare -p V
+V=1 command readonly V=V2+4; declare -p V
+' 2>/dev/null)
+    EXPECTED='1
+1
+1
+1
+1
+1
+declare -ix V="5"
+declare -irx V="4"'
+    if [ "$OUT" = "$EXPECTED" ]; then
+        pass_test "an integer error behind a prefix ($mode)"
+    else
+        fail_test "an integer error behind a prefix ($mode, got '$OUT')"
+    fi
+done
+
+# export -n and declare +x show a child process the value from before the prefix.
+for mode in cjsh bash; do
+    OUT=$("$CJSH_PATH" --no-config --dialect "$mode" -c '
+export A=0
+k() { /bin/sh -c "echo \${A-unset}"; }
+g() { export -n A; k; }
+f() { local A=1; A=5 g; }; f; A=5 g; k
+g() { declare +x A; k; }; f; A=5 g; k
+g() { local A; export -n A; k; }; A=5 g
+g() { export -n A; A=6; k; declare -p A; echo "${A@a}"; export A; k; }; A=5 g; declare -p A
+g() { export -n A; A=(1 2); k; }; A=5 g; declare -p A
+h() { export -n A; k; }; g() { A=6 h; k; }; A=5 g
+h() { k; local A=3; k; }; g() { export -n A; h; A=7 k; k; }; A=5 g
+A=5 command eval "export -n A; k; export A=6; k"; A=0
+h() { export -n A; declare -g A=9; k; }; g() { export -n A; A=6 h; k; }; A=5 g; declare -p A
+h() { declare -g A=8; k; }; g() { export -n A; local -x A=3; h; }; A=5 g; declare -p A
+B=old; g() { export -n B; /bin/sh -c "echo \${B-unset}"; }; B=5 g; declare -p B
+' 2>&1)
+    EXPECTED='1
+0
+0
+1
+0
+0
+0
+0
+declare -- A="6"
+
+6
+declare -x A="0"
+0
+declare -x A="0"
+5
+5
+0
+0
+7
+0
+0
+6
+9
+9
+declare -x A="9"
+3
+declare -x A="8"
+unset
+declare -- B="old"'
+    if [ "$OUT" = "$EXPECTED" ]; then
+        pass_test "export -n behind a prefix ($mode)"
+    else
+        fail_test "export -n behind a prefix ($mode, got '$OUT')"
+    fi
+done
+
+# A declaration without -n changes the target of a nameref.
+for mode in cjsh bash; do
+    OUT=$("$CJSH_PATH" --no-config --dialect "$mode" -c '
+declare -n V=W
+f() { declare -gi V=2+3; declare -gx V; }; f; declare -p V W; unset W
+for flag in i x l u r; do
+    (f() { declare "-g$flag" V; }; f; declare -p V W)
+    (f() { declare "-g$flag" V=Ab; }; f; declare -p V W)
+    (f() { declare "-g$flag" W=Ab; }; f; declare -p W)
+done
+declare -ixl V=4; declare -p V W; declare +i +x V; f() { declare -g +l V; }; f; declare -p V W; unset W
+f() { declare -gi V=(1+1 2+2); }; f; declare -p V W; unset W
+f() { local -n R=L; declare -i R=2+3; declare -p R L; }; f; echo "${L-unset}"
+f() { local V=own; declare -i V=1+1; declare -p V; }; f; declare -p V
+declare -n E="a[1]"; a=(1 2); f() { declare -gi E=3+4; }; f; declare -p E a
+readonly W=ro; declare -i V 2>/dev/null; echo "$?"; declare -p W
+' 2>&1)
+    EXPECTED='declare -n V="W"
+declare -ix W="5"
+declare -n V="W"
+declare -i W
+declare -n V="W"
+declare -i W="0"
+declare -i W="0"
+declare -n V="W"
+declare -x W
+declare -n V="W"
+declare -x W="Ab"
+declare -x W="Ab"
+declare -n V="W"
+declare -l W
+declare -n V="W"
+declare -l W="ab"
+declare -l W="ab"
+declare -n V="W"
+declare -u W
+declare -n V="W"
+declare -u W="AB"
+declare -u W="AB"
+declare -n V="W"
+declare -r W
+declare -n V="W"
+declare -r W="Ab"
+declare -r W="Ab"
+declare -n V="W"
+declare -ixl W="4"
+declare -n V="W"
+declare -- W="4"
+declare -n V="W"
+declare -ai W=([0]="2" [1]="4")
+declare -n R="L"
+declare -i L="5"
+unset
+declare -i V="2"
+declare -n V="W"
+declare -n E="a[1]"
+declare -ai a=([0]="1" [1]="7")
+1
+declare -r W="ro"'
+    if [ "$OUT" = "$EXPECTED" ]; then
+        pass_test "the attributes of a nameref target ($mode)"
+    else
+        fail_test "the attributes of a nameref target ($mode, got '$OUT')"
+    fi
+done
+
+# An inner prefix of a declaration leaves the prefix of the function behind the new local.
+for mode in cjsh bash; do
+    OUT=$("$CJSH_PATH" --no-config --dialect "$mode" -c '
+k() { /bin/sh -c "echo \${A-unset}"; }
+f() { export -n A; A=b declare -x A=3; declare -p A; A=4; k; }; A=5 f
+f() { export -n A; A=b command declare -x A=3; echo "${A@a}"; }; A=5 f
+f() { A=b declare -x A=3; export -n A; k; export A; k; }; A=5 f
+export A=0
+f() { A=b local A; export -n A; k; }; A=5 f; k
+f() { A=b declare -x A=3; export -n A; g; }; g() { k; export -n A; k; }; A=5 f; k
+' 2>&1)
+    EXPECTED='declare -x A="3"
+4
+x
+5
+3
+5
+0
+5
+5
+0'
+    if [ "$OUT" = "$EXPECTED" ]; then
+        pass_test "export after a declaration with its own prefix ($mode)"
+    else
+        fail_test "export after a declaration with its own prefix ($mode, got '$OUT')"
+    fi
+done
+
+# declare -g uses the readonly attribute of the global, not of a local.
+for mode in cjsh bash; do
+    OUT=$("$CJSH_PATH" --no-config --dialect "$mode" -c '
+W=9
+for flag in -i -l -u -x +i +x +r; do
+    (f() { local -r W=1; declare -g "$flag" W; echo "$? $W"; }; f; declare -p W)
+done
+(f() { local -r W=1; declare -ga W=(1 2); echo "$? $W"; }; f; declare -p W)
+(declare -n V=W; f() { local -r W=1; declare -gi V=2+3; echo "$? $W"; }; f; declare -p W)
+(f() { local W=l; declare -gr W=7; W=2; echo "$W"; declare -p W; declare -g W=3; echo "$?"; }; f; declare -p W)
+(declare -n V=W; f() { local W=l; declare -gr V; W=2; echo "$W"; }; f; declare -p W)
+(f() { local W=l; declare -gr W; g; echo "$W"; }; g() { local W=k; W=m; echo "$W"; }; f; declare -p W)
+(f() { local W=l; declare -gr W; g; echo "$W"; }; g() { unset W; echo "$W"; }; f; declare -p W)
+(f() { local W=l; W=2 g; W=4; echo "$W"; }; g() { declare -gr W; W=3; echo "$W"; }; f; declare -p W)
+(f() { local W=l; declare -gr W; W=2 g; echo "$W"; }; g() { declare -g W=8; echo "$? $W"; }; f; declare -p W)
+readonly W; f() { declare -gi W; echo "$?"; declare -gl W; echo "$?"; declare -gu W; echo "$?"; }; f; declare -p W
+' 2>/dev/null)
+    EXPECTED='0 1
+declare -i W="9"
+0 1
+declare -l W="9"
+0 1
+declare -u W="9"
+0 1
+declare -x W="9"
+0 1
+declare -- W="9"
+0 1
+declare -- W="9"
+0 1
+declare -- W="9"
+0 1
+declare -a W=([0]="1" [1]="2")
+0 1
+declare -i W="5"
+2
+declare -- W="2"
+1
+declare -r W="7"
+2
+declare -r W="9"
+m
+l
+declare -r W="9"
+9
+9
+declare -r W="9"
+3
+4
+declare -r W="9"
+1 2
+l
+declare -r W="9"
+1
+1
+1
+declare -r W="9"'
+    if [ "$OUT" = "$EXPECTED" ]; then
+        pass_test "a readonly global behind a local ($mode)"
+    else
+        fail_test "a readonly global behind a local ($mode, got '$OUT')"
+    fi
+done
+
+# A local inherits the export attribute of a variable without a scalar value.
+for mode in cjsh bash; do
+    OUT=$("$CJSH_PATH" --no-config --dialect "$mode" -c '
+k() { /bin/sh -c "echo \${A-unset}"; }
+export A; f() { local A=2; echo "${A@a}"; k; }; f; k
+A=(1 2); f; k
+' 2>&1)
+    EXPECTED='x
+2
+unset
+x
+2
+unset'
+    if [ "$OUT" = "$EXPECTED" ]; then
+        pass_test "the export of a variable without a value ($mode)"
+    else
+        fail_test "the export of a variable without a value ($mode, got '$OUT')"
+    fi
+done
+
+# Native mode keeps the prefix of a special builtin, and lists only the exported variables.
+OUT=$("$CJSH_PATH" --no-config -c '
+export A=0
+f() { export -n A; export -p | grep " A="; A=b :; declare -p A; A=c; /bin/sh -c "echo \$A"; export -p | grep " A="; }; A=5 f
+')
+EXPECTED='declare -x A="b"
+c
+export A='"'c'"
+if [ "$OUT" = "$EXPECTED" ]; then
+    pass_test "the list of exports in native mode"
+else
+    fail_test "the list of exports in native mode (got '$OUT')"
+fi
+
+# A prefix of eval is an outer value for a function that eval runs.
+for mode in cjsh bash; do
+    OUT=$("$CJSH_PATH" --no-config --dialect "$mode" -c '
+k() { /bin/sh -c "echo \${A-unset}"; }
+f() { local A=3; export -n A; k; }
+A=5 command eval f
+export A=0
+A=5 command eval f
+g() { A=6 command eval f; k; }; A=5 g
+A=6 command eval "A=5 f"; A=6 command eval "B=5 f"
+h() { A=7 command declare -x A=3; export -n A; k; }; A=5 command eval h
+' 2>&1)
+    EXPECTED='5
+5
+6
+5
+6
+6
+5'
+    if [ "$OUT" = "$EXPECTED" ]; then
+        pass_test "export -n in a function that eval runs ($mode)"
+    else
+        fail_test "export -n in a function that eval runs ($mode, got '$OUT')"
+    fi
+done
+
+# A local array behind a prefix does not change the outer declaration.
+for mode in cjsh bash; do
+    OUT=$("$CJSH_PATH" --no-config --dialect "$mode" -c '
+export A
+f() { A=9; local A=(3); }; A=5 f; declare -p A
+f() { local -r A=(3 4); }; A=5 command eval "f; declare -x A"; declare -p A
+' 2>&1)
+    EXPECTED='declare -x A
+declare -x A="5"'
+    if [ "$OUT" = "$EXPECTED" ]; then
+        pass_test "a local array behind a prefix ($mode)"
+    else
+        fail_test "a local array behind a prefix ($mode, got '$OUT')"
+    fi
+done
+
+# export and readonly change a local that eval declares, not the prefix of eval.
+for mode in cjsh bash; do
+    OUT=$("$CJSH_PATH" --no-config --dialect "$mode" -c '
+k() { /bin/sh -c "echo \${A-unset}"; }
+for action in "readonly A" "export A" "readonly A=9" "export A=9" "declare -x A"; do
+    f() { A=x command eval "local A=3; $action; echo \$A; k"; }; f; echo "${A-unset}"
+done
+' 2>&1)
+    EXPECTED='3
+3
+unset
+3
+3
+unset
+9
+9
+unset
+9
+9
+unset
+3
+3
+unset'
+    if [ "$OUT" = "$EXPECTED" ]; then
+        pass_test "export of a local that eval declares ($mode)"
+    else
+        fail_test "export of a local that eval declares ($mode, got '$OUT')"
+    fi
+done
+
+# A stage of a pipeline and a background job keep the variable behind the prefix.
+for mode in cjsh bash; do
+    OUT=$("$CJSH_PATH" --no-config --dialect "$mode" -c '
+k() { /bin/sh -c "echo \${A-unset}"; }
+export A=0
+f() { export -n A; k; }; A=5 f | cat; true | A=5 f; A=5 f & wait
+f() { declare +x A; k; }; A=5 f | cat
+g() { export -n A; k; }; f() { local A=1; A=5 g | cat; }; f
+f() { declare -p A; declare -g A=8; echo $A; unset A; echo $A; }; A=5 f | cat
+' 2>&1)
+    EXPECTED='0
+0
+0
+0
+1
+declare -x A="5"
+5
+8'
+    if [ "$OUT" = "$EXPECTED" ]; then
+        pass_test "a prefix in a forked stage ($mode)"
+    else
+        fail_test "a prefix in a forked stage ($mode, got '$OUT')"
+    fi
+done
+
+# The shell variables of a forked stage contain the prefix.
+for mode in cjsh bash posix sh; do
+    OUT=$("$CJSH_PATH" --no-config --dialect "$mode" -c '
+k() { /bin/sh -c "echo \${A-unset}"; }
+A=1; x=a:b
+f() { echo $A; k; }; A=5 f | cat; A=5 f & wait; echo $A
+A=5 eval "echo \$A; export A=3; k" | cat
+g() { set -- $x; echo $#; }; IFS=: g | cat
+' 2>&1)
+    EXPECTED='5
+5
+5
+5
+1
+5
+3
+2'
+    if [ "$OUT" = "$EXPECTED" ]; then
+        pass_test "the value of a prefix in a forked stage ($mode)"
+    else
+        fail_test "the value of a prefix in a forked stage ($mode, got '$OUT')"
+    fi
+done
+
+# POSIX mode does not set a variable that has no value.
+for mode in posix sh; do
+    OUT=$("$CJSH_PATH" --no-config --dialect "$mode" -c '
+k() { /bin/sh -c "echo \${A-unset}"; }
+A=7 command eval "unset A; export A; k"; k; echo ${A-unset}
+A=7 command eval "unset A; readonly A; k"; k
+' 2>&1)
+    EXPECTED='unset
+unset
+unset
+unset
+unset'
+    if [ "$OUT" = "$EXPECTED" ]; then
+        pass_test "export after unset behind a prefix ($mode)"
+    else
+        fail_test "export after unset behind a prefix ($mode, got '$OUT')"
     fi
 done
 

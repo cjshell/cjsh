@@ -4,7 +4,7 @@
 #
 # MIT License
 #
-# Copyright (c) 2026 Caden Finley
+# Copyright (c) 2027 Caden Finley
 #
 # Permission is hereby granted, free of charge, to any person obtaining a copy
 # of this software and associated documentation files (the "Software"), to deal
@@ -41,12 +41,16 @@ ANSI_CSI_RE = re.compile(rb"\x1b\[[0-?]*[ -/]*[@-~]")
 ANSI_OSC_RE = re.compile(rb"\x1b\].*?(?:\x07|\x1b\\)", re.S)
 
 
+# glibc lists C.utf8 and en_US.utf8. macOS lists en_US.UTF-8.
+UTF8_LOCALES = ("c.utf-8", "c.utf8", "en_us.utf-8", "en_us.utf8")
+
+
 def utf8_locale() -> str:
     # musl has no locale command and accepts C.UTF-8.
     if not shutil.which("locale"):
         return "C.UTF-8"
     names = subprocess.run(["locale", "-a"], capture_output=True, text=True).stdout.split()
-    return next((name for name in names if name.lower() in ("c.utf-8", "c.utf8", "en_us.utf-8")), "C")
+    return next((name for name in names if name.lower() in UTF8_LOCALES), "C")
 
 
 def cjsh_binary_argument() -> str | None:

@@ -5,7 +5,7 @@
 
   MIT License
 
-  Copyright (c) 2026 Caden Finley
+  Copyright (c) 2027 Caden Finley
 
   Permission is hereby granted, free of charge, to any person obtaining a copy
   of this software and associated documentation files (the "Software"), to deal
@@ -55,7 +55,6 @@
 #include "read_command.h"
 #include "shell.h"
 #include "shell_env.h"
-#include "type_which_command.h"
 #include "zsh_options.h"
 
 namespace {
@@ -371,7 +370,7 @@ int zsh_print(Built_ins& state, const std::vector<std::string>& args) {
     return output(out);
 }
 
-constexpr std::array<BuiltinEntry, 18> kBuiltins = {{
+constexpr std::array<BuiltinEntry, 23> kBuiltins = {{
     {"alias", &zsh_alias, kFlagAlias | kFlagTextAssignment},
     {"autoload", &zsh_functions, kFlagNone},
     {"bindkey",
@@ -386,6 +385,8 @@ constexpr std::array<BuiltinEntry, 18> kBuiltins = {{
          return zsh_editor(owner).bindkey(a, owner);
      },
      kFlagNone},
+    {"break", &zsh_loop_command, kFlagPosixSpecial | kFlagNoSpecialAbort | kFlagFastStandalone},
+    {"command", &zsh_command, kFlagCommandPrefix},
     {"compadd",
      [](Built_ins& s, const std::vector<std::string>& a) {
          auto& owner = *s.owner_shell();
@@ -402,6 +403,7 @@ constexpr std::array<BuiltinEntry, 18> kBuiltins = {{
      },
      kFlagNone, config::DialectFeature::Shared,
      [] { return shell && zsh_modules(*shell).has_compadd(); }},
+    {"continue", &zsh_loop_command, kFlagPosixSpecial | kFlagNoSpecialAbort | kFlagFastStandalone},
     {"emulate",
      [](Built_ins& s, const std::vector<std::string>& a) {
          return ::emulate_command(a, s.owner_shell());
@@ -435,6 +437,7 @@ constexpr std::array<BuiltinEntry, 18> kBuiltins = {{
      },
      kFlagNone, config::DialectFeature::Shared,
      [] { return shell && zsh_modules(*shell).enabled("zsh/datetime", "b:strftime"); }},
+    {"type", &zsh_whence, kFlagNone},
     {"unalias", &zsh_alias, kFlagNone},
     {"unfunction", &zsh_functions, kFlagNone},
     {"unsetopt",
@@ -442,11 +445,8 @@ constexpr std::array<BuiltinEntry, 18> kBuiltins = {{
          return ::setopt_command(a, s.owner_shell());
      },
      kFlagNone},
-    {"whence",
-     [](Built_ins& s, const std::vector<std::string>& a) {
-         return ::type_command(a, s.owner_shell());
-     },
-     kFlagNone},
+    {"whence", &zsh_whence, kFlagNone},
+    {"which", &zsh_whence, kFlagPosixRestricted},
     {"zle",
      [](Built_ins& s, const std::vector<std::string>& a) {
          auto& owner = *s.owner_shell();

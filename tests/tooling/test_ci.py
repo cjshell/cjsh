@@ -6,7 +6,7 @@
 #
 # MIT License
 #
-# Copyright (c) 2026 Caden Finley
+# Copyright (c) 2027 Caden Finley
 #
 # Permission is hereby granted, free of charge, to any person obtaining a copy
 # of this software and associated documentation files (the "Software"), to deal
@@ -270,8 +270,14 @@ class WorkflowTests(unittest.TestCase):
         workflow = (ROOT / ".github/workflows/copyright-year.yml").read_text(encoding="utf-8")
         self.assertIn("    - cron: '15 0 1 1 *'", workflow)
         self.assertIn("  workflow_dispatch:", workflow)
+        self.assertIn("HAS_COPYRIGHT_PR_TOKEN: ${{ secrets.COPYRIGHT_PR_TOKEN != '' }}", workflow)
+        self.assertIn("--exclude .github/workflows", workflow)
         self.assertIn("python3 .github/scripts/update-copyright-year.py", workflow)
+        self.assertIn('"+refs/heads/$branch:refs/remotes/origin/$branch"', workflow)
+        self.assertIn('--force-with-lease="refs/heads/$branch:refs/remotes/origin/$branch"', workflow)
+        self.assertIn('--force-with-lease="refs/heads/$branch:"', workflow)
         self.assertIn("gh pr create", workflow)
+        self.assertIn("gh pr edit", workflow)
 
     def test_docs_only(self):
         with tempfile.TemporaryDirectory() as directory:

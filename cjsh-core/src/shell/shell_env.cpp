@@ -5,7 +5,7 @@
 
   MIT License
 
-  Copyright (c) 2026 Caden Finley
+  Copyright (c) 2027 Caden Finley
 
   Permission is hereby granted, free of charge, to any person obtaining a copy
   of this software and associated documentation files (the "Software"), to deal
@@ -648,6 +648,7 @@ bool unset_shell_variable_value(const std::string& name) {
 
 void mark_exported(const std::string& name) {
     exported_names.insert(name);
+    TemporaryEnvAssignmentScope::export_again(name);
 }
 
 bool is_marked_exported(const std::string& name) {
@@ -959,16 +960,19 @@ bool process_env_may_have(const std::string& name) {
     return process_env_names().might_contain(name);
 }
 
+bool supplies_process_env(const std::string& name) {
+    return process_env_may_have(name) && getenv(name.c_str()) != nullptr &&
+           !TemporaryEnvAssignmentScope::hides_export(name);
+}
+
 // Preserve inherited and explicit exports. Allexport also exports new assignments.
 void mirror_set_to_process_env(const std::string& name, const std::string& value) {
     const bool explicit_export =
         !exported_names.empty() && exported_names.find(name) != exported_names.end();
     const bool allexport = shell && shell->get_shell_option(ShellOption::Allexport);
-    if ((explicit_export || allexport ||
-         (process_env_may_have(name) && getenv(name.c_str()) != nullptr)) &&
-        is_valid_env_name(name)) {
+    if ((explicit_export || allexport || supplies_process_env(name)) && is_valid_env_name(name)) {
         if (!explicit_export) {
-            exported_names.insert(name);
+            mark_exported(name);
         }
         (void)cjsh_env::set_process_env(name.c_str(), value.c_str(), 1);
         variable_changed(name);
@@ -984,7 +988,7 @@ void mirror_unset_from_process_env(const std::string& name) {
     if (!exported_names.empty()) {
         exported_names.erase(name);
     }
-    if (process_env_may_have(name)) {
+    if (process_env_may_have(name) && !TemporaryEnvAssignmentScope::hides_export(name)) {
         (void)unset_process_env(name);
     }
     variable_changed(name);
@@ -1533,7 +1537,12 @@ TemporaryEnvAssignmentScope::TemporaryEnvAssignmentScope(
                 backup.shell_value = it->second;
             }
             if (variables != nullptr) {
-                backup.hiding = variables->take_hiding_bindings(name);
+                backup.owns_attributes =
+                    restores_exports_ && !backup.masked && !variables->is_nameref(name);
+                backup.declared_unset = variables->is_declared_unset(name, true);
+                backup.hiding = variables->take_hiding_bindings(name, backup.owns_attributes);
+                backup.has_reference =
+                    depth_ != 0 && variables->has_binding_in_frame(name, depth_ - 1);
                 if (restores_exports_) {
                     backup.outer_exports = variables->take_saved_exports(name, 0, 0);
                 }
@@ -1563,6 +1572,9 @@ TemporaryEnvAssignmentScope::TemporaryEnvAssignmentScope(
             (void)variables->assign_variable(name, value);
         } else {
             g_env_vars[name] = value;
+            if (persist) {
+                export_again(name);
+            }
         }
         if (name == "PIPESTATUS" || name == "_") {
             invalidate_special_var_cache();
@@ -1615,6 +1627,9 @@ void TemporaryEnvAssignmentScope::restore(Backup& backup) {
 }
 
 void TemporaryEnvAssignmentScope::restore_visible(Backup& backup) {
+    if (backup.keeps_last_value && !backup.kept_value) {
+        take_last_value(backup);
+    }
     if (mirror_process_env_) {
         if (backup.process_value) {
             (void)cjsh_env::set_process_env(backup.name.c_str(), backup.process_value->c_str(), 1);
@@ -1630,8 +1645,14 @@ void TemporaryEnvAssignmentScope::restore_visible(Backup& backup) {
     if (backup.name == "PIPESTATUS" || backup.name == "_") {
         invalidate_special_var_cache();
     }
+    bool global_readonly = false;
+    std::optional<size_t> new_local;
     if (shell_->get_interpreter() != nullptr) {
         auto& variables = shell_->get_interpreter()->get_variable_manager();
+        new_local = end_new_local(backup);
+        if (backup.owns_attributes) {
+            backup.kept_attributes = variables.take_global_attributes(backup.name);
+        }
         if (backup.global) {
             variables.swap_global_variable(backup.name, *backup.global);
             if (backup.global->exported) {
@@ -1639,18 +1660,23 @@ void TemporaryEnvAssignmentScope::restore_visible(Backup& backup) {
             } else {
                 forget_exported(backup.name);
             }
-            if (backup.global->declared_readonly) {
-                readonly_manager_set(backup.name);
-            }
         } else {
             // An array assignment changed the type of the prefix variable, not of the old one.
             variables.discard_global_arrays(backup.name);
         }
         variables.restore_hiding_bindings(backup.name, std::move(backup.hiding));
+        global_readonly = backup.global && backup.global->declared_readonly;
+        if (global_readonly) {
+            variables.set_global_readonly(backup.name);
+            global_readonly = !variables.is_local_variable(backup.name);
+        }
         variables.correct_saved_export(backup.name, saved_exports_, backup.process_value);
         variables.restore_saved_exports(backup.name, std::move(backup.outer_exports));
-        if (restores_exports_ && backup.exported && !backup.global && !backup.shell_value &&
-            !backup.process_value) {
+        if (new_local) {
+            variables.refresh_local_export(backup.name, *new_local);
+        }
+        if (restores_exports_ && (backup.exported || backup.declared_unset) && !backup.global &&
+            !backup.shell_value && !backup.process_value) {
             // An assignment in the function removed the declaration of the unset variable.
             variables.declare_global_unset(backup.name);
         }
@@ -1664,15 +1690,15 @@ void TemporaryEnvAssignmentScope::restore_visible(Backup& backup) {
                 forget_exported(backup.name);
             }
         }
-        const bool readonly =
-            backup.readonly || (backup.global && backup.global->declared_readonly);
-        if (!readonly && readonly_manager_is_declared(backup.name)) {
+        if (!backup.readonly && !global_readonly && !new_local &&
+            readonly_manager_is_declared(backup.name)) {
             readonly_manager_clear(backup.name);
         }
     }
-    if (backup.kept_value) {
+    if (backup.kept_value || !backup.kept_array.empty()) {
         keep_after_restore(backup);
     }
+    write_results_after_restore(backup);
     if (backup.name == "OPTIND") {
         if (const auto parse = profile_.parse_optind) {
             flags::positional_getopts() = {parse(get_shell_variable_value("OPTIND"), true), 1};
@@ -1699,49 +1725,12 @@ TemporaryEnvAssignmentScope::Backup* TemporaryEnvAssignmentScope::find(const std
     return it == backups_.end() ? nullptr : &*it;
 }
 
-bool TemporaryEnvAssignmentScope::keep(const std::string& name,
-                                       const std::optional<std::string>& value,
-                                       bool make_readonly) {
-    Backup* backup = active_ == nullptr ||
-                             active_->profile_.policy.variables.scope_prefix_attributes ||
-                             active_->depth_ != function_depth()
-                         ? nullptr
-                         : active_->find(name);
-    if (backup == nullptr) {
-        return false;
-    }
-    if (backup->global && backup->hiding.empty() && !value) {
-        // declare -g already gave the global its value, so add only the attributes.
-        backup->global->exported = true;
-        backup->global->declared_readonly |= make_readonly;
-        if (backup->global->scalar) {
-            backup->process_value = backup->global->scalar;
-        }
-        return true;
-    }
-    backup->kept_value = value ? *value : g_env_vars[name];
-    backup->make_readonly = make_readonly;
-    return true;
-}
-
-void TemporaryEnvAssignmentScope::keep_after_restore(const Backup& backup) const {
-    auto& variables = shell_->get_interpreter()->get_variable_manager();
-    if (variables.is_local_variable(backup.name)) {
-        variables.mark_local_as_exported(backup.name);
-    } else {
-        mark_exported(backup.name);
-    }
-    (void)variables.assign_variable(backup.name, *backup.kept_value);
-    if (backup.make_readonly) {
-        variables.mark_readonly(backup.name);
-    }
-}
-
 bool TemporaryEnvAssignmentScope::remove(const std::string& name) {
     for (TemporaryEnvAssignmentScope* scope = active_; scope != nullptr; scope = scope->outer_) {
         if (Backup* backup = scope->find(name)) {
+            backup->keeps_last_value = false;
             scope->restore(*backup);
-            scope->backups_.erase(scope->backups_.begin() + (backup - scope->backups_.data()));
+            scope->erase(backup);
             return true;
         }
     }
@@ -1771,15 +1760,6 @@ bool TemporaryEnvAssignmentScope::exported_before_prefix(const std::string& name
     return exported;
 }
 
-std::optional<std::string> TemporaryEnvAssignmentScope::value_for_local(const std::string& name) {
-    // The prefix of a function call belongs to the scope outside the function.
-    if (active_ == nullptr || active_->depth_ + 1 < function_depth() ||
-        active_->find(name) == nullptr) {
-        return std::nullopt;
-    }
-    return g_env_vars[name];
-}
-
 namespace {
 std::uintptr_t g_stack_base = 0;
 size_t g_stack_budget = 0;
@@ -1787,13 +1767,16 @@ size_t g_stack_budget = 0;
 
 void record_stack_base(const void* base) {
     g_stack_base = reinterpret_cast<std::uintptr_t>(base);
+    refresh_stack_budget();
+}
+
+void refresh_stack_budget() {
     struct rlimit limit{};
     size_t size = 8U * 1024U * 1024U;
-    if (getrlimit(RLIMIT_STACK, &limit) == 0 && limit.rlim_cur != RLIM_INFINITY &&
-        limit.rlim_cur > 0) {
+    if (getrlimit(RLIMIT_STACK, &limit) == 0 && limit.rlim_cur != RLIM_INFINITY) {
         size = static_cast<size_t>(limit.rlim_cur);
     }
-    // the main thread rarely gets more than this, even with a larger limit.
+    // The main thread rarely gets more than this, even with a larger limit.
     size = std::min<size_t>(size, 64U * 1024U * 1024U);
     g_stack_budget = size / 4 * 3;
 }

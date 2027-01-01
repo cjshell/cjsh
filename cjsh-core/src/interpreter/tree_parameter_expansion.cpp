@@ -5,7 +5,7 @@
 
   MIT License
 
-  Copyright (c) 2026 Caden Finley
+  Copyright (c) 2027 Caden Finley
 
   Permission is hereby granted, free of charge, to any person obtaining a copy
   of this software and associated documentation files (the "Software"), to deal
@@ -1005,6 +1005,7 @@ std::string ShellScriptInterpreter::expand_parameter_name(const syntax::WordPart
                                                           std::string_view source,
                                                           syntax::Span subscript,
                                                           std::string_view expr) {
+    check_subscript_recursion(expr);
     std::string resolved(expr.substr(0, expr.find('[') + 1));
     std::string key(source.substr(subscript.begin, subscript.end - subscript.begin));
     if (key != "@" && key != "*") {

@@ -5,7 +5,7 @@
 
   MIT License
 
-  Copyright (c) 2026 Caden Finley
+  Copyright (c) 2027 Caden Finley
 
   Permission is hereby granted, free of charge, to any person obtaining a copy
   of this software and associated documentation files (the "Software"), to deal
@@ -575,7 +575,10 @@ int ShellScriptInterpreter::execute_compound(const syntax::Command& command,
             }
             // A Zsh always list runs before a return, break, or continue takes effect.
             const auto outer_error = std::exchange(zsh_try_error_, false);
+            const auto outer_depth =
+                std::exchange(try_input_depth_, eval_execution_depth + sourced_file_depth);
             int status = run(command.lists.front());
+            try_input_depth_ = outer_depth;
             const bool error = *std::exchange(zsh_try_error_, outer_error);
             const auto interrupt = error ? interrupt_status_ : std::nullopt;
             if (interrupt) {

@@ -5,7 +5,7 @@
 
   MIT License
 
-  Copyright (c) 2026 Caden Finley
+  Copyright (c) 2027 Caden Finley
 
   Permission is hereby granted, free of charge, to any person obtaining a copy
   of this software and associated documentation files (the "Software"), to deal
@@ -1110,7 +1110,7 @@ void start_interactive_process() {
 
     if (config::show_title_line) {
         const bool show_creator_line = should_show_creator_line();
-        const std::string title = " CJ's Shell " + get_version(true) + " - Caden J Finley (c) 2026";
+        const std::string title = " CJ's Shell " + get_version(true) + " - Caden J Finley (c) 2027";
         struct winsize size{};
         if (ioctl(STDOUT_FILENO, TIOCGWINSZ, &size) != 0 || size.ws_col == 0 ||
             title.size() <= size.ws_col) {

@@ -5,7 +5,7 @@
 
   MIT License
 
-  Copyright (c) 2026 Caden Finley
+  Copyright (c) 2027 Caden Finley
 
   Permission is hereby granted, free of charge, to any person obtaining a copy
   of this software and associated documentation files (the "Software"), to deal
@@ -247,7 +247,9 @@ void ShellScriptInterpreter::clear_line_error() {
 }
 
 int ShellScriptInterpreter::stop_failed_expansion(int status) {
-    if (zsh_try_error_.has_value()) {
+    // An eval or a sourced file inside the try list handles its own error.
+    if (zsh_try_error_.has_value() &&
+        try_input_depth_ == eval_execution_depth + sourced_file_depth) {
         zsh_try_error_ = true;
         list_abort_ = true;
         return std::max(status, 1);
@@ -1034,6 +1036,10 @@ long long ShellScriptInterpreter::evaluate_arithmetic_expression(std::string_vie
             throw ArithmeticError(name + ": readonly variable");
         }
         (void)self->variable_manager.assign_numeric_variable(name, value);
+        using Prefix = cjsh_env::TemporaryEnvAssignmentScope;
+        if (Prefix::HiddenGlobal::any_prefix()) {
+            Prefix::record_result(name, std::to_string(value));
+        }
     };
 
     auto resolve_target = [](void* context, std::string_view name_view) -> std::string {
@@ -1116,9 +1122,18 @@ long long ShellScriptInterpreter::evaluate_subscript(std::string_view expr) {
     }
 }
 
+// A subscript such as $x or ${!x} can expand to a[$x] or a[${!x}] without an arithmetic read.
+void ShellScriptInterpreter::check_subscript_recursion(std::string_view expr) {
+    if (cjsh_env::stack_nearly_exhausted()) {
+        throw InterpreterError(std::string(expr) + ": expression recursion level exceeded",
+                               InterpreterError::Kind::ListAbort);
+    }
+}
+
 // The executor expands the subscripts of a command. A subscript that a value holds, as in
 // printf -v 'a[$((i))]' or let 'x=a[$i]', still needs its expansions.
 long long ShellScriptInterpreter::evaluate_value_subscript(std::string_view expr) {
+    check_subscript_recursion(expr);
     return evaluate_subscript(expr.find_first_of("$`") == std::string_view::npos
                                   ? std::string(expr)
                                   : expand_subscript(expr, true));

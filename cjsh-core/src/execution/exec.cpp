@@ -5,7 +5,7 @@
 
   MIT License
 
-  Copyright (c) 2026 Caden Finley
+  Copyright (c) 2027 Caden Finley
 
   Permission is hereby granted, free of charge, to any person obtaining a copy
   of this software and associated documentation files (the "Software"), to deal
@@ -1049,6 +1049,7 @@ int Exec::execute_pipeline(const std::vector<Command>& input_commands) {
                 exit_code = execute_builtin_or_special_command(cmd.args);
             } else {
                 TemporaryEnvAssignmentScope temp_scope(shell.get(), env_assignments);
+                temp_scope.runs_builtin(cmd.args);
                 exit_code = execute_builtin_or_special_command(cmd.args);
             }
             set_last_pipeline_statuses({exit_code});
@@ -1061,10 +1062,12 @@ int Exec::execute_pipeline(const std::vector<Command>& input_commands) {
             if (requires_fork(cmd)) {
                 bool action_invoked = false;
                 TemporaryEnvAssignmentScope temp_scope(shell.get(), env_assignments);
+                temp_scope.calls_function();
                 function_exit = run_with_command_redirections(cmd, invoke_function, cmd.args[0],
                                                               false, &action_invoked);
             } else {
                 TemporaryEnvAssignmentScope temp_scope(shell.get(), env_assignments);
+                temp_scope.calls_function();
                 function_exit = invoke_function();
             }
             set_last_pipeline_statuses({function_exit});
@@ -1077,6 +1080,7 @@ int Exec::execute_pipeline(const std::vector<Command>& input_commands) {
                 builtin_exit = execute_builtin_with_redirections(cmd);
             } else {
                 TemporaryEnvAssignmentScope temp_scope(shell.get(), env_assignments);
+                temp_scope.runs_builtin(cmd.args);
                 builtin_exit = execute_builtin_with_redirections(cmd);
             }
             set_last_pipeline_statuses({builtin_exit});
@@ -1623,16 +1627,16 @@ int Exec::execute_pipeline(const std::vector<Command>& input_commands) {
                     ShellScriptInterpreter* interpreter =
                         shell ? shell->get_interpreter() : nullptr;
                     std::optional<TemporaryEnvAssignmentScope> bindings;
-                    if (has_temporary_env &&
-                        config::dialect_policy().variables.scope_prefix_attributes) {
+                    if (has_temporary_env) {
                         // A child that runs shell code must also see the prefix in its shell
                         // variables.
-                        const bool persist =
-                            builtin_retains_assignments(cmd.args) &&
-                            !(interpreter && interpreter->resolves_to_function(cmd.args.front()));
-                        bindings.emplace(shell.get(), env_assignments, persist);
-                    } else if (has_temporary_env) {
-                        cjsh_env::apply_env_assignments(env_assignments);
+                        const bool runs_function =
+                            interpreter && interpreter->resolves_to_function(cmd.args.front());
+                        bindings.emplace(shell.get(), env_assignments,
+                                         !runs_function && builtin_retains_assignments(cmd.args));
+                        if (runs_function) {
+                            bindings->calls_function();
+                        }
                     }
                     // POSIX: the redirections of trap end with the command. The EXIT trap action
                     // then writes to the descriptors of the subshell, as in yash. trap

@@ -6,7 +6,7 @@
 #
 # MIT License
 #
-# Copyright (c) 2026 Caden Finley
+# Copyright (c) 2027 Caden Finley
 #
 # Permission is hereby granted, free of charge, to any person obtaining a copy
 # of this software and associated documentation files (the "Software"), to deal
@@ -53,6 +53,63 @@ CORE_LINE_LIMIT = 2000
 CORE_LINE_EXCEPTIONS = {
     "cjsh-core/src/interactive/completion/cjsh_completions.cpp": 2476,
 }
+DIALECT_MODULES = "cjsh-core/src/dialect/modules"
+# Shared code can name the native dialect and the POSIX standard.
+SHARED_DIALECTS = {"cjsh", "posix"}
+# These names refer to the hyphen character, not to the Dash shell.
+HYPHEN_NAMES = {
+    "DashOrNumber", "DoubleDash", "dash_pos", "first_non_dash", "has_dash", "invoked_with_dash_c",
+    "options_need_dash", "reject_dash_paths", "running_dash_c", "starts_with_dash",
+}
+# These counts cover names of one dialect in shared code. Move the code into its module.
+# Then lower the count. Remove the entry at zero. Never raise a count.
+DIALECT_NAME_EXCEPTIONS = {
+    "cjsh-core/src/builtin/cd_command.cpp": 9,
+    "cjsh-core/src/builtin/declare_command.cpp": 23,
+    "cjsh-core/src/builtin/declare_command.h": 1,
+    "cjsh-core/src/builtin/directory_stack_commands.cpp": 16,
+    "cjsh-core/src/builtin/job_control_commands.cpp": 52,
+    "cjsh-core/src/builtin/printf_command.cpp": 6,
+    "cjsh-core/src/builtin/read_command.cpp": 36,
+    "cjsh-core/src/builtin/set_command.cpp": 18,
+    "cjsh-core/src/builtin/trap_command.cpp": 24,
+    "cjsh-core/src/dialect/shell_dialect.cpp": 4,
+    "cjsh-core/src/expansion/expansion_engine.cpp": 11,
+    "cjsh-core/src/expansion/parameter_expansion_evaluator.cpp": 15,
+    "cjsh-core/src/expansion/parameter_expansion_evaluator.h": 4,
+    "cjsh-core/src/expansion/parser.cpp": 25,
+    "cjsh-core/src/expansion/parser.h": 2,
+    "cjsh-core/src/expansion/pattern_matcher.cpp": 27,
+    "cjsh-core/src/interactive/completion/builtins_completions_handler.cpp": 2,
+    "cjsh-core/src/interactive/prompt.cpp": 1,
+    "cjsh-core/src/interactive/prompt.h": 1,
+    "cjsh-core/src/interpreter/arithmetic_evaluator.cpp": 6,
+    "cjsh-core/src/interpreter/arithmetic_evaluator.h": 1,
+    "cjsh-core/src/interpreter/associative_array.cpp": 4,
+    "cjsh-core/src/interpreter/interpreter.cpp": 15,
+    "cjsh-core/src/interpreter/interpreter.h": 12,
+    "cjsh-core/src/interpreter/tree_assignments.cpp": 1,
+    "cjsh-core/src/interpreter/tree_compound_executor.cpp": 3,
+    "cjsh-core/src/interpreter/tree_executor.cpp": 13,
+    "cjsh-core/src/interpreter/tree_executor_internal.h": 4,
+    "cjsh-core/src/interpreter/tree_parameter_expansion.cpp": 13,
+    "cjsh-core/src/interpreter/tree_word_expansion.cpp": 3,
+    "cjsh-core/src/interpreter/tree_word_values.cpp": 4,
+    "cjsh-core/src/interpreter/variable_arrays.cpp": 3,
+    "cjsh-core/src/interpreter/variable_manager.cpp": 3,
+    "cjsh-core/src/parsing/grammar_rules.cpp": 3,
+    "cjsh-core/src/parsing/grammar_rules.h": 10,
+    "cjsh-core/src/parsing/parser_utils.cpp": 2,
+    "cjsh-core/src/parsing/syntax_lexer.cpp": 25,
+    "cjsh-core/src/parsing/syntax_parser.cpp": 58,
+    "cjsh-core/src/parsing/syntax_parser.h": 4,
+    "cjsh-core/src/parsing/syntax_parser_internal.h": 2,
+    "cjsh-core/src/parsing/syntax_printer.cpp": 8,
+    "cjsh-core/src/parsing/word_scanner.cpp": 1,
+    "cjsh-core/src/shell/shell_env.cpp": 8,
+    "cjsh-core/src/validation/command_analysis.cpp": 4,
+    "cjsh-core/src/validation/validation.cpp": 2,
+}
 # These implementation fragments require their owner's private types and macros.
 # Analyze them through that translation unit, not as independent C programs.
 INCLUDED_SOURCES = {
@@ -89,6 +146,15 @@ TOOL_ENVIRONMENT = (
 )
 # A deferral marker records a defect that the change did not correct.
 DEFERRAL = re.compile(r"\b(?i:todo|fixme|shortcut|ponytail)\s*:|\b(?:TODO|FIXME)\b")
+# Match comments and literals, so that only code remains.
+NON_CODE = re.compile(
+    r'R"([^\s()\\]{0,16})\(.*?\)\1"'
+    r"|//(?:\\\r?\n|[^\n])*|/\*.*?\*/"
+    r'|"(?:\\.|[^"\\\n])*"'
+    # A digit separator is not the start of a character literal.
+    r"|(?:(?<![0-9A-Fa-f])|(?<=\bu8))'(?:\\.|[^'\\\n])*'",
+    re.DOTALL,
+)
 # A file-name header is a comment line near the start that contains only a file name.
 # C and C++ headers put the name on the line after "/*".
 NAME_HEADER_SUFFIXES = SOURCE_SUFFIXES | HEADER_SUFFIXES | {".py", ".sh"}
@@ -492,6 +558,38 @@ def check_core_line_limits(files: list[Path]) -> bool:
     return not failures
 
 
+def dialect_names(root: Path, files: list[Path]) -> dict[str, list[str]]:
+    """Return the names of one dialect that each shared core file contains."""
+    modules = root / DIALECT_MODULES
+    names = {path.name for path in modules.glob("*") if path.is_dir()} - SHARED_DIALECTS
+    if not names:
+        return {}
+    pattern = re.compile(rf"\b\w*(?:{'|'.join(sorted(names))})\w*", re.IGNORECASE)
+    found = {}
+    for path in files:
+        if not path.is_relative_to(root / "cjsh-core/src") or path.is_relative_to(modules):
+            continue
+        code = NON_CODE.sub(" ", path.read_text(encoding="utf-8", errors="replace"))
+        matches = [name for name in pattern.findall(code) if name not in HYPHEN_NAMES]
+        if matches:
+            found[path.relative_to(root).as_posix()] = matches
+    return found
+
+
+def check_dialect_names(files: list[Path]) -> bool:
+    failures = []
+    for path, names in dialect_names(ROOT, files).items():
+        limit = DIALECT_NAME_EXCEPTIONS.get(path, 0)
+        if len(names) > limit:
+            failures.append(f"{path} has {len(names)} dialect names. The limit is {limit}. "
+                            f"Names: {', '.join(sorted(set(names)))}")
+    if failures:
+        print("\nFAIL dialect names in shared code\n" + "\n".join(failures) +
+              f"\nPut code for one dialect in its module under {DIALECT_MODULES}."
+              "\nName a shared setting for its behavior.", flush=True)
+    return not failures
+
+
 def check_deferrals(files: list[Path]) -> bool:
     found = [
         f"{path.relative_to(ROOT)}:{number}: {line.strip()}"
@@ -619,7 +717,8 @@ def main(argv: list[str] | None = None) -> int:
             }
             commands.update(headers)
             add_macos_sdk(commands)
-        passed = check_deferrals(files) & check_name_headers(ROOT) & check_core_line_limits(files)
+        passed = (check_deferrals(files) & check_name_headers(ROOT) & check_core_line_limits(files)
+                  & check_dialect_names(files))
         if "format" in tools:
             tasks = [
                 (path, [tools["format"], "--dry-run", "--Werror", "--style=file", str(path)])

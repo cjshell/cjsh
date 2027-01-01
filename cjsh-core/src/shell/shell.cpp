@@ -5,7 +5,7 @@
 
   MIT License
 
-  Copyright (c) 2026 Caden Finley
+  Copyright (c) 2027 Caden Finley
 
   Permission is hereby granted, free of charge, to any person obtaining a copy
   of this software and associated documentation files (the "Software"), to deal
@@ -537,6 +537,7 @@ int Shell::execute_prepared_command(cjsh_env::PreparedCommand command) {
         const bool mirror_process_env = assignments_persist || command_args[0] != "read";
         cjsh_env::TemporaryEnvAssignmentScope assignments(this, env_assignments,
                                                           assignments_persist, mirror_process_env);
+        assignments.runs_builtin(command_args);
         return builtins->builtin_or_runtime_command(command_args);
     }
     command.is_builtin = false;
