@@ -477,6 +477,7 @@ Use `setopt NULL_GLOB` to remove unmatched patterns. Use `unsetopt NOMATCH` to k
 - Use `(#b)` and `(#B)` with `EXTENDED_GLOB` to start and stop capture of parenthesized patterns.
   Read `match`, `mbegin`, and `mend` for each capture and its character positions.
   Use `(#m)` to record the whole match in `MATCH`, `MBEGIN`, and `MEND`.
+  The replacement in `${name//pattern/text}` can read these parameters. Zsh mode expands it again for each match.
 - Use `setopt KSH_ZERO_SUBSCRIPT` to make subscript zero select the first element in a one-based array.
   `KSH_ARRAYS` starts array indices at zero and makes an unsubscripted array reference select one element.
   Both options keep `$1` as the first positional parameter.

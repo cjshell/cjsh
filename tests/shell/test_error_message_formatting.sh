@@ -222,6 +222,87 @@ expect_output_not_contains "history invalid option avoids interpreter error" "hi
 expect_output_not_contains "kill invalid option avoids interpreter error" "kill -z 1" "unknown interpreter error"
 expect_output_not_contains "generate-completions invalid option avoids interpreter error" "generate-completions --jobs nope" "unknown interpreter error"
 
+# Errors from shopt, test, and [ name the input and the line.
+cat > "$WORK_DIR/location.sh" <<'EOF'
+shopt -s nope; echo "$?"
+[ 1 -eq a ]; echo "$?"
+test 1 -eq a; echo "$?"
+shopt -s -u dotglob; echo "$?"
+shopt -z; echo "$?"
+[ a; echo "$?"
+. ./location_source.sh
+eval ':
+[ 1 -eq c ]; echo "$?"
+shopt -q nope; echo "$?"'
+EOF
+cat > "$WORK_DIR/location_source.sh" <<'EOF'
+:
+[ 1 -eq b ]; echo "$?"
+shopt nope; echo "$?"
+EOF
+for dialect in cjsh bash; do
+    # Native lines in eval count from the start of its argument. Bash mode adds the line of eval.
+    case "$dialect" in
+        bash) eval_first=9 ;;
+        *) eval_first=2 ;;
+    esac
+    log_test "shopt and test name the script and line ($dialect)"
+    output=$(cd "$WORK_DIR" && "$SHELL_TO_TEST" --no-config --dialect "$dialect" location.sh 2>&1 |
+        sed 's|^/.*/\./location_source|./location_source|')
+    expected="location.sh: line 1: shopt: nope: invalid shell option name
+1
+location.sh: line 2: [: a: integer expected
+2
+location.sh: line 3: test: a: integer expected
+2
+location.sh: line 4: shopt: cannot set and unset shell options simultaneously
+1
+location.sh: line 5: shopt: -z: invalid option
+2
+location.sh: line 6: [: missing closing ']'
+2
+./location_source.sh: line 2: [: b: integer expected
+2
+./location_source.sh: line 3: shopt: nope: invalid shell option name
+1
+location.sh: line $eval_first: [: c: integer expected
+2
+location.sh: line $((eval_first + 1)): shopt: nope: invalid shell option name
+1"
+    if [ "$output" = "$expected" ]; then
+        pass
+    else
+        fail "got: $output"
+    fi
+
+    log_test "shopt and test name the line of a -c command ($dialect)"
+    output=$("$SHELL_TO_TEST" --no-config --dialect "$dialect" -c ':
+[ 1 -eq a ]; echo "$?"
+test 1 -eq a; echo "$?"
+shopt -s nope; echo "$?"' 2>&1)
+    expected="cjsh: line 2: [: a: integer expected
+2
+cjsh: line 3: test: a: integer expected
+2
+cjsh: line 4: shopt: nope: invalid shell option name
+1"
+    if [ "$output" = "$expected" ]; then
+        pass
+    else
+        fail "got: $output"
+    fi
+done
+
+log_test "test names the line in POSIX mode"
+output=$("$SHELL_TO_TEST" --no-config --posix -c ':
+[ a == a ]; echo "$?"' 2>&1)
+if [ "$output" = "cjsh: line 2: [: '==' is disabled in POSIX mode; use '='
+2" ]; then
+    pass
+else
+    fail "got: $output"
+fi
+
 # Keep the complete long option in diagnostics for every affected builtin.
 for builtin_name in alias unalias command export hash readonly declare typeset jobs read type which umask; do
     case "$builtin_name" in

@@ -569,6 +569,9 @@ class ShellScriptInterpreter {
     PatternMatcher pattern_matcher;
     bool match_pattern(const std::string& text, const std::string& pattern,
                        bool top_level_alternatives = false);
+    // Set MATCH, match, and their offsets for the bytes from BEGIN to END of TEXT.
+    void store_pattern_match(const PatternMatcher::Captures& captures, std::string_view text,
+                             size_t begin, size_t end);
     bool skip_validation_mode = false;
     bool run_next_subshell_in_place_ = false;
     // Only a subshell can replace its process with an external command.

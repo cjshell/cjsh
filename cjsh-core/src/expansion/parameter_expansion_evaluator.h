@@ -58,15 +58,16 @@ class ParameterExpansionEvaluator {
     using IndirectReader = std::function<std::string(const std::string&)>;
     using PatternEndpoints = std::function<std::optional<std::vector<size_t>>(
         const std::string&, const std::string&, bool)>;
+    // Store the captures of PATTERN for the bytes from BEGIN to END of the text.
+    using MatchRecorder = std::function<void(const std::string& text, size_t begin, size_t end,
+                                             const std::string& pattern)>;
 
-    ParameterExpansionEvaluator(VariableReader var_reader, VariableWriter var_writer,
-                                VariableChecker var_checker, PatternMatcher pattern_matcher,
-                                ArrayLengthReader array_length_reader = nullptr,
-                                ArrayKeysReader array_keys_reader = nullptr,
-                                WordExpander word_expander = nullptr,
-                                IndirectReader indirect_reader = nullptr,
-                                PatternEndpoints pattern_endpoints = nullptr,
-                                WordExpander pattern_word_expander = nullptr);
+    ParameterExpansionEvaluator(
+        VariableReader var_reader, VariableWriter var_writer, VariableChecker var_checker,
+        PatternMatcher pattern_matcher, ArrayLengthReader array_length_reader = nullptr,
+        ArrayKeysReader array_keys_reader = nullptr, WordExpander word_expander = nullptr,
+        IndirectReader indirect_reader = nullptr, PatternEndpoints pattern_endpoints = nullptr,
+        WordExpander pattern_word_expander = nullptr, MatchRecorder match_recorder = nullptr);
 
     std::string remove_pattern(const std::string& value, const std::string& pattern, bool prefix,
                                bool longest, const ZshMatchOptions* options = nullptr);
@@ -95,6 +96,7 @@ class ParameterExpansionEvaluator {
     WordExpander expand_pattern_word;
     IndirectReader read_indirect;
     PatternEndpoints find_pattern_endpoints;
+    MatchRecorder record_match;
 
     bool matches_removal_limit(const std::string& value, const std::string& pattern,
                                bool longest) const;

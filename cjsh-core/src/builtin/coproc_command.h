@@ -36,6 +36,10 @@
 class Shell;
 
 int coprocess_input_fd();
+// True while the shell must watch for the end of a coprocess.
+extern bool coprocess_variables_active;
+// Close the descriptors and unset the variables of each coprocess that ended.
+void remove_ended_coprocesses();
 int coproc_command(const std::vector<std::string>& args, Shell* shell);
 int run_coprocess(const std::string& name, const std::string& display, Shell* shell,
                   const std::function<int()>& child);

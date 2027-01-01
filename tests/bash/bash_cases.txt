@@ -2194,7 +2194,7 @@ mkdir -p first/second/third/last; cd first/second/third/last; w='\w'; PROMPT_DIR
 ~/first/second/third/last
 ~/first/second/third/last
 === coprocess streams
-coproc cat; o=${COPROC[1]}; echo hi >&$o; read -u ${COPROC[0]} x; echo $x; eval "exec $o>&-"; wait; coproc UP { cat; echo end; }; p=$UP_PID; o=${UP[1]} i=${UP[0]}; echo $y; eval "exec $o>&-"; read -u $i y; echo $y; wait $p; echo $?
+coproc cat; o=${COPROC[1]}; echo hi >&$o; read -u ${COPROC[0]} x; echo $x; eval "exec $o>&-"; wait; coproc UP { cat; echo end; }; p=$UP_PID; o=${UP[1]}; exec 5<&"${UP[0]}"; echo $y; eval "exec $o>&-"; read -u 5 y; echo $y; wait $p; echo $?
 --- 0
 hi
 
@@ -7710,7 +7710,7 @@ usr
 trap -- '' SIGUSR1
 EXIT 9
 === time formats and coprocesses
-time -p true 2>/dev/null; TIMEFORMAT='%0R'; { time sleep 0; } 2>&1; TIMEFORMAT=; { time true; } 2>&1 | grep -c .; coproc { read x; echo got-$x; }; echo in >&${COPROC[1]}; read y <&${COPROC[0]}; echo $y; wait; echo $?; coproc NAMED { echo n; }; read y <&${NAMED[0]}; echo $y; wait $NAMED_PID; echo $?
+time -p true 2>/dev/null; TIMEFORMAT='%0R'; { time sleep 0; } 2>&1; TIMEFORMAT=; { time true; } 2>&1 | grep -c .; coproc { read x; echo got-$x; }; exec 5<&${COPROC[0]}; echo in >&${COPROC[1]}; read y <&5; echo $y; wait; echo $?; coproc NAMED { read x; echo n; }; p=$NAMED_PID; exec 5<&${NAMED[0]}; echo >&${NAMED[1]}; read y <&5; echo $y; wait $p; echo $?
 --- 0
 0
 0
@@ -10889,13 +10889,21 @@ same
 /dev/fd/
 i
 === coprocesses, part 2
-coproc { read x; echo "got $x"; }; echo hi >&"${COPROC[1]}"; read y <&"${COPROC[0]}"; echo $y; wait $COPROC_PID; echo $?; coproc NAMED { echo a; exit 3; }; read z <&"${NAMED[0]}"; echo $z; wait $NAMED_PID; echo $?; coproc cat; exec 7>&"${COPROC[1]}"-; echo ok >&7; exec 7>&-; read w <&"${COPROC[0]}"; echo $w
+coproc { read x; echo "got $x"; }; p=$COPROC_PID; exec 5<&"${COPROC[0]}"; echo hi >&"${COPROC[1]}"; read y <&5; echo $y; wait $p; echo $?; coproc NAMED { read x; echo a; exit 3; }; p=$NAMED_PID; exec 5<&"${NAMED[0]}"; echo >&"${NAMED[1]}"; read z <&5; echo $z; wait $p; echo $?; coproc cat; exec 7>&"${COPROC[1]}"-; echo ok >&7; exec 7>&-; read w <&"${COPROC[0]}"; echo $w
 --- 0
 got hi
 0
 a
 3
 ok
+=== coprocess variables after the end
+v() { echo "${COPROC[@]-unset} ${COPROC_PID-unset}"; }; e() { until [ -z "${!1+x}" ]; do sleep 0.01; done; }; coproc { echo hi; }; wait $COPROC_PID; e COPROC_PID; v; coproc C { exit 3; }; wait $!; echo $?; e C_PID; echo "${C[@]-unset} ${C_PID-unset}"; coproc { read x; echo "got $x"; }; exec 5<&"${COPROC[0]}"; echo a >&"${COPROC[1]}"; read y <&5; echo "$y"; e COPROC_PID; v
+--- 0
+unset unset
+3
+unset unset
+got a
+unset unset
 === jobs options and a job that ends
 sleep 9 & p=$!; jobs -p | grep -cx "$p"; jobs %1 | awk '{print $1, $2, $3}'; jobs -l | awk '{print $1, ($2 == "'$p'"), $3}'; jobs -r | wc -l | tr -d ' '; jobs -s | wc -l | tr -d ' '; jobs %9 2>/dev/null; echo $?; jobs -z 2>/dev/null; echo $?; kill %1; wait %1 2>/dev/null; echo $?; jobs; wait %1 2>/dev/null; echo $?
 --- 0
