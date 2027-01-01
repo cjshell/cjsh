@@ -522,6 +522,7 @@ std::optional<int> ShellScriptInterpreter::try_tree_assignments(
         }
         if (!variable_manager.assign_variable(normalized_target, rhs_value, append,
                                               !config::dialect_policy().variables.dense_arrays)) {
+            (void)variable_manager.report_element_of_nameref(normalized_target, true);
             if (config::dialect_policy().execution.assignment_failure_aborts_list) {
                 list_abort_ = true;
             }
@@ -848,6 +849,12 @@ void ShellScriptInterpreter::assign_declaration_array(const std::string& utility
                 : expand_array_assignment(array, source,
                                           associative || (!hides_type && has_associative_type),
                                           true, !associative);
+        if (!makes_local) {
+            const std::string resolved = variable_manager.resolve_nameref_reference(name);
+            if (is_local_variable(resolved) && variable_manager.is_empty_nameref(resolved)) {
+                return;  // As in Bash, export and readonly then report the reference.
+            }
+        }
         std::optional<VariableManager::GlobalReadonly> global_readonly;
         if (changes_global && !(hidden_global && hidden_global->exists())) {
             global_readonly.emplace(variable_manager, name);

@@ -338,6 +338,14 @@ int readonly_command(const std::vector<std::string>& args) {
                 return 1;
             }
             auto& variables = shell->get_interpreter()->get_variable_manager();
+            if (variables.is_empty_nameref(variables.write_target_name(target_name))) {
+                // As in Bash, this error does not change the status.
+                print_error({ErrorType::INVALID_ARGUMENT,
+                             "readonly",
+                             target_name + ": name reference has no target",
+                             {}});
+                continue;
+            }
             if (!config::is_posix_mode() && !variables.is_local_variable(target_name)) {
                 variables.declare_global_unset(target_name);
             }

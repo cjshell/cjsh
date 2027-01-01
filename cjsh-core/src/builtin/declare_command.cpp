@@ -1097,13 +1097,26 @@ int declare_command(const std::vector<std::string>& args, Shell* shell,
         if (opts.nameref_action == AttributeAction::NoChange &&
             config::dialect_policy().variables.namerefs) {
             // As in Bash, a declaration without -n changes the target of a name reference.
-            normalized_target =
+            const std::string resolved =
                 variable_manager.declaration_target(normalized_target, force_global_scope);
-            base_name = assignment_target_base_name(normalized_target);
+            const bool element = operand.has_assignment && normalized_target != base_name;
+            if (element && !local_scope && !readonly_manager_is(base_name) &&
+                !config::dialect_policy().variables.typeset_attributes &&
+                variable_manager.is_empty_nameref(assignment_target_base_name(resolved),
+                                                  force_global_scope)) {
+                // An element has no reference to follow, so the first name becomes the array.
+                variable_manager.replace_nameref_with_array(base_name, force_global_scope);
+            } else {
+                normalized_target = resolved;
+                base_name = assignment_target_base_name(normalized_target);
+            }
         }
         if (operand.has_assignment && arrays.count(i) == 0 &&
             opts.nameref_action == AttributeAction::NoChange &&
             config::dialect_policy().variables.namerefs &&
+            // -a and -A replace the reference, so the value is an element.
+            (local_scope || (opts.array_action != AttributeAction::Set &&
+                             opts.associative_action != AttributeAction::Set)) &&
             !variable_manager.accepts_first_target(
                 normalized_target, operand.value, force_global_scope,
                 opts.integer_action == AttributeAction::Set || (append && operand.value.empty()))) {
@@ -1206,6 +1219,10 @@ int declare_command(const std::vector<std::string>& args, Shell* shell,
                         (append && operand.value.empty()))) {
                 fail("invalid assignment target: " + normalized_target);
                 continue;
+            }
+            if (target_has_index(normalized_target) &&
+                variable_manager.is_empty_nameref(base_name, true)) {
+                variable_manager.replace_nameref_with_array(base_name, true);
             }
         }
         std::optional<VariableManager::GlobalReadonly> global_readonly;
@@ -1448,6 +1465,16 @@ int declare_command(const std::vector<std::string>& args, Shell* shell,
         bool assignment_ok = true;
 
         if (opts.nameref_action == AttributeAction::Set) {
+            const bool is_array_here =
+                local_scope ? variable_manager.is_current_local_variable(base_name) &&
+                                  (variable_manager.is_indexed_array(base_name) ||
+                                   variable_manager.is_associative_array(base_name))
+                            : variable_manager.is_global_indexed_array(base_name) ||
+                                  variable_manager.is_global_associative_array(base_name);
+            if (is_array_here && !config::dialect_policy().variables.typeset_attributes) {
+                fail(base_name + ": a name reference cannot be an array");
+                continue;
+            }
             std::string nameref_target;
             if (operand.has_assignment) {
                 nameref_target = operand.value;

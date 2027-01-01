@@ -43,6 +43,7 @@
 #include "builtin.h"
 #include "error_out.h"
 #include "interpreter.h"
+#include "interpreter_error.h"
 #include "parameter_utils.h"
 #include "parser_utils.h"
 #include "readonly_command.h"
@@ -264,6 +265,50 @@ bool VariableManager::is_valid_nameref_target(const std::string& name,
     const std::string target = normalize_nameref_target(value);
     ParsedArrayReference parsed;
     return !target.empty() && name != value && parse_array_reference(target, parsed);
+}
+
+bool VariableManager::is_empty_nameref(const std::string& name, bool global) const {
+    if (!config::dialect_policy().variables.namerefs) {
+        return false;
+    }
+    if (global) {
+        const auto it = global_nameref_variables.find(name);
+        return it != global_nameref_variables.end() && it->second.empty();
+    }
+    return is_nameref(name) && get_nameref_target(name).empty();
+}
+
+bool VariableManager::report_element_of_nameref(const std::string& target, bool stops_line) const {
+    const size_t bracket = target.find('[');
+    if (bracket == std::string::npos || !has_any_nameref() ||
+        !is_empty_nameref(write_target_name(target.substr(0, bracket)))) {
+        return false;
+    }
+    const std::string message = "name reference has no target";
+    if (stops_line) {
+        throw InterpreterError(target + ": " + message, InterpreterError::Kind::ListAbort);
+    }
+    print_error({ErrorType::INVALID_ARGUMENT, target, message, {}});
+    return true;
+}
+
+void VariableManager::replace_nameref_with_array(const std::string& name, bool force_global) {
+    const size_t frame = force_global ? local_variable_stack.size() : find_local_frame(name);
+    const bool local = frame < local_variable_stack.size();
+    if ((local ? local_nameref_stack[frame] : global_nameref_variables).erase(name) == 0) {
+        return;
+    }
+    if (local) {
+        // The frame must still have the name when the array is stored.
+        (void)local_variable_stack[frame].try_emplace(name, std::nullopt);
+    }
+    if (!config::dialect_policy().variables.typeset_attributes) {
+        print_error({ErrorType::RUNTIME_ERROR,
+                     ErrorSeverity::WARNING,
+                     name,
+                     "removing nameref attribute",
+                     {}});
+    }
 }
 
 bool VariableManager::accepts_first_target(const std::string& name, const std::string& value,

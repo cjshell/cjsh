@@ -697,6 +697,10 @@ bool VariableManager::assign_variable(const std::string& target, const std::stri
     const size_t frame = local_variable_stack.empty() ? 0 : find_local_frame(parsed.name);
     const bool local_scope = frame < local_variable_stack.size();
     if (parsed.has_index) {
+        if (is_empty_nameref(parsed.name) &&
+            !config::dialect_policy().variables.typeset_attributes) {
+            return false;
+        }
         return assign_array_element_value(parsed.name, parsed.index, value, append, local_scope,
                                           expand_subscript);
     }
