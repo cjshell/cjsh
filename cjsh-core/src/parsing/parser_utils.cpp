@@ -62,6 +62,19 @@ void append_utf8(std::string& out, std::uint32_t code_point) {
     }
 }
 
+int case_brace_change(std::string_view word) {
+    if (word == "}") {
+        return -1;
+    }
+    if (word.empty() || word.front() != '{') {
+        return 0;
+    }
+    // A word such as {print opens a group. A word such as {a,b} is complete.
+    return std::count(word.begin(), word.end(), '{') > std::count(word.begin(), word.end(), '}')
+               ? 1
+               : 0;
+}
+
 std::string decode_ansi_c_escapes(std::string_view text, bool dollar_quote) {
     std::string value;
     for (size_t i = 0; i < text.size(); ++i) {
@@ -905,6 +918,8 @@ size_t find_matching_delimiter(const std::string& text, size_t start_pos, char o
     // a case pattern ends with an unbalanced ')' and can start with '('. one entry for each
     // open case: 0 waits for `in`, 1 expects a pattern, 2 runs the commands of a pattern.
     std::vector<int> cases;
+    // The open braces of each case. A Zsh case can use { and } in place of in and esac.
+    std::vector<size_t> case_braces;
     auto command_word_at = [&](size_t i, std::string_view word) {
         if (source.compare(i, word.size(), word) != 0 ||
             !parser_is_word_boundary(source, i, word.size())) {
@@ -933,6 +948,20 @@ size_t find_matching_delimiter(const std::string& text, size_t start_pos, char o
         if (opening == '(' && i > start_pos) {
             const char c = source[i];
             const int top = cases.empty() ? -1 : cases.back();
+            if (top == 0 && c == '{' && (source[i - 1] == ' ' || source[i - 1] == '\n') &&
+                syntax::current_grammar_rules().zsh_groups) {
+                cases.back() = 1;
+                case_braces.back() = 1;
+                continue;
+            }
+            if (top > 0 && case_braces.back() > 0 && (c == '{' || c == '}')) {
+                case_braces.back() += c == '{' ? 1 : -1;
+                if (case_braces.back() == 0) {
+                    cases.pop_back();
+                    case_braces.pop_back();
+                }
+                continue;
+            }
             if (top == 1 && (c == '(' || c == ')')) {
                 cases.back() = c == ')' ? 2 : 1;
                 continue;
@@ -950,13 +979,15 @@ size_t find_matching_delimiter(const std::string& text, size_t start_pos, char o
                 ++i;
                 continue;
             }
-            if (top > 0 && command_word_at(i, "esac")) {
+            if (top > 0 && case_braces.back() == 0 && command_word_at(i, "esac")) {
                 cases.pop_back();
+                case_braces.pop_back();
                 i += 3;
                 continue;
             }
             if (command_word_at(i, "case")) {
                 cases.push_back(0);
+                case_braces.push_back(0);
                 i += 3;
                 continue;
             }

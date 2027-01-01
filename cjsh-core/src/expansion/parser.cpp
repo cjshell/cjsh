@@ -517,10 +517,13 @@ void AliasExpander::pass_word(Slot at, std::string_view raw, const std::string& 
         case Slot::CaseIn:
             if (!quoted && name == "in") {
                 cases_.back() = Case::Item;
+            } else if (zsh_ && !raw.empty() && raw.front() == '{') {
+                // { opens the case. The first pattern can follow it without a blank.
+                cases_.back() = raw.size() == 1 ? Case::Item : Case::AfterPattern;
             }
             break;
         case Slot::CaseItem:
-            if (!quoted && name == "esac") {
+            if (!quoted && (name == "esac" || (zsh_ && name == "}"))) {
                 cases_.pop_back();
                 command_ = false;
             } else {

@@ -66,6 +66,8 @@ inline bool is_valid_identifier(std::string_view name) {
 inline bool is_case_terminator(std::string_view op) {
     return op == ";;" || op == ";&" || op == ";;&" || op == ";|";
 }
+// The change of the brace depth after a word of a Zsh case command that uses { and }.
+int case_brace_change(std::string_view word);
 inline bool continues_case_matching(std::string_view op) {
     return op == ";;&" || op == ";|";
 }

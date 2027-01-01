@@ -348,7 +348,9 @@ std::vector<CasePatternRange> case_pattern_ranges(const std::string& analysis,
         Phase phase = Phase::Subject;
         CasePatternRange pattern;
         bool pattern_has_content = false;
+        size_t braces = 0;  // the open braces of a Zsh case that uses { and }
     };
+    const bool zsh = syntax::current_grammar_rules().zsh_groups;
 
     const auto word_is = [&](const syntax::ScanToken& token, std::string_view word) {
         if (token.kind != syntax::ScanTokenKind::Word ||
@@ -415,12 +417,24 @@ std::vector<CasePatternRange> case_pattern_ranges(const std::string& analysis,
             } else if (state.phase == Phase::In && word_is(token, "in")) {
                 state.phase = Phase::Patterns;
                 state.pattern.span.begin = token.span.end;
-            } else if (state.phase == Phase::Patterns && reserved_esac &&
-                       !state.pattern_has_content) {
+            } else if (state.phase == Phase::In && zsh && analysis[token.span.begin] == '{') {
+                state.phase = Phase::Patterns;
+                state.pattern.span.begin = token.span.begin + 1;
+                state.pattern_has_content = token.span.end > token.span.begin + 1;
+                state.braces = 1;
+            } else if (state.phase == Phase::Patterns && !state.pattern_has_content &&
+                       (state.braces > 0 ? word_is(token, "}") : reserved_esac)) {
                 finish_pattern(state, token.span.begin);
                 cases.pop_back();
             } else if (state.phase == Phase::Patterns) {
                 state.pattern_has_content = true;
+            } else if (state.braces > 0) {
+                state.braces +=
+                    static_cast<size_t>(case_brace_change(std::string_view(analysis).substr(
+                        token.span.begin, token.span.end - token.span.begin)));
+                if (state.braces == 0) {
+                    cases.pop_back();
+                }
             } else if (reserved_esac && command_start) {
                 cases.pop_back();
             }

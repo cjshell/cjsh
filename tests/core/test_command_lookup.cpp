@@ -461,6 +461,14 @@ bool test_case_pattern_status() {
                         .find("Unknown command: " + unknown) != std::string::npos,
                 "status reports an unknown command after a pattern that follows ;|") &&
          ok;
+    ok = expect(status_for("case value { " + pattern + ") { : } ;; *e) : ;; }; :")
+                        .find("Unknown command") == std::string::npos,
+                "patterns of a Zsh case with braces do not appear as unknown commands") &&
+         ok;
+    ok = expect(status_for("case value {v*) { : } ;; }; " + unknown + " ")
+                        .find("Unknown command: " + unknown) != std::string::npos,
+                "status reports a command after a Zsh case with braces") &&
+         ok;
     config::set_shell_dialect(previous);
     return ok;
 }

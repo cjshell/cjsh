@@ -1875,10 +1875,20 @@ bool Parser::unterminated(const std::string& message, size_t begin) {
 bool Parser::scan_tokens(std::vector<ScanToken>* tokens, bool substitution) {
     const RestoreFlag restore_discard{discard_ast_, std::exchange(discard_ast_, true)};
     size_t parens = 0;
-    size_t cases = 0;  // A ) after a case pattern does not close the substitution.
+    // A ) after a case pattern does not close the substitution. Each open case has the count of
+    // its open braces. The count is zero when the case uses in and esac.
+    std::vector<size_t> cases;
+    enum class CaseHead : std::uint8_t {
+        None,
+        Subject,
+        Opener
+    } case_head = CaseHead::None;
+    const RestoreFlag restore_compact{compact_function_brace_body_, compact_function_brace_body_};
     std::string_view here_document_op;
     bool command_start = true;  // a case or esac word here is a reserved word
     for (;;) {
+        compact_function_brace_body_ =
+            std::any_of(cases.begin(), cases.end(), [](size_t braces) { return braces > 0; });
         Token token = lex();
         if (token.kind == TokenKind::End) {
             return false;
@@ -1906,10 +1916,22 @@ bool Parser::scan_tokens(std::vector<ScanToken>* tokens, bool substitution) {
         if (token.kind == TokenKind::Newline) {
             scanned.kind = ScanTokenKind::Newline;
         } else if (token.kind == TokenKind::Word) {
-            if (command_start && token.literal && token.text == "case") {
-                ++cases;
-            } else if (command_start && token.literal && token.text == "esac" && cases > 0) {
-                --cases;
+            const std::string_view text =
+                source_.substr(token.span.begin, token.span.end - token.span.begin);
+            const bool opener = case_head == CaseHead::Opener;
+            case_head = case_head == CaseHead::Subject ? CaseHead::Opener : CaseHead::None;
+            if (opener && rules_.zsh_groups && text.front() == '{') {
+                cases.back() = 1;
+            } else if (command_start && token.literal && token.text == "case") {
+                cases.push_back(0);
+                case_head = CaseHead::Subject;
+            } else if (!cases.empty() && cases.back() > 0) {
+                cases.back() += static_cast<size_t>(case_brace_change(text));
+                if (cases.back() == 0) {
+                    cases.pop_back();
+                }
+            } else if (command_start && token.literal && token.text == "esac" && !cases.empty()) {
+                cases.pop_back();
             }
         } else {
             scanned.kind = ScanTokenKind::Operator;
@@ -1927,7 +1949,7 @@ bool Parser::scan_tokens(std::vector<ScanToken>* tokens, bool substitution) {
                     ++parens;
                 }
             } else if (token.text == ")") {
-                if (substitution && parens == 0 && cases == 0) {
+                if (substitution && parens == 0 && cases.empty()) {
                     return true;
                 }
                 parens -= parens > 0 ? 1 : 0;
