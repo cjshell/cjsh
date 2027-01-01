@@ -87,14 +87,14 @@ int set_loop_control_level(const std::vector<std::string>& args, const std::stri
             const bool status_one = config::is_posix_mode();
             return reject(operand + ": numeric argument required", status_one ? 1 : 2);
         }
-        if (value < 1) {
-            return reject(operand + ": loop count out of range", posix ? 2 : 1);
-        }
-        level = static_cast<int>(std::min<long>(value, INT_MAX));
         if (args.size() > first + 1 && !posix) {
             print_error({ErrorType::INVALID_ARGUMENT, command, "too many arguments", {}});
             return interpreter->abandon_input();
         }
+        if (value < 1) {
+            return reject(operand + ": loop count out of range", posix ? 2 : 1);
+        }
+        level = static_cast<int>(std::min<long>(value, INT_MAX));
     }
 
     if (outside_loop) {
@@ -136,6 +136,12 @@ int return_command(const std::vector<std::string>& args) {
                                                              interpreter.source_scope_depth())) {
         exit_code = *trap_status;
     }
+    const std::size_t first = (args.size() > 1 && args[1] == "--") ? 2 : 1;
+    if (config::dialect_policy().builtin.strict_return && args.size() > first + 1 &&
+        parse_status_operand(args[first], first == 2)) {
+        print_error({ErrorType::INVALID_ARGUMENT, "return", "too many arguments", {}});
+        return interpreter.abandon_input();
+    }
     const bool can_return = interpreter.in_function_call() || interpreter.in_source_scope();
     if (!can_return && config::dialect_policy().builtin.strict_return) {
         print_error({ErrorType::UNKNOWN_ERROR,
@@ -144,7 +150,6 @@ int return_command(const std::vector<std::string>& args) {
                      {}});
         return 2;
     }
-    const std::size_t first = (args.size() > 1 && args[1] == "--") ? 2 : 1;
     if (args.size() > first) {
         const auto& value = args[first];
         if (config::dialect_policy().builtin.arithmetic_exit && args.size() > first + 1) {
@@ -159,10 +164,6 @@ int return_command(const std::vector<std::string>& args) {
                 interpreter.control_flow_state().request_return(2);
             }
             return posix_special_builtin_error(2);
-        }
-        if (args.size() > first + 1 && config::dialect_policy().builtin.strict_return) {
-            print_error({ErrorType::INVALID_ARGUMENT, "return", "too many arguments", {}});
-            return interpreter.abandon_input();
         }
         exit_code = *parsed_status;
     }

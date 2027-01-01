@@ -495,8 +495,8 @@ else
     fail_test "DEBUG trap: Zsh mode produced '$OUT'"
 fi
 
-# exit, return, shift, break and continue with too many operands end the shell for -c. A script file and standard input continue at
-# the next line. The expected output comes from Bash 5.3.20. The rows with a DEBUG, ERR, or USR1 trap
+# exit, return, shift, break and continue with too many operands end the shell for -c. A script file
+# and standard input continue at the next line. The expected output comes from Bash 5.3.20. The rows with a DEBUG, ERR, or USR1 trap
 # come from Bash 5.2.21, with the status 2 of Bash 5.3.20 in place of 1. A DEBUG trap that stays set
 # ends the EXIT trap of Bash 5.2.21. cjsh runs the complete EXIT trap.
 check_abandoned_input() {
@@ -539,6 +539,13 @@ for i in 1 2; do break 1 2; echo no; done~1 0 main none
 for i in 1 2; do continue 1 2; echo no; done~1 0 main none
 f() { return -- 1 2; }; f || echo no; echo no~1 0 main none
 shift 1 2 || echo no; echo no~1 0 main none
+for i in 1 2; do break 0 2; echo no; done~1 0 main none
+for i in 1 2; do continue -1 2; echo no; done~1 0 main none
+return 1 2; echo no~1 0 main none
+shift -1 2; echo no~1 0 main none
+f() { shift abc 2; echo "$? $#"; }; f a b~2 2,next 0,0 0 main none~2 2,next 0,0 0 main none
+shift "" 2; echo "$?"~2,next 0,0 0 main none~2,next 0,0 0 main none
+return abc 2; echo "$?"~2,next 0,0 0 main none~2,next 0,0 0 main none
 command shift 1 2; echo no~1 0 main none
 while break 1 2; do echo no; done; echo no~1 0 main none
 f() { for i in 1; do continue 1 2; done; echo no; }; f; echo no~1 0 main none

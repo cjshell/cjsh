@@ -572,7 +572,11 @@ int shift_command(const std::vector<std::string>& args, Shell* shell) {
                !std::isdigit(static_cast<unsigned char>(args[first][1]))) {
         return reject("invalid option: " + args[first], 1);
     }
-    if (!zsh && args.size() > first + 1) {
+    int number = 0;
+    const bool is_number =
+        !zsh && first < args.size() && numeric_utils::parse_int_strict(args[first], number);
+    // As in Bash, an operand that is not a number is the first error. The command then continues.
+    if (!zsh && args.size() > first + 1 && (is_number || config::is_posix_mode())) {
         print_error({ErrorType::INVALID_ARGUMENT,
                      "shift",
                      "too many arguments",
@@ -588,11 +592,10 @@ int shift_command(const std::vector<std::string>& args, Shell* shell) {
     long long count = 1;
     if (first < args.size() &&
         !(zsh && (args[first] == "argv" || variables.is_indexed_array(args[first])))) {
-        int parsed = 0;
         if (zsh) {
             count = interpreter.evaluate_arithmetic_expression(args[first]);
-        } else if (numeric_utils::parse_int_strict(args[first], parsed)) {
-            count = parsed;
+        } else if (is_number) {
+            count = number;
         } else {
             print_error(
                 {ErrorType::INVALID_ARGUMENT, "shift", "invalid shift count: " + args[first], {}});
