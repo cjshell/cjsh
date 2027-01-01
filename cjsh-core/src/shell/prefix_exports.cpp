@@ -57,6 +57,7 @@ TemporaryEnvAssignmentScope::Backup* TemporaryEnvAssignmentScope::find_visible(
         }
         if (Backup* backup = scope->find(name)) {
             return scope->restores_exports_ && !backup->masked &&
+                           !(local_frame && backup->behind_local) &&
                            config::hidden_dialect_binding(name) == nullptr
                        ? backup
                        : nullptr;
@@ -93,6 +94,19 @@ void TemporaryEnvAssignmentScope::export_again(const std::string& name,
                                                std::optional<size_t> local_frame) {
     if (Backup* backup = find_visible(name, local_frame)) {
         backup->unexported = false;
+    }
+}
+
+void TemporaryEnvAssignmentScope::local_created(const std::string& name, size_t local_frame) {
+    // In A=5 f, a local of f takes the place of A. With A=6 local A in f, the local takes the
+    // place of the second prefix variable, and the first one stays behind it.
+    bool has_inner = false;
+    for (auto* scope = active_; scope != nullptr && scope->depth_ >= local_frame;
+         scope = scope->outer_) {
+        if (Backup* backup = scope->find(name)) {
+            backup->behind_local = has_inner;
+            has_inner = true;
+        }
     }
 }
 

@@ -354,12 +354,11 @@ void VariableManager::save_local_getopts_pos(const std::string& name) {
 // Bash inherits the export attribute. Zsh hides the outer environment entry until return.
 void VariableManager::inherit_export(const std::string& name) {
     const size_t frame = local_variable_stack.size() - 1;
+    cjsh_env::TemporaryEnvAssignmentScope::local_created(name, frame);
     const size_t outer = find_local_frame(name, frame);
     if (outer < local_variable_stack.size()
             ? is_exported_local(name, outer)
-            : cjsh_env::supplies_process_env(name) ||
-                  (config::dialect_policy().variables.retain_local_export &&
-                   cjsh_env::is_marked_exported(name))) {
+            : cjsh_env::supplies_process_env(name) || cjsh_env::is_marked_exported(name)) {
         if (config::dialect_policy().variables.typeset_attributes) {
             if (const auto* value = std::getenv(name.c_str())) {
                 saved_env_stack[frame].emplace_back(name, std::string(value));
@@ -903,6 +902,9 @@ bool VariableManager::unset_binding(const std::string& name, size_t frame) {
     (void)local_nameref_stack[frame].erase(name);
     (void)local_attribute_stack[frame].erase(name);
     (void)local_display_stack[frame].erase(name);
+    if (!is_local_variable(name) && take_hidden_readonly(name)) {
+        readonly_manager_set(name);
+    }
     reset_getopts_pos_if_optind(name, std::string_view{});
     return true;
 }

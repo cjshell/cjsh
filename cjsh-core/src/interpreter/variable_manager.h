@@ -311,6 +311,26 @@ class VariableManager {
     // Mark a variable readonly. A local variable stays readonly until its function scope ends.
     void mark_readonly(const std::string& name);
     void shadow_readonly(const std::string& name);
+    // Make the global variable readonly. If a local hides it, the attribute applies when the oldest
+    // local ends.
+    void set_global_readonly(const std::string& name);
+    // Remove the readonly attribute of a global that a local hides. Return false if it has none.
+    bool take_hidden_readonly(const std::string& name);
+    // Applies the readonly attribute of the global variable while declare -g changes it. A local of
+    // the same name keeps its own attribute.
+    class GlobalReadonly {
+       public:
+        GlobalReadonly(VariableManager& variables, const std::string& name);
+        ~GlobalReadonly();
+        GlobalReadonly(const GlobalReadonly&) = delete;
+        GlobalReadonly& operator=(const GlobalReadonly&) = delete;
+
+       private:
+        VariableManager& variables_;
+        const std::string name_;
+        bool hidden_ = false;
+        bool visible_ = false;
+    };
     void change_scalar_type(const std::string& name);
     // the variable that a write to target changes, after nameref resolution.
     std::string write_target_name(const std::string& target, bool global = false) const;

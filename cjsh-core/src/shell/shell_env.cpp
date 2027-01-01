@@ -1567,6 +1567,9 @@ TemporaryEnvAssignmentScope::TemporaryEnvAssignmentScope(
             (void)variables->assign_variable(name, value);
         } else {
             g_env_vars[name] = value;
+            if (persist) {
+                export_again(name);
+            }
         }
         if (name == "PIPESTATUS" || name == "_") {
             invalidate_special_var_cache();
@@ -1634,6 +1637,7 @@ void TemporaryEnvAssignmentScope::restore_visible(Backup& backup) {
     if (backup.name == "PIPESTATUS" || backup.name == "_") {
         invalidate_special_var_cache();
     }
+    bool global_readonly = false;
     if (shell_->get_interpreter() != nullptr) {
         auto& variables = shell_->get_interpreter()->get_variable_manager();
         if (backup.global) {
@@ -1643,14 +1647,16 @@ void TemporaryEnvAssignmentScope::restore_visible(Backup& backup) {
             } else {
                 forget_exported(backup.name);
             }
-            if (backup.global->declared_readonly) {
-                readonly_manager_set(backup.name);
-            }
         } else {
             // An array assignment changed the type of the prefix variable, not of the old one.
             variables.discard_global_arrays(backup.name);
         }
         variables.restore_hiding_bindings(backup.name, std::move(backup.hiding));
+        global_readonly = backup.global && backup.global->declared_readonly;
+        if (global_readonly) {
+            variables.set_global_readonly(backup.name);
+            global_readonly = !variables.is_local_variable(backup.name);
+        }
         variables.correct_saved_export(backup.name, saved_exports_, backup.process_value);
         variables.restore_saved_exports(backup.name, std::move(backup.outer_exports));
         if (restores_exports_ && backup.exported && !backup.global && !backup.shell_value &&
@@ -1668,9 +1674,7 @@ void TemporaryEnvAssignmentScope::restore_visible(Backup& backup) {
                 forget_exported(backup.name);
             }
         }
-        const bool readonly =
-            backup.readonly || (backup.global && backup.global->declared_readonly);
-        if (!readonly && readonly_manager_is_declared(backup.name)) {
+        if (!backup.readonly && !global_readonly && readonly_manager_is_declared(backup.name)) {
             readonly_manager_clear(backup.name);
         }
     }

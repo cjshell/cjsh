@@ -1077,6 +1077,132 @@ declare -r W="ro"'
     fi
 done
 
+# An inner prefix of a declaration leaves the prefix of the function behind the new local.
+for mode in cjsh bash; do
+    OUT=$("$CJSH_PATH" --no-config --dialect "$mode" -c '
+k() { /bin/sh -c "echo \${A-unset}"; }
+f() { export -n A; A=b declare -x A=3; declare -p A; A=4; k; }; A=5 f
+f() { export -n A; A=b command declare -x A=3; echo "${A@a}"; }; A=5 f
+f() { A=b declare -x A=3; export -n A; k; export A; k; }; A=5 f
+export A=0
+f() { A=b local A; export -n A; k; }; A=5 f; k
+f() { A=b declare -x A=3; export -n A; g; }; g() { k; export -n A; k; }; A=5 f; k
+' 2>&1)
+    EXPECTED='declare -x A="3"
+4
+x
+5
+3
+5
+0
+5
+5
+0'
+    if [ "$OUT" = "$EXPECTED" ]; then
+        pass_test "export after a declaration with its own prefix ($mode)"
+    else
+        fail_test "export after a declaration with its own prefix ($mode, got '$OUT')"
+    fi
+done
+
+# declare -g uses the readonly attribute of the global, not of a local.
+for mode in cjsh bash; do
+    OUT=$("$CJSH_PATH" --no-config --dialect "$mode" -c '
+W=9
+for flag in -i -l -u -x +i +x +r; do
+    (f() { local -r W=1; declare -g "$flag" W; echo "$? $W"; }; f; declare -p W)
+done
+(f() { local -r W=1; declare -ga W=(1 2); echo "$? $W"; }; f; declare -p W)
+(declare -n V=W; f() { local -r W=1; declare -gi V=2+3; echo "$? $W"; }; f; declare -p W)
+(f() { local W=l; declare -gr W=7; W=2; echo "$W"; declare -p W; declare -g W=3; echo "$?"; }; f; declare -p W)
+(declare -n V=W; f() { local W=l; declare -gr V; W=2; echo "$W"; }; f; declare -p W)
+(f() { local W=l; declare -gr W; g; echo "$W"; }; g() { local W=k; W=m; echo "$W"; }; f; declare -p W)
+(f() { local W=l; declare -gr W; g; echo "$W"; }; g() { unset W; echo "$W"; }; f; declare -p W)
+(f() { local W=l; W=2 g; W=4; echo "$W"; }; g() { declare -gr W; W=3; echo "$W"; }; f; declare -p W)
+(f() { local W=l; declare -gr W; W=2 g; echo "$W"; }; g() { declare -g W=8; echo "$? $W"; }; f; declare -p W)
+readonly W; f() { declare -gi W; echo "$?"; declare -gl W; echo "$?"; declare -gu W; echo "$?"; }; f; declare -p W
+' 2>/dev/null)
+    EXPECTED='0 1
+declare -i W="9"
+0 1
+declare -l W="9"
+0 1
+declare -u W="9"
+0 1
+declare -x W="9"
+0 1
+declare -- W="9"
+0 1
+declare -- W="9"
+0 1
+declare -- W="9"
+0 1
+declare -a W=([0]="1" [1]="2")
+0 1
+declare -i W="5"
+2
+declare -- W="2"
+1
+declare -r W="7"
+2
+declare -r W="9"
+m
+l
+declare -r W="9"
+9
+9
+declare -r W="9"
+3
+4
+declare -r W="9"
+1 2
+l
+declare -r W="9"
+1
+1
+1
+declare -r W="9"'
+    if [ "$OUT" = "$EXPECTED" ]; then
+        pass_test "a readonly global behind a local ($mode)"
+    else
+        fail_test "a readonly global behind a local ($mode, got '$OUT')"
+    fi
+done
+
+# A local inherits the export attribute of a variable without a scalar value.
+for mode in cjsh bash; do
+    OUT=$("$CJSH_PATH" --no-config --dialect "$mode" -c '
+k() { /bin/sh -c "echo \${A-unset}"; }
+export A; f() { local A=2; echo "${A@a}"; k; }; f; k
+A=(1 2); f; k
+' 2>&1)
+    EXPECTED='x
+2
+unset
+x
+2
+unset'
+    if [ "$OUT" = "$EXPECTED" ]; then
+        pass_test "the export of a variable without a value ($mode)"
+    else
+        fail_test "the export of a variable without a value ($mode, got '$OUT')"
+    fi
+done
+
+# Native mode keeps the prefix of a special builtin, and lists only the exported variables.
+OUT=$("$CJSH_PATH" --no-config -c '
+export A=0
+f() { export -n A; export -p | grep " A="; A=b :; declare -p A; A=c; /bin/sh -c "echo \$A"; export -p | grep " A="; }; A=5 f
+')
+EXPECTED='declare -x A="b"
+c
+export A='"'c'"
+if [ "$OUT" = "$EXPECTED" ]; then
+    pass_test "the list of exports in native mode"
+else
+    fail_test "the list of exports in native mode (got '$OUT')"
+fi
+
 echo ""
 echo "Local Variable Scoping Tests Summary:"
 echo "Passed: $TESTS_PASSED"

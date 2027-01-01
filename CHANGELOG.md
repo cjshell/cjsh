@@ -126,6 +126,7 @@ date where available and the tag date otherwise, in the tag's local time zone.
 - Report an integer error in `NAME=value export NAME=expression` and its `readonly` and `declare` forms. The shell crashed before.
 - Show a child process the exported value from before a command prefix when `export -n` or `declare +x` removes the export of the prefix variable.
 - Apply the attributes of a declaration without `-n` to the target of a nameref, and refuse case and integer attribute changes of a readonly variable.
+- Use only the readonly attribute of the global variable in `declare -g` when a local variable has the same name.
 - Keep the input editable when the prompt is wider than the terminal.
 - In native and Bash modes, an `EXIT` trap sees the parameters and local variables of the function that runs `exit` or fails with `set -e`, as in Bash.
 - Scan Windows drives in the WSL `PATH` in the background. The scan no longer delays the first key at a prompt, even with `completion-auto-menu` on.

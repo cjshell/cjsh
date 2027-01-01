@@ -1163,6 +1163,10 @@ int declare_command(const std::vector<std::string>& args, Shell* shell,
             }
             hidden_global->show();
         }
+        std::optional<VariableManager::GlobalReadonly> global_readonly;
+        if (force_global_scope && !changes_hidden) {
+            global_readonly.emplace(variable_manager, base_name);
+        }
         const bool keeps_type = !local_scope || reuse_local || was_current_local;
         const bool associative = opts.associative_action == AttributeAction::Set ||
                                  (has_array && opts.array_action != AttributeAction::Set &&

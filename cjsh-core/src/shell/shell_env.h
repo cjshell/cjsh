@@ -290,6 +290,8 @@ class TemporaryEnvAssignmentScope {
     static bool unexport(const std::string& name, std::optional<size_t> local_frame = std::nullopt);
     static void export_again(const std::string& name,
                              std::optional<size_t> local_frame = std::nullopt);
+    // Record which prefix variable a new local in LOCAL_FRAME takes the place of.
+    static void local_created(const std::string& name, size_t local_frame);
 
    private:
     struct Backup {
@@ -312,6 +314,8 @@ class TemporaryEnvAssignmentScope {
         bool readonly = false;
         bool masked = false;
         bool unexported = false;
+        // A local of the function did not take the place of this prefix variable.
+        bool behind_local = false;
         // The global variable after declare -g changed it behind this prefix.
         std::optional<VariableManager::DialectBinding> global;
     };
@@ -332,6 +336,9 @@ class TemporaryEnvAssignmentScope {
             return active_ != nullptr;
         }
         bool is_integer() const;
+        bool is_readonly() const {
+            return backup_->global->declared_readonly;
+        }
         bool is_associative() const {
             return exists() && backup_->global->associative.has_value();
         }

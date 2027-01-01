@@ -67,6 +67,7 @@ TemporaryEnvAssignmentScope::HiddenGlobal::HiddenGlobal(const std::string& name)
     auto& global = backup_->global.emplace(variables.copy_global_declaration(name));
     global.scalar = backup_->shell_value;
     global.exported = backup_->exported;
+    global.declared_readonly = variables.take_hidden_readonly(name);
     auto& hiding = backup_->hiding;
     if (!hiding.empty() && hiding.back().is_global()) {
         global.indexed = std::move(hiding.back().indexed);
