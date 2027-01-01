@@ -32,7 +32,7 @@ from __future__ import annotations
 
 import argparse
 from datetime import datetime, timezone
-from pathlib import Path
+from pathlib import Path, PureWindowsPath
 import re
 import subprocess
 import sys
@@ -46,13 +46,41 @@ def validate_year(value: str) -> str:
     return value
 
 
-def tracked_files(repo: Path) -> list[Path]:
+def validate_exclude(value: str) -> str:
+    normalized = value.replace("\\", "/")
+    if normalized.startswith("/") or PureWindowsPath(value).drive:
+        raise argparse.ArgumentTypeError(
+            "exclude path must be a non-empty relative path inside the repository"
+        )
+    while normalized.startswith("./"):
+        normalized = normalized[2:]
+    normalized = normalized.rstrip("/")
+    parts = [part for part in normalized.split("/") if part and part != "."]
+    if not parts or ".." in parts:
+        raise argparse.ArgumentTypeError(
+            "exclude path must be a non-empty relative path inside the repository"
+        )
+    return "/".join(parts)
+
+
+def is_excluded(rel_path: str, excludes: tuple[str, ...]) -> bool:
+    for prefix in excludes:
+        if rel_path == prefix or rel_path.startswith(f"{prefix}/"):
+            return True
+    return False
+
+
+def tracked_files(repo: Path, excludes: tuple[str, ...] = ()) -> list[Path]:
     raw = subprocess.check_output(["git", "ls-files", "-z"], cwd=repo)
+    normalized_excludes = tuple(validate_exclude(item) for item in excludes)
     paths = []
     for entry in raw.split(b"\x00"):
         if not entry:
             continue
-        path = repo / entry.decode("utf-8")
+        rel_path = entry.decode("utf-8")
+        if normalized_excludes and is_excluded(rel_path, normalized_excludes):
+            continue
+        path = repo / rel_path
         if path.is_symlink() or not path.is_file():
             continue
         paths.append(path)
@@ -63,9 +91,15 @@ def update_text(text: str, year: str) -> tuple[str, int]:
     return COPYRIGHT_PATTERN.subn(rf"\g<1>{year}\g<3>", text)
 
 
-def update_repository(repo: Path, year: str, *, write: bool) -> list[Path]:
+def update_repository(
+    repo: Path,
+    year: str,
+    *,
+    write: bool,
+    excludes: tuple[str, ...] = (),
+) -> list[Path]:
     changed: list[Path] = []
-    for path in tracked_files(repo):
+    for path in tracked_files(repo, excludes=excludes):
         data = path.read_bytes()
         if b"\x00" in data:
             continue
@@ -100,6 +134,14 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         default=default_repo,
         help="Path to the git repository root.",
     )
+    parser.add_argument(
+        "--exclude",
+        type=validate_exclude,
+        action="append",
+        default=[],
+        metavar="PATH",
+        help="Exclude a relative file or directory prefix (repeatable).",
+    )
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument(
         "--check",
@@ -118,7 +160,7 @@ def main(argv: list[str] | None = None) -> int:
     args = parse_args(argv)
     repo = args.repo.resolve()
     write = not (args.check or args.dry_run)
-    changed = update_repository(repo, args.year, write=write)
+    changed = update_repository(repo, args.year, write=write, excludes=tuple(args.exclude))
 
     if args.check:
         if changed:

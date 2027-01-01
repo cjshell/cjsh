@@ -68,20 +68,45 @@ jobs:
         env:
           INPUT_YEAR: ${{ inputs.year }}
           DRY_RUN: ${{ inputs.dry_run }}
+          HAS_COPYRIGHT_PR_TOKEN: ${{ secrets.COPYRIGHT_PR_TOKEN != '' }}
         run: |
           set -euo pipefail
           year="${INPUT_YEAR:-$(date -u +%Y)}"
           echo "year=$year" >> "$GITHUB_OUTPUT"
+          script_args=(--year "$year")
+          if [ "$HAS_COPYRIGHT_PR_TOKEN" != "true" ]; then
+            script_args+=(--exclude .github/workflows)
+          fi
           if [ "$DRY_RUN" = "true" ]; then
-            python3 .github/scripts/update-copyright-year.py --year "$year" --dry-run
+            python3 .github/scripts/update-copyright-year.py "${script_args[@]}" --dry-run
             echo "changed=false" >> "$GITHUB_OUTPUT"
             exit 0
           fi
-          python3 .github/scripts/update-copyright-year.py --year "$year"
+          python3 .github/scripts/update-copyright-year.py "${script_args[@]}"
           if [ -n "$(git status --porcelain)" ]; then
             echo "changed=true" >> "$GITHUB_OUTPUT"
           else
             echo "changed=false" >> "$GITHUB_OUTPUT"
+          fi
+          if [ "$HAS_COPYRIGHT_PR_TOKEN" != "true" ]; then
+            set +e
+            remaining_output="$(python3 .github/scripts/update-copyright-year.py --year "$year" --check)"
+            remaining_status=$?
+            set -e
+            if [ "$remaining_status" -eq 1 ]; then
+              skipped_workflows="$(printf '%s\n' "$remaining_output" | tail -n +2)"
+              if [ -n "$skipped_workflows" ]; then
+                printf 'Skipped workflow files without COPYRIGHT_PR_TOKEN:\n%s\n' "$skipped_workflows"
+                {
+                  echo "skipped_workflows<<SKIPPED_WORKFLOWS_EOF"
+                  printf '%s\n' "$skipped_workflows"
+                  echo "SKIPPED_WORKFLOWS_EOF"
+                } >> "$GITHUB_OUTPUT"
+              fi
+            elif [ "$remaining_status" -ne 0 ]; then
+              printf '%s\n' "$remaining_output" >&2
+              exit "$remaining_status"
+            fi
           fi
 
       - name: Push branch and open pull request
@@ -89,6 +114,7 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.COPYRIGHT_PR_TOKEN || github.token }}
           TARGET_YEAR: ${{ steps.update.outputs.year }}
+          SKIPPED_WORKFLOWS: ${{ steps.update.outputs.skipped_workflows }}
         run: |
           set -euo pipefail
           branch="chore/copyright-year-$TARGET_YEAR"
@@ -97,8 +123,26 @@ jobs:
           git checkout -B "$branch"
           git add -A
           git commit -m "chore: update copyright year to $TARGET_YEAR"
-          git fetch origin "$branch" 2>/dev/null || true
-          git push --force-with-lease origin "$branch"
+          if git fetch origin "+refs/heads/$branch:refs/remotes/origin/$branch" 2>/dev/null; then
+            git push --force-with-lease="refs/heads/$branch:refs/remotes/origin/$branch" origin "$branch"
+          else
+            git push --force-with-lease="refs/heads/$branch:" origin "$branch"
+          fi
+
+          pr_body_file="$(mktemp)"
+          trap 'rm -f "$pr_body_file"' EXIT
+          printf 'Automated yearly copyright notice update to %s.\n' "$TARGET_YEAR" > "$pr_body_file"
+          if [ -n "$SKIPPED_WORKFLOWS" ]; then
+            {
+              printf '\nSkipped workflow files because GITHUB_TOKEN cannot push edits under `.github/workflows/` without `COPYRIGHT_PR_TOKEN`:\n'
+              while IFS= read -r workflow_path; do
+                if [ -n "$workflow_path" ]; then
+                  printf -- '- `%s`\n' "$workflow_path"
+                fi
+              done <<< "$SKIPPED_WORKFLOWS"
+              printf '\nRun `python3 .github/scripts/update-copyright-year.py --year %s` locally on this branch to update them, or set `COPYRIGHT_PR_TOKEN` with `workflows` permission.\n' "$TARGET_YEAR"
+            } >> "$pr_body_file"
+          fi
 
           existing_pr="$(gh pr list --head "$branch" --base master --state open --json number --jq '.[0].number // empty')"
           if [ -z "$existing_pr" ]; then
@@ -106,7 +150,8 @@ jobs:
               --base master \
               --head "$branch" \
               --title "chore: update copyright year to $TARGET_YEAR" \
-              --body "Automated yearly copyright notice update to $TARGET_YEAR."
+              --body-file "$pr_body_file"
           else
+            gh pr edit "$existing_pr" --body-file "$pr_body_file"
             echo "Updated existing pull request #$existing_pr."
           fi
