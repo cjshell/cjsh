@@ -507,6 +507,20 @@ check 'a value over the array of a caller' 'g() { local -a A=(7 8); f; declare -
 declare -a A=([0]="7" [1]="8")'
 check 'declare of an element keeps an associative array' 'declare -A A=([k]=v); A=x declare "A[j]=3"; echo "${A[k]}${A[j]}"' \
     'v3'
+check 'declare -ar keeps its value behind its own prefix' 'A=1; A=x declare -ar A=3; declare -p A' \
+    'declare -ar A=([0]="3")'
+check 'declare -ai evaluates its value behind its own prefix' 'A=1; A=x declare -ai A=1+1; declare -p A' \
+    'declare -ai A=([0]="2")'
+check 'declare keeps a local array behind its own prefix' 'f() { local -a A=(7 8); A=1 declare A; declare -p A; }; f' \
+    'declare -a A=([0]="7" [1]="8")'
+check 'declare keeps a local associative array behind its own prefix' 'f() { local -A A=([k]=v); A=1 declare A; declare -p A; }; f' \
+    'declare -A A=([k]="v" )'
+check 'an exported value for a local array' 'f() { local -a A=(7 8); A=1 declare -x A=3; declare -p A; }; f' \
+    'declare -ax A=([0]="3" [1]="8")'
+check 'declare -gi changes the array behind a prefix' 'A=(1 2); f() { declare -gi A=3+4; }; A=5 f; declare -p A' \
+    'declare -ai A=([0]="7" [1]="2")'
+check 'declare -g += changes the array behind a prefix' 'A=(1 2); f() { declare -g A+=7; }; A=5 f; declare -p A' \
+    'declare -a A=([0]="17" [1]="2")'
 
 # declare -g sets the clock or the generator, not a plain global.
 check 'declare -g of a clock behind a prefix of a function' 'f() { declare -g SECONDS=90; echo $SECONDS; }; SECONDS=70 f; echo $((SECONDS>=90))' \
