@@ -725,9 +725,8 @@ size_t append_split_suffix(const syntax::WordPart& part, size_t begin,
         suffix.insert(suffix.end(), parts.begin(), parts.end());
         return pos;
     }
-    const auto inside = std::find_if(parts.begin(), parts.end(), [pos](const auto& item) {
-        return item.span.begin >= pos;
-    });
+    const auto inside = std::find_if(parts.begin(), parts.end(),
+                                     [pos](const auto& item) { return item.span.begin >= pos; });
     suffix.insert(suffix.end(), parts.begin(), inside);
     auto& rest = suffix.emplace_back();
     rest.kind = part.kind;
