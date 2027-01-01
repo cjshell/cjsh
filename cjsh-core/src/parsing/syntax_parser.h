@@ -205,7 +205,8 @@ class Parser {
     std::optional<List> next_complete_command();
 
     // Read one unquoted here-document body after joining its continued lines.
-    // With QUOTES_IN_BACKQUOTES, a backslash before a double quote stays in the command.
+    // With QUOTES_IN_BACKQUOTES, a backslash before a double quote stays in each backquote
+    // command of the word and of its parameter operands.
     Word here_document_word(bool quotes_in_backquotes = false);
 
     // Read the whole source as words that DELIMITERS separate. Quotes, escapes, and
@@ -395,8 +396,9 @@ class Parser {
     bool reserved_ok_ = false;  // in that body, a reserved word can be the next token
     bool function_body_group_ = false;
     bool open_group_ = false;
-    bool too_deep_ = false;            // the input passed the nesting limit
-    bool open_here_document_ = false;  // a here-document body ended at the end of the source
+    bool quotes_in_backquotes_ = false;  // see here_document_word
+    bool too_deep_ = false;              // the input passed the nesting limit
+    bool open_here_document_ = false;    // a here-document body ended at the end of the source
     InterruptCheck interrupted_;
     size_t pos_ = 0;
     size_t depth_ = 0;

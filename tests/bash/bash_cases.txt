@@ -6877,6 +6877,49 @@ x";echo INJECTED;"
 x";echo INJECTED;"
 x";echo INJECTED;" "x";echo INJECTED;""
 x";echo INJECTED;" x";echo INJECTED;"
+=== quote characters in backquotes of an operand of a prompt transformation
+y=Z; arr=(p q); mkdir 'x";echo INJECTED;"'; cd x*
+while IFS= read -r p; do nn=; echo "$p => <${p@P}>"; done <<'E'
+${nn:-`echo "\W"`}
+${nn:-"`echo "\W"`"}
+${nn:=`echo "\W"`}
+${y:+`echo "\W"`}
+${y/Z/`echo "\W"`}
+${y#`echo "\W"`}
+${nn:-${nn:-`echo "\W"`}}
+${nn:-"${nn:-"`echo "\W"`"}"}
+${nn:-$(echo `echo "\W"`)}
+${nn:-`echo "a\"b"`}
+${nn:-"`echo \"a b\"`"}
+${nn:-`echo \"a\"`}
+${y/Z/`echo \"a\"`}
+${arr[`echo "1"`]} ${y:`echo "0"`:1}
+$((1 + `echo "2"`)) $[`echo "3"`]
+$(echo "`echo \"n\"`" `echo "a\"b"`)
+${nn:-$(echo "`echo \"n\"`")}
+`echo "$(echo "q\"r")"` `echo \`echo \"z\"\``
+"`echo \"m\"`" \"`echo \"m\"`\"
+E
+--- 0
+${nn:-`echo "\W"`} => <x";echo INJECTED;">
+${nn:-"`echo "\W"`"} => <x";echo INJECTED;">
+${nn:=`echo "\W"`} => <x";echo INJECTED;">
+${y:+`echo "\W"`} => <x";echo INJECTED;">
+${y/Z/`echo "\W"`} => <x";echo INJECTED;">
+${y#`echo "\W"`} => <Z>
+${nn:-${nn:-`echo "\W"`}} => <x";echo INJECTED;">
+${nn:-"${nn:-"`echo "\W"`"}"} => <x";echo INJECTED;">
+${nn:-$(echo `echo "\W"`)} => <x";echo INJECTED;">
+${nn:-`echo "a\"b"`} => <a"b>
+${nn:-"`echo \"a b\"`"} => <"a b">
+${nn:-`echo \"a\"`} => <"a">
+${y/Z/`echo \"a\"`} => <"a">
+${arr[`echo "1"`]} ${y:`echo "0"`:1} => <q Z>
+$((1 + `echo "2"`)) $[`echo "3"`] => <3 3>
+$(echo "`echo \"n\"`" `echo "a\"b"`) => <n a"b>
+${nn:-$(echo "`echo \"n\"`")} => <n>
+`echo "$(echo "q\"r")"` `echo \`echo \"z\"\`` => <q"r "z">
+"`echo \"m\"`" \"`echo \"m\"`\" => <""m"" ""m"">
 === keep substitutions when promptvars is off
 shopt -u promptvars; x=value
 p='$x $(echo ran >artifact) `echo ran >artifact` $((1 + 1)) \\ \$x \044x \q \"'; echo "${p@P}"; a=("$p" '$x'); echo "${a[@]@P}"; ls

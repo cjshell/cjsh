@@ -476,6 +476,7 @@ void Parser::append_literal(Word& word, size_t begin, size_t end) {
 }
 
 Word Parser::here_document_word(bool quotes_in_backquotes) {
+    quotes_in_backquotes_ = quotes_in_backquotes;
     Word word;
     word.span = {pos_, source_.size()};
     while (pos_ < source_.size()) {
@@ -487,7 +488,7 @@ Word Parser::here_document_word(bool quotes_in_backquotes) {
                 continue;
             }
         } else if (ch == '`') {
-            word.parts.push_back(scan_backquote(!quotes_in_backquotes));
+            word.parts.push_back(scan_backquote(true));
             continue;
         } else if (ch == '\\' && pos_ + 1 < source_.size() &&
                    std::string_view("$`\\").find(source_[pos_ + 1]) != std::string_view::npos) {
@@ -1488,7 +1489,7 @@ WordPart Parser::scan_backquote(bool in_double_quotes) {
                 continue;
             }
             if (escaped == '\\' || escaped == '`' || escaped == '$' ||
-                (in_double_quotes && escaped == '"')) {
+                (in_double_quotes && !quotes_in_backquotes_ && escaped == '"')) {
                 text += escaped;
                 pos_ += 2;
                 continue;
