@@ -70,6 +70,11 @@ FAULTS = [
     # The shell has a second way to do the work.
     ("posix_spawn", 0, "EAGAIN", "shell", EXTERNAL, 0, "hi\n", None),
     ("write", 0, "EIO", "shell", "echo hi | cat | cat", 0, "hi\n", None),
+    # Without /dev/fd, a substitution uses a FIFO. The shell releases a FIFO that no reader opened.
+    ("access", 0, "ENOENT", "shell",
+     "true <(echo hi > saved); i=0; until [ -s saved ] || [ $((i += 1)) -gt 500 ]; do sleep 0.01; done; cat saved",
+     0, "hi\n", None),
+    ("access", 0, "ENOENT", "shell", "read x < <(echo hi); echo $x", 0, "hi\n", None),
     # A process does not start.
     ("fork", 0, "EAGAIN", "shell", "no-such-command", 71, "", "failed to fork process"),
     ("fork", 0, "EAGAIN", "shell", SUBSTITUTION, 1, "<>\n",

@@ -65,6 +65,7 @@
 #include "error_out.h"
 #include "exec_internal.h"
 #include "interpreter.h"
+#include "job_control.h"
 #include "parser.h"
 #include "read_command.h"
 #include "shell.h"
@@ -290,6 +291,30 @@ bool open_unused_output_substitution_fifo(const std::string& path, int readiness
         } else {
             (void)poll(nullptr, 0, 5);
         }
+    }
+}
+
+// Let a <( ) command continue after its reader ends, as in Bash. If the command still writes,
+// SIGPIPE ends it, because the read end is closed. The shell collects its status later.
+void release_input_substitution(RunningSubstitution& child) {
+    if (!child.fifo_path.empty()) {
+        // The reader may never have opened the FIFO. Open it until the command has done so too.
+        const cjsh_filesystem::ScopedFd reader(
+            open(child.fifo_path.c_str(), O_RDONLY | O_NONBLOCK | O_CLOEXEC));
+        struct pollfd opened{child.readiness_read_fd, POLLHUP, 0};
+        while (reader.get() >= 0 && SignalHandler::pending_exit_signal() == 0 &&
+               poll(&opened, 1, 5) <= 0) {
+        }
+    }
+    const pid_t pid = std::exchange(child.pid, -1);
+    pid_t waited;
+    do {
+        waited = waitpid(pid, nullptr, WNOHANG);
+    } while (waited < 0 && errno == EINTR);
+    if (waited == pid) {
+        SignalHandler::note_child_ended();
+    } else if (waited == 0) {
+        JobManager::instance().disown_processes({pid});
     }
 }
 
@@ -585,14 +610,12 @@ ProcessSubstitutionResources setup_process_substitutions(
                         "cjsh: failed to create FIFO for process substitution '" + proc_sub +
                         "': " + std::string(strerror(errno)));
                 }
-                if (!running.is_input) {
-                    auto pipe_result = cjsh_filesystem::create_pipe_cloexec(readiness_pipe);
-                    if (pipe_result.is_error()) {
-                        (void)unlink(running.fifo_path.c_str());
-                        throw std::runtime_error(
-                            "cjsh: failed to create process-substitution readiness pipe: " +
-                            pipe_result.error());
-                    }
+                auto pipe_result = cjsh_filesystem::create_pipe_cloexec(readiness_pipe);
+                if (pipe_result.is_error()) {
+                    (void)unlink(running.fifo_path.c_str());
+                    throw std::runtime_error(
+                        "cjsh: failed to create process-substitution readiness pipe: " +
+                        pipe_result.error());
                 }
                 paths.push_back(running.fifo_path);
             }
@@ -761,12 +784,16 @@ void cleanup_process_substitutions(ProcessSubstitutionResources& resources,
         return cancelled;
     };
 
-    for (const auto& child : resources.children) {
+    for (auto& child : resources.children) {
         if (cancel_if_pending()) {
             break;
         }
-        // A peer may never have opened the FIFO. Release the writer or supply EOF to the reader.
-        if (!terminate_children && !child.is_input &&
+        if (!terminate_children && child.is_input) {
+            release_input_substitution(child);
+            continue;
+        }
+        // A peer may never have opened the FIFO. Supply EOF to the reader.
+        if (!terminate_children &&
             (child.fifo_path.empty() ||
              open_unused_output_substitution_fifo(child.fifo_path, child.readiness_read_fd))) {
             continue;

@@ -75,6 +75,73 @@ expect_substitution "the shell cleans up an unused input substitution" \
 expect_substitution "an unused output substitution receives EOF" \
     'true >(if read -r line; then echo unexpected; else echo EOF; fi > "$PROCESS_OUTPUT"); cat "$PROCESS_OUTPUT"' 'EOF'
 
+# The command of an input substitution can continue after its reader ends.
+expect_released() {
+    local dialect
+    for dialect in cjsh bash; do
+        rm -f "$PROCESS_TMP/output"
+        OUT=$(PROCESS_OUTPUT="$PROCESS_TMP/output" "$CJSH_PATH" --no-config --dialect "$dialect" -c "
+            late() { echo first; sleep 0.3; echo saved > \"\$PROCESS_OUTPUT\"; }
+            until_true() { i=0; until eval \"\$1\"; do [ \$((i += 1)) -lt 500 ] || break; sleep 0.01; done; }
+            $2" 2>"$PROCESS_TMP/error")
+        if [ "$OUT" = "$3" ] && [ ! -s "$PROCESS_TMP/error" ]; then
+            pass_test "$1 ($dialect)"
+        else
+            fail_test "$1 ($dialect) produced '$OUT' with errors '$(cat "$PROCESS_TMP/error")'"
+        fi
+    done
+}
+SHOW_SAVED='until_true "[ -s \"\$PROCESS_OUTPUT\" ]"; cat "$PROCESS_OUTPUT"'
+
+expect_released "an input substitution outlives the builtin that reads it" \
+    "read -r line < <(late); $SHOW_SAVED" 'saved'
+expect_released "an input substitution outlives the function that reads it" \
+    "f() { read -r line; }; f < <(late); $SHOW_SAVED" 'saved'
+expect_released "an input substitution outlives the compound command that reads it" \
+    "{ read -r line; } < <(late); $SHOW_SAVED" 'saved'
+expect_released "an input substitution outlives the program that reads it" \
+    "head -n1 < <(late); $SHOW_SAVED" 'first
+saved'
+expect_released "an input substitution outlives the pipeline that reads it" \
+    "head -n1 < <(late) | cat; $SHOW_SAVED" 'first
+saved'
+expect_released "an input substitution that ignores TERM can finish" \
+    "read -r line < <(trap '' TERM; late); $SHOW_SAVED" 'saved'
+expect_released "a program reads a substitution argument to its end" \
+    'cat <(late); cat "$PROCESS_OUTPUT"' 'first
+saved'
+expect_released "an unread input substitution can finish" \
+    "true <(echo saved > \"\$PROCESS_OUTPUT\"); $SHOW_SAVED" 'saved'
+expect_released "a command does not wait for its input substitution" \
+    'SECONDS=0; read -r line < <(echo first; exec >/dev/null 2>&1; sleep 5); echo "$line $((SECONDS < 4))"' 'first 1'
+expect_released "a closed reader ends an endless input substitution" \
+    'read -r pid < <(echo "$BASHPID"; exec yes); until_true "! kill -0 $pid 2>/dev/null"
+     kill -0 "$pid" 2>/dev/null && echo running; echo done' 'done'
+expect_released "a loop of input substitutions leaves no zombies" \
+    'i=0; while [ "$i" -lt 300 ]; do read -r line < <(echo a); i=$((i + 1)); done
+     zombies() { ps -A -o ppid= -o stat= | awk -v shell=$$ "\$1 == shell && \$2 ~ /^Z/" | wc -l | tr -d " "; }
+     until_true "[ \$(zombies) = 0 ]"; zombies' '0'
+
+for signal in TERM HUP; do
+    rm -f "$PROCESS_TMP/pid"
+    PROCESS_OUTPUT="$PROCESS_TMP/pid" "$CJSH_PATH" --no-config -c \
+        'read -r line < <(echo "$BASHPID" > "$PROCESS_OUTPUT"; exec sleep 20)' >/dev/null 2>&1 &
+    shell_pid=$!
+    tries=0
+    until [ -s "$PROCESS_TMP/pid" ] || [ "$((tries += 1))" -ge 500 ]; do sleep 0.01; done
+    kill -s "$signal" "$shell_pid"
+    wait "$shell_pid" 2>/dev/null
+    child_pid=$(cat "$PROCESS_TMP/pid")
+    tries=0
+    while kill -0 "$child_pid" 2>/dev/null && [ "$((tries += 1))" -lt 500 ]; do sleep 0.01; done
+    if [ -n "$child_pid" ] && ! kill -0 "$child_pid" 2>/dev/null; then
+        pass_test "$signal cancels an input substitution that the shell still reads"
+    else
+        fail_test "$signal left the input substitution $child_pid running"
+        kill "$child_pid" 2>/dev/null
+    fi
+done
+
 if OUT=$(TMPDIR="$PROCESS_TMP/fifos" "$CJSH_PATH" --no-config -c \
     'time -p cat <(echo payload)' 2>"$PROCESS_TMP/error") &&
     [ "$OUT" = "payload" ] && grep -q '^real [0-9]' "$PROCESS_TMP/error" &&
