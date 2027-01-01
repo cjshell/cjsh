@@ -63,6 +63,7 @@ struct ic_completion_env_s;
 struct ErrorInfo;
 class PatternMatcher;
 class ShellScriptInterpreter;
+class Shell;
 class VariableManager;
 
 namespace syntax {
@@ -231,6 +232,9 @@ struct DialectProfile {
     const DialectSearch* search = nullptr;
     // If present, this handler reads the operands of source and dot, and runs the file.
     int (*source)(const std::vector<std::string>& args) = nullptr;
+    // If present, this handler reads the answer of select into REPLY and returns its number.
+    // An empty optional ends the loop.
+    std::optional<long> (*select_answer)(Shell* shell) = nullptr;
     void (*trim_positional)(std::vector<std::string>&, const PositionalPattern&) = nullptr;
     const DialectExpansion* expansion = nullptr;
     CharacterWidth (*character_width)(std::string_view) = nullptr;

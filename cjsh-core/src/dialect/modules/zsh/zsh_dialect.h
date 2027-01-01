@@ -32,6 +32,7 @@
 #include <cstddef>
 #include <iosfwd>
 #include <memory>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -48,6 +49,7 @@ int zsh_functions_command(ShellScriptInterpreter& interpreter,
 class Built_ins;
 int zsh_command(Built_ins& builtins, const std::vector<std::string>& args);
 int zsh_loop_command(Built_ins& builtins, const std::vector<std::string>& args);
+int zsh_read(Built_ins& builtins, const std::vector<std::string>& args);
 int zsh_whence(Built_ins& builtins, const std::vector<std::string>& args);
 
 namespace prompt {
@@ -86,6 +88,7 @@ std::string_view prompt_peer(std::string_view name);
 void initialize_zsh_environment(const char* user);
 CharacterWidth zsh_character_width(std::string_view text);
 int zsh_source(const std::vector<std::string>& args);
+std::optional<long> zsh_select_answer(Shell* shell);
 inline constexpr const char* zsh_functions_dir = "/usr/share/cjsh/functions";
 
 constexpr DialectProfile zsh_profile(DialectProfile profile) {
@@ -109,6 +112,7 @@ constexpr DialectProfile zsh_profile(DialectProfile profile) {
     profile.initialize_environment = initialize_zsh_environment;
     profile.character_width = zsh_character_width;
     profile.source = zsh_source;
+    profile.select_answer = zsh_select_answer;
     profile.decode_prompt = prompt::decode_zsh_prompt;
     profile.enable({DialectFeature::EmulationOptions, DialectFeature::CdableVars});
     auto& policy = profile.policy;
@@ -120,7 +124,6 @@ constexpr DialectProfile zsh_profile(DialectProfile profile) {
     policy.builtin.echo_escapes = true;
     policy.builtin.extended_aliases = true;
     policy.builtin.extended_printf_formats = true;
-    policy.builtin.extended_read = true;
     policy.builtin.fatal_option_errors = true;
     policy.builtin.literal_builtin_operand = true;
     policy.builtin.literal_eval_operands = true;
