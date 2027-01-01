@@ -36,10 +36,14 @@
 #include <vector>
 
 #include "grammar_rules.h"
+#include "parser_utils.h"
 #include "syntax_parser.h"
+#include "syntax_parser_internal.h"
 #include "syntax_tree.h"
 
 namespace syntax {
+
+using namespace detail;
 
 WordScan scan_words(std::string_view text, const GrammarRules& rules) {
     return Parser::scan(text, rules);
@@ -193,6 +197,132 @@ std::vector<std::string> split_words(std::string_view text, bool remove_quotes) 
         previous_end = token.span.end;
     }
     return words;
+}
+
+namespace {
+
+bool is_scan_command_start_keyword(std::string_view text) {
+    if (text.empty() || text.size() > 5) {
+        return false;
+    }
+    switch (text[0]) {
+        case '{':
+        case '!':
+            return text.size() == 1;
+        case 'i':
+            return text == "if";
+        case 'd':
+            return text == "do";
+        case 't':
+            return text == "then" || text == "time";
+        case 'e':
+            return text == "else" || text == "elif";
+        case 'w':
+            return text == "while";
+        case 'u':
+            return text == "until";
+        default:
+            return false;
+    }
+}
+
+}  // namespace
+
+// Read tokens with the tolerant lexer and add them to tokens when it is not null.
+// In a substitution, stop after the ) that closes it and return true. Return false
+// at the end of the source.
+bool Parser::scan_tokens(std::vector<ScanToken>* tokens, bool substitution) {
+    const RestoreFlag restore_discard{discard_ast_, std::exchange(discard_ast_, true)};
+    size_t parens = 0;
+    // A ) after a case pattern does not close the substitution. Each open case has the count of
+    // its open braces. The count is zero when the case uses in and esac.
+    std::vector<size_t> cases;
+    int case_head = 0;     // 2 before the subject of a case, and 1 before its opener
+    bool in_test = false;  // in [[ ]] of a case with braces
+    const RestoreFlag restore_compact{compact_function_brace_body_, compact_function_brace_body_};
+    std::string_view here_document_op;
+    bool command_start = true;  // a case or esac word here is a reserved word
+    for (;;) {
+        compact_function_brace_body_ =
+            std::any_of(cases.begin(), cases.end(), [](size_t braces) { return braces > 0; });
+        Token token = lex();
+        if (token.kind == TokenKind::End) {
+            return false;
+        }
+        // A delimiter with an unclosed quote starts no here-document.
+        // The regions of the word are the last ones that the lexer recorded.
+        const auto open_quote = [&] {
+            const auto& regions = scan_->regions;
+            for (auto it = regions.rbegin(); it != regions.rend(); ++it) {
+                if (it->span.begin < token.span.begin) {
+                    return false;
+                }
+                if (!it->closed) {
+                    return true;
+                }
+            }
+            return false;
+        };
+        if (!here_document_op.empty() && token.kind == TokenKind::Word && !open_quote()) {
+            add_here_document(here_document_op, token.word);
+        }
+        here_document_op = {};
+        ScanToken scanned;
+        scanned.span = token.span;
+        if (token.kind == TokenKind::Newline) {
+            scanned.kind = ScanTokenKind::Newline;
+        } else if (token.kind == TokenKind::Word) {
+            const std::string_view text =
+                source_.substr(token.span.begin, token.span.end - token.span.begin);
+            if (std::exchange(case_head, std::max(case_head - 1, 0)) == 1 && rules_.zsh_groups &&
+                text.front() == '{') {
+                cases.back() = 1;
+                if (text == "{}") {
+                    cases.pop_back();
+                }
+            } else if (command_start && token.literal && token.text == "case") {
+                cases.push_back(0);
+                case_head = 2;
+            } else if (!cases.empty() && cases.back() > 0) {
+                if (closes_brace_case(text, command_start, in_test, cases.back())) {
+                    cases.pop_back();
+                }
+            } else if (command_start && token.literal && token.text == "esac" && !cases.empty()) {
+                cases.pop_back();
+            }
+        } else {
+            scanned.kind = ScanTokenKind::Operator;
+            if (token.text == "<<" || token.text == "<<-") {
+                here_document_op = token.text;
+            } else if (token.text == "(") {
+                const size_t second = paren_at(token.span.end);
+                if (second != std::string_view::npos &&
+                    try_arithmetic(token.span.begin, second + 1, true)) {
+                    scanned.kind = ScanTokenKind::Arithmetic;
+                    scanned.span.end = pos_;
+                    record(RegionKind::Arithmetic, scanned.span);
+                } else {
+                    pos_ = token.span.end;
+                    ++parens;
+                }
+            } else if (token.text == ")") {
+                if (substitution && parens == 0 && cases.empty()) {
+                    return true;
+                }
+                parens -= parens > 0 ? 1 : 0;
+            }
+        }
+        // The next word starts a command after a newline, a control operator, or a
+        // reserved word that a command follows.
+        command_start =
+            scanned.kind == ScanTokenKind::Newline ||
+            (scanned.kind == ScanTokenKind::Operator && !is_redirection_operator(token.text)) ||
+            (scanned.kind == ScanTokenKind::Word && token.literal &&
+             is_scan_command_start_keyword(token.text));
+        if (tokens != nullptr) {
+            tokens->push_back(scanned);
+        }
+    }
 }
 
 WordScan Parser::scan(std::string_view source, const GrammarRules& rules, bool keep_tokens) {

@@ -307,6 +307,7 @@ Use `setopt NULL_GLOB` to remove unmatched patterns. Use `unsetopt NOMATCH` to k
 - `SHORT_LOOPS` enables short bodies for loops and conditions such as `if [[ -n $x ]] print "$x"`
   or `for ((i = 0; i < 3; i++)) print $i`.
   `SHORT_REPEAT` permits a short `repeat` body when `SHORT_LOOPS` is off.
+- Use `case $x { a) print 1 ;; b) print 2 ;; }` to write a case without `in` and `esac`.
 - In `case`, end a clause with `;|` to test the patterns of the next clauses after the clause runs.
 - Use `f() print "$1"` to define a function with a single command.
 - `typeset -f name` and `declare -f name` return status 1 silently for a missing function.

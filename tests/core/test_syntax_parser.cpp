@@ -609,6 +609,9 @@ void test_dialect_rules() {
              Case{"case a in a) :;;& b) :;; esac", true, false},
              Case{"case a in a) :;| b) :;; esac", false, false},
              Case{"cjshopt dialect zsh { case a in a) :;| b) :;; esac; }", true, true},
+             Case{"case a { a) :;; }", false, false},
+             Case{"case a {}", false, false},
+             Case{"cjshopt dialect zsh { case a { a) :;; }; }", true, true},
              Case{"! ! true", true, false},
              Case{"foo-bar() { :; }", true, false},
              Case{"eval() { :; }", true, false},
@@ -859,6 +862,7 @@ void test_completeness() {
              Row{"echo a\n", "C"},
              Row{"cjshopt dialect bash {\n[[ a == a ]]\n}\n", "..C"},
              Row{"cjshopt dialect \\\nzsh {\nfor n (1 2) { print $n }\n}\n", "...C"},
+             Row{"cjshopt dialect zsh {\ncase a\n{\na) { :\n} ;;\n\nb) : }\n}\n", ".......C"},
              Row{"cjshopt dialect bash {\ncjshopt dialect sh {\n:\n}\n}\n", "....C"},
              Row{"if true\nthen echo a\nfi\n", "..C"},
              Row{"f() {\n  echo a\n\n  echo b\n}\n", "....C"},
@@ -1031,8 +1035,9 @@ void test_word_scanner() {
            "a case pattern does not close the substitution");
     // The grammar rejects "|)", so the scan reads the tokens again. An argument
     // case starts no case command there.
-    const auto substitution_closes = [](std::string_view source, size_t end) {
-        for (const auto& region : syntax::scan_words(source, native()).regions) {
+    const auto substitution_closes = [](std::string_view source, size_t end,
+                                        const syntax::GrammarRules& rules = native()) {
+        for (const auto& region : syntax::scan_words(source, rules).regions) {
             if (region.kind == syntax::RegionKind::CommandSubstitution) {
                 return region.closed && region.span.end == end;
             }
@@ -1045,6 +1050,18 @@ void test_word_scanner() {
     const std::string in_then = "x=$(if :; then case a in a) echo;; esac; fi |) ; ls";
     expect(substitution_closes(in_then, in_then.rfind(')') + 1),
            "a case command after then is still a case command");
+    const auto zsh = syntax::grammar_rules(config::ShellDialect::Zsh, false);
+    for (const std::string source : {
+             "x=$(case a { a) echo;; (b|c) { echo }; if [[ 1 = 1 ]] {echo} ;; } |) ; ls",
+             "x=$(case a {{a,b}) case b in b) echo;; esac ;; c) echo ${x};;}; echo |) ; ls",
+             "x=$(case a\n{ }; echo |) ; ls",
+             "x=$(case b { a) [[ } = } ]] ;; b) :;; }; echo |) ; ls",
+             "x=$(case a {}; case {a,b} in }) :;; c) :;; esac; case {a,b} { esac) :;; }; echo |) ; "
+             "ls",
+         }) {
+        expect(substitution_closes(source, source.rfind(')') + 1, zsh),
+               "the patterns of a Zsh case with braces do not close the substitution");
+    }
 
     const auto here_documents = [](std::string_view source) {
         const auto regions = syntax::scan_words(source, native()).regions;
