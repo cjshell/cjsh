@@ -397,7 +397,7 @@ bool is_test_binary_operator(const std::string& s) {
 int test_command(const std::vector<std::string>& args, const TestRules& rules) {
     const std::string& command_name = args.empty() ? "test" : args[0];
     if (!args.empty() && args[0] == "[" && (args.size() == 1 || args.back() != "]")) {
-        print_error({ErrorType::SYNTAX_ERROR, command_name, "missing closing ']'", {}});
+        print_error({ErrorType::UNKNOWN_ERROR, command_name, "missing closing ']'", {}});
         return 2;
     }
 
@@ -406,8 +406,10 @@ int test_command(const std::vector<std::string>& args, const TestRules& rules) {
 
     if (rules.by_argument_count && config::is_posix_mode() && end - begin == 3 &&
         args[begin + 1] == "==") {
-        print_error(
-            {ErrorType::SYNTAX_ERROR, command_name, "'==' is disabled in POSIX mode; use '='", {}});
+        print_error({ErrorType::UNKNOWN_ERROR,
+                     command_name,
+                     "'==' is disabled in POSIX mode; use '='",
+                     {}});
         return 2;
     }
 
@@ -418,7 +420,7 @@ int test_command(const std::vector<std::string>& args, const TestRules& rules) {
         const bool result = evaluate_args(args, begin + std::min(prefix, end - begin), end, rules);
         return prefix == 0 ? !result : result;
     } catch (const TestSyntaxError& error) {
-        print_error({ErrorType::SYNTAX_ERROR, command_name, error.what(), {}});
+        print_error({ErrorType::UNKNOWN_ERROR, command_name, error.what(), {}});
         return 2;
     }
 }

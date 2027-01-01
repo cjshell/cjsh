@@ -91,6 +91,7 @@ date where available and the tag date otherwise, in the tag's local time zone.
 - Keep empty arguments in the agent executor command and in `BROWSER`.
 - Keep an escaped space at the end of a suggested command.
 - `cjshopt agent-mode set` reports an option without a value. It no longer ignores the option.
+- Name the input and the line in errors from `shopt`, `test`, and `[`. Errors from `test` and `[` no longer contain `syntax error`.
 - Count whole characters for `read -n` and `read -N` in native and Bash modes when the locale supports them.
 - Keep the elements of an associative array when `read -a` or `compgen -V` rejects it.
 - Keep the array when `mapfile -u` names a closed descriptor.
