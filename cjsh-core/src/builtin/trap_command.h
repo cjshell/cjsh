@@ -93,7 +93,6 @@ enum class TrapSubshell : std::uint8_t {
     Substitution
 };
 void trap_manager_enter_subshell(TrapSubshell context = TrapSubshell::Group);
-void trap_manager_discard_inherited_listing();
 
 void trap_manager_set_shell(Shell* shell);
 
