@@ -41,8 +41,10 @@ import time
 from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "core"))
-from pty_support import open_fifo_writer, release_fifo_reader
+from pty_support import open_fifo_writer, release_fifo_reader, utf8_locale
 from test_agent_mode_interactive import PROMPT_INPUT_START, Session
+
+UTF8_LOCALE = utf8_locale()
 
 
 class DuringCallback(bytes):
@@ -543,7 +545,7 @@ show:savedbodyz:10:self-insert:main
      """arm:arm:ab:2
 pushed:0:4
 show:ab?ody?:7:self-insert:main
-""", "en_US.UTF-8"),
+""", UTF8_LOCALE),
     (watch_input(r"""first() {
  zle -F "$1"
  exec 7<&-
@@ -558,7 +560,7 @@ show:ab?ody?:7:self-insert:main
 start:first:ab:0
 done:0:abx:0
 show:abx??:5:self-insert:main
-""", "en_US.UTF-8"),
+""", UTF8_LOCALE),
     (START + SHOW + r"""observe_byte() {
  print -nr -- "$KEYS" | od -An -tx1 | tr -d '[:space:]' >>log
  zle .self-insert
@@ -571,7 +573,7 @@ bindkey 'xy' observe_byte
 7879:0:2
 c3:1:2
 show:éyZ:3:self-insert:main
-""", "en_US.UTF-8"),
+""", UTF8_LOCALE),
     (START + SHOW + r"""observe_byte() {
  print -nr -- "$KEYS" | od -An -tx1 | tr -d '[:space:]' >>log
  zle .self-insert
@@ -587,7 +589,7 @@ precmd() {
 e8b158:0:2
 a9:0:3
 show:é??:3:self-insert:main
-""", "en_US.UTF-8"),
+""", UTF8_LOCALE),
     (START + SHOW + r"""observe_byte() {
  print -r -- "null:$CURSOR" >>log
 }
@@ -595,7 +597,7 @@ zle -N observe_byte
 bindkey '^@' observe_byte
 """, (b"\xc3\0Z\xa9\0\x14",), """null:3
 show:?Z?:3:observe_byte:main
-""", "en_US.UTF-8"),
+""", UTF8_LOCALE),
     (watch_input(r"""first() {
  local line
  IFS= read -r -u $1 line
@@ -1205,7 +1207,7 @@ zle .backward-delete-char -n 2
 print -r -- "d:$?:$BUFFER:$CURSOR" >>log"""), (b'a\xc3\xa9\xf0\x9f\x90\x9az\x12',), """k:0:az:é🐚:1:1
 y:0:aé🐚z:3:1:3
 d:0:az:1
-""", "en_US.UTF-8"),
+""", UTF8_LOCALE),
     (widget(r"""BUFFER='a-b/c.d:f g'
 for spec in '' - -/ -/.; do
  WORDCHARS=$spec
@@ -1314,7 +1316,7 @@ print -r -- "$BUFFER:$LBUFFER:$RBUFFER:$CURSOR" >>log"""), (b'a\xc3\xa9\xf0\x9f\
 aé:🐚z:2
 aéé🐚z終:3
 象牙:象:牙:1
-""", "en_US.UTF-8"),
+""", UTF8_LOCALE),
     (START + SHOW + r"""say() {
   zle -M 2>/dev/null
   print -r -- "missing:$?" >>log
@@ -1668,6 +1670,8 @@ def exercise(binary, home, config, keys_to_send, expected, locale='C', reference
 
 
 def main(binary):
+    if UTF8_LOCALE == "C":
+        sys.exit("The widget tests need a UTF-8 locale, such as C.UTF-8. 'locale -a' lists none.")
     checks = 0
     with tempfile.TemporaryDirectory(prefix="cjsh-widgets-") as tmp:
         checks += exercise(binary, Path(tmp).resolve(), RESTORE_INPUT, (b"j\x12",),
