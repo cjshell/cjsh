@@ -52,7 +52,7 @@ All dialects enable `hashall` by default. Use `set +h` to disable automatic comm
 | No-fork command substitution | Supported extension | Supports `$(< file)`, `${ cmd; }`, and `${| cmd; }` without forking a subshell. As in Bash, the `}` closes the substitution where a reserved word can be, also before other text. Disabled in POSIX mode. |
 | `shopt` options | Supported extension | Native mode supports `autocd`, `dotglob`, `expand_aliases`, `extdebug`, `extglob`, `failglob`, `globskipdots`, `globstar`, `huponexit`, `nocaseglob`, `nocasematch`, and `nullglob`. Use `shopt -o` for `set -o` options. See [Bash](bash.md) for additional Bash-mode options. |
 | `EXIT` trap in functions | Supported extension | In native and `bash` modes, the trap sees the positional parameters, local variables and `FUNCNAME` of the function that runs `exit`, that fails with `set -e`, or that a signal ends. After an expansion error such as an unset variable with `set -u`, it sees the parameters of the script. POSIX mode always uses the parameters of the script. |
-| `DEBUG` and `RETURN` traps | Supported extension | `trap COMMAND DEBUG` runs before commands and `trap COMMAND RETURN` runs after functions or sourced files in native and `bash` modes. Functions inherit `DEBUG` and `RETURN` traps only when `set -T` (`functrace`) is active. `shopt -s extdebug` also enables `functrace` and `errtrace`. A nonzero `DEBUG` trap then skips the next command. Rejected in POSIX mode. |
+| `DEBUG` and `RETURN` traps | Supported extension | `trap COMMAND DEBUG` runs before commands and `trap COMMAND RETURN` runs after functions or sourced files in native and `bash` modes. Functions inherit `DEBUG` and `RETURN` traps only when `set -T` (`functrace`) is active. An inherited `DEBUG` trap also runs once when the function starts, before its first command. `BASH_COMMAND` then contains the call. `shopt -s extdebug` also enables `functrace` and `errtrace`. A nonzero `DEBUG` trap then skips the next command, or the function that starts. The skipped function call gets the status of the trap. Rejected in POSIX mode. |
 | Case continuation | POSIX.1-2024 and extension | `;&` executes the next clause body without testing its pattern and is available in POSIX mode. `;;&` continues testing subsequent patterns and is rejected in POSIX mode. |
 | ANSI-C and locale quoting | POSIX.1-2024 and extension | `$'…'` decodes escapes such as `\n`, `\t`, `\e`, `\x41`, `\101`, `\u00e9`, `\U0001F600`, `\'`, and `\cA` in all dialects. The `$` that ends `$$` does not start one, so `$$'x'` is the process ID followed by `x`. `$"…"` performs double-quoted expansion in non-POSIX modes. |
 | Brace range strides | Supported extension | Numeric and character ranges accept `{start..end..stride}`. Direction is inferred, and numeric zero padding is preserved. |
@@ -330,6 +330,8 @@ During interactive startup, Ctrl-C in a command substitution also cancels the en
 When SIGINT interrupts a command under `cjsh -i` with redirected standard input,
 the shell resumes at the next complete command.
 An interactive native shell exits on untrapped TERM.
+The command of a `<(command)` substitution can continue after its reader ends, as in Bash. The shell does not wait for it.
+If the command then writes to the substitution, `SIGPIPE` ends it.
 When untrapped TERM or HUP terminates the shell, it also cancels active command and process substitutions.
 Without a controlling terminal, the shell also signals the substitution's process group, including background jobs and external grandchildren.
 With a controlling terminal, foreground commands share terminal input and Ctrl-C with the surrounding pipeline.
@@ -361,6 +363,9 @@ Without operands, `wait` in a subshell ignores the jobs of the parent shell and 
 In native, POSIX, and Bash modes, `(wait "$pid")` returns 127 for a job of the parent.
 The same rule applies to a job ID.
 The parent keeps the exit status, even if the child finished before the subshell started.
+In native and Bash modes, each `wait "$pid"` for the same process returns its saved status. The shell saves the 256 most recent statuses that a `wait` reported, and the 256 most recent others.
+`wait -n` reports each process one time.
+`wait` without operands discards the saved statuses. It keeps the status of `$!` if that job ended before this `wait` and no earlier `wait` reported it.
 `fg` and `bg` in a subshell fail for a job of the parent shell.
 A command substitution reports the `monitor` option of the shell in `$-`, `set -o`, and `set +o`.
 A bad operand gives status 2, and `wait` continues with the next operand.
@@ -405,10 +410,14 @@ inherit the ERR trap only when `set -E` (`set -o errtrace`) is on.
 In the native dialect, `local` uses dynamic scope, as in Bash. A function can read
 and change a caller's local variables. A new local declaration hides a variable of
 the same name until the declaring function returns.
+The initializer of a new local reads the outer variable, as in `local -a args=("${args[@]}" extra)`.
 
 In the native and Bash dialects, `declare -gx NAME=value` sets and exports a global
 scalar. Use `declare -gx NAME` to export the global without changing its value or
 `declare -g +x NAME` to remove its export. Both leave local variables unchanged.
+A prefix assignment such as `NAME=value function` is also local to the function.
+`declare -g` changes the global behind it, and the function keeps the prefix value.
+An element such as `declare -g 'NAME[1]=value'` follows the same rule. Bash 5.2 changes the visible variable instead.
 A bare `local NAME` hides the global from the function, but child processes still
 see the nearest exported value. An exported local with an assigned value, even
 an empty string, takes precedence over the global in child processes. When the
@@ -421,6 +430,10 @@ that declared the variable. Without a local variable, `readonly` marks the globa
 
 - Only one coprocess connection is retained by the parent shell at a time. Starting another
   coprocess closes the parent's previous coprocess descriptors.
+- After a coprocess ends, the shell closes its descriptors and unsets `NAME` and `NAME_PID`. Native mode first lets the
+  script read the output to its end. A child of the coprocess that keeps the output open also keeps the variables set.
+  Bash mode discards the output, as Bash does. Save the process ID in another variable if the script waits for the
+  coprocess later.
 - Associative-array enumeration is deterministic and key-sorted in CJSH. Scripts should not depend
   on Bash or Zsh producing the same enumeration order.
 - Assigning `"${map[*]}"` to a variable preserves separators for empty associative-array values.

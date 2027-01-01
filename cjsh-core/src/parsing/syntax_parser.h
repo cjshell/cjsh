@@ -388,6 +388,8 @@ class Parser {
     bool in_regex_group_ = false;  // # is text inside the parentheses of a regular expression
     bool allow_assignment_subscript_spaces_ = false;
     bool literal_delimiter_ = false;
+    // A continuation in $name joins the name, except in a word list, as in Bash.
+    bool join_names_ = true;
     bool array_element_ = false;  // the next word is an element of an array literal
     bool compact_function_brace_body_ = false;
     bool nofork_body_ = false;  // the tokens are in the body of a ${ list; } substitution

@@ -50,6 +50,7 @@
 #include <atomic>
 #include <cerrno>
 #include <csignal>
+#include <cstddef>
 #include <cstdint>
 #include <cstring>
 #include <iomanip>
@@ -986,7 +987,9 @@ std::vector<std::shared_ptr<JobControlJob>> JobManager::get_all_jobs(bool includ
 
 void JobManager::disown_processes(const std::vector<pid_t>& pids) {
     for (const auto pid : pids) {
-        (void)completed_pid_statuses.erase(pid);
+        if (const auto saved = find_pid_status(pid); saved != completed_pid_statuses.end()) {
+            (void)completed_pid_statuses.erase(saved);
+        }
         if (shell) {
             auto& reports = shell->dialect_state.background_reports;
             (void)reports.erase(
@@ -1199,7 +1202,7 @@ void JobManager::notify_job_finished(const std::shared_ptr<JobControlJob>& job) 
 }
 
 // apply a waitpid report, not a signal-handler callback. retain a bounded cache of
-// terminal statuses even for pids no longer visible, for later wait calls to consume.
+// terminal statuses even for pids no longer visible, for later wait calls to read.
 void JobManager::handle_child_status(pid_t pid, int status, Exec* executor) {
     if (is_disowned(pid)) {
         if (WIFEXITED(status) || WIFSIGNALED(status)) {
@@ -1208,10 +1211,7 @@ void JobManager::handle_child_status(pid_t pid, int status, Exec* executor) {
         return;
     }
     if (WIFEXITED(status) || WIFSIGNALED(status)) {
-        if (completed_pid_statuses.size() >= 256) {
-            completed_pid_statuses.erase(completed_pid_statuses.begin());
-        }
-        completed_pid_statuses[pid] = exec_internal::extract_exit_code(status);
+        save_pid_status(pid, exec_internal::extract_exit_code(status), false);
     }
 
     auto job = get_job_by_pid(pid);
@@ -1344,7 +1344,7 @@ void JobManager::clear_all_jobs() {
     last_background_pid = -1;
 }
 
-// explicit wait consumes a retained result once, unlike the non-consuming query.
+// remove a saved status. wait uses read_pid_status, which can keep the status.
 // these entries can outlive the notification and removal of the visible job.
 std::optional<int> JobManager::consume_completed_pid_status(pid_t pid) {
     if (config::uses_job_slots() && shell) {
@@ -1357,11 +1357,64 @@ std::optional<int> JobManager::consume_completed_pid_status(pid_t pid) {
             return result;
         }
     }
-    auto it = completed_pid_statuses.find(pid);
+    const auto it = find_pid_status(pid);
     if (it == completed_pid_statuses.end()) {
         return std::nullopt;
     }
-    int status = it->second;
-    completed_pid_statuses.erase(it);
+    const int status = it->status;
+    (void)completed_pid_statuses.erase(it);
     return status;
+}
+
+std::vector<JobManager::PidStatus>::const_iterator JobManager::find_pid_status(pid_t pid) const {
+    return std::find_if(completed_pid_statuses.begin(), completed_pid_statuses.end(),
+                        [pid](const PidStatus& entry) { return entry.pid == pid; });
+}
+
+bool JobManager::keeps_waited_statuses() {
+    return !config::is_posix_mode() && !config::uses_job_slots();
+}
+
+void JobManager::save_pid_status(pid_t pid, int status, bool waited) {
+    if (const auto saved = find_pid_status(pid); saved != completed_pid_statuses.end()) {
+        (void)completed_pid_statuses.erase(saved);
+    }
+    // Reported and unreported statuses have separate limits, so neither group can replace the
+    // other.
+    constexpr std::ptrdiff_t max_statuses_per_group = 256;
+    const auto same_group = [waited](const PidStatus& entry) { return entry.waited == waited; };
+    if (std::count_if(completed_pid_statuses.begin(), completed_pid_statuses.end(), same_group) >=
+        max_statuses_per_group) {
+        (void)completed_pid_statuses.erase(
+            std::find_if(completed_pid_statuses.begin(), completed_pid_statuses.end(), same_group));
+    }
+    completed_pid_statuses.push_back({pid, status, waited});
+}
+
+std::optional<int> JobManager::read_pid_status(pid_t pid) {
+    if (!keeps_waited_statuses()) {
+        return consume_completed_pid_status(pid);
+    }
+    const auto status = peek_pid_status(pid);
+    if (status) {
+        save_pid_status(pid, *status, true);
+    }
+    return status;
+}
+
+std::optional<int> JobManager::peek_pid_status(pid_t pid) const {
+    const auto it = find_pid_status(pid);
+    return it == completed_pid_statuses.end() ? std::nullopt : std::optional<int>(it->status);
+}
+
+bool JobManager::is_waited_pid(pid_t pid) const {
+    const auto it = find_pid_status(pid);
+    return it != completed_pid_statuses.end() && it->waited;
+}
+
+void JobManager::forget_pid_statuses(const std::optional<std::pair<pid_t, int>>& kept) {
+    completed_pid_statuses.clear();
+    if (kept) {
+        save_pid_status(kept->first, kept->second, false);
+    }
 }

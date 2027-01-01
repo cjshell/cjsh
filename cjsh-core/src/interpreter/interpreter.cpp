@@ -555,6 +555,19 @@ int ShellScriptInterpreter::execute_function_call(
         const bool group = config::dialect_policy().execution.multiline_functions &&
                            body.kind == syntax::CommandKind::Group && body.lists.size() == 1 &&
                            body.redirections.empty();
+        // As in Bash, a function that inherits the DEBUG trap runs it once before the body. The
+        // action sees the call in BASH_COMMAND and the line where the body starts in LINENO.
+        if (!config::dialect_policy().execution.scoped_traps &&
+            shell->get_shell_option(ShellOption::Functrace) &&
+            trap_manager_has_active_debug_trap()) {
+            const ActiveLineScope line(definition.tree_line + 1);
+            const int status = trap_manager_execute_debug_trap();
+            // A return in the action ends the function, so the RETURN trap still runs.
+            if (status != 0 && !control_flow.pending() &&
+                shell->get_shell_option(ShellOption::Extdebug)) {
+                return set_last_status(locals.finish(status));
+            }
+        }
         exit_code = execute_tree_list(group ? body.lists.front() : tree, *definition.tree_source, 0,
                                       config::dialect_policy().execution.function_relative_lines
                                           ? definition.header_lines

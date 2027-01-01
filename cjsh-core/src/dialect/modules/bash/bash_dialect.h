@@ -50,6 +50,7 @@ constexpr DialectProfile bash_profile(DialectProfile profile) {
     auto& policy = profile.policy;
     policy.builtin.allow_empty_builtin = true;
     policy.builtin.command_any_match = true;
+    policy.builtin.discard_coprocess_output = true;
     policy.builtin.discard_special_assignments = true;
     policy.builtin.extended_printf_formats = true;
     policy.builtin.force_exit = true;
