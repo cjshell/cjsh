@@ -57,6 +57,10 @@ bool builtin_handle_help_with_startup_guard(
     const std::vector<std::string>& args, std::initializer_list<std::string_view> help_lines,
     BuiltinHelpScanMode scan_mode = BuiltinHelpScanMode::FirstArgument);
 
+// Return the usage status if the builtin that just ended printed its help for a --help option of
+// a dialect with help_options. Otherwise, return the status of the builtin.
+int builtin_help_status(int status);
+
 // While an instance exists, builtins print their help for --help in every dialect.
 // The help builtin uses it so that help NAME prints the usage and does not run NAME.
 class ScopedBuiltinHelpRequest {
