@@ -297,6 +297,7 @@ int ShellScriptInterpreter::execute_conditional(const std::vector<syntax::Word>&
         print_error({ErrorType::INVALID_ARGUMENT, "[[", "'[[' is disabled in POSIX mode", {}});
         return 2;
     }
+    const ValueJoinScope join(*this, true);
     const auto text = [&](size_t i) {
         const auto span = words[i].span;
         return source.substr(span.begin, span.end - span.begin);
@@ -800,6 +801,7 @@ int ShellScriptInterpreter::execute_compound(const syntax::Command& command,
                 }
             }
             if (!fast_subject) {
+                const ValueJoinScope join(*this, true);
                 value_storage = expand_match_word(subject_word, source, false, true);
                 if (parameter_expansion_failed()) {
                     return 1;
@@ -833,6 +835,7 @@ int ShellScriptInterpreter::execute_compound(const syntax::Command& command,
                             }
                         }
                         own_subject();
+                        const ValueJoinScope join(*this, true);
                         const std::string pat = expand_match_word(word, source, true, true);
                         if (nocasematch) {
                             return match_pattern(string_utils::to_lower_copy(value_storage),
