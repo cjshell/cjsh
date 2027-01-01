@@ -269,6 +269,14 @@ class TemporaryEnvAssignmentScope {
     static std::optional<std::string> value_for_local(const std::string& name);
     // Return the export state before the first temporary assignment to the global binding.
     static bool exported_before_prefix(const std::string& name, std::optional<bool> hidden_export);
+    // COMMAND runs with this prefix. printf -v, let, getopts and wait -p write their results to the
+    // prefix variable, and also to the variable behind it.
+    void keep_results_of(const std::vector<std::string>& command);
+    // Record a result for the variable behind the prefix. Without VALUE, the command unset it.
+    static void record_result(const std::string& reference, std::optional<std::string> value,
+                              std::optional<std::string> number = std::nullopt);
+    // Assign a result of a builtin. Evaluate a subscript only once.
+    static bool write_result(Shell* shell, std::string reference, const std::string& value);
     // Remove the innermost prefix assignment of NAME, which shows the previous variable again.
     static bool remove(const std::string& name);
 
@@ -281,6 +289,13 @@ class TemporaryEnvAssignmentScope {
         // The exports that locals of the callers hide. A write to the prefix must not reach them.
         std::vector<VariableManager::SavedExport> outer_exports;
         std::optional<std::string> kept_value;
+        struct Result {
+            std::string reference;
+            std::optional<std::string> value;
+            // The number that an integer variable stored for VALUE.
+            std::optional<std::string> number;
+        };
+        std::vector<Result> results;
         bool make_readonly = false;
         bool exported = false;
         bool readonly = false;
@@ -326,9 +341,11 @@ class TemporaryEnvAssignmentScope {
 
    private:
     Backup* find(const std::string& name);
+    static Backup* find_result(const std::string& reference);
     void restore(Backup& backup);
     void restore_visible(Backup& backup);
     void keep_after_restore(const Backup& backup) const;
+    void write_results_after_restore(const Backup& backup) const;
     static size_t function_depth();
 
     Shell* shell_;
@@ -336,6 +353,7 @@ class TemporaryEnvAssignmentScope {
     const config::DialectProfile& profile_;
     // The mode at the start of the scope. A function can change it.
     bool restores_exports_ = false;
+    bool keeps_results_ = false;
     std::vector<Backup> backups_;
     std::vector<VariableManager::TiedPrefix> tied_backups_;
     size_t depth_ = 0;

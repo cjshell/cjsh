@@ -1673,6 +1673,7 @@ void TemporaryEnvAssignmentScope::restore_visible(Backup& backup) {
     if (backup.kept_value) {
         keep_after_restore(backup);
     }
+    write_results_after_restore(backup);
     if (backup.name == "OPTIND") {
         if (const auto parse = profile_.parse_optind) {
             flags::positional_getopts() = {parse(get_shell_variable_value("OPTIND"), true), 1};

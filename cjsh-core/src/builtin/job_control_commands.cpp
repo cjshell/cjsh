@@ -653,6 +653,7 @@ int wait_command(const std::vector<std::string>& args, WaitRules rules) {
             return 1;
         }
         (void)cjsh_env::unset_shell_variable_value(result_variable);
+        cjsh_env::TemporaryEnvAssignmentScope::record_result(result_variable, std::nullopt);
     }
 
     struct WaitTarget {
@@ -802,6 +803,8 @@ int wait_command(const std::vector<std::string>& args, WaitRules rules) {
     auto publish_waited_id = [&](pid_t id) {
         if (!result_variable.empty() && id > 0) {
             (void)cjsh_env::set_shell_variable_value(result_variable, std::to_string(id));
+            cjsh_env::TemporaryEnvAssignmentScope::record_result(result_variable,
+                                                                 std::to_string(id));
         }
     };
 

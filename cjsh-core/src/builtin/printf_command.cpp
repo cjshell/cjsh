@@ -1169,7 +1169,7 @@ int printf_command(const std::vector<std::string>& args) {
     if (config::dialect_policy().builtin.truncate_printf_nul) {
         value.resize(std::min(value.find('\0'), value.size()));
     }
-    if (!cjsh_env::set_shell_or_local_variable_value(shell.get(), variable, value)) {
+    if (!cjsh_env::TemporaryEnvAssignmentScope::write_result(shell.get(), variable, value)) {
         print_error(
             {ErrorType::INVALID_ARGUMENT, "printf", variable + ": cannot assign variable", {}});
         return 1;
