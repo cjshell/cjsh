@@ -418,6 +418,7 @@ int LocalTrapScope::execute_exit(int status) {
             const auto reason = cjsh_env::detail::g_exit_reason;
             const auto exit_code = cjsh_env::get_exit_code();
             if (reason == cjsh_env::detail::ExitReason::ScriptError ||
+                shell->get_interpreter()->interrupt_status() ||
                 SignalHandler::termination_signal()) {
                 return status;
             }
@@ -605,6 +606,10 @@ void trap_manager_execute_exit_trap() {
     // only an EXIT trap that it set itself.
     if (state.has_exit_trap && (state.shell != nullptr) && getpid() == state.exit_trap_pid) {
         const int entry_status = read_current_shell_status();
+        if (auto* interpreter = state.shell->get_interpreter();
+            interpreter && interpreter->interrupt_status()) {
+            interpreter->clear_line_error();
+        }
         execute_trap_body(*state.shell, state.exit_trap_command, entry_status, 0,
                           state.exit_trap_dialect, true, find_trap_function(0), 0, true);
     }

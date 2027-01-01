@@ -272,11 +272,11 @@ void ShellScriptInterpreter::interrupt_evaluation(int status) {
         return;
     }
     interrupt_status_ = status;
+    g_parameter_expansion_fatal_error = true;
     if (zsh_try_error_.has_value()) {
-        (void)stop_failed_expansion(status);
+        zsh_try_error_ = true;  // the always construct clears the interrupt
         return;
     }
-    abandon_line();
     (void)cjsh_env::script_error_exit(status);
 }
 

@@ -92,6 +92,36 @@ check "an always block keeps the status of an interrupt" 5 \
     'TRAPUSR1() { return 5; }; { kill -USR1 $$; echo no } always { echo always $?; }; echo no' 'always 5'
 check "an interrupt stops eval in an always construct" 5 \
     'TRAPUSR1() { return 5; }; { eval "kill -USR1 \$\$; echo no"; echo no } always { echo always $?; }; echo no' 'always 5'
+check "exit in an always list replaces the status of an interrupt" 3 \
+    'TRAPUSR1() { return 5; }; { kill -USR1 $$ } always { exit 3 }; echo no' ''
+check "commands after a handled interrupt run as usual" 0 \
+    'TRAPUSR1() { return 5; }; { kill -USR1 $$ } always { TRY_BLOCK_ERROR=0 }
+    f() { trap "echo exit" EXIT; eval "echo a; echo b"; }; f; (exit 4); echo $?' 'a
+b
+exit
+4'
+# The signal arrives in different commands. Nothing after it can run.
+while IFS= read -r command; do
+    check "an interrupt in an always construct: $command" 5 \
+        "TRAPZERR() { echo no; }; TRAPUSR1() { return 5; }; { $command
+echo no } always { echo always \$?; }; echo no" 'always 5'
+    check "an interrupt: $command" 5 "TRAPUSR1() { return 5; }; $command
+echo no" ''
+done <<'EOF'
+x=$(kill -USR1 $$)
+x=$(sh -c "kill -USR1 $$")
+x=(a $(kill -USR1 $$))
+x=$(kill -USR1 $$) true
+f() { trap "echo no" EXIT; kill -USR1 $$; echo no; }; f
+f() { TRAPEXIT() { eval "echo no"; }; kill -USR1 $$; echo no; }; f
+for i in 1 $(kill -USR1 $$); do echo no; done
+for i in 1 2; do kill -USR1 $$; echo no; done
+while kill -USR1 $$; do echo no; break; done
+case $(kill -USR1 $$)a in a) echo no ;; esac
+if kill -USR1 $$; then echo no; else echo no; fi
+! kill -USR1 $$ && echo no || echo no
+{ kill -USR1 $$; echo no; } always { :; }
+EOF
 check "an always construct can end an interrupt in eval" 0 \
     'TRAPZERR() { return 6; }; { eval "false
 echo no"; echo no } always { TRY_BLOCK_ERROR=0 }; echo after' 'after'

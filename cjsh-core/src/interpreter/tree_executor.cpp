@@ -1850,14 +1850,11 @@ int ShellScriptInterpreter::execute_source(const std::string& source, size_t fir
                 tail_context_ = TailContext::ZshCommand;
             }
             status = execute_tree_list(*command, view, begin - base, text_line, true);
-            if (interrupt_status_ && (line_stopped() || cjsh_env::exit_requested())) {
+            if (interrupt_status_) {
                 status = set_last_status(*interrupt_status_);
             }
-            expanded_alias_source = previous_source;
-            if (interrupt_status_ && zsh_try_error_) {
-                return status;  // the enclosing always construct handles the interrupt
-            }
             list_abort_ = false;
+            expanded_alias_source = previous_source;
         }
         begin = end;
         if (control_flow.pending() || cjsh_env::exit_requested() ||
@@ -1883,7 +1880,7 @@ int ShellScriptInterpreter::execute_source(const std::string& source, size_t fir
 
 // Run the ERR trap after a command that returned status. True when errexit ends the shell.
 bool ShellScriptInterpreter::failure_stops_shell(int status) {
-    if (status == 0) {
+    if (status == 0 || interrupt_status_) {
         return false;
     }
     // Bash skips the trap after an expansion error. After an arithmetic error it also

@@ -575,13 +575,16 @@ int ShellScriptInterpreter::execute_compound(const syntax::Command& command,
             const auto outer_error = std::exchange(zsh_try_error_, false);
             int status = run(command.lists.front());
             const bool error = *std::exchange(zsh_try_error_, outer_error);
+            const auto interrupt = error ? interrupt_status_ : std::nullopt;
+            if (interrupt) {
+                clear_line_error();
+                status = *interrupt;
+            }
             if (cjsh_env::exit_requested() || parameter_expansion_failed()) {
                 return status;
             }
-            const auto interrupt = std::exchange(interrupt_status_, std::nullopt);
             if (error) {
                 list_abort_ = false;
-                status = interrupt.value_or(status);
             }
             const auto pending = std::exchange(control_flow, {});
             const auto save_flag = [&](const std::string& name, bool value) {
@@ -613,7 +616,9 @@ int ShellScriptInterpreter::execute_compound(const syntax::Command& command,
                 control_flow.request_return(status);
             }
             if (unhandled && interrupt) {
-                interrupt_evaluation(*interrupt);
+                if (!cjsh_env::exit_requested()) {
+                    interrupt_evaluation(*interrupt);
+                }
                 return *interrupt;
             }
             return unhandled ? stop_failed_expansion() : status;

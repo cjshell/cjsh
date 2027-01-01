@@ -300,6 +300,9 @@ class ShellScriptInterpreter {
     // Stop the commands that run now, also outside eval and sourced files. The input ends with
     // this status. Without a running command, only $? changes.
     void interrupt_evaluation(int status);
+    const std::optional<int>& interrupt_status() const {
+        return interrupt_status_;
+    }
     // True after an error stopped the commands of the line.
     bool line_stopped() const {
         return list_abort_ || parameter_expansion_failed();
