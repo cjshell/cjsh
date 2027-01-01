@@ -1529,6 +1529,9 @@ show:abcX:4:replay:main
 )
 
 
+EDITOR_PAUSE = b"\x1b[?2004l"
+
+
 def exercise(binary, home, config, keys_to_send, expected, locale='C', reference=False):
     recursive = config.startswith(RECURSIVE_INPUT)
     (home / "config").write_text(config)
@@ -1546,6 +1549,11 @@ def exercise(binary, home, config, keys_to_send, expected, locale='C', reference
         offset = session.output.index(marker, start)
         if recursive:
             session.wait_for(b"\x1b[?2004h", start=offset)
+        elif not reference and config == RECURSIVE and marker != b"READY-5":
+            # zle-line-init opens a second editor. The terminal leaves raw mode between the two
+            # editors, and the line discipline then consumes Ctrl-R.
+            session.wait_for(EDITOR_PAUSE, start=offset)
+            session.wait_for(PROMPT_INPUT_START, start=session.output.index(EDITOR_PAUSE, offset))
         elif not reference and config not in (DESCRIPTORS, READY_PAIR, NO_HANDLER):
             # precmd runs before raw mode. Descriptor callbacks signal within an active edit.
             session.wait_for(PROMPT_INPUT_START, start=offset)
