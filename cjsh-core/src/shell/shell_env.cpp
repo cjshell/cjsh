@@ -1686,6 +1686,15 @@ bool TemporaryEnvAssignmentScope::keep(const std::string& name,
     if (backup == nullptr) {
         return false;
     }
+    if (backup->global && backup->hiding.empty() && !value) {
+        // declare -g already gave the global its value, so add only the attributes.
+        backup->global->exported = true;
+        backup->global->declared_readonly |= make_readonly;
+        if (backup->global->scalar) {
+            backup->process_value = backup->global->scalar;
+        }
+        return true;
+    }
     backup->kept_value = value ? *value : g_env_vars[name];
     backup->make_readonly = make_readonly;
     return true;

@@ -1115,7 +1115,6 @@ int declare_command(const std::vector<std::string>& args, Shell* shell,
         const bool has_array = literal != arrays.end();
         std::optional<cjsh_env::TemporaryEnvAssignmentScope::HiddenGlobal> hidden_global;
         if (global && !config::dialect_policy().variables.typeset_attributes &&
-            !target_has_index(normalized_target) &&
             cjsh_env::TemporaryEnvAssignmentScope::HiddenGlobal::any_prefix()) {
             hidden_global.emplace(opts.nameref_action == AttributeAction::NoChange
                                       ? variable_manager.write_target_name(base_name)
@@ -1140,6 +1139,19 @@ int declare_command(const std::vector<std::string>& args, Shell* shell,
                 VariableManager::evaluate_elements(visible_elements, integer, !map);
             } else if (integer && !operand.value.empty()) {
                 operand.value = std::to_string(VariableManager::evaluate_integer(operand.value));
+            }
+            if (target_has_index(normalized_target) && normalized_target.back() == ']') {
+                std::string index = normalized_target.substr(
+                    base_name.size() + 1, normalized_target.size() - base_name.size() - 2);
+                if (!hidden_global->is_associative()) {
+                    std::vector<VariableManager::ArrayElement> target{{{}, index}};
+                    VariableManager::evaluate_elements(target, false, true);
+                    index = *target.front().key;
+                } else if (index.find_first_of("$`") != std::string::npos) {
+                    index =
+                        cjsh_env::quote_shell_value(interpreter->expand_subscript(index, false));
+                }
+                normalized_target = base_name + '[' + index + ']';
             }
             hidden_global->show();
         }

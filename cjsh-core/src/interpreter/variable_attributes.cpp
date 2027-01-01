@@ -256,7 +256,8 @@ void VariableManager::evaluate_elements(std::vector<ArrayElement>& elements, boo
         }
         if (indexed && element.key && !element.key->empty() && *element.key != "@" &&
             *element.key != "*") {
-            element.key = std::to_string(evaluate_integer(*element.key));
+            element.key =
+                std::to_string(shell->get_interpreter()->evaluate_value_subscript(*element.key));
         }
     }
 }

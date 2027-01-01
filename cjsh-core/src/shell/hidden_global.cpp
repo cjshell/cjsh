@@ -87,6 +87,11 @@ bool TemporaryEnvAssignmentScope::HiddenGlobal::is_integer() const {
 void TemporaryEnvAssignmentScope::HiddenGlobal::show() {
     if (backup_ != nullptr && !shown_) {
         exchange();
+        if (backup_->kept_value && backup_->hiding.empty()) {
+            // An earlier export or readonly already set the global.
+            scope_->keep_after_restore(*backup_);
+            backup_->kept_value.reset();
+        }
     }
 }
 
