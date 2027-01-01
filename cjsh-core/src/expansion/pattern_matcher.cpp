@@ -1040,6 +1040,15 @@ bool PatternMatcher::negates_bracket(char first) {
     return first == '!' || (first == '^' && config::dialect_policy().expansion.caret_negates);
 }
 
+bool PatternMatcher::records_match(const std::string& pattern) {
+    if (!config::dialect_policy().expansion.extended_patterns ||
+        pattern.find("(#") == std::string::npos) {
+        return false;
+    }
+    const auto& compiled = compiled_pattern_for(pattern, false);
+    return compiled.capture_whole || compiled.captures != 0;
+}
+
 bool PatternMatcher::can_match_substitution(const std::string& pattern) {
     if (pattern.find("[!]") == std::string::npos && pattern.find("[^]") == std::string::npos) {
         return true;
