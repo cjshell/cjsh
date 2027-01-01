@@ -11078,7 +11078,8 @@ def check_prompt_escape_data(cjsh, check, dialects):
                r"$\D{}(x)": None, r"\\$(echo no)": "$(echo no)", r"\044(echo no)": "$(echo no)",
                "\\134\n${q}": "\\\nZ", r"${nn:-\101}$__CJSH_PROMPT_TEXT_0": "A"}
     # In a command substitution of the value, the directory name is only the value of a word.
-    names += ("a;echo RAN >&2", ")echo RAN >&2;(", "';echo RAN >&2;'", "echo RAN >&2", "E")
+    names += ("a;echo RAN >&2", ")echo RAN >&2;(", "';echo RAN >&2;'", "echo RAN >&2", "E",
+              "uname")  # This command has output, so a name that selects the command shows.
     outputs.update({
         r"$(echo \W)": "NAME", r"`echo \W`": "NAME", r'$(echo "\W")': "NAME", r"$(echo '\W')": "NAME",
         r"$(echo $'\W')": "NAME", r"${ echo \W; }": "NAME", r"${nn:-$(echo \W)}": "NAME",
