@@ -358,7 +358,10 @@ void VariableManager::inherit_export(const std::string& name) {
     const size_t outer = find_local_frame(name, frame);
     if (outer < local_variable_stack.size()
             ? is_exported_local(name, outer)
-            : cjsh_env::supplies_process_env(name) || cjsh_env::is_marked_exported(name)) {
+            : cjsh_env::supplies_process_env(name) ||
+                  ((config::dialect_policy().variables.retain_local_export ||
+                    !config::is_posix_mode()) &&
+                   cjsh_env::is_marked_exported(name))) {
         if (config::dialect_policy().variables.typeset_attributes) {
             if (const auto* value = std::getenv(name.c_str())) {
                 saved_env_stack[frame].emplace_back(name, std::string(value));
