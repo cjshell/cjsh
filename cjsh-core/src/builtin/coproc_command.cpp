@@ -31,13 +31,14 @@
 
 #include <fcntl.h>
 #include <poll.h>
+#include <sys/ioctl.h>
 #include <sys/stat.h>
 #include <sys/types.h>
+#include <sys/wait.h>
 #include <unistd.h>
 
 #include <algorithm>
 #include <cerrno>
-#include <csignal>
 #include <cstdio>
 #include <cstring>
 #include <functional>
@@ -57,6 +58,13 @@
 #include "trap_command.h"
 
 namespace {
+
+void close_fd(int& descriptor) {
+    if (descriptor >= 0) {
+        (void)close(descriptor);
+        descriptor = -1;
+    }
+}
 
 // One end of a coprocess pipe. The script can close the descriptor and use its number again, so
 // each access compares the open file with the pipe.
@@ -89,6 +97,9 @@ struct Coprocess {
     std::string name;
     pid_t pid = -1;
     pid_t owner = -1;
+    // An assignment fails if the script made the variable readonly. The variable stays then.
+    bool owns_array = false;
+    bool owns_pid = false;
     PipeEnd reader;
     PipeEnd writer;
 };
@@ -96,15 +107,32 @@ struct Coprocess {
 // Each coprocess whose variables the shell must still remove. The last one owns open descriptors.
 std::vector<Coprocess> coprocesses;
 
+// True until the script reads the output to its end. A child of the coprocess can still write.
 bool has_unread_output(const Coprocess& coprocess) {
     struct pollfd output{coprocess.reader.get(), POLLIN, 0};
-    return output.fd >= 0 && poll(&output, 1, 0) > 0 && (output.revents & POLLIN) != 0;
+    int available = 0;
+    return output.fd >= 0 && ((ioctl(output.fd, FIONREAD, &available) == 0 && available > 0) ||
+                              poll(&output, 1, 0) <= 0 || (output.revents & POLLHUP) == 0);
 }
 
-void close_fd(int& descriptor) {
-    if (descriptor >= 0) {
-        (void)close(descriptor);
-        descriptor = -1;
+// The status can wait for its collector, for example in a subshell that handles no SIGCHLD.
+bool has_ended(const Coprocess& coprocess) {
+    siginfo_t status{};
+    return coprocess.owner == getpid() && (waitid(P_PID, static_cast<id_t>(coprocess.pid), &status,
+                                                  WEXITED | WNOHANG | WNOWAIT) != 0
+                                               ? errno == ECHILD
+                                               : status.si_pid != 0);
+}
+
+// Keep the descriptors away from the numbers that scripts use, as Bash does.
+void move_to_high_descriptor(int& descriptor) {
+    int moved = cjsh_filesystem::dup_cloexec(descriptor, 60);
+    if (moved < 0) {
+        moved = cjsh_filesystem::dup_cloexec(descriptor, 10);
+    }
+    if (moved >= 0) {
+        close_fd(descriptor);
+        descriptor = moved;
     }
 }
 
@@ -206,16 +234,18 @@ int launch_coprocess(const std::string& variable_name, const std::string& comman
         std::remove_if(coprocesses.begin(), coprocesses.end(),
                        [&](const Coprocess& previous) { return previous.name == variable_name; }),
         coprocesses.end());
+    move_to_high_descriptor(output_pipe[0]);
+    move_to_high_descriptor(input_pipe[1]);
     set_close_on_exec(output_pipe[0]);
     set_close_on_exec(input_pipe[1]);
-    coprocesses.push_back(
-        {variable_name, child, getpid(), PipeEnd(output_pipe[0]), PipeEnd(input_pipe[1])});
-    coprocess_variables_active = true;
-
     auto& variables = shell->get_interpreter()->get_variable_manager();
-    (void)variables.set_indexed_array_elements(
+    const bool owns_array = variables.set_indexed_array_elements(
         variable_name, {std::to_string(output_pipe[0]), std::to_string(input_pipe[1])}, true);
-    (void)variables.assign_global_variable(variable_name + "_PID", std::to_string(child), false);
+    const bool owns_pid =
+        variables.assign_global_variable(variable_name + "_PID", std::to_string(child), false);
+    coprocesses.push_back({variable_name, child, getpid(), owns_array, owns_pid,
+                           PipeEnd(output_pipe[0]), PipeEnd(input_pipe[1])});
+    coprocess_variables_active = true;
 
     auto& jobs = JobManager::instance();
     int job_id = jobs.add_job(child, {child}, command_display, true, false);
@@ -252,17 +282,19 @@ void remove_ended_coprocesses() {
     }
     auto& variables = shell->get_interpreter()->get_variable_manager();
     for (auto it = coprocesses.begin(); it != coprocesses.end();) {
-        // The process no longer exists after some waiter in this shell collected its status.
-        const bool ended = it->owner == getpid() && kill(it->pid, 0) != 0 && errno == ESRCH;
-        if (!ended || (!config::dialect_policy().builtin.discard_coprocess_output &&
-                       has_unread_output(*it))) {
+        if (!has_ended(*it) || (!config::dialect_policy().builtin.discard_coprocess_output &&
+                                has_unread_output(*it))) {
             ++it;
             continue;
         }
         it->reader.close();
         it->writer.close();
-        (void)variables.unset_global_binding(it->name);
-        (void)variables.unset_global_binding(it->name + "_PID");
+        if (it->owns_array) {
+            (void)variables.unset_global_binding(it->name);
+        }
+        if (it->owns_pid) {
+            (void)variables.unset_global_binding(it->name + "_PID");
+        }
         it = coprocesses.erase(it);
     }
     coprocess_variables_active = !coprocesses.empty();

@@ -301,9 +301,29 @@ expect_coproc_end "a local variable does not keep the variables of a coprocess" 
     'f() { local COPROC_PID=mine; wait $!; sleep 0.05; :; }; coproc { :; }; f; show' 'unset unset'
 expect_coproc_end "a readonly attribute does not keep the variables of a coprocess" \
     'coproc { read -r x; }; readonly COPROC_PID; echo >&${COPROC[1]}; ended COPROC_PID; show' 'unset unset'
+expect_coproc_end "a readonly variable of the script stays after the coprocess ends" \
+    'readonly RO=keep RP_PID=keep; exec 2>/dev/null; coproc RO { :; }; ended RO_PID; coproc RP { :; }
+     wait $!; sleep 0.05; :; echo "$RO $RP_PID"' 'keep keep'
+expect_coproc_end "a copy of a descriptor stays open after the coprocess ends" \
+    'coproc { read -r x; echo "got $x"; }
+     exec 3<&"${COPROC[0]}" 4<&"${COPROC[0]}" 5<&"${COPROC[0]}" 6>&"${COPROC[1]}"; echo hi >&6
+     wait $!; sleep 0.05; :; read -r x <&5; echo "$x"; ended COPROC_PID; show' 'got hi
+unset unset'
+for subshell in '( %s )' ': | { %s; }' 'echo "$(%s)"'; do
+    expect_coproc_end "a coprocess ends in a subshell: $subshell" \
+        "$(printf "$subshell" 'coproc { exit 3; }; ended COPROC_PID; show; wait $!; echo $?')" 'unset unset
+3'
+done
 expect_coproc_end "unset variables and a subshell leave the coprocess alone" \
     'coproc cat; (sleep 0.1; :); unset COPROC_PID; echo hi >&${COPROC[1]}; read -r x <&${COPROC[0]}; echo $x' 'hi'
 
+OUT=$("$CJSH_PATH" --no-config -c 'coproc { (sleep 0.2; echo late) & }; r=${COPROC[0]}; wait $!; :
+    read -r x <&"$r"; echo "$x"' 2>&1)
+if [ "$OUT" = late ]; then
+    pass_test "native mode reads the output that a child of the coprocess writes later"
+else
+    fail_test "native mode lost the output of a child of the coprocess (got '$OUT')"
+fi
 UNREAD='coproc { echo first; echo second; }; wait $!; sleep 0.05; :
     while read -r x <&"${COPROC[0]-9}"; do echo "$x"; done 2>/dev/null; echo "${COPROC_PID-unset}"'
 for row in 'cjsh~first
