@@ -204,6 +204,7 @@ In Zsh mode, `eval` skips one leading `--` and evaluates other operands that sta
   Add `-w` to call a widget that can edit the line.
   Use `zle -FL` to list handlers or `zle -F fd` to remove a handler.
 - Use `zle recursive-edit` to read more input in the same buffer.
+  The editor preserves keys that you type while a widget or file descriptor handler runs.
   `ZLE_RECURSIVE` gives the number of nested edits.
   Use `zle accept-line` to return to the calling widget.
   Use `zle send-break` to cancel the current edit.
