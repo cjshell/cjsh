@@ -683,10 +683,11 @@ bool test_lexer_quotes() {
                            4 * count, item, ratio, count);
         return false;
     };
-    ok = expect(grows_linearly(" \\$(a",
-                               [&](const std::string& line) {
-                                   return interpreter->validate_parameter_expansions({line});
-                               }),
+    // At 750 escapes, only the larger input needed new memory pages on Linux.
+    const auto escaped = [&](const std::string& line) {
+        return interpreter->validate_parameter_expansions({line});
+    };
+    ok = expect(grows_linearly(" \\$(a", escaped, "true", 3000),
                 "escaped substitutions validate in linear time") &&
          ok;
     const auto redirections = [&](const std::string& line) {
