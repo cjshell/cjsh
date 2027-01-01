@@ -50,6 +50,7 @@ constexpr DialectProfile cjsh_profile(DialectProfile profile) {
     policy.builtin.strict_return = true;
     policy.errors.invocation_error_status = 1;
     policy.errors.parameter_error_127 = true;
+    policy.execution.exit_trap_in_function = true;
     policy.expansion.aliases = AliasExpansion::Pipeline;
     policy.expansion.preserve_substitution_quotes = true;
     policy.startup.home_from_passwd = true;

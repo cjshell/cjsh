@@ -532,7 +532,9 @@ int ShellScriptInterpreter::execute_function_call(
         TailContext tail_exec;
         ~PopCallFrame() {
             interp.tail_context_ = tail_exec;
-            interp.pop_call_frame();
+            if (!cjsh_env::exit_keeps_function_context()) {
+                interp.pop_call_frame();
+            }
         }
     } pop_call_frame_guard{*this, saved_tail_exec};
 
@@ -597,7 +599,9 @@ ShellScriptInterpreter::LocalScope::LocalScope(ShellScriptInterpreter& owner, Ki
 }
 
 ShellScriptInterpreter::LocalScope::~LocalScope() {
-    owner_.variable_manager.pop_scope();
+    if (!cjsh_env::exit_keeps_function_context()) {
+        owner_.variable_manager.pop_scope();
+    }
     owner_.local_scope_ = parent_;
     if (kind_ == Kind::Command) {
         --owner_.command_scope_depth_;
@@ -685,12 +689,10 @@ int ShellScriptInterpreter::handle_env_assignment(const std::vector<std::string>
         assignments.push_back(std::move(parsed));
     }
     for (const auto& parsed : assignments) {
-        if (config::is_posix_mode() &&
-            (parsed.append || parsed.lhs.find('[') != std::string::npos)) {
+        if (config::is_posix_mode() && parsed.lhs.find('[') != std::string::npos) {
             print_error({ErrorType::SYNTAX_ERROR,
                          "assignment",
-                         parsed.append ? "[POSIX006] += assignments are disabled in POSIX mode"
-                                       : "[POSIX005] Arrays are disabled in POSIX mode",
+                         "[POSIX005] Arrays are disabled in POSIX mode",
                          {}});
             return cjsh_env::posix_error_exit(2);
         }

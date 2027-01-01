@@ -30,6 +30,7 @@
 #include <sys/types.h>
 #include <algorithm>
 #include <array>
+#include <cerrno>
 #include <chrono>
 #include <cstddef>
 #include <cstdint>
@@ -4181,8 +4182,11 @@ static bool test_job_and_signal_completions() {
     if (pid == 0) {
         (void)close(release[1]);
         char byte;
-        (void)read(release[0], &byte, 1);
-        _exit(0);
+        ssize_t count;
+        do {
+            count = read(release[0], &byte, 1);
+        } while (count < 0 && errno == EINTR);
+        _exit(count == 0 ? 0 : 1);
     }
     (void)close(release[0]);
     if (pid < 0) {
@@ -4232,8 +4236,12 @@ static bool test_job_and_signal_completions() {
     manager.remove_job(id);
     (void)close(release[1]);
     int child_status = 0;
-    EXPECT_TRUE(waitpid(pid, &child_status, 0) == pid && WIFEXITED(child_status), test_name,
-                "the job fixture should exit");
+    pid_t waited;
+    do {
+        waited = waitpid(pid, &child_status, 0);
+    } while (waited < 0 && errno == EINTR);
+    EXPECT_TRUE(waited == pid && WIFEXITED(child_status) && WEXITSTATUS(child_status) == 0,
+                test_name, "the job fixture should exit after the parent closes the pipe");
     return ok;
 }
 

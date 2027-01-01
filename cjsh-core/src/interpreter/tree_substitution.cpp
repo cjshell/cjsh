@@ -813,7 +813,9 @@ int ShellScriptInterpreter::execute_nofork_substitution(
             ShellScriptInterpreter& self;
             bool errexit;
             ~Scope() {
-                self.variable_manager.pop_scope();
+                if (!cjsh_env::exit_keeps_function_context()) {
+                    self.variable_manager.pop_scope();
+                }
                 shell->set_shell_option(ShellOption::Errexit, errexit);
             }
         } scope{*this, shell->get_shell_option(ShellOption::Errexit)};
