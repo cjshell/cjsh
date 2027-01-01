@@ -113,12 +113,12 @@ Native and `bash` modes keep a written value in some cases where GNU Bash 5.3 lo
 
 - If `REF` is a name reference to `NAME`, `REF=2 command export REF=3` exports `NAME` with the value `3`. Bash does not change `NAME`.
 - If `NAME` is a global array, `declare -g NAME=7` in `NAME=5 function` changes the array. `declare -gi NAME=3+4` and `declare -g NAME+=7` do the same. Bash changes the prefix variable, which ends with the function.
-- If `NAME` is a local array, `NAME=1 local NAME=3` changes its first element and keeps the others. `NAME=1 declare NAME` does not change the array. `local -r`, `declare -x` and associative arrays follow the same rule. Bash replaces the array with the value.
-- If `NAME` is an associative array, `NAME=1 declare 'NAME[key]=3'` adds the key and keeps the others. Bash loses the old keys.
-- `NAME=1 declare -ax NAME=3` and `NAME=1 declare -ar NAME=3` store `3`. Bash stores the value of the prefix.
-- If `NAME` has a value, `NAME=1 declare -ai NAME=1+1` stores `2` and sets the integer attribute. Bash stores the text `1+1`.
+- If `NAME` is a local array, `NAME=1 local NAME=3` changes only the element `0`. `NAME=1 declare NAME` does not change the array. `local -r`, `declare -x` and local associative arrays follow the same rule. Bash replaces the array with the value.
+- If `NAME` is a global associative array, `NAME=1 declare 'NAME[key]=3'` outside a function adds the key and keeps the others. Bash loses the old keys.
+- If `NAME` already has a value, `NAME=1 declare -ax NAME=3` and `NAME=1 declare -ar NAME=3` outside a function store `3`. Bash stores the value of the prefix.
+- If `NAME` already has a value, `NAME=1 declare -ai NAME=1+1` outside a function stores `2` and sets the integer attribute. Bash stores the text `1+1`.
 - If `REF` is a name reference to `NAME`, `REF=2 declare -a REF=3` stores `3` in `NAME`. Bash does not change `NAME`.
-- In `map=([key]=a [key]+=b)` for an associative array, `+=` adds to the value from the same list. The result is `ab`. Bash stores only `b`.
+- In `map=([key]=a [key]+=b)` for an associative array, `+=` adds to the value from the same list. The result is `ab`. Bash does not read the value from the same list.
 
 After two processes end, `wait -n PID1 PID2` reports each process before it repeats a status. Bash can repeat a status before it reports the other process.
 
