@@ -141,6 +141,25 @@ int run_trap_function(ShellScriptInterpreter& interpreter, const TrapFunction& f
     return status;
 }
 
+// Marks the trap that runs now, so that the commands of its action do not run it again.
+class RunningTrap {
+   public:
+    explicit RunningTrap(bool& flag) : flag_(flag), exits_(cjsh_env::exit_requested()) {
+        flag_ = true;
+    }
+    ~RunningTrap() {
+        // As in Bash, the trap stays off for the EXIT trap if its own action ended the shell.
+        flag_ = !exits_ && cjsh_env::exit_requested() &&
+                config::dialect_policy().execution.exit_disables_running_trap;
+    }
+    RunningTrap(const RunningTrap&) = delete;
+    RunningTrap& operator=(const RunningTrap&) = delete;
+
+   private:
+    bool& flag_;
+    const bool exits_;  // the shell ended before the action
+};
+
 int execute_trap_body(Shell& owner, std::string_view command, int entry_status,
                       size_t first_line = 0, config::StickyDialectPtr sticky_dialect = nullptr,
                       bool exit_action = false,
@@ -183,7 +202,13 @@ int execute_trap_body(Shell& owner, std::string_view command, int entry_status,
     if (function) {
         return run_trap_function(*interpreter, *function, signal, exits_shell);
     }
-    return owner.execute(owned_command, false, first_line);
+    const int status = owner.execute(owned_command, false, first_line);
+    if (!exit_action && owner.running_exit_handlers()) {
+        // Bash also ends the EXIT trap after an exit with too many operands in the action of
+        // another trap. Here it continues, because a script uses it to remove its files.
+        (void)interpreter->resume_input();
+    }
+    return status;
 }
 
 }  // namespace
@@ -673,13 +698,7 @@ int trap_manager_execute_debug_trap() {
     const pipeline_status_utils::ScopedStatus saved_status;
     const size_t active_line = ActiveLineScope::current_line();
     const size_t trap_first_line = active_line > 0 ? active_line - 1 : 0;
-    state.executing_debug_trap = true;
-    struct ResetDebugFlag {
-        bool& flag;
-        ~ResetDebugFlag() {
-            flag = false;
-        }
-    } reset_debug{state.executing_debug_trap};
+    const RunningTrap running(state.executing_debug_trap);
     const auto dialect_it = state.trap_dialects.find(-3);
     const auto trap_dialect =
         dialect_it == state.trap_dialects.end() ? nullptr : dialect_it->second;
@@ -700,19 +719,14 @@ void trap_manager_execute_return_trap(int status, bool from_source, size_t finis
         return;
     }
     auto it = state.traps.find(-4);
-    if (it == state.traps.end() || state.shell == nullptr) {
+    if (it == state.traps.end() || state.shell == nullptr ||
+        state.shell->get_interpreter()->input_abandoned()) {
         return;
     }
     const size_t active_line = ActiveLineScope::current_line();
     const size_t trap_first_line = active_line > 0 ? active_line - 1 : 0;
     const pipeline_status_utils::ScopedStatus saved_status;
-    state.executing_return_trap = true;
-    struct ResetReturnFlag {
-        bool& flag;
-        ~ResetReturnFlag() {
-            flag = false;
-        }
-    } reset_return{state.executing_return_trap};
+    const RunningTrap running(state.executing_return_trap);
     const auto dialect_it = state.trap_dialects.find(-4);
     const auto trap_dialect =
         dialect_it == state.trap_dialects.end() ? nullptr : dialect_it->second;
@@ -733,13 +747,7 @@ bool trap_manager_execute_err_trap(int status) {
     auto it = state.traps.find(-2);
     const size_t active_line = ActiveLineScope::current_line();
     const size_t trap_first_line = active_line > 0 ? active_line - 1 : 0;
-    state.executing_err_trap = true;
-    struct ResetErrFlag {
-        bool& flag;
-        ~ResetErrFlag() {
-            flag = false;
-        }
-    } reset_err{state.executing_err_trap};
+    const RunningTrap running(state.executing_err_trap);
     const auto dialect_it = state.trap_dialects.find(-2);
     const auto trap_dialect =
         dialect_it == state.trap_dialects.end() ? nullptr : dialect_it->second;

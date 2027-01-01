@@ -67,6 +67,33 @@ else
     fail_test ".cjshenv sourced from home (got '$OUT')"
 fi
 
+# As in Bash, exit with too many operands ends the startup file but not the shell.
+printf '%s\n' 'echo env; exit 1 2; echo no' 'echo no' > "$TEST_HOME/.cjshenv"
+OUT=$("$CJSH_PATH" -c 'echo main' 2>/dev/null)
+if [ "$OUT" = "env
+main" ]; then
+    pass_test "exit with too many operands in .cjshenv keeps the -c command"
+else
+    fail_test "exit with too many operands in .cjshenv (got '$OUT')"
+fi
+printf '%s\n' 'alias s="if true; then"' 'echo env' 's exit 1 2; echo no; fi' 'echo no' > "$TEST_HOME/.cjshenv"
+OUT=$("$CJSH_PATH" -c 'echo main' 2>/dev/null)
+if [ "$OUT" = "env
+main" ]; then
+    pass_test "exit with too many operands after an alias ends .cjshenv"
+else
+    fail_test "exit with too many operands after an alias in .cjshenv (got '$OUT')"
+fi
+printf '%s\n' 'echo env; exit 1 2; echo no' 'echo no' > "$TEST_HOME/.cjshenv"
+echo 'echo main' > "$TEST_HOME/script"
+OUT=$("$CJSH_PATH" "$TEST_HOME/script" 2>/dev/null)
+if [ "$OUT" = "env
+main" ]; then
+    pass_test "exit with too many operands in .cjshenv keeps the script"
+else
+    fail_test "exit with too many operands in .cjshenv before a script (got '$OUT')"
+fi
+
 rm -f "$TEST_HOME/.cjshenv"
 echo "export CJSH_ENV_MARK=env_alt" > "$TEST_HOME/.config/cjsh/.cjshenv"
 OUT=$("$CJSH_PATH" -c "echo \$CJSH_ENV_MARK" 2>/dev/null)

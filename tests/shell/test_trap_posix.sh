@@ -495,6 +495,145 @@ else
     fail_test "DEBUG trap: Zsh mode produced '$OUT'"
 fi
 
+# exit with too many operands ends the shell for -c. A script file and standard input continue at
+# the next line. The expected output comes from Bash 5.3.20. The rows with a DEBUG, ERR, or USR1 trap
+# come from Bash 5.2.21, with the status 2 of Bash 5.3.20 in place of 1. A DEBUG trap that stays set
+# ends the EXIT trap of Bash 5.2.21. cjsh runs the complete EXIT trap.
+check_abandoned_input() {
+    printf '%s\n' "trap 'echo \"\$? \$A \$1 \${FUNCNAME[0]-none}\"' EXIT; A=0; set -- main" "$1" \
+        'echo "next $?"' > "$TRAP_TMP/abandoned"
+    for dialect in cjsh bash; do
+        for form in command file input; do
+            want=$3
+            case $form in
+                command)
+                    want=$2
+                    OUT=$(cd "$TRAP_TMP" && "$CJSH_PATH" --no-config --dialect "$dialect" \
+                        -c "$(cat abandoned)" 2>/dev/null) ;;
+                file)
+                    OUT=$(cd "$TRAP_TMP" && "$CJSH_PATH" --no-config --dialect "$dialect" \
+                        ./abandoned 2>/dev/null) ;;
+                input)
+                    OUT=$(cd "$TRAP_TMP" && "$CJSH_PATH" --no-config --dialect "$dialect" \
+                        < abandoned 2>/dev/null) ;;
+            esac
+            OUT=$(printf '%s' "$OUT" | tr '\n' ',')
+            if [ "$OUT" = "$want" ]; then
+                pass_test "exit with too many operands: $1 ($dialect $form)"
+            else
+                fail_test "exit with too many operands: $1 ($dialect $form, got '$OUT', expected '$want')"
+            fi
+        done
+    done
+}
+printf '%s\n' 'exit 1 2; echo no' 'echo no' > "$TRAP_TMP/too-many"
+dropped='next 2,0 0 main none'
+while IFS='~' read -r script command others; do
+    check_abandoned_input "$script" "$command" "${others:-$dropped}"
+done <<'EOF'
+exit 1 2; echo no~1 0 main none
+f() { local A=8; exit 1 2; echo no; }; f x; echo no~1 0 main none
+f() { A=8; exit 1 2; echo no; }; A=5 f x; echo no~1 0 main none
+eval "exit 1 2; echo no"; echo no~1 0 main none
+. ./too-many; echo no~1 0 main none
+command exit 1 2; echo no~1 0 main none
+exit 1 2 || echo no; echo no~1 0 main none
+! exit 1 2; echo no~1 0 main none
+if exit 1 2; then echo no; else echo no; fi~1 0 main none
+for i in 1 2; do exit 1 2; echo no; done; echo no~1 0 main none
+set -e; exit 1 2; echo no~1 0 main none
+trap "exit 1 2; echo no" USR1; kill -USR1 $$; echo no~1 0 main none
+trap "echo no" ERR; exit 1 2~1 0 main none
+f() { trap "echo no" RETURN; exit 1 2; }; f~1 0 main none
+trap "echo no" RETURN; . ./too-many~1 0 main none
+(exit 1 2; echo no); echo "sub $?"~sub 1,next 0,0 0 main none~sub 1,next 0,0 0 main none
+v=$(exit 1 2; echo no); echo "<$v> $?"~<> 1,next 0,0 0 main none~<> 1,next 0,0 0 main none
+trap "echo trap; exit 1 2; echo no" EXIT; (exit 5)~next 5,trap~next 5,trap
+trap "trap - DEBUG; echo D; exit 1 2; echo no" DEBUG; echo no; echo no~D,1 0 main none~D,next 2,0 0 main none
+set -e; trap "trap - DEBUG; exit 1 2" DEBUG; false; echo no~1 0 main none
+trap "trap - DEBUG; exit 1 2" DEBUG; for i in 1 2; do echo no; done; echo no~1 0 main none
+trap "trap - DEBUG; exit 1 2" DEBUG; for ((i = 0; i < 2; i++)); do echo no; done; echo no~1 0 main none
+trap "trap - DEBUG; exit 1 2" DEBUG; case x in x) echo no ;; esac; echo no~1 0 main none
+trap "trap - DEBUG; exit 1 2" DEBUG; v=1; echo no~1 0 main none
+f() { trap "trap - DEBUG; exit 1 2" DEBUG; false; echo no; }; f; echo no~1 0 main none
+trap "echo D; exit 1 2" DEBUG; echo no~D,1 0 main none~D,D,D,2 0 main none
+v=$(trap "echo clean" EXIT; exit 1 2; echo no); echo "$v"~clean,next 0,0 0 main none~clean,next 0,0 0 main none
+{ trap "echo clean" EXIT; exit 1 2; echo no; } | cat~clean,next 0,0 0 main none~clean,next 0,0 0 main none
+{ trap "echo clean" EXIT; exit 1 2; echo no; } & wait~clean,next 0,0 0 main none~clean,next 0,0 0 main none
+cat <(trap "echo clean" EXIT; exit 1 2; echo no)~clean,next 0,0 0 main none~clean,next 0,0 0 main none
+trap "echo E; exit 1 2" ERR; false; echo no~E,1 0 main none~E,next 2,0 0 main none
+trap "exit 1 2; echo no" ERR; false; echo no~1 0 main none
+trap "echo T; exit 1 2; echo no" USR1; v=$(kill -USR1 $$); echo no; echo no~T,1 0 main none~T,next 2,0 0 main none
+EOF
+# The action of another trap does not end the EXIT trap. Bash 5.2.21 prints nothing for these scripts.
+while IFS= read -r script; do
+    printf '%s\n' "$script" > "$TRAP_TMP/cleanup"
+    for dialect in cjsh bash; do
+        OUT=$("$CJSH_PATH" --no-config --dialect "$dialect" "$TRAP_TMP/cleanup" 2>/dev/null)
+        OUT="$OUT,$("$CJSH_PATH" --no-config --dialect "$dialect" -c "$script" 2>/dev/null)"
+        if [ "$OUT" = "clean,clean" ]; then
+            pass_test "EXIT trap runs completely: $script ($dialect)"
+        else
+            fail_test "EXIT trap runs completely: $script ($dialect, got '$OUT')"
+        fi
+    done
+done <<'EOF'
+trap "false; echo clean" EXIT; trap "exit 1 2" ERR; false
+trap "f; echo clean" EXIT; f() { trap "exit 1 2" RETURN; :; }; :
+trap "kill -USR1 $$; echo clean" EXIT; trap "exit 1 2; echo no" USR1; :
+trap "trap \"exit 1 2\" DEBUG; echo clean" EXIT; :
+v=$(trap "false; echo clean" EXIT; trap "exit 1 2" ERR; :); echo "$v"
+EOF
+STATUS=0
+"$CJSH_PATH" --no-config -c 'trap "exit 1 2; echo no" EXIT; exit 5' > /dev/null 2>&1 || STATUS=$?
+if [ "$STATUS" -eq 5 ]; then
+    pass_test "exit with too many operands in the EXIT trap keeps the exit status"
+else
+    fail_test "exit with too many operands in the EXIT trap returned $STATUS"
+fi
+OUT=$(printf '%s\n' 'exit 1 2; echo no' 'echo "next $?"' 'exit 3' |
+    "$CJSH_PATH" --no-config -i 2>/dev/null | tr -d '\r' | grep -c -e '^no$' -e '^next 2$')
+if [ "$OUT" -eq 1 ]; then
+    pass_test "exit with too many operands drops the line of an interactive shell"
+else
+    fail_test "exit with too many operands in an interactive shell ($OUT lines)"
+fi
+
+# The function ends before the EXIT trap after an invalid status. A trap action that runs exit does
+# not run again for the commands of the EXIT trap. The expected output comes from Bash 5.3.20.
+# With set -e, Bash drops the local variable but keeps the parameters. cjsh ignores set -e here.
+while IFS='~' read -r script expected expected_status; do
+    for dialect in cjsh bash; do
+        STATUS=0
+        OUT=$("$CJSH_PATH" --no-config --dialect "$dialect" -c "
+            trap 'echo \"\$? \$A \$1 \${FUNCNAME[0]-none}\"' EXIT; A=0; set -- main
+            $script" 2>/dev/null) || STATUS=$?
+        OUT=$(printf '%s' "$OUT" | tr '\n' ',')
+        if [ "$OUT" = "$expected" ] && [ "$STATUS" -eq "$expected_status" ]; then
+            pass_test "EXIT trap after: $script ($dialect)"
+        else
+            fail_test "EXIT trap after: $script ($dialect) gave $STATUS '$OUT'"
+        fi
+    done
+done <<'EOF'
+f() { local A=8; exit abc; }; f x~2 0 main none~2
+set -e; f() { local A=8; exit abc; }; f x~2 0 main none~2
+f() { local A=8; exit 3; }; f x~3 8 x f~3
+f() { trap "exit 4" DEBUG; :; }; f~4 0  f~4
+f() { local A=8; trap "echo D; exit 4" DEBUG; :; }; f x~D,4 8 x f~4
+trap "echo D; exit 4" DEBUG; :; echo no~D,4 0 main none~4
+trap "false; echo T" EXIT; trap "echo E; exit 4" ERR; false; echo no~E,T~4
+trap "f; echo T" EXIT; f() { trap "echo R2" RETURN; :; }; g() { trap "echo R" RETURN; exit; }; g~R2,T~0
+trap "f; echo T" EXIT; set -T; f() { :; }; g() { trap "echo R" RETURN; exit; }; g~R,T~0
+trap "f; echo T" EXIT; f() { trap "echo R; exit 4" RETURN; :; }; f; echo no~R,T~4
+EOF
+OUT=$("$CJSH_PATH" --no-config -c 'trap "echo T" EXIT; trap "echo D" DEBUG; :' 2>/dev/null | tr '\n' ',')
+if [ "$OUT" = "D,D,T," ]; then
+    pass_test "a DEBUG trap without exit still runs for the EXIT trap"
+else
+    fail_test "DEBUG trap and EXIT trap produced '$OUT'"
+fi
+
 while IFS='|' read -r script expected_status diagnostic; do
     status=0
     OUT=$("$CJSH_PATH" --no-config -c "$script" 2>&1) || status=$?

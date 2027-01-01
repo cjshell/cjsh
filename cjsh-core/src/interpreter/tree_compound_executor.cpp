@@ -733,6 +733,9 @@ int ShellScriptInterpreter::execute_compound(const syntax::Command& command,
                 }
                 if (is_for) {
                     if (!announce_head()) {
+                        if (input_abandoned()) {
+                            return 2;
+                        }
                         continue;
                     }
                     if (variable_manager.is_nameref(command.name) &&

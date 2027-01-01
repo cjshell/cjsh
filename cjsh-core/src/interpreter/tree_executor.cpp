@@ -222,6 +222,9 @@ int ShellScriptInterpreter::execute_tree_list(
             last_pipeline_line_ = pipeline_line + 1;
             if ((i == 0 || !config::dialect_policy().execution.scoped_traps) &&
                 !announce_pipeline(pipeline, source, terminator, pipeline_line)) {
+                if (input_abandoned()) {
+                    return 2;
+                }
                 continue;
             }
             zsh_err_handled_ = false;
@@ -1736,6 +1739,12 @@ int ShellScriptInterpreter::execute_source(const std::string& source, size_t fir
                 if (use_expansion) {
                     echo_line(stop);
                     status = execute_source(expanded, line, true, skip_validation);
+                    if (evaluation_depth_ == 1 && resume_input()) {
+                        status = set_last_status(2);
+                        if (cjsh_env::startup_active() || trap_manager_action_running()) {
+                            return status;
+                        }
+                    }
                     if (control_flow.pending() || cjsh_env::exit_requested() ||
                         input_stop_depth == block_depth() + 1 ||
                         shell_script_interpreter::detail::is_terminating_signal_exit_code(status) ||
@@ -1858,6 +1867,13 @@ int ShellScriptInterpreter::execute_source(const std::string& source, size_t fir
             }
             list_abort_ = false;
             expanded_alias_source = previous_source;
+        }
+        if (evaluation_depth_ == 1 && resume_input()) {
+            status = set_last_status(2);
+            // As in Bash, a startup file ends here.
+            if (cjsh_env::startup_active() || trap_manager_action_running()) {
+                return status;
+            }
         }
         begin = end;
         if (control_flow.pending() || cjsh_env::exit_requested() ||

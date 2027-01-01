@@ -298,8 +298,11 @@ void Shell::run_exit_handlers(int status) {
 
     // each stage sees the original status, not the previous hook's return value.
     // clear the exit request so one stage cannot prevent the next from executing.
-    const auto prepare_handler = [status] {
+    const auto prepare_handler = [this, status] {
         cjsh_env::clear_exit_request();
+        if (interpreter) {
+            (void)interpreter->resume_input();
+        }
         pipeline_status_utils::set_last_status_env(status);
     };
     prepare_handler();

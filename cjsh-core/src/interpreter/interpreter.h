@@ -296,6 +296,13 @@ class ShellScriptInterpreter {
                                                                  bool associative);
     // Stop the commands of the input line after a fatal error.
     void abandon_line();
+    // Stop all commands after a usage error, as Bash does. The text of -c and a subshell end with
+    // status 1. Other input continues at its next line with status 2.
+    int abandon_input() const;
+    // Make commands run again after abandon_input. Return false if it did not stop them.
+    bool resume_input();
+    // True from abandon_input until resume_input. No command starts in this state.
+    static bool input_abandoned();
     void clear_input_stop() {
         input_stop_depth = 0;
     }
