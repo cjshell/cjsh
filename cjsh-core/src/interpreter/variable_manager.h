@@ -312,6 +312,8 @@ class VariableManager {
     // Inherit the visible scalar without inheriting array storage or formatting attributes.
     void declare_local_value(const std::string& name);
     bool unset_local_variable(const std::string& name);
+    // Remove the global variable also when it is readonly or when a local variable hides it.
+    bool unset_global_binding(const std::string& name);
     bool unset_variable(const std::string& target, bool* invalid_subscript = nullptr,
                         bool expand_subscript = true);
     void mark_local_as_exported(const std::string& name);
@@ -383,7 +385,6 @@ class VariableManager {
     std::optional<ParameterTie> parameter_tie(const std::string& name, size_t frame) const;
     IndexedArray* special_array(const std::string& name, bool writing = false) const;
     bool unset_binding(const std::string& name, size_t frame);
-    bool unset_global_binding(const std::string& name);
     void save_tied_prefix(const ParameterTie& tie, const std::string& name,
                           std::vector<TiedPrefix>& backups);
     void remove_parameter_tie(const ParameterTie& tie);

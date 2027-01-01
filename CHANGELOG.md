@@ -85,6 +85,7 @@ date where available and the tag date otherwise, in the tag's local time zone.
 - `Ctrl+C` stops an agent executor that ignores the interrupt. The executor has two seconds to exit, and a second `Ctrl+C` stops it immediately.
   cjsh does not wait for a detached process that keeps the output of the executor open.
 - An agent executor gets one interrupt for each `Ctrl+C`, not a continuous series.
+- Unset `COPROC`, `COPROC_PID` and the variables of a named coprocess after the coprocess ends, as Bash does. Native mode keeps them until the script reads the remaining output.
 - Limit the output that cjsh keeps from an agent executor to 4 MiB for each stream. cjsh stops an executor that writes more to standard output.
 - Accept an agent response after log lines such as `[INFO] loading model` or JSON log records.
 - Accept an agent response that wraps the suggestion list in a `commands` field.
