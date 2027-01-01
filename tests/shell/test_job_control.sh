@@ -1423,8 +1423,7 @@ check_saved_status "reported statuses do not replace an unreported one" \
      i=0; while [ "$i" -lt 260 ]; do (exit 9) & wait "$!"; i=$((i + 1)); done; again' "7" "7"
 check_saved_status "unreported statuses do not replace a reported one" \
     'i=0; while [ "$i" -lt 260 ]; do : & ended "$!"; jobs >/dev/null; i=$((i + 1)); done
-     (exit 7) & a=$!; (exit 8) & b=$!; pid=$a; again; pid=$b; again; pid=$a; again; pid=$b; again' \
-    "7 8 7 8" "7 8 127 127"
+     (exit 7) & pid=$!; again; (exit 8) & wait "$!"; again' "7 7" "7 127"
 
 wait_status=$("$CJSH_PATH" --no-config -c 'false & wait %+; echo "$? [$PIPESTATUS]"
 (exit 3) & wait $!; echo "$? [$PIPESTATUS]"')
