@@ -1538,7 +1538,7 @@ void ShellScriptInterpreter::expand_arguments(const syntax::Command& command,
                             std::any_of(utility + 1, last, [](const auto& option) {
                                 return option.find('A') != std::string::npos;
                             });
-                        auto elements = expand_array_assignment(*array, source, associative);
+                        auto elements = expand_array_assignment(*array, source, associative, true);
                         if (traces()) {
                             trace_words();
                             declaration_trace += " " + target;

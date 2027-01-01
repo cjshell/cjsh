@@ -112,6 +112,8 @@ date where available and the tag date otherwise, in the tag's local time zone.
 - Stop offering `globstar` and `huponexit` for `set -o`, which rejects them. `ulimit` completions show only the limits that the platform supports.
 - List all builtins in the `help` overview. Show `-P` and `-T` in the help for `cjsh` and `set`, and `on` in the usage of `completion-preview` and `history-preview`.
 - Show the word movement keys that work on macOS in the `F1` help.
+- Separate the values of an operation such as `"${array[@]^}"` with a space when `IFS` is empty and the context gives one word.
+  In `case`, `[[`, patterns, replacements, subscripts, arithmetic, and here-documents, a space separates the values for each `IFS`.
 - Describe the `-C` and `-c` options in the help for `mapfile` and `readarray`.
 - Use the last of `-t`, `-p`, and `-P` to select the output format of `type` in Bash mode.
 - In native, POSIX, and Bash modes, `wait "$!"` reports the rightmost failed stage of a background pipeline that started with `pipefail` enabled.
