@@ -833,6 +833,76 @@ bc
     fi
 done
 
+# declare -g names the global scope, so a local nameref of the same name does not apply.
+for mode in cjsh bash; do
+    OUT=$("$CJSH_PATH" --no-config --dialect "$mode" -c '
+child() { /bin/sh -c "echo \"child=\${V-unset}:\${W-unset}\""; }
+reset() { unset -n V W; unset V W Z; W=target; }
+f() { local -n V=W; declare -g V=global; echo "inside=$V"; child; }
+reset; f; echo "W=$W"; declare -p V; child
+f() { local -n V=W; declare -gx V=global; echo "inside=$V"; child; }
+reset; f; echo "W=$W"; declare -p V; child
+f() { local -n V=W; declare -g V+=A; declare -g V+=B; echo "inside=$V"; }
+reset; V=base; f; echo "W=$W V=$V"
+g() { declare -g V=global; echo "callee=$V"; }
+f() { local -n V=W; g; echo "caller=$V"; }
+reset; V=base; f; echo "W=$W V=$V"
+f() { declare -g V=global; echo "inside=$V"; }
+reset; declare -n V=W; f; echo "W=$W"; declare -p V
+f() { local -n V=Z; declare -g V=global; echo "inside=$V"; }
+reset; Z=other; declare -n V=W; f; echo "W=$W Z=$Z"
+f() { local -n W=Z; declare -g V=global; echo "inside=$W"; }
+reset; Z=other; declare -n V=W; f; echo "W=$W Z=$Z"
+f() { local -n V; declare -g V=W; }
+reset; f; declare -p V W
+f() { local -n V=W; declare -gi V=2+5; }
+reset; f; declare -p V W
+f() { local -n V=W; declare -ga V=(a b); declare -g V+=(c); declare -ga "V+=(d)"; }
+reset; f; declare -p V W
+f() { local -n V=W; declare -gA V=([k]=v); }
+reset; f; declare -p V W
+f() { local -n V=W; declare -g V=new; echo "inside=$V"; }
+reset; V=base; V=prefix f; echo "W=$W V=$V"
+' 2>&1)
+    EXPECTED='inside=target
+child=unset:unset
+W=target
+declare -- V="global"
+child=unset:unset
+inside=target
+child=global:unset
+W=target
+declare -x V="global"
+child=global:unset
+inside=target
+W=target V=baseAB
+callee=target
+caller=target
+W=target V=global
+inside=global
+W=global
+declare -n V="W"
+inside=other
+W=global Z=other
+inside=other
+W=global Z=other
+declare -- V="W"
+declare -- W="target"
+declare -i V="7"
+declare -- W="target"
+declare -a V=([0]="a" [1]="b" [2]="c" [3]="d")
+declare -- W="target"
+declare -A V=([k]="v" )
+declare -- W="target"
+inside=target
+W=target V=new'
+    if [ "$OUT" = "$EXPECTED" ]; then
+        pass_test "declare -g does not write through a local nameref ($mode)"
+    else
+        fail_test "declare -g with a local nameref ($mode, got '$OUT')"
+    fi
+done
+
 echo ""
 echo "Local Variable Scoping Tests Summary:"
 echo "Passed: $TESTS_PASSED"

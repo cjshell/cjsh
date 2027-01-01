@@ -360,8 +360,8 @@ std::string VariableManager::get_indirect_value(const std::string& var_name) con
     return get_variable_value(get_variable_value(var_name));
 }
 
-std::string VariableManager::resolve_nameref_reference(const std::string& reference,
-                                                       bool* circular) const {
+std::string VariableManager::resolve_nameref_reference(const std::string& reference, bool* circular,
+                                                       bool global) const {
     if (!config::dialect_policy().variables.namerefs) {
         return reference;
     }
@@ -382,14 +382,17 @@ std::string VariableManager::resolve_nameref_reference(const std::string& refere
 
     for (size_t depth = 0; depth < 64; ++depth) {
         ParsedArrayReference parsed;
-        if (!parse_array_reference(current, parsed) || !is_nameref(parsed.name)) {
+        if (!parse_array_reference(current, parsed) ||
+            (global ? global_nameref_variables.count(parsed.name) == 0
+                    : !is_nameref(parsed.name))) {
             return current;
         }
         if (!visited.insert(parsed.name).second) {
             break;
         }
 
-        std::string target = get_nameref_target(parsed.name);
+        std::string target = global ? global_nameref_variables.find(parsed.name)->second
+                                    : get_nameref_target(parsed.name);
         if (target.empty()) {
             return current;
         }
@@ -436,6 +439,12 @@ std::string VariableManager::resolve_nameref_reference(const std::string& refere
         *circular = true;
     }
     return original;
+}
+
+std::string VariableManager::resolve_global_reference(const std::string& reference,
+                                                      bool* circular) const {
+    // Bash follows the visible nameref when the name has a subscript.
+    return resolve_nameref_reference(reference, circular, is_valid_identifier(reference));
 }
 
 std::vector<std::string> VariableManager::get_variable_names() const {

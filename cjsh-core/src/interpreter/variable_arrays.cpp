@@ -146,7 +146,8 @@ bool VariableManager::clear_for_array_assignment(const std::string& name, bool f
 bool VariableManager::assign_array_literal(const std::string& name,
                                            const std::vector<ArrayElement>& elements, bool append,
                                            bool force_global, bool initializing) {
-    const std::string resolved_name = resolve_nameref_reference(name);
+    const std::string resolved_name =
+        force_global ? resolve_global_reference(name) : resolve_nameref_reference(name);
     if (resolved_name != name) {
         return assign_array_literal(resolved_name, elements, append, force_global, initializing);
     }
@@ -344,7 +345,8 @@ void VariableManager::reset_parameter_attributes(const std::string& name, size_t
 
 bool VariableManager::declare_array_attribute(const std::string& name, bool associative,
                                               bool local_scope, bool force_global) {
-    std::string resolved_name = resolve_nameref_reference(name);
+    std::string resolved_name =
+        force_global ? resolve_global_reference(name) : resolve_nameref_reference(name);
     if (resolved_name != name) {
         return declare_array_attribute(resolved_name, associative, local_scope, force_global);
     }

@@ -314,8 +314,12 @@ class VariableManager {
     bool retarget_nameref(const std::string& name, const std::string& target);
     bool is_nameref(const std::string& name) const;
     std::string get_nameref_target(const std::string& name) const;
-    std::string resolve_nameref_reference(const std::string& reference,
-                                          bool* circular = nullptr) const;
+    // With GLOBAL, follow only global namerefs.
+    std::string resolve_nameref_reference(const std::string& reference, bool* circular = nullptr,
+                                          bool global = false) const;
+    // Resolve the name that declare -g uses. Local namerefs do not apply, as in Bash.
+    std::string resolve_global_reference(const std::string& reference,
+                                         bool* circular = nullptr) const;
     bool unset_nameref(const std::string& name);
     bool is_indexed_array(const std::string& name) const;
     bool is_associative_array(const std::string& name) const;

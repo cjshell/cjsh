@@ -753,14 +753,16 @@ bool VariableManager::assign_variable(const std::string& target, const std::stri
 
 bool VariableManager::assign_global_variable(const std::string& target, const std::string& value,
                                              bool append) {
-    if (is_valid_identifier(target) && is_nameref(target) && get_nameref_target(target).empty()) {
+    const auto reference = global_nameref_variables.find(target);
+    if (reference != global_nameref_variables.end() && reference->second.empty() &&
+        config::dialect_policy().variables.namerefs) {
         if (append) {
             return false;
         }
         return set_nameref(target, value, true);
     }
     bool circular = false;
-    std::string resolved_target = resolve_nameref_reference(target, &circular);
+    std::string resolved_target = resolve_global_reference(target, &circular);
     if (circular) {
         return false;
     }
