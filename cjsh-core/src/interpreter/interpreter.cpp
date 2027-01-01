@@ -242,6 +242,7 @@ void ShellScriptInterpreter::clear_line_error() {
     g_parameter_expansion_fatal_error = false;
     list_abort_ = false;
     arithmetic_abort_ = false;
+    interrupt_status_.reset();
     clear_input_stop();
 }
 
@@ -265,12 +266,18 @@ int ShellScriptInterpreter::stop_failed_expansion(int status) {
     return cjsh_env::script_error_exit(status);
 }
 
-int ShellScriptInterpreter::interrupt_evaluation(int status) {
+void ShellScriptInterpreter::interrupt_evaluation(int status) {
+    (void)set_last_status(status);
+    if (active_input_depth_ == 0 && function_scope_depth() == 0) {
+        return;
+    }
+    interrupt_status_ = status;
     if (zsh_try_error_.has_value()) {
-        return stop_failed_expansion(status);
+        (void)stop_failed_expansion(status);
+        return;
     }
     abandon_line();
-    return cjsh_env::script_error_exit(status);
+    (void)cjsh_env::script_error_exit(status);
 }
 
 // Translate expansion and evaluation failures into shell diagnostics and statuses.

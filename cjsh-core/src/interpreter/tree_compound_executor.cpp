@@ -573,13 +573,15 @@ int ShellScriptInterpreter::execute_compound(const syntax::Command& command,
             }
             // A Zsh always list runs before a return, break, or continue takes effect.
             const auto outer_error = std::exchange(zsh_try_error_, false);
-            const int status = run(command.lists.front());
+            int status = run(command.lists.front());
             const bool error = *std::exchange(zsh_try_error_, outer_error);
             if (cjsh_env::exit_requested() || parameter_expansion_failed()) {
                 return status;
             }
+            const auto interrupt = std::exchange(interrupt_status_, std::nullopt);
             if (error) {
                 list_abort_ = false;
+                status = interrupt.value_or(status);
             }
             const auto pending = std::exchange(control_flow, {});
             const auto save_flag = [&](const std::string& name, bool value) {
@@ -609,6 +611,10 @@ int ShellScriptInterpreter::execute_compound(const syntax::Command& command,
                 control_flow = pending;
             } else if (control_flow.consume_return()) {
                 control_flow.request_return(status);
+            }
+            if (unhandled && interrupt) {
+                interrupt_evaluation(*interrupt);
+                return *interrupt;
             }
             return unhandled ? stop_failed_expansion() : status;
         }

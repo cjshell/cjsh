@@ -88,6 +88,8 @@ check "TRAPDEBUG can stop the shell" 6 'TRAPDEBUG() { return 6; }; echo no' ''
 check "an always block runs after an interrupt" 0 \
     'TRAPUSR1() { return 5; }; { kill -USR1 $$; echo no } always { echo always; TRY_BLOCK_ERROR=0 }; echo after' 'always
 after'
+check "an always block keeps the status of an interrupt" 5 \
+    'TRAPUSR1() { return 5; }; { kill -USR1 $$; echo no } always { echo always $?; }; echo no' 'always 5'
 check "TRAPZERR runs before ERR_EXIT" 1 'setopt errexit; TRAPZERR() { echo trap; }; false; echo no' 'trap'
 
 check "an empty function ignores the signal, also in programs" 0 \
@@ -125,6 +127,9 @@ check "exit in a function runs its list trap" 3 \
     'f() { trap "echo in" EXIT; exit 3; }; trap "echo out" EXIT; f; echo no' 'in
 out'
 check "exit in TRAPEXIT changes the status" 8 'f() { TRAPEXIT() { exit 8; }; exit 3; }; f; echo no' ''
+check "ERR_EXIT in a function runs its TRAPEXIT" 1 \
+    'setopt errexit; f() { TRAPEXIT() { echo in $?; }; false; echo no; }; TRAPEXIT() { echo out; }; f' 'in 1
+out'
 check "LOCAL_TRAPS restores the function of the caller" 0 \
     'TRAPUSR1() { echo out; }; f() { setopt localtraps; TRAPUSR1() { echo in; }; kill -USR1 $$; }; f
     kill -USR1 $$; functions TRAPUSR1' 'in
@@ -149,6 +154,19 @@ check "other traps do not run ZERR and EXIT functions" 0 \
     'f() { TRAPEXIT() { echo no; }; }; TRAPZERR() { echo no; }; TRAPUSR1() { false; f; echo got; }; kill -USR1 $$; :' 'got'
 check "names without a condition are ordinary" 0 \
     'TRAP() { :; }; TRAPFOO() { :; }; TRAP10() { echo ten; }; TRAPSIGUSR1() { :; }; trap; TRAP10' 'ten'
+
+AUTOLOAD_DIR=$(mktemp -d) || exit 1
+trap 'rm -rf "$AUTOLOAD_DIR"' EXIT
+echo 'echo "loaded $1"' > "$AUTOLOAD_DIR/TRAPEXIT"
+echo 'TRAPUSR1() { echo "loaded $1"; }' > "$AUTOLOAD_DIR/TRAPUSR1"
+export AUTOLOAD_DIR
+check "an autoloaded TRAPEXIT runs when its function returns" 0 \
+    'fpath=($AUTOLOAD_DIR); f() { autoload -Uz TRAPEXIT; echo in; }; f; functions TRAPEXIT; echo after' 'in
+loaded 0
+after'
+check "an autoloaded function handles a signal" 0 \
+    'fpath=($AUTOLOAD_DIR); autoload -Uz TRAPUSR1; kill -USR1 $$; kill -USR1 $$; :' "loaded $USR1
+loaded $USR1"
 
 for dialect in cjsh bash posix; do
     OUT=$("$CJSH_PATH" --no-config --dialect "$dialect" -c '

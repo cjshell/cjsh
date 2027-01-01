@@ -135,8 +135,7 @@ int run_trap_function(ShellScriptInterpreter& interpreter, const TrapFunction& f
         return 0;
     }
     // The shell stops as after an interrupt, but keeps the status of the function.
-    (void)interpreter.interrupt_evaluation(status);
-    pipeline_status_utils::set_last_status_env(status);
+    interpreter.interrupt_evaluation(status);
     trap_manager_state().interrupted = true;
     return status;
 }
@@ -401,7 +400,17 @@ int LocalTrapScope::execute_exit(int status) {
             const auto dialect = state.exit_trap_dialect;
             const auto function = find_trap_function(0);
             const bool nested = nested_trap_function(0);
+            // The definition stays until the trap ends, because an autoloaded function loads there.
+            (void)state.trap_functions.erase(0);
             trap_manager_remove_trap(0);
+            struct ForgetFunction {
+                const std::optional<TrapFunction>& function;
+                ~ForgetFunction() {
+                    if (function && !find_trap_function(0)) {
+                        shell->get_interpreter()->replace_function(function->name, nullptr);
+                    }
+                }
+            } forget{function};
             if (nested) {
                 return status;
             }

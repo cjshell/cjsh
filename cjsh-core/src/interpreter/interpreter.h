@@ -297,8 +297,9 @@ class ShellScriptInterpreter {
     int recover_script_error(int status);
     void clear_line_error();
     int stop_failed_expansion(int status = 1);
-    // Stop all input, also outside eval and sourced files, and keep status.
-    int interrupt_evaluation(int status);
+    // Stop the commands that run now, also outside eval and sourced files. The input ends with
+    // this status. Without a running command, only $? changes.
+    void interrupt_evaluation(int status);
     // True after an error stopped the commands of the line.
     bool line_stopped() const {
         return list_abort_ || parameter_expansion_failed();
@@ -584,6 +585,7 @@ class ShellScriptInterpreter {
     bool tree_status_exempt = false;
     bool zsh_err_handled_ = false;
     std::optional<bool> zsh_try_error_;
+    std::optional<int> interrupt_status_;  // the status of interrupt_evaluation
     bool compound_header_failed_ = false;
     bool list_abort_ = false;
     bool arithmetic_abort_ = false;  // an arithmetic error set list_abort_

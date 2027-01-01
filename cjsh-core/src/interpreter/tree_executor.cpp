@@ -1595,6 +1595,9 @@ int ShellScriptInterpreter::execute_source(const std::string& source, size_t fir
         bool previous_eof;
         ~InputScope() {
             self.active_input_depth_ = previous_depth;
+            if (previous_depth == 0) {
+                self.interrupt_status_.reset();
+            }
             self.input_pid_ = previous_pid;
             self.input_from_file_ = previous_file;
             self.input_line_ = previous_line;
@@ -1847,6 +1850,9 @@ int ShellScriptInterpreter::execute_source(const std::string& source, size_t fir
                 tail_context_ = TailContext::ZshCommand;
             }
             status = execute_tree_list(*command, view, begin - base, text_line, true);
+            if (interrupt_status_ && (line_stopped() || cjsh_env::exit_requested())) {
+                status = set_last_status(*interrupt_status_);
+            }
             list_abort_ = false;
             expanded_alias_source = previous_source;
         }
