@@ -534,6 +534,25 @@ class ShellScriptInterpreter {
     ParameterExpansionEvaluator& parameter_evaluator();
     std::unique_ptr<ParameterExpansionEvaluator> param_evaluator_;
     ParamExpandContext* active_param_context_ = nullptr;
+    // True where Bash splits no fields but separates the values of "${array[@]^}" with a space:
+    // patterns, case words, [[ operands, here-documents, replacements, and subscripts.
+    // Assignments and other operands use the first IFS character.
+    bool space_joined_values_ = false;
+    class ValueJoinScope {
+       public:
+        ValueJoinScope(ShellScriptInterpreter& interpreter, bool space)
+            : flag_(interpreter.space_joined_values_), saved_(std::exchange(flag_, space)) {
+        }
+        ~ValueJoinScope() {
+            flag_ = saved_;
+        }
+        ValueJoinScope(const ValueJoinScope&) = delete;
+        ValueJoinScope& operator=(const ValueJoinScope&) = delete;
+
+       private:
+        bool& flag_;
+        bool saved_;
+    };
     size_t source_depth = 0;
     // expand_value_part writes nothing for this part, which an append already holds.
     const syntax::WordPart* skipped_part_ = nullptr;

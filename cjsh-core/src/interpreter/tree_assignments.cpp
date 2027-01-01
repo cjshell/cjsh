@@ -547,6 +547,7 @@ std::optional<int> ShellScriptInterpreter::try_tree_assignments(
 bool ShellScriptInterpreter::expand_assignment_target(const syntax::Word& target,
                                                       std::string_view source, bool expand_tilde,
                                                       std::string& out, bool key_only) {
+    const ValueJoinScope join(*this, true);
     const auto text = source.substr(target.span.begin, target.span.end - target.span.begin);
     const size_t subscript_open = text.find('[');
     const size_t subscript_close = text.rfind(']');

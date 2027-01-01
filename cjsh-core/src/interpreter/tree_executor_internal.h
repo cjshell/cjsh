@@ -334,8 +334,9 @@ std::optional<ArrayFields> nameref_array_fields(const VariableManager& variables
 std::optional<ArrayFields> posix_positional_test_fields(std::string_view text);
 bool is_array_slice(std::string_view operation);
 bool is_array_transform(std::string_view operation);
+// SPACE selects a space for the values of an @ form with an operation.
 std::string join_array(const std::vector<std::string>& values, const ArrayFields& array,
-                       bool quoted);
+                       bool quoted, bool space = false);
 std::vector<std::string> array_values(const VariableManager& variables, const ArrayFields& array);
 
 inline constexpr std::string_view kZshPatternCharacters = "*?[]()|\\#~^<>";

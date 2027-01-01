@@ -11531,3 +11531,137 @@ hash -p "$HOME/missing" cat; set +h; echo disabled | cat 2>/dev/null; set -h; ha
 --- 0
 disabled
 HOME/missing
+=== join transformed array values in an assignment
+a=(x y); set -- x y; r='a[@]'; declare -n n=a
+for IFS in '' ':'; do for e in 'a[@]' 'a[@]@U' 'a[@]^' 'a[@]#q' 'a[@]%q' 'a[@]:0' 'a[@]/x/w' 'a[@]@Q' '!a[@]' '!r@U' 'n[@]@U' 'a[*]@U' 'a[*]#q' 'a[*]'; do
+unset z d u; eval "z=\"\${$e}\"; declare d=\"\${$e}\"; z+=\"-\${$e}\""; printf '%s|%s|%s\n' "$z" "$d" "$e"
+done; done
+IFS=; printf '<%s>' "${a[@]@U}" "${a[*]@U}"; echo; unset u; : "${u:=${a[@]@U}}"; echo "$u"
+case "${w:=${a[@]@U}}" in 'X Y') echo "$w";; esac
+--- 0
+x y-x y|x y|a[@]
+X Y-X Y|X Y|a[@]@U
+X Y-X Y|X Y|a[@]^
+x y-x y|x y|a[@]#q
+x y-x y|x y|a[@]%q
+x y-x y|x y|a[@]:0
+w y-w y|w y|a[@]/x/w
+'x' 'y'-'x' 'y'|'x' 'y'|a[@]@Q
+0 1-0 1|0 1|!a[@]
+X Y-X Y|X Y|!r@U
+X Y-X Y|X Y|n[@]@U
+XY-XY|XY|a[*]@U
+xy-xy|xy|a[*]#q
+xy-xy|xy|a[*]
+x y-x y|x y|a[@]
+X:Y-X:Y|X:Y|a[@]@U
+X:Y-X:Y|X:Y|a[@]^
+x:y-x:y|x:y|a[@]#q
+x:y-x:y|x:y|a[@]%q
+x:y-x:y|x:y|a[@]:0
+w:y-w:y|w:y|a[@]/x/w
+'x':'y'-'x':'y'|'x':'y'|a[@]@Q
+0:1-0:1|0:1|!a[@]
+X:Y-X:Y|X:Y|!r@U
+X:Y-X:Y|X:Y|n[@]@U
+X:Y-X:Y|X:Y|a[*]@U
+x:y-x:y|x:y|a[*]#q
+x:y-x:y|x:y|a[*]
+<X><Y><XY>
+X Y
+X Y
+=== join transformed array values in one word without an assignment
+a=(x y)
+for IFS in '' ':'; do for e in '@U' '^' '/x/X' ':0'; do for s in 'X Y' 'X:Y' XY 'x y' 'x:y' xy 'X y' 'X:y' Xy; do
+eval "case \"\${a[@]$e}\" in \"\$s\") echo \"case \$s\";; esac; [[ \"\${a[@]$e}\" == \"\$s\" ]] && echo \"left \$s\"
+[[ \$s == \"\${a[@]$e}\" ]] && echo \"right \$s\"; [[ \$s =~ ^\"\${a[@]$e}\"\$ ]] && echo \"regex \$s\"
+[[ -z \${s#\"\${a[@]$e}\"} ]] && echo \"prefix \$s\"; [[ -z \${s/\"\${a[@]$e}\"} ]] && echo \"pattern \$s\""
+done; done
+s=q; echo "${s/q/"${a[@]@U}"}"; declare -A m=(["${a[@]@U}"]=1); m["${a[@]^^}"]+=2; echo "${m["${a[@]@U}"]}" "${#m[@]}"; cat <<E
+${a[@]@U} $(z="${a[@]@U}"; echo "$z")
+E
+cat <<E
+${a[*]@U}
+E
+cat <<< "${a[@]@U}"; case "$(z="${a[@]@U}"; echo "$z")" in 'X Y') echo space;; X:Y) echo colon;; esac
+done; IFS=; case 'X Y' in "${a[@]@U}") echo matched;; esac
+--- 0
+case X Y
+left X Y
+right X Y
+regex X Y
+prefix X Y
+pattern X Y
+case X Y
+left X Y
+right X Y
+regex X Y
+prefix X Y
+pattern X Y
+case X y
+left X y
+right X y
+regex X y
+prefix X y
+pattern X y
+case x y
+left x y
+right x y
+regex x y
+prefix x y
+pattern x y
+X Y
+12 1
+X Y X Y
+XY
+X Y
+space
+case X Y
+left X Y
+right X Y
+regex X Y
+prefix X Y
+pattern X Y
+case X Y
+left X Y
+right X Y
+regex X Y
+prefix X Y
+pattern X Y
+case X y
+left X y
+right X y
+regex X y
+prefix X y
+pattern X y
+case x y
+left x y
+right x y
+regex x y
+prefix x y
+pattern x y
+X Y
+12 1
+X Y X:Y
+X:Y
+X:Y
+colon
+matched
+=== join transformed positional parameters
+set -- x y
+for IFS in '' ':'; do for e in '@' '@@U' '@^' '@#q' '@/x/w' '*@U' '*'; do eval "z=\"\${$e}\"; case \"\${$e}\" in \"\$z\") m=same;; *) m=other;; esac"; echo "$z $m $e"; done; done
+--- 0
+x y same @
+X Y same @@U
+X Y same @^
+x y same @#q
+w y same @/x/w
+XY same *@U
+xy same *
+x y same @
+X:Y other @@U
+X:Y other @^
+x:y other @#q
+w:y other @/x/w
+X:Y same *@U
+x:y same *

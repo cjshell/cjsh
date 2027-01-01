@@ -307,8 +307,9 @@ bool is_array_transform(std::string_view operation) {
 
 // The text of an array where the shell does not split fields, as in an assignment.
 std::string join_array(const std::vector<std::string>& values, const ArrayFields& array,
-                       bool quoted) {
+                       bool quoted, bool space_joined) {
     const bool positional = array.name == "@" || array.name == "*";
+    const std::string ifs = cjsh_env::get_ifs_delimiters();
     bool space = false;
 
     // Bash puts a space between the values of an @ form, or the first IFS character. Its
@@ -319,9 +320,9 @@ std::string join_array(const std::vector<std::string>& values, const ArrayFields
         const bool by_quotes =
             array.keys || (!plain && std::string_view("^,~/:").find(array.operation.front()) !=
                                          std::string_view::npos);
-        space = plain || (by_quotes && !quoted);
+        space = plain || (by_quotes && !quoted) ||
+                ((ifs.empty() || space_joined) && !config::active_profile().expansion);
     }
-    const std::string ifs = cjsh_env::get_ifs_delimiters();
     return string_utils::join_strings(values, space ? " " : cjsh_env::ifs_separator(ifs));
 }
 
@@ -684,6 +685,7 @@ void ShellScriptInterpreter::expand_here_document(std::string& body, std::string
         return;
     }
     const ExpandedAliasCopy copy(expanded_alias_source, source, body);
+    const ValueJoinScope join(*this, true);
     syntax::Parser reader(body, syntax::with_runtime_extensions(syntax::current_grammar_rules()));
     const auto word = reader.here_document_word();
     std::string expanded;
@@ -703,6 +705,7 @@ std::string ShellScriptInterpreter::expand_parameter_operand(
     const syntax::WordPart& part, std::string_view source, bool quoted, syntax::Span span,
     const std::function<void(const syntax::Word&, const std::optional<std::string>&)>& emit_default,
     bool pattern, bool unescape_all_backslashes) {
+    const ValueJoinScope join(*this, space_joined_values_ || pattern || unescape_all_backslashes);
     const size_t begin = span.begin;
     const size_t end = span.end;
     const auto& children = part.parts();
@@ -864,7 +867,7 @@ bool ShellScriptInterpreter::expand_parameter_value(
         const auto operand =
             apply_array_operation(part, source, quoted, *array, parameter, values, true);
         out += operand ? expand_parameter_operand(part, source, quoted, *operand, emit_default)
-                       : join_array(values, *array, quoted);
+                       : join_array(values, *array, quoted, space_joined_values_);
         return !parameter_expansion_failed();
     }
     if ((parameter_open_brace(logical_text) != std::string_view::npos ||
@@ -995,6 +998,7 @@ bool ShellScriptInterpreter::expand_value_part(const syntax::WordPart& part,
                     (void)set_last_status(status);
                 }
             };
+            const ValueJoinScope join(*this, false);
             const bool backquote = part.kind == syntax::WordPartKind::Backquote;
             const DialectEvaluation evaluation("cmdsubst");
             const std::string_view body_source = backquote ? substitution->text : source;
