@@ -260,8 +260,18 @@ done
 whence -w fn
 whence -c fn
 whence fn
+d=$(mktemp -d) && mkdir $d/bin && cd $d
+print > bin/cd && print > bin/tool && chmod +x bin/cd bin/tool
+saved=($path)
+path=(bin)
 whence -a missing cd
 print $?
+whence -v tool
+type -p tool cd
+which tool
+command -v tool
+path=($saved)
+cd / && rm -r $d
 whence
 print $?
 --- 0
@@ -368,6 +378,11 @@ fn () {
 }
 fn
 cd
-/usr/bin/cd
+bin/cd
 0
+tool is bin/tool
+tool is bin/tool
+cd is bin/cd
+bin/tool
+bin/tool
 1
