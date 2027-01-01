@@ -726,21 +726,21 @@ Word Parser::scan_word() {
                 word.parts.push_back(scan_extended_glob(pos_));
                 continue;
             }
-            if (!in_double_bracket_ && after_literal &&
-                (word.parts.size() == 1 || rules_.zsh_assignments)) {
-                const std::string_view text =
-                    source_.substr(word.span.begin, pos_ - word.span.begin);
-                const auto equals = assignment_equals(text, true, rules_.zsh_assignments);
-                if (equals && *equals + 1 == text.size()) {
-                    if (!rules_.array_assignment) {
-                        if (scan_ != nullptr || !rules_.diagnose_extensions) {
-                            break;  // The next token is the opening parenthesis.
-                        }
-                        not_available("array assignment", word.span.begin);
+            if (!word.parts.empty() && word.parts.back().kind == WordPartKind::Literal &&
+                (rules_.zsh_assignments || std::all_of(word.parts.begin(), word.parts.end(),
+                                                       [](const WordPart& part) {
+                                                           return part.kind ==
+                                                                  WordPartKind::Literal;
+                                                       })) &&
+                after_assignment_operator(word.span.begin, word.parts.back().span.end)) {
+                if (!rules_.array_assignment) {
+                    if (scan_ != nullptr || !rules_.diagnose_extensions) {
+                        break;  // The next token is the opening parenthesis.
                     }
-                    word.parts.push_back(scan_array_literal(pos_));
-                    continue;
+                    not_available("array assignment", word.span.begin);
                 }
+                word.parts.push_back(scan_array_literal(pos_));
+                continue;
             }
             if (at_zsh_glob_group()) {
                 word.parts.push_back(scan_extended_glob(pos_));
@@ -829,6 +829,25 @@ Word Parser::scan_word() {
     word.span.end = pos_;
     finish_word(word);
     return word;
+}
+
+// True if the word from begin to pos_ is name= or name+=. Its last literal ends at literal_end.
+// As in Bash, a line continuation can split the name, the operator, and the value.
+bool Parser::after_assignment_operator(size_t begin, size_t literal_end) const {
+    const bool join = !rules_.zsh_assignments;
+    if (in_double_bracket_ || (join ? skip_continuations(literal_end) : literal_end) != pos_) {
+        return false;
+    }
+    std::string_view text = source_.substr(begin, literal_end - begin);
+    std::string joined;
+    if (join && text.find("\\\n") != std::string_view::npos) {
+        for (size_t i = skip_continuations(begin); i < literal_end; i = skip_continuations(i + 1)) {
+            joined += source_[i];
+        }
+        text = joined;
+    }
+    const auto equals = assignment_equals(text, true, rules_.zsh_assignments);
+    return equals && *equals + 1 == text.size();
 }
 
 bool Parser::at_zsh_glob_group() const {
@@ -929,18 +948,14 @@ void Parser::scan_word_discard_ast(Token& token) {
                 (void)scan_extended_glob(pos_);
                 continue;
             }
-            if (!in_double_bracket_ && after_literal &&
-                ((all_literal && literal_count == 1) || rules_.zsh_assignments)) {
-                const std::string_view text = source_.substr(word_begin, pos_ - word_begin);
-                const auto equals = assignment_equals(text, true, rules_.zsh_assignments);
-                if (equals && *equals + 1 == text.size()) {
-                    if (!rules_.array_assignment) {
-                        break;  // A tolerant POSIX scan ends the word before (.
-                    }
-                    all_literal = false;
-                    (void)scan_array_literal(pos_);
-                    continue;
+            if (literal_count > 0 && (all_literal || rules_.zsh_assignments) &&
+                after_assignment_operator(word_begin, last_literal.end)) {
+                if (!rules_.array_assignment) {
+                    break;  // A tolerant POSIX scan ends the word before (.
                 }
+                all_literal = false;
+                (void)scan_array_literal(pos_);
+                continue;
             }
             break;
         }

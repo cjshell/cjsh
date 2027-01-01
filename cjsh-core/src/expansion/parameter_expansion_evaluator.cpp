@@ -131,7 +131,8 @@ ParameterExpansionEvaluator::ParameterExpansionEvaluator(
     VariableReader var_reader, VariableWriter var_writer, VariableChecker var_checker,
     PatternMatcher pattern_matcher, ArrayLengthReader array_length_reader,
     ArrayKeysReader array_keys_reader, WordExpander word_expander, IndirectReader indirect_reader,
-    PatternEndpoints pattern_endpoints, WordExpander pattern_word_expander)
+    PatternEndpoints pattern_endpoints, WordExpander pattern_word_expander,
+    MatchRecorder match_recorder)
     : read_variable(std::move(var_reader)),
       write_variable(std::move(var_writer)),
       is_variable_set(std::move(var_checker)),
@@ -141,7 +142,8 @@ ParameterExpansionEvaluator::ParameterExpansionEvaluator(
       expand_word(std::move(word_expander)),
       expand_pattern_word(std::move(pattern_word_expander)),
       read_indirect(std::move(indirect_reader)),
-      find_pattern_endpoints(std::move(pattern_endpoints)) {
+      find_pattern_endpoints(std::move(pattern_endpoints)),
+      record_match(std::move(match_recorder)) {
 }
 
 std::string ParameterExpansionEvaluator::expand(const std::string& param_expr, size_t name_end,
@@ -987,28 +989,35 @@ std::string ParameterExpansionEvaluator::pattern_substitute(const std::string& v
         }
         return text;
     };
-    if (expand_word &&
-        (patsub_enabled || replacement.find_first_of(R"($`\"'~)") != std::string::npos)) {
-        replacement = expand_word(replacement);
-    } else if (replacement.find('\\') != std::string::npos) {
-        if (patsub_enabled) {
-            std::string normalized;
-            normalized.reserve(replacement.size());
-            for (size_t i = 0; i < replacement.size(); ++i) {
-                if (replacement[i] == '\\' && i + 1 < replacement.size()) {
-                    const char escaped_ch = replacement[++i];
-                    if (escaped_ch == '&' || escaped_ch == '\x1F') {
-                        normalized.push_back('\x1F');
-                    }
-                    normalized.push_back(escaped_ch);
-                } else {
-                    normalized.push_back(replacement[i]);
-                }
-            }
-            replacement = std::move(normalized);
-        } else {
-            replacement = unescape_slashes(std::move(replacement));
+    const auto expand_replacement = [&](const std::string& word) {
+        if (expand_word &&
+            (patsub_enabled || word.find_first_of(R"($`\"'~)") != std::string::npos)) {
+            return expand_word(word);
         }
+        if (word.find('\\') == std::string::npos) {
+            return word;
+        }
+        if (!patsub_enabled) {
+            return unescape_slashes(word);
+        }
+        std::string normalized;
+        normalized.reserve(word.size());
+        for (size_t i = 0; i < word.size(); ++i) {
+            if (word[i] == '\\' && i + 1 < word.size()) {
+                const char escaped_ch = word[++i];
+                if (escaped_ch == '&' || escaped_ch == '\x1F') {
+                    normalized.push_back('\x1F');
+                }
+                normalized.push_back(escaped_ch);
+            } else {
+                normalized.push_back(word[i]);
+            }
+        }
+        return normalized;
+    };
+    // In Zsh, the replacement can read the match, so the pattern comes first.
+    if (!zsh) {
+        replacement = expand_replacement(replacement);
     }
 
     if (pattern.empty() && !zsh) {
@@ -1031,6 +1040,18 @@ std::string ParameterExpansionEvaluator::pattern_substitute(const std::string& v
     if (anchor_prefix || anchor_suffix) {
         (void)pattern.erase(0, 1);
     }
+    const bool reads_match = zsh && record_match && ::PatternMatcher::records_match(pattern);
+    if (zsh && !reads_match) {
+        replacement = expand_replacement(replacement);
+    }
+    const auto render = [&](size_t begin, size_t end) {
+        if (reads_match) {
+            record_match(value, begin, end, pattern);
+            return expand_replacement(replacement);
+        }
+        return render_patsub_replacement(
+            replacement, std::string_view(value).substr(begin, end - begin), patsub_enabled);
+    };
     if (pattern.empty()) {
         const std::string rendered = render_patsub_replacement(replacement, "", patsub_enabled);
         if (anchor_suffix) {
@@ -1070,10 +1091,7 @@ std::string ParameterExpansionEvaluator::pattern_substitute(const std::string& v
         std::string remainder = pattern_match_prefix(match_value, match_pattern, longest);
         if (remainder.length() != match_value.length() || matches_pattern("", match_pattern)) {
             const size_t matched_len = match_value.length() - remainder.length();
-            return render_patsub_replacement(replacement,
-                                             std::string_view(value).substr(0, matched_len),
-                                             patsub_enabled) +
-                   value.substr(matched_len);
+            return render(0, matched_len) + value.substr(matched_len);
         }
         return value;
     }
@@ -1082,9 +1100,7 @@ std::string ParameterExpansionEvaluator::pattern_substitute(const std::string& v
         std::string prefix = pattern_match_suffix(match_value, match_pattern, longest);
         if (prefix.length() != match_value.length() || matches_pattern("", match_pattern)) {
             const size_t prefix_len = prefix.length();
-            return value.substr(0, prefix_len) +
-                   render_patsub_replacement(
-                       replacement, std::string_view(value).substr(prefix_len), patsub_enabled);
+            return value.substr(0, prefix_len) + render(prefix_len, value.size());
         }
         return value;
     }
@@ -1105,9 +1121,7 @@ std::string ParameterExpansionEvaluator::pattern_substitute(const std::string& v
         size_t cursor = 0;
         do {
             result.append(value, cursor, pos - cursor);
-            result += render_patsub_replacement(
-                replacement, std::string_view(value).substr(pos, match_pattern.size()),
-                patsub_enabled);
+            result += render(pos, pos + match_pattern.size());
             cursor = pos + match_pattern.size();
             if (!global) {
                 break;
@@ -1127,7 +1141,7 @@ std::string ParameterExpansionEvaluator::pattern_substitute(const std::string& v
         // Preserve the cheap common case where the first candidate consumes the
         // whole value. Otherwise reuse endpoints across every replacement.
         if (longest && occurrence == 1 && matches_pattern(match_value, match_pattern)) {
-            return render_patsub_replacement(replacement, value, patsub_enabled);
+            return render(0, value.size());
         }
         endpoints = find_pattern_endpoints(match_value, match_pattern, longest);
     }
@@ -1182,9 +1196,7 @@ std::string ParameterExpansionEvaluator::pattern_substitute(const std::string& v
         }
 
         result.append(value, cursor, match->begin - cursor);
-        result += render_patsub_replacement(
-            replacement, std::string_view(value).substr(match->begin, match->end - match->begin),
-            patsub_enabled);
+        result += render(match->begin, match->end);
 
         if (!global) {
             result.append(value, match->end, std::string::npos);

@@ -21,8 +21,9 @@
     </button>
     {% include "partials/search.html" %}
     {# Material adds the number of stars to the last element. #}
-    <a href="{{ config.repo_url }}" class="repository md-icon" aria-label="cjsh on GitHub" data-md-component="source">
-      {% include ".icons/octicons/mark-github-16.svg" %}<span></span>
+    <a href="{{ config.repo_url }}" class="repository md-icon" data-md-component="source">
+      <span role="img" aria-label="cjsh on GitHub">{% include ".icons/octicons/mark-github-16.svg" %}</span>
+      <div class="repository-stars"></div>
     </a>
     {% include "partials/palette.html" %}
     {% include "partials/javascripts/palette.html" %}

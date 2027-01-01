@@ -1088,30 +1088,34 @@ bool ShellScriptInterpreter::match_pattern(const std::string& text, const std::s
     if (!pattern_matcher.matches_pattern(text, pattern, top_level_alternatives, &captures)) {
         return false;
     }
+    store_pattern_match(captures, text, 0, text.size());
+    return true;
+}
+
+void ShellScriptInterpreter::store_pattern_match(const PatternMatcher::Captures& captures,
+                                                 std::string_view text, size_t begin, size_t end) {
     const auto offset = [&](size_t byte, size_t extra) {
-        return std::to_string(
-            string_utils::character_count(std::string_view(text).substr(0, byte)) + extra);
+        return std::to_string(string_utils::character_count(text.substr(0, byte)) + extra);
     };
     if (captures.whole) {
-        variable_manager.assign_variable("MATCH", text);
-        variable_manager.assign_variable("MBEGIN", "1");
-        variable_manager.assign_variable("MEND", offset(text.size(), 0));
+        variable_manager.assign_variable("MATCH", std::string(text.substr(begin, end - begin)));
+        variable_manager.assign_variable("MBEGIN", offset(begin, 1));
+        variable_manager.assign_variable("MEND", offset(end, 0));
     }
     if (!captures.groups.empty()) {
         std::vector<std::string> values;
         std::vector<std::string> starts;
         std::vector<std::string> ends;
-        for (const auto& [begin, end] : captures.groups) {
-            const bool missing = begin == std::string::npos;
-            values.push_back(missing ? "" : text.substr(begin, end - begin));
-            starts.push_back(missing ? "-1" : offset(begin, 1));
-            ends.push_back(missing ? "-1" : offset(end, 0));
+        for (const auto& [group_begin, group_end] : captures.groups) {
+            const bool missing = group_begin == std::string::npos;
+            values.emplace_back(missing ? "" : text.substr(group_begin, group_end - group_begin));
+            starts.push_back(missing ? "-1" : offset(group_begin, 1));
+            ends.push_back(missing ? "-1" : offset(group_end, 0));
         }
         variable_manager.set_indexed_array_elements("match", values);
         variable_manager.set_indexed_array_elements("mbegin", starts);
         variable_manager.set_indexed_array_elements("mend", ends);
     }
-    return true;
 }
 
 // publish scalar status together with the executor's most recent pipeline vector.
@@ -1214,7 +1218,15 @@ ParameterExpansionEvaluator& ShellScriptInterpreter::parameter_evaluator() {
             [this](const std::string& text, const std::string& pattern, bool longest) {
                 return pattern_matcher.match_end_positions(text, pattern, longest);
             },
-            std::move(pattern_word_expander));
+            std::move(pattern_word_expander),
+            [this](const std::string& text, size_t begin, size_t end, const std::string& pattern) {
+                store_pattern_match(PatternMatcher::match_captures(text, begin, end, pattern), text,
+                                    begin, end);
+                // The next replacement reads this match, so its text is not reusable.
+                if (auto* ctx = active_param_context_; ctx != nullptr && ctx->operand_cache) {
+                    ctx->operand_cache->reset();
+                }
+            });
     }
     return *param_evaluator_;
 }

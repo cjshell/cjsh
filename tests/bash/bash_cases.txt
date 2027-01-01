@@ -11671,3 +11671,180 @@ a=(1 2); v=ab; exec 2>&1; PS4='[${u:0:-1}${1:0:-1}${n[0]:0:-1}${n[*]:0:-1}${*:9:
 --- 0
 [a]+ echo ran
 ran
+=== join transformed array values in an assignment
+a=(x y); set -- x y; r='a[@]'; declare -n n=a
+for IFS in '' ':'; do for e in 'a[@]' 'a[@]@U' 'a[@]^' 'a[@]#q' 'a[@]%q' 'a[@]:0' 'a[@]/x/w' 'a[@]@Q' '!a[@]' '!r@U' 'n[@]@U' 'a[*]@U' 'a[*]#q' 'a[*]'; do
+unset z d u; eval "z=\"\${$e}\"; declare d=\"\${$e}\"; z+=\"-\${$e}\""; printf '%s|%s|%s\n' "$z" "$d" "$e"
+done; done
+IFS=; printf '<%s>' "${a[@]@U}" "${a[*]@U}"; echo; unset u; : "${u:=${a[@]@U}}"; echo "$u"
+case "${w:=${a[@]@U}}" in 'X Y') echo "$w";; esac
+--- 0
+x y-x y|x y|a[@]
+X Y-X Y|X Y|a[@]@U
+X Y-X Y|X Y|a[@]^
+x y-x y|x y|a[@]#q
+x y-x y|x y|a[@]%q
+x y-x y|x y|a[@]:0
+w y-w y|w y|a[@]/x/w
+'x' 'y'-'x' 'y'|'x' 'y'|a[@]@Q
+0 1-0 1|0 1|!a[@]
+X Y-X Y|X Y|!r@U
+X Y-X Y|X Y|n[@]@U
+XY-XY|XY|a[*]@U
+xy-xy|xy|a[*]#q
+xy-xy|xy|a[*]
+x y-x y|x y|a[@]
+X:Y-X:Y|X:Y|a[@]@U
+X:Y-X:Y|X:Y|a[@]^
+x:y-x:y|x:y|a[@]#q
+x:y-x:y|x:y|a[@]%q
+x:y-x:y|x:y|a[@]:0
+w:y-w:y|w:y|a[@]/x/w
+'x':'y'-'x':'y'|'x':'y'|a[@]@Q
+0:1-0:1|0:1|!a[@]
+X:Y-X:Y|X:Y|!r@U
+X:Y-X:Y|X:Y|n[@]@U
+X:Y-X:Y|X:Y|a[*]@U
+x:y-x:y|x:y|a[*]#q
+x:y-x:y|x:y|a[*]
+<X><Y><XY>
+X Y
+X Y
+=== join transformed array values in one word without an assignment
+a=(x y)
+for IFS in '' ':'; do for e in '@U' '^' '/x/X' ':0'; do for s in 'X Y' 'X:Y' XY 'x y' 'x:y' xy 'X y' 'X:y' Xy; do
+eval "case \"\${a[@]$e}\" in \"\$s\") echo \"case \$s\";; esac; [[ \"\${a[@]$e}\" == \"\$s\" ]] && echo \"left \$s\"
+[[ \$s == \"\${a[@]$e}\" ]] && echo \"right \$s\"; [[ \$s =~ ^\"\${a[@]$e}\"\$ ]] && echo \"regex \$s\"
+[[ -z \${s#\"\${a[@]$e}\"} ]] && echo \"prefix \$s\"; [[ -z \${s/\"\${a[@]$e}\"} ]] && echo \"pattern \$s\""
+done; done
+s=q; echo "${s/q/"${a[@]@U}"}"; declare -A m=(["${a[@]@U}"]=1); m["${a[@]^^}"]+=2; echo "${m["${a[@]@U}"]}" "${#m[@]}"; cat <<E
+${a[@]@U} $(z="${a[@]@U}"; echo "$z")
+E
+cat <<E
+${a[*]@U}
+E
+cat <<< "${a[@]@U}"; case "$(z="${a[@]@U}"; echo "$z")" in 'X Y') echo space;; X:Y) echo colon;; esac
+done; IFS=; case 'X Y' in "${a[@]@U}") echo matched;; esac
+--- 0
+case X Y
+left X Y
+right X Y
+regex X Y
+prefix X Y
+pattern X Y
+case X Y
+left X Y
+right X Y
+regex X Y
+prefix X Y
+pattern X Y
+case X y
+left X y
+right X y
+regex X y
+prefix X y
+pattern X y
+case x y
+left x y
+right x y
+regex x y
+prefix x y
+pattern x y
+X Y
+12 1
+X Y X Y
+XY
+X Y
+space
+case X Y
+left X Y
+right X Y
+regex X Y
+prefix X Y
+pattern X Y
+case X Y
+left X Y
+right X Y
+regex X Y
+prefix X Y
+pattern X Y
+case X y
+left X y
+right X y
+regex X y
+prefix X y
+pattern X y
+case x y
+left x y
+right x y
+regex x y
+prefix x y
+pattern x y
+X Y
+12 1
+X Y X:Y
+X:Y
+X:Y
+colon
+matched
+=== join transformed positional parameters
+set -- x y
+for IFS in '' ':'; do for e in '@' '@@U' '@^' '@#q' '@/x/w' '*@U' '*'; do eval "z=\"\${$e}\"; case \"\${$e}\" in \"\$z\") m=same;; *) m=other;; esac"; echo "$z $m $e"; done; done
+--- 0
+x y same @
+X Y same @@U
+X Y same @^
+x y same @#q
+w y same @/x/w
+XY same *@U
+xy same *
+x y same @
+X:Y other @@U
+X:Y other @^
+x:y other @#q
+w:y other @/x/w
+X:Y same *@U
+x:y same *
+=== use the same key for transformed array values in each subscript
+a=(x y)
+for IFS in : ''; do
+declare -A m=() k; k=("${a[@]@U}" "${a[@]@U}" w "${a[@]@U}"); m["${a[@]@U}"]=5; echo "$((m["${a[@]@U}"]))" "${m["${a[@]@U}"]}"; ((m["${a[@]@U}"]++)); for ((i = m["${a[@]@U}"]; i < 7; i++)); do echo "$i"; done
+[[ m["${a[@]@U}"] -eq 6 ]]; echo "$? ${#m[@]} ${k["${a[@]@U}"]} ${k[w]}"; k=(["${a[@]@U}"]="${a[@]@U}"); k+=("${a[@]@U}" 2); echo "${!k[@]} ${k[@]}"
+done
+IFS=:; declare -A d=("${a[@]@U}" "${a[@]@U}") e=([v]="${a[@]@U}"); echo "${!d[@]} ${d[@]} ${e[v]}"; d=(v "${a[@]@U}"); echo "${d[v]}"; f() { local -A l=(v "${a[@]@U}"); echo "${l[v]}"; }; f
+--- 0
+5 5
+6
+0 1 X:Y X:Y
+X Y 2
+5 5
+6
+0 1 X Y X Y
+X Y 2
+X Y X Y X:Y
+X:Y
+X Y
+=== separate transformed array values in arithmetic
+a=(1 2); s=abcdef; IFS=
+echo "$((${a[@]/2/+2})) ${s:${a[@]/2/+2}} ${s:0:${a[@]/2/+2}}"; b=(p q r s); echo "${b[@]:${a[@]/2/+2}:1}"; b[${a[@]/2/+2}]=z; echo "${b[3]}"
+IFS=:; echo "$((${a[@]/2/+2})) ${s:${a[@]/2/+2}} ${b[@]:${a[@]/2/+2}:1}"; z="$((${a[@]/2/+2}))${a[@]/2/+2}"; echo "$z"
+--- 0
+3 def abc
+s
+z
+3 def z
+31:+2
+=== keep the separator of a trap that runs during an expansion
+a=(x y); IFS=:; trap 'z="${a[@]^}"; echo "$z" >&2' USR1
+case "$(kill -USR1 $$)${a[@]^}" in 'X Y') echo space;; *) echo other;; esac 2>&1; echo "$z"
+--- 0
+X:Y
+space
+X:Y
+=== joined values in declare -g behind a prefix assignment
+a=(x y); IFS=:; f() { declare -gA k=("${a[@]^}" "${a[@]^}"); }; g() { declare -ga n=("${a[*]^}" z"${a[@]^}"); }
+k=p f; declare -p k; n=p g; declare -p n; f; declare -p k
+--- 0
+declare -A k=(["X Y"]="X Y" )
+declare -a n=([0]="X:Y" [1]="zX" [2]="Y")
+declare -A k=(["X Y"]="X Y" )
