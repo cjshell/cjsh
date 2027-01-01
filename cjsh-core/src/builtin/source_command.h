@@ -30,11 +30,16 @@
 #define CJSH_CORE_SRC_BUILTIN_SOURCE_COMMAND_H
 
 #include <cstddef>
+#include <filesystem>
+#include <optional>
 #include <string>
 #include <vector>
 
 #include "shell_dialect.h"
 
+// Search PATH, which uses the syntax of $PATH, for a readable file.
+std::optional<std::filesystem::path> find_source_file(const std::string& path,
+                                                      const std::string& filename);
 int source_command(const std::vector<std::string>& args);
 int source_file_in_dialect(config::ShellDialect dialect, const std::vector<std::string>& args,
                            size_t start_index, const std::string& command_name);

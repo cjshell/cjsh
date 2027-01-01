@@ -274,9 +274,9 @@ std::optional<std::pair<size_t, size_t>> parse_delete_range(const std::string& t
         }
         return static_cast<size_t>(index);
     };
-    const size_t dash = text.find('-', 1);
-    const auto first = position(text.substr(0, dash));
-    const auto last = dash == std::string::npos ? first : position(text.substr(dash + 1));
+    const size_t hyphen = text.find('-', 1);
+    const auto first = position(text.substr(0, hyphen));
+    const auto last = hyphen == std::string::npos ? first : position(text.substr(hyphen + 1));
     if (!first || !last || *first > *last) {
         return std::nullopt;
     }

@@ -183,10 +183,10 @@ struct BuiltinDispatch {
             return 0;
         }
         size_t cmd_index = 1;
-        const bool zsh = config::dialect_policy().builtin.literal_builtin_operand;
-        if (!zsh && cmd_index < args.size() && args[cmd_index] == "--") {
+        const bool literal = config::dialect_policy().builtin.literal_builtin_operand;
+        if (!literal && cmd_index < args.size() && args[cmd_index] == "--") {
             ++cmd_index;
-        } else if (!zsh && cmd_index < args.size() && args[cmd_index].size() > 1 &&
+        } else if (!literal && cmd_index < args.size() && args[cmd_index].size() > 1 &&
                    args[cmd_index][0] == '-') {
             print_error({ErrorType::INVALID_ARGUMENT,
                          "builtin",
@@ -195,7 +195,7 @@ struct BuiltinDispatch {
             return 2;
         }
         if (cmd_index >= args.size()) {
-            if (config::dialect_policy().builtin.allow_empty_builtin || zsh) {
+            if (config::dialect_policy().builtin.allow_empty_builtin) {
                 return 0;
             }
             ErrorInfo error = {ErrorType::INVALID_ARGUMENT,

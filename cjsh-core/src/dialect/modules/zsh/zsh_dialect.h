@@ -45,6 +45,9 @@ class ShellScriptInterpreter;
 int zsh_functions_command(ShellScriptInterpreter& interpreter,
                           const std::vector<std::string>& args);
 
+class Built_ins;
+int zsh_loop_command(Built_ins& builtins, const std::vector<std::string>& args);
+
 namespace prompt {
 std::string decode_zsh_prompt(std::string text, bool use_options);
 }
@@ -80,6 +83,7 @@ ParameterTie zsh_parameter_tie(std::string_view name);
 std::string_view prompt_peer(std::string_view name);
 void initialize_zsh_environment(const char* user);
 CharacterWidth zsh_character_width(std::string_view text);
+int zsh_source(const std::vector<std::string>& args);
 inline constexpr const char* zsh_functions_dir = "/usr/share/cjsh/functions";
 
 constexpr DialectProfile zsh_profile(DialectProfile profile) {
@@ -102,9 +106,11 @@ constexpr DialectProfile zsh_profile(DialectProfile profile) {
     profile.prompt_peer = prompt_peer;
     profile.initialize_environment = initialize_zsh_environment;
     profile.character_width = zsh_character_width;
+    profile.source = zsh_source;
     profile.decode_prompt = prompt::decode_zsh_prompt;
     profile.enable({DialectFeature::EmulationOptions, DialectFeature::CdableVars});
     auto& policy = profile.policy;
+    policy.builtin.allow_empty_builtin = true;
     policy.builtin.arithmetic_exit = true;
     policy.builtin.arithmetic_shift = true;
     policy.builtin.compact_umask = true;

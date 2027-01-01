@@ -53,24 +53,27 @@
 
 namespace {
 
+bool is_readable_file(const std::filesystem::path& path) {
+    std::error_code error;
+    return access(path.c_str(), R_OK) == 0 && !std::filesystem::is_directory(path, error);
+}
+
 int execute_source_impl(const std::vector<std::string>& args, const std::string& command_name,
                         bool allow_p_option) {
+    if (const auto run = config::active_profile().source) {
+        return run(args);
+    }
     size_t file_index = 1;
     std::vector<BuiltinParsedShortOption> options;
-    const bool zsh = config::dialect_policy().execution.function_arg_zero;
-    if (zsh) {
-        if (args.size() > 1 && args[1] == "--") {
-            ++file_index;
-        }
-    } else if (!builtin_parse_short_options_ex(
-                   args, file_index, command_name,
-                   [allow_p_option](char option) { return option == 'p' && allow_p_option; },
-                   [](char option) { return option == 'p'; }, options)) {
+    if (!builtin_parse_short_options_ex(
+            args, file_index, command_name,
+            [allow_p_option](char option) { return option == 'p' && allow_p_option; },
+            [](char option) { return option == 'p'; }, options)) {
         return posix_special_builtin_error(2);
     }
     if (args.size() <= file_index) {
         print_error({ErrorType::INVALID_ARGUMENT, command_name, "missing file operand", {}});
-        return zsh ? 1 : posix_special_builtin_error(2);
+        return posix_special_builtin_error(2);
     }
 
     if (!shell) {
@@ -78,80 +81,32 @@ int execute_source_impl(const std::vector<std::string>& args, const std::string&
         return 1;
     }
 
-    std::error_code status_ec;
     const std::string& filename = args[file_index];
     std::filesystem::path target_path(filename);
-    const bool explicit_path = filename.find('/') != std::string::npos;
-    const auto readable = [&](const std::filesystem::path& path) {
-        return access(path.c_str(), R_OK) == 0 && !std::filesystem::is_directory(path, status_ec);
-    };
-    if (zsh && (explicit_path ? access(filename.c_str(), R_OK) != 0
-                              : command_name != "source" || !readable(filename))) {
-        target_path.clear();
-    }
-    const bool search = !explicit_path || (zsh && filename.rfind("../", 0) != 0 &&
-                                           shell->get_shell_option(ShellOption::PathDirs));
-    if (search && (!zsh || target_path.empty()) && !filename.empty()) {
-        const std::string path = options.empty() ? cjsh_env::get_shell_variable_value("PATH")
-                                                 : options.back().value.value_or("");
+    if (!filename.empty() && filename.find('/') == std::string::npos) {
         if (config::is_posix_mode() || !options.empty()) {
             target_path.clear();
         }
-        bool has_path = !zsh || !path.empty() || cjsh_env::shell_variable_is_set("PATH");
-        if (zsh && has_path && path.empty()) {
-            const auto& variables = shell->get_interpreter()->get_variable_manager();
-            has_path =
-                !variables.is_indexed_array("path") || !variables.get_array_entries("path").empty();
+        if (auto found =
+                find_source_file(options.empty() ? cjsh_env::get_shell_variable_value("PATH")
+                                                 : options.back().value.value_or(""),
+                                 filename)) {
+            target_path = std::move(*found);
         }
-        for (size_t start = 0; has_path && start <= path.size();) {
-            const auto end = path.find(':', start);
-            std::optional<std::string_view> entry =
-                std::string_view(path).substr(start, end - start);
-            if (const auto* rules = config::active_profile().search; rules && rules->directory) {
-                entry = rules->directory(*entry, config::SearchKind::Source);
-            }
-            if (entry) {
-                std::filesystem::path candidate = *entry;
-                // PATH_DIRS also prefixes an absolute operand of source or dot.
-                if (!candidate.empty()) {
-                    candidate += '/';
-                }
-                candidate += filename;
-                if (readable(candidate)) {
-                    target_path = std::move(candidate);
-                    break;
-                }
-            }
-            if (end == std::string::npos) {
-                break;
-            }
-            start = end + 1;
-        }
-    }
-    if (zsh && target_path.empty()) {
-        print_error({ErrorType::FILE_NOT_FOUND, command_name, "cannot read file: " + filename, {}});
-        return shell->get_shell_option(ShellOption::PosixBuiltins) ? cjsh_env::script_error_exit(1)
-                                                                   : 127;
     }
     if ((config::is_posix_mode() || !options.empty()) &&
         (target_path.empty() || access(target_path.c_str(), R_OK) != 0)) {
         print_error({ErrorType::FILE_NOT_FOUND, command_name, "cannot read file: " + filename, {}});
         return posix_special_builtin_error(config::dialect_policy().errors.source_error_status);
     }
-    if (std::filesystem::exists(target_path, status_ec) &&
-        std::filesystem::is_directory(target_path, status_ec)) {
-        if (zsh) {
-            return 0;
-        }
+    std::error_code status_ec;
+    if (std::filesystem::is_directory(target_path, status_ec)) {
         print_error({ErrorType::RUNTIME_ERROR, command_name, "is a directory: " + filename, {}});
         // A POSIX shell continues after this error, as in Bash. A file that the
         // shell cannot read ends it.
         return 1;
     }
 
-    const flags::ScopedParameterZero parameter_zero(
-        filename, config::dialect_policy().execution.function_arg_zero &&
-                      shell->get_shell_option(ShellOption::FunctionArgZero));
     int status = 0;
     if (args.size() == file_index + 1) {
         status = shell->execute_script_file(target_path);
@@ -160,7 +115,7 @@ int execute_source_impl(const std::vector<std::string>& args, const std::string&
             std::vector<std::string>(args.begin() + file_index + 1, args.end()));
         status = shell->execute_script_file(target_path);
         // As in Bash, "set" in the file changes the parameters of the shell, but not of a function.
-        if (!zsh && !shell->get_interpreter()->in_function_scope()) {
+        if (!shell->get_interpreter()->in_function_scope()) {
             positional_params.keep_assignment();
         }
     }
@@ -171,6 +126,34 @@ int execute_source_impl(const std::vector<std::string>& args, const std::string&
 }
 
 }  // namespace
+
+std::optional<std::filesystem::path> find_source_file(const std::string& path,
+                                                      const std::string& filename) {
+    const auto* rules = config::active_profile().search;
+    for (size_t start = 0; start <= path.size();) {
+        const auto end = path.find(':', start);
+        std::optional<std::string_view> entry = std::string_view(path).substr(start, end - start);
+        if (rules && rules->directory) {
+            entry = rules->directory(*entry, config::SearchKind::Source);
+        }
+        if (entry) {
+            std::filesystem::path candidate = *entry;
+            // An absolute operand also gets the prefix.
+            if (!candidate.empty()) {
+                candidate += '/';
+            }
+            candidate += filename;
+            if (is_readable_file(candidate)) {
+                return candidate;
+            }
+        }
+        if (end == std::string::npos) {
+            break;
+        }
+        start = end + 1;
+    }
+    return std::nullopt;
+}
 
 int source_file_in_dialect(config::ShellDialect dialect, const std::vector<std::string>& args,
                            size_t start_index, const std::string& command_name) {
@@ -207,7 +190,7 @@ int source_command(const std::vector<std::string>& args) {
                      {}});
         return 1;
     }
-    if (!config::dialect_policy().execution.function_arg_zero &&
+    if (!config::active_profile().source &&
         builtin_handle_help(
             args, {"Usage: " + command_name + " [--dialect NAME] [-p PATH] [--] FILE [ARG ...]",
                    "Execute commands from FILE in the current shell environment.",
