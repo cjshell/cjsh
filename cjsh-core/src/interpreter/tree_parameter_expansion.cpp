@@ -928,7 +928,17 @@ std::string ShellScriptInterpreter::expand_tree_parameter(
             part, source, true, slice_span(part, source, expr.substr(op)), {});
         return parameter_slice_suffix(*this, numbers);
     };
+    // Like Bash, a slice of an unset parameter is empty, and its numbers are not evaluated.
+    // With set -u, the evaluator reports the unset parameter.
+    const auto is_unset_slice = [&](const std::string& name) {
+        return slice && !config::active_profile().expansion &&
+               !shell->get_shell_option(ShellOption::Nounset) &&
+               !variable_manager.variable_is_set(name) && !parameter_is_set(name);
+    };
     const auto expand_resolved = [&](std::string resolved) {
+        if (is_unset_slice(resolved)) {
+            return std::string{};
+        }
         const size_t name_end = resolved.size();
         resolved += slice ? slice_suffix() : std::string(expr.substr(op));
         return ExpansionEngine::apply_modifiers(
@@ -979,9 +989,12 @@ std::string ShellScriptInterpreter::expand_tree_parameter(
         return expand_resolved(expand_parameter_name(part, source, *index, expr));
     }
     if (slice) {
-        return ExpansionEngine::apply_modifiers(
-            expand_parameter_expression(std::string(expr.substr(0, op)) + slice_suffix()),
-            slice_modifiers);
+        const std::string name(expr.substr(0, op));
+        if (is_unset_slice(name)) {
+            return {};
+        }
+        return ExpansionEngine::apply_modifiers(expand_parameter_expression(name + slice_suffix()),
+                                                slice_modifiers);
     }
     return expand_parameter_expression(std::string(expr), expand_operand, 1, expand_pattern,
                                        elements);
@@ -1822,6 +1835,17 @@ void ShellScriptInterpreter::transform_array_fields(const syntax::WordPart& part
         return;
     }
     const bool positional_values = name == "@" || name == "*";
+    const auto list_size = [&] {
+        return static_cast<long long>(
+            positional_values ? flags::get_positional_parameter_count()
+                              : variable_manager.get_array_length(name + "[@]").value_or(0));
+    };
+    const bool bash_bounds =
+        !config::active_profile().expansion && !array.keys && !array.prefix_names;
+    if (bash_bounds && !positional_values && list_size() == 0) {
+        values.clear();
+        return;
+    }
     const ValueJoinScope join(*this, true);
     const std::string range =
         expand_parameter_operand(part, source, true, slice_span(part, source, operation), {});
@@ -1845,15 +1869,29 @@ void ShellScriptInterpreter::transform_array_fields(const syntax::WordPart& part
         return length;
     };
     long long start = evaluate_arithmetic_expression(range.substr(0, separator));
+    // Like Bash, an offset outside the list selects nothing, and the length is not evaluated.
+    const auto outside_list = [&] {
+        if (positional_values || variable_manager.is_associative_array(name)) {
+            // These lists have one more valid offset, because their elements count from 1.
+            const auto last = list_size() + 1;
+            return start + last < 0 || start > (positional_values ? last : last - 1);
+        }
+        if (const auto first = variable_manager.get_indexed_array_slice(name, start, 1)) {
+            return first->empty();
+        }
+        return start + list_size() < 0 || start >= list_size();
+    };
+    if (bash_bounds && separator != std::string::npos && outside_list()) {
+        values.clear();
+        return;
+    }
     std::optional<long long> length;
     if (!array.materialized && is_array_slice(operation)) {
         // The caller did not copy the values. Copy only the selected elements of the
         // positional parameters or of a stored indexed array.
         length = evaluate_length();
         if (*length < 0) {
-            const auto count = static_cast<long long>(
-                positional_values ? flags::get_positional_parameter_count()
-                                  : variable_manager.get_array_length(name + "[@]").value_or(0));
+            const auto count = list_size();
             const auto begin =
                 start < 0 ? std::max(0LL, count + start) : start - (positional_values ? 1 : 0);
             *length = negative_length(count, begin, *length);
