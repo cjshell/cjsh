@@ -5,7 +5,7 @@
 
   MIT License
 
-  Copyright (c) 2026 Caden Finley
+  Copyright (c) 2027 Caden Finley
 
   Permission is hereby granted, free of charge, to any person obtaining a copy
   of this software and associated documentation files (the "Software"), to deal
@@ -74,7 +74,7 @@ std::string get_version_message() {
 #endif
     return "cjsh " + get_version(true) + build_tags + " (git " + CJSH_GIT_HASH + ") (" +
            CJSH_BUILD_ARCH + "-" + CJSH_BUILD_PLATFORM +
-           ")\nCopyright (c) 2026 Caden Finley MIT License\n";
+           ")\nCopyright (c) 2027 Caden Finley MIT License\n";
 }
 
 int version_command(const std::vector<std::string>& args) {
