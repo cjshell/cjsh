@@ -1005,6 +1005,7 @@ std::string ShellScriptInterpreter::expand_parameter_name(const syntax::WordPart
                                                           std::string_view source,
                                                           syntax::Span subscript,
                                                           std::string_view expr) {
+    check_subscript_recursion(expr);
     std::string resolved(expr.substr(0, expr.find('[') + 1));
     std::string key(source.substr(subscript.begin, subscript.end - subscript.begin));
     if (key != "@" && key != "*") {

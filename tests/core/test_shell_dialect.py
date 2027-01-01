@@ -11756,6 +11756,12 @@ g'''
         if mode != "zsh":
             cycles.extend(("x='a[${x@P}]'", use) for use in (
                 "echo $((x))", 'echo "${!x}"', 'printf -v "$x" 3'))
+            cycles.extend(("x='a[${!x}]'", use) for use in (
+                "echo $((x))", 'echo "${!x}"', 'printf -v "$x" 3', '[[ -v $x ]]'))
+            cycles.extend([
+                ("x='a[${!y}]'; y='a[${!x}]'", "echo $((x))"),
+                ("declare -A m; x='m[${!x}]'", 'echo "${!x}"'),
+            ])
         for setup, use in cycles:
             script = f"a=(5 6)\n{setup}\n{use}\n" + 'echo "$?:$((2+3)):${a[*]}"'
             status, output, errors = run(cjsh, ["--no-config", "--dialect", mode], script)
