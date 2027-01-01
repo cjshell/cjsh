@@ -177,6 +177,7 @@ class VariableManager {
     struct TempScalarSnapshot {
         std::string name;
         size_t local_frame = static_cast<size_t>(-1);
+        bool had_local_scalar = false;
         bool had_value = false;
         std::string old_value;
         bool mirror_export = true;

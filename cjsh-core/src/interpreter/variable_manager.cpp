@@ -508,7 +508,8 @@ VariableManager::TempScalarSnapshot VariableManager::bind_temporary_scalar(const
         snapshot.local_frame = frame;
         auto& scalars = local_variable_stack[frame];
         const auto it = scalars.find(name);
-        if (it != scalars.end() && it->second.has_value()) {
+        snapshot.had_local_scalar = it != scalars.end();
+        if (snapshot.had_local_scalar && it->second.has_value()) {
             snapshot.had_value = true;
             snapshot.old_value = *it->second;
         }
@@ -551,8 +552,11 @@ void VariableManager::restore_temporary_scalar(const TempScalarSnapshot& snapsho
         auto& scalars = local_variable_stack[snapshot.local_frame];
         if (snapshot.had_value) {
             scalars[snapshot.name] = snapshot.old_value;
-        } else {
+        } else if (snapshot.had_local_scalar) {
             scalars[snapshot.name] = std::nullopt;
+        } else {
+            // An unset scalar would hide element zero of a local array.
+            (void)scalars.erase(snapshot.name);
         }
         const auto& exported = exported_locals_stack[snapshot.local_frame];
         if (snapshot.mirror_export && !exported.empty() &&
