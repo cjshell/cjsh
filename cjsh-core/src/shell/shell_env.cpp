@@ -1584,19 +1584,28 @@ TemporaryEnvAssignmentScope::TemporaryEnvAssignmentScope(
 // restore both presence and value, then refresh the parser from the restored
 // shell map. a persistent scope has no backups and leaves its assignments in place.
 TemporaryEnvAssignmentScope::~TemporaryEnvAssignmentScope() {
-    active_ = outer_;
     // As in Bash, the EXIT trap sees the prefix variables if a function runs exit.
     // After a signal or a failure with set -e, it sees the old variables.
     if (detail::g_exit_reason == detail::ExitReason::Command && exit_keeps_function_context() &&
         function_depth() != 0) {
+        keep_for_exit();
         return;
     }
+    active_ = outer_;
     for (auto& backup : tied_backups_) {
         shell_->get_interpreter()->get_variable_manager().restore_tied_prefix(backup);
     }
     for (auto it = backups_.rbegin(); it != backups_.rend(); ++it) {
         restore(*it);
     }
+}
+
+void TemporaryEnvAssignmentScope::keep_for_exit() {
+    // The shell exits, so these scopes never end.
+    static auto& kept = *new std::vector<TemporaryEnvAssignmentScope*>();
+    auto* scope = new TemporaryEnvAssignmentScope(std::move(*this));
+    (kept.empty() ? active_ : kept.back()->outer_) = scope;
+    kept.push_back(scope);
 }
 
 void TemporaryEnvAssignmentScope::restore(Backup& backup) {
@@ -1789,9 +1798,15 @@ std::optional<int> g_exit_code;
 
 void request_exit() {
     // With set -e, the status of the exit command is not a second reason.
-    if (detail::g_exit_reason != detail::ExitReason::Command) {
+    if (detail::g_exit_reason != detail::ExitReason::Command &&
+        detail::g_exit_reason != detail::ExitReason::InvalidStatus) {
         detail::g_exit_reason = detail::ExitReason::Requested;
     }
+}
+
+void request_invalid_exit(int status) {
+    detail::g_exit_reason = detail::ExitReason::InvalidStatus;
+    set_exit_code(status);
 }
 
 void request_command_exit() {

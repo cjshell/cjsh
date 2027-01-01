@@ -242,6 +242,7 @@ void ShellScriptInterpreter::clear_line_error() {
     g_parameter_expansion_fatal_error = false;
     list_abort_ = false;
     arithmetic_abort_ = false;
+    input_abandoned_ = false;
     interrupt_status_.reset();
     clear_input_stop();
 }
@@ -282,7 +283,7 @@ void ShellScriptInterpreter::interrupt_evaluation(int status) {
 
 // Run the ERR trap after a command that returned status. True when errexit ends the shell.
 bool ShellScriptInterpreter::failure_stops_shell(int status) {
-    if (status == 0 || interrupt_status_) {
+    if (status == 0 || interrupt_status_ || input_abandoned_) {
         return false;
     }
     // Bash skips the trap after an expansion error. After an arithmetic error it also
@@ -406,6 +407,27 @@ void ShellScriptInterpreter::abandon_line() {
     } else {
         g_parameter_expansion_fatal_error = true;
     }
+}
+
+int ShellScriptInterpreter::abandon_input() {
+    // An exit handler ends, but the shell keeps its exit status.
+    if ((config::execute_command || SignalHandler::is_forked_child()) &&
+        !shell->running_exit_handlers()) {
+        cjsh_env::detail::g_exit_reason = cjsh_env::detail::ExitReason::ScriptError;
+        cjsh_env::set_exit_code(1);
+        return 1;
+    }
+    g_parameter_expansion_fatal_error = true;
+    input_abandoned_ = true;
+    return 2;
+}
+
+bool ShellScriptInterpreter::resume_input() {
+    if (!input_abandoned_) {
+        return false;
+    }
+    clear_line_error();
+    return true;
 }
 
 int ShellScriptInterpreter::stop_input(int status) {

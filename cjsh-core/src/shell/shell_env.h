@@ -158,7 +158,8 @@ enum class ExitReason : std::uint8_t {
     Requested,
     Command,
     Errexit,
-    ScriptError
+    ScriptError,
+    InvalidStatus
 };
 extern ExitReason g_exit_reason;
 extern std::uint64_t g_special_var_epoch;
@@ -198,6 +199,8 @@ bool stack_nearly_exhausted();
 void request_exit();
 // The exit or exec builtin ends the shell. A function that runs it keeps its prefix variables.
 void request_command_exit();
+// The exit builtin got an invalid status. The function ends before the EXIT trap runs.
+void request_invalid_exit(int status);
 void clear_exit_request();
 void set_exit_code(int status);
 std::optional<int> get_exit_code();
@@ -377,6 +380,10 @@ class TemporaryEnvAssignmentScope {
     void keep_after_restore(const Backup& backup) const;
     void write_results_after_restore(const Backup& backup) const;
     static size_t function_depth();
+    // The prefix of a function that runs exit stays active for the EXIT trap. An unset in the trap
+    // then shows the previous variable again.
+    void keep_for_exit();
+    TemporaryEnvAssignmentScope(TemporaryEnvAssignmentScope&&) = default;
 
     Shell* shell_;
     bool mirror_process_env_ = true;

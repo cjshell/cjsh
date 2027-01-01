@@ -296,6 +296,11 @@ class ShellScriptInterpreter {
                                                                  bool associative);
     // Stop the commands of the input line after a fatal error.
     void abandon_line();
+    // Stop all commands after a usage error, as Bash does. The text of -c and a subshell end with
+    // status 1. Other input continues at its next line with status 2.
+    int abandon_input();
+    // Make commands run again after abandon_input. Return false if it did not stop them.
+    bool resume_input();
     void clear_input_stop() {
         input_stop_depth = 0;
     }
@@ -622,6 +627,7 @@ class ShellScriptInterpreter {
     std::optional<int> interrupt_status_;  // the status of interrupt_evaluation
     bool compound_header_failed_ = false;
     bool list_abort_ = false;
+    bool input_abandoned_ = false;   // abandon_input stopped the commands
     bool arithmetic_abort_ = false;  // an arithmetic error set list_abort_
     static int block_depth();
 };

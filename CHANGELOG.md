@@ -133,6 +133,9 @@ date where available and the tag date otherwise, in the tag's local time zone.
 - Keep a variable unset in POSIX mode if `export` or `readonly` follows `unset` behind a command prefix.
 - Keep the input editable when the prompt is wider than the terminal.
 - In native and Bash modes, an `EXIT` trap sees the parameters and local variables of the function that runs `exit` or fails with `set -e`, as in Bash.
+- In native and Bash modes, stop the input line after `exit` with too many operands, as in Bash. With `-c`, the shell exits with status 1.
+- Run the `EXIT` trap in native and Bash modes when a `DEBUG` or `ERR` trap action runs `exit`. The action ran again for the `EXIT` trap and ended it.
+- In native and Bash modes, show the variables of the script to the `EXIT` trap after `exit` with an invalid status in a function. An `unset` in the trap shows the variable behind a command prefix again.
 - Scan Windows drives in the WSL `PATH` in the background. The scan no longer delays the first key at a prompt, even with `completion-auto-menu` on.
 - Stop drawing an outdated line when new input arrives.
 - Expand a word that mixes quoted text and many brace ranges such as `{1..1}` in one pass. Each range no longer causes a new scan of the word.
