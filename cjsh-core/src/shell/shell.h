@@ -91,6 +91,8 @@ class Shell {
     void run_exit_handlers(int status);
     // Run the EXIT trap that this subshell set. Return the exit status that results.
     int run_exit_trap(int status);
+    // True while this process runs its exit hooks or its EXIT trap.
+    bool running_exit_handlers() const;
     bool has_active_exit_handlers() const;
     // Run shell text. With INPUT_TEXT, the text is shell input, and set -v writes its lines.
     int execute(const std::string& script, bool skip_validation = false, size_t first_line = 0,

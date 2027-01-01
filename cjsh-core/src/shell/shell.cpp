@@ -345,6 +345,10 @@ void Shell::execute_exit_trap_and_hooks(int status, bool allow_hooks) {
     }
 }
 
+bool Shell::running_exit_handlers() const {
+    return exit_handlers_pid == getpid();
+}
+
 int Shell::run_exit_trap(int status) {
     if (!dialect_state.explicit_exit && !trap_manager_has_active_exit_trap_for_current_pid()) {
         return status;

@@ -384,6 +384,40 @@ for dialect in cjsh bash; do
     fi
 done
 
+EXIT_TMP=$(mktemp -d) || exit 1
+trap 'rm -rf "$EXIT_TMP"' EXIT
+printf '%s\n' 'f() { local v=in; exit 3; }' '[ "$1" != call ] || f arg x' '[ "$1" != end ] || exit 4' \
+    > "$EXIT_TMP/source"
+check_exit_context() {
+    printf '%s\n' 'v=global' "trap 'echo \"\$? \$1 \$# \$v \${FUNCNAME[*]-none}\" >&2' EXIT" \
+        "$2" > "$EXIT_TMP/script"
+    for dialect in cjsh bash; do
+        OUT=$(cd "$EXIT_TMP" && "$CJSH_PATH" --no-config --dialect "$dialect" script main 2>&1)
+        if [ "$OUT" = "$3" ]; then
+            pass_test "EXIT trap context: $1 ($dialect)"
+        else
+            fail_test "EXIT trap context: $1 ($dialect) produced '$OUT'"
+        fi
+    done
+}
+check_exit_context "a function of a script file" 'g() { local v=g; exit 3; }; f() { g x y; }; f arg' \
+    '3 x 2 g g f main'
+check_exit_context "the main part of a script file" 'f() { local v=in; }; f arg; exit 2' '2 main 1 global none'
+check_exit_context "a function of a sourced file" '. ./source call' '3 arg 2 in f source main'
+check_exit_context "a sourced file with its own parameters" '. ./source end b c' '4 end 3 global none'
+check_exit_context "a signal that ends the shell" 'f() { local v=in; kill -TERM $$; :; }; f arg' \
+    '143 arg 1 in f main'
+check_exit_context "a function in an in-process substitution" \
+    'f() { local v=in; exit 3; }; x=${ f a b; }' '3 a 2 in f main'
+check_exit_context "nested functions in an in-process substitution" \
+    'g() { local v=g; exit 4; }; f() { local v=in; x=${ local q=1; g z; }; }; f a b' '4 z 1 g g f main'
+check_exit_context "an in-process substitution with a local variable" \
+    'f() { local v=in; x=${ local v=sub; exit 3; }; }; f a b' '3 a 2 sub f main'
+check_exit_context "an exit hook that exits after the main part" \
+    'cjshexit() { local v=hook; exit 7; }; exit 2' '2 main 1 global none'
+check_exit_context "an exit hook that exits after a function" \
+    'cjshexit() { local v=hook; exit 7; }; f() { local v=in; exit 2; }; f a b' '2 a 2 in f main'
+
 while IFS='|' read -r script expected_status diagnostic; do
     status=0
     OUT=$("$CJSH_PATH" --no-config -c "$script" 2>&1) || status=$?

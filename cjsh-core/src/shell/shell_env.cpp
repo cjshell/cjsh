@@ -1771,7 +1771,8 @@ void request_exit() {
 bool exit_keeps_function_context() {
     return (detail::g_exit_reason == detail::ExitReason::Requested ||
             detail::g_exit_reason == detail::ExitReason::Errexit) &&
-           config::dialect_policy().execution.exit_trap_in_function;
+           config::dialect_policy().execution.exit_trap_in_function &&
+           !(shell && shell->running_exit_handlers());
 }
 
 void clear_exit_request() {

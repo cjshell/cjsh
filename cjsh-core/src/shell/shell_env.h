@@ -171,7 +171,8 @@ inline bool script_error_requested() {
 }
 
 // True while the shell exits and the EXIT trap must see the parameters and variables of the
-// function that exits. A script error ends the function first, as in Bash.
+// function that exits. A script error ends the function first, as in Bash. An exit in an exit
+// hook does not change what the trap sees.
 bool exit_keeps_function_context();
 
 inline std::uint64_t special_var_epoch() {
