@@ -84,6 +84,17 @@ y][x
 y][x
 y][x
 y][aAbcB][A][a${tab}b][a  b][A][B][a${tab}b][f${tab}g]"
+mode_text() {
+    cat <<'END'
+f() {
+    x="p${u:-$'\x41'}q"; local y="p${u:-$'\x41'}q"; : "${v:=$'\x41'}"
+    printf '[%s]' "$x" "$y" "$v" "${u:-$'\x41'}"
+}
+set -o posix
+f
+printf '[%s]' "${u:-$'B'}"
+END
+}
 literal_text() {
     cat <<'END'
 printf '[%s]' "$'x'" "${u:-"$'q'"}" "${u:-\$'x'}" "${u:-'$'x''}"
@@ -115,6 +126,10 @@ for dialect in cjsh bash; do
 done
 check "zsh: other quoted contexts keep their result" "//n" \
     "a=(p q r); x=(\"\${a[\$'1']}\"); printf '%s/%s/' \"\$x\" \"\${a[\${u:-\$'1'}]}\"; (( \${u:-\$'1'} == 1 )) 2>/dev/null && echo y || echo n" --dialect zsh
+# The parser decides, so set -o posix does not change a function that Bash mode read.
+mode_script=$(mode_text)
+check "bash: quoted operands after a change to POSIX mode" "[pAq][pAq][A][A][\$'B']" \
+    "$mode_script" --dialect bash
 for dialect in posix zsh; do
     check "$dialect: quoted parameter operands stay literal" "\$'x'/\$'y'" \
         "printf '%s/%s' \"\${u:-\$'x'}\" \"\${v=\$'y'}\"" --dialect "$dialect"

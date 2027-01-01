@@ -910,7 +910,7 @@ bool ShellScriptInterpreter::expand_value_part(const syntax::WordPart& part,
             out.append(text.substr(1, text.size() - 2));
             return true;
         case syntax::WordPartKind::DollarSingleQuoted:
-            if (quoted && !syntax::current_grammar_rules().dollar_quotes_in_quoted_operand) {
+            if (quoted && !part.decode_in_quotes) {
                 return false;
             }
             out.append(decode_dollar_quotes(text));

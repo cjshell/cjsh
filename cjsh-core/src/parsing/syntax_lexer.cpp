@@ -1043,6 +1043,7 @@ WordPart Parser::scan_single_quoted(size_t begin, WordPartKind kind) {
     pos_ = std::min(pos_ + 1, source_.size());
     WordPart part;
     part.kind = kind;
+    part.decode_in_quotes = rules_.dollar_quotes_in_quoted_operand;
     part.span = {begin, pos_};
     record(kind == WordPartKind::SingleQuoted ? RegionKind::SingleQuoted
                                               : RegionKind::DollarSingleQuoted,
