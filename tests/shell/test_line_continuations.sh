@@ -214,7 +214,8 @@ fi
 
 # Bash and native modes accept a line continuation before an array literal. Each
 # expected line comes from GNU Bash 5.2.
-SCRIPT=$(cat <<'SCRIPT_END'
+array_script_text() {
+    cat <<'SCRIPT_END'
 themes=\
 (
   'circles'
@@ -260,8 +261,10 @@ x=\
 eval 'z=\
 (1 2)'; echo ${z[1]}
 SCRIPT_END
-)
-EXPECTED=$(cat <<'EXPECTED_END'
+}
+SCRIPT=$(array_script_text)
+array_expected_text() {
+    cat <<'EXPECTED_END'
 squares
 circles squares x y
 1 2
@@ -280,7 +283,8 @@ c d
 0
 2
 EXPECTED_END
-)
+}
+EXPECTED=$(array_expected_text)
 TMP_SCRIPT=$(mktemp)
 printf '%s\n' "$SCRIPT" >"$TMP_SCRIPT"
 for dialect in cjsh bash; do
