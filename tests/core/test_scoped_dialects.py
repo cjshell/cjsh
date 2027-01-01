@@ -824,6 +824,10 @@ def check_registry(binary, enabled, check):
         if cases.is_file():
             for label, script, status, output in read_cases(cases):
                 check(label, script, output, name, status=status)
+                if status == 0:
+                    syntax = run(binary, [*flags, "--dialect", name, "-n"], script)
+                    if syntax != (0, "", ""):
+                        raise AssertionError(f"{name} -n rejects {label}: {syntax!r}")
         if name not in PROBES:
             check("restore the caller after a new dialect block",
                   f"cjshopt dialect {name} {{ {STATUS}; }}; {STATUS}", f"{name}\n{default}\n", default)
