@@ -146,10 +146,89 @@ class CopyrightYearTests(unittest.TestCase):
             check_after = self._run_script("--repo", str(repo), "--year", new_year, "--check")
             self.assertEqual(check_after.returncode, 0)
 
+    def test_excludes_matching_paths_and_directories(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            repo = Path(directory)
+            self._init_repo(repo)
+
+            old_year = "2026"
+            new_year = "2027"
+            workflow = repo / ".github/workflows/ci.yml"
+            workflow_sibling = repo / ".github/workflows-extra/note.txt"
+            script = repo / ".github/scripts/helper.py"
+            license_file = repo / "LICENSE"
+
+            for path in (workflow, workflow_sibling, script, license_file):
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_text(make_notice("Copyright (c)", old_year) + "\n", encoding="utf-8")
+
+            subprocess.check_call(
+                [
+                    "git",
+                    "add",
+                    ".github/workflows/ci.yml",
+                    ".github/workflows-extra/note.txt",
+                    ".github/scripts/helper.py",
+                    "LICENSE",
+                ],
+                cwd=repo,
+            )
+
+            apply_run = self._run_script(
+                "--repo",
+                str(repo),
+                "--year",
+                new_year,
+                "--exclude",
+                ".github/workflows/",
+                "--exclude",
+                "./LICENSE",
+            )
+            self.assertEqual(apply_run.returncode, 0, apply_run.stderr)
+            self.assertIn("Updated 2 file(s)", apply_run.stdout)
+
+            self.assertIn(old_year, workflow.read_text(encoding="utf-8"))
+            self.assertIn(old_year, license_file.read_text(encoding="utf-8"))
+            self.assertIn(new_year, workflow_sibling.read_text(encoding="utf-8"))
+            self.assertIn(new_year, script.read_text(encoding="utf-8"))
+
+            check_excluded = self._run_script(
+                "--repo",
+                str(repo),
+                "--year",
+                new_year,
+                "--exclude",
+                ".github/workflows",
+                "--exclude",
+                "LICENSE",
+                "--check",
+            )
+            self.assertEqual(check_excluded.returncode, 0, check_excluded.stdout + check_excluded.stderr)
+
+            check_all = self._run_script("--repo", str(repo), "--year", new_year, "--check")
+            self.assertEqual(check_all.returncode, 1)
+            self.assertIn(".github/workflows/ci.yml", check_all.stdout)
+            self.assertIn("LICENSE", check_all.stdout)
+
     def test_rejects_invalid_year(self) -> None:
         for bad_year in ("2019", "27", "abcd"):
             result = self._run_script("--year", bad_year, "--dry-run")
             self.assertNotEqual(result.returncode, 0, bad_year)
+
+    def test_rejects_invalid_exclude(self) -> None:
+        for bad_exclude in (
+            "",
+            "/",
+            ".",
+            "/.github/workflows",
+            "/etc/passwd",
+            "\\LICENSE",
+            "C:\\repo\\.github\\workflows",
+            "../outside",
+            ".github/../workflows",
+        ):
+            result = self._run_script("--exclude", bad_exclude, "--dry-run")
+            self.assertNotEqual(result.returncode, 0, bad_exclude)
 
 
 if __name__ == "__main__":
