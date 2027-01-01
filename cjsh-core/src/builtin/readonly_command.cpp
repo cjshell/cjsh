@@ -267,8 +267,8 @@ int readonly_command(const std::vector<std::string>& args) {
         const auto operand = parse_assignment_operand(args[i], "readonly");
         bool append = false;
         std::string target_name = operand.name;
-        if (!config::is_posix_mode() && operand.has_assignment && !target_name.empty() &&
-            target_name.back() == '+') {
+        if (config::active_profile().grammar.append_assignment && operand.has_assignment &&
+            !target_name.empty() && target_name.back() == '+') {
             append = true;
             target_name.pop_back();
         }

@@ -108,9 +108,13 @@ void TemporaryEnvAssignmentScope::HiddenGlobal::exchange() {
     shown_ = !shown_;
     if (shown_) {
         saved_exports_ = variables.take_saved_exports(name, scope_->depth_, scope_->saved_exports_);
+        variables.restore_saved_exports(name, std::move(backup_->outer_exports));
         bare_locals_ = variables.show_bare_locals(name, backup_->hiding);
     } else {
         variables.hide_bare_locals(name, bare_locals_);
+        if (scope_->restores_exports_) {
+            backup_->outer_exports = variables.take_saved_exports(name, 0, 0);
+        }
         variables.restore_saved_exports(name, std::move(saved_exports_));
     }
     variables.swap_global_variable(name, binding);

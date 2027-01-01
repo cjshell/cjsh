@@ -242,6 +242,7 @@ void ShellScriptInterpreter::clear_line_error() {
     g_parameter_expansion_fatal_error = false;
     list_abort_ = false;
     arithmetic_abort_ = false;
+    interrupt_status_.reset();
     clear_input_stop();
 }
 
@@ -263,6 +264,53 @@ int ShellScriptInterpreter::stop_failed_expansion(int status) {
     }
     abandon_line();
     return cjsh_env::script_error_exit(status);
+}
+
+void ShellScriptInterpreter::interrupt_evaluation(int status) {
+    (void)set_last_status(status);
+    if (evaluation_depth_ == 0) {
+        return;
+    }
+    interrupt_status_ = status;
+    g_parameter_expansion_fatal_error = true;
+    if (zsh_try_error_.has_value()) {
+        zsh_try_error_ = true;  // the always construct clears the interrupt
+        return;
+    }
+    (void)cjsh_env::script_error_exit(status);
+}
+
+// Run the ERR trap after a command that returned status. True when errexit ends the shell.
+bool ShellScriptInterpreter::failure_stops_shell(int status) {
+    if (status == 0 || interrupt_status_) {
+        return false;
+    }
+    // Bash skips the trap after an expansion error. After an arithmetic error it also
+    // ignores errexit and continues at the next line.
+    const bool line_dropped = list_abort_;
+    if (!line_dropped || !config::dialect_policy().execution.assignment_failure_aborts_list) {
+        // Zsh runs ERR once for a failure that propagates through function calls.
+        if (!zsh_err_handled_ && !shell->errexit_suppressed()) {
+            zsh_err_handled_ = trap_manager_execute_err_trap(status) &&
+                               config::dialect_policy().execution.scoped_traps;
+            if (trap_manager_consume_interrupt()) {
+                return false;
+            }
+        }
+        list_abort_ = line_dropped;
+    } else if (arithmetic_abort_) {
+        return false;
+    }
+    return shell->should_abort_on_nonzero_exit(status);
+}
+
+bool ShellScriptInterpreter::run_debug_trap() {
+    if (!trap_manager_has_active_debug_trap()) {
+        return true;
+    }
+    const int status = trap_manager_execute_debug_trap();
+    return !trap_manager_consume_interrupt() &&
+           (status == 0 || !shell->get_shell_option(ShellOption::Extdebug));
 }
 
 // Translate expansion and evaluation failures into shell diagnostics and statuses.
@@ -470,19 +518,31 @@ int ShellScriptInterpreter::execute_subshell_body(cjsh::FunctionRef<int()> body,
 // an unwind request to the function's caller.
 int ShellScriptInterpreter::execute_function_call(
     const function_evaluator::FunctionMap::value_type& function,
-    std::vector<std::string> parameters) {
+    std::vector<std::string> parameters, bool* explicit_return) {
     // stop runaway recursion before it overflows the stack, as zsh's FUNCNEST does.
     if (cjsh_env::stack_nearly_exhausted()) {
         throw InterpreterError(function.first + ": maximum nesting depth exceeded",
                                InterpreterError::Kind::Nesting);
     }
 
+    // A hook, a widget, a completion function, or a trap at the prompt runs outside an input.
+    // An interrupt there ends with that function.
+    struct FunctionEvaluationScope {
+        ShellScriptInterpreter& self;
+        ~FunctionEvaluationScope() {
+            if (--self.evaluation_depth_ == 0 && self.interrupt_status_) {
+                self.clear_line_error();
+            }
+        }
+    } evaluation_scope{*this};
+    ++evaluation_depth_;
+
     if (function.second->loader) {
         const std::string name = function.first;
         if (!load_function(name, parameters)) {
             return set_last_status(1);
         }
-        return execute_function_call(*functions.find(name), std::move(parameters));
+        return execute_function_call(*functions.find(name), std::move(parameters), explicit_return);
     }
 
     // keep the active definition alive if the body unsets or redefines itself.
@@ -532,7 +592,9 @@ int ShellScriptInterpreter::execute_function_call(
         TailContext tail_exec;
         ~PopCallFrame() {
             interp.tail_context_ = tail_exec;
-            interp.pop_call_frame();
+            if (!cjsh_env::exit_keeps_function_context()) {
+                interp.pop_call_frame();
+            }
         }
     } pop_call_frame_guard{*this, saved_tail_exec};
 
@@ -573,10 +635,13 @@ int ShellScriptInterpreter::execute_function_call(
 
         if (auto returned = control_flow.consume_return()) {
             exit_code = *returned;
+            if (explicit_return != nullptr) {
+                *explicit_return = true;
+            }
         }
         (void)set_last_status(exit_code);
         if (traps) {
-            traps->execute_exit(exit_code);
+            exit_code = traps->execute_exit(exit_code);
         }
         // As in Bash, the action reads the parameters and local variables of the function.
         if (trap_manager_has_active_return_trap()) {
@@ -597,7 +662,9 @@ ShellScriptInterpreter::LocalScope::LocalScope(ShellScriptInterpreter& owner, Ki
 }
 
 ShellScriptInterpreter::LocalScope::~LocalScope() {
-    owner_.variable_manager.pop_scope();
+    if (!cjsh_env::exit_keeps_function_context()) {
+        owner_.variable_manager.pop_scope();
+    }
     owner_.local_scope_ = parent_;
     if (kind_ == Kind::Command) {
         --owner_.command_scope_depth_;
@@ -685,12 +752,10 @@ int ShellScriptInterpreter::handle_env_assignment(const std::vector<std::string>
         assignments.push_back(std::move(parsed));
     }
     for (const auto& parsed : assignments) {
-        if (config::is_posix_mode() &&
-            (parsed.append || parsed.lhs.find('[') != std::string::npos)) {
+        if (config::is_posix_mode() && parsed.lhs.find('[') != std::string::npos) {
             print_error({ErrorType::SYNTAX_ERROR,
                          "assignment",
-                         parsed.append ? "[POSIX006] += assignments are disabled in POSIX mode"
-                                       : "[POSIX005] Arrays are disabled in POSIX mode",
+                         "[POSIX005] Arrays are disabled in POSIX mode",
                          {}});
             return cjsh_env::posix_error_exit(2);
         }
@@ -1374,8 +1439,18 @@ bool ShellScriptInterpreter::unset_function(const std::string& name) {
         return false;
     }
     exported_function_manager_clear(name);
+    trap_manager_function_removed(name);
     functions.erase(name);
     return true;
+}
+
+void ShellScriptInterpreter::replace_function(
+    const std::string& name, std::shared_ptr<function_evaluator::FunctionDefinition> definition) {
+    if (definition) {
+        functions[name] = std::move(definition);
+    } else {
+        (void)functions.erase(name);
+    }
 }
 
 std::vector<std::string> ShellScriptInterpreter::get_function_names() const {

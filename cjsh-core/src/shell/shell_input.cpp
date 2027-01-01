@@ -766,7 +766,9 @@ int handle_non_interactive_mode(const std::string& script_file, int initial_stat
                 code = shell->execute_commands(script_content);
             }
             if (interpreter != nullptr && !script_file.empty()) {
-                interpreter->pop_call_frame();
+                if (!cjsh_env::exit_keeps_function_context() || !interpreter->in_function_scope()) {
+                    interpreter->pop_call_frame();
+                }
                 interpreter->set_error_source(previous_error_source);
             }
         }

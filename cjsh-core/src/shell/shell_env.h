@@ -154,6 +154,7 @@ namespace detail {
 enum class ExitReason : std::uint8_t {
     None,
     Requested,
+    Errexit,
     ScriptError
 };
 extern ExitReason g_exit_reason;
@@ -165,8 +166,14 @@ inline bool exit_requested() {
 }
 
 inline bool script_error_requested() {
-    return detail::g_exit_reason == detail::ExitReason::ScriptError;
+    return detail::g_exit_reason == detail::ExitReason::ScriptError ||
+           detail::g_exit_reason == detail::ExitReason::Errexit;
 }
+
+// True while the shell exits and the EXIT trap must see the parameters and variables of the
+// function that exits. A script error ends the function first, as in Bash. An exit in an exit
+// hook does not change what the trap sees.
+bool exit_keeps_function_context();
 
 inline std::uint64_t special_var_epoch() {
     return detail::g_special_var_epoch;
@@ -266,6 +273,8 @@ class TemporaryEnvAssignmentScope {
         std::optional<std::string> process_value;
         std::optional<std::string> shell_value;
         std::vector<VariableManager::HidingBinding> hiding;
+        // The exports that locals of the callers hide. A write to the prefix must not reach them.
+        std::vector<VariableManager::SavedExport> outer_exports;
         std::optional<std::string> kept_value;
         bool make_readonly = false;
         bool exported = false;
@@ -320,6 +329,8 @@ class TemporaryEnvAssignmentScope {
     Shell* shell_;
     bool mirror_process_env_ = true;
     const config::DialectProfile& profile_;
+    // The mode at the start of the scope. A function can change it.
+    bool restores_exports_ = false;
     std::vector<Backup> backups_;
     std::vector<VariableManager::TiedPrefix> tied_backups_;
     size_t depth_ = 0;

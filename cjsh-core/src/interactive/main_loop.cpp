@@ -267,14 +267,16 @@ CommandProcessResult process_command_line(const std::string& command, size_t& in
                 }
                 if (config::history_enabled && !ignore_history_command(command, expanded_command)) {
                     const std::string command_directory = history_working_directory();
+                    const auto id =
+                        history_command_record_entry(expanded_command, command_directory);
                     const ic_history_metadata_t metadata[] = {
                         {"timestamp", "0"},
                         {"frequency", "0"},
                         {"code", "0"},
                         {"ms", "0"},
                         {"cwd", command_directory.c_str()},
+                        {IC_HISTORY_EVENT_ID_KEY, id.c_str()},
                     };
-                    history_command_record_entry(expanded_command, command_directory);
                     ic_history_add_with_metadata(expanded_command.c_str(), metadata,
                                                  sizeof(metadata) / sizeof(metadata[0]));
                 }
@@ -368,14 +370,15 @@ CommandProcessResult process_command_line(const std::string& command, size_t& in
         !ignore_history_command(command, expanded_command)) {
         const std::string exit_code_str = std::to_string(exit_code);
         const std::string elapsed_ms_str = std::to_string(static_cast<long long>(elapsed_ms));
+        const auto id = history_command_record_entry(expanded_command, command_directory);
         const ic_history_metadata_t metadata[] = {
             {"timestamp", "0"},
             {"frequency", "0"},
             {"code", exit_code_str.c_str()},
             {"ms", elapsed_ms_str.c_str()},
             {"cwd", command_directory.c_str()},
+            {IC_HISTORY_EVENT_ID_KEY, id.c_str()},
         };
-        history_command_record_entry(expanded_command, command_directory);
         if (history_status == 2 || (history && history->writes_editor_file())) {
             (void)ic_history_add_session(expanded_command.c_str(), command_directory.c_str());
         } else {
@@ -537,6 +540,7 @@ std::optional<std::string> get_next_command() {
             (void)SignalHandler::take_pending_sigint();
             pipeline_status_utils::set_last_status_env(128 + SIGINT);
             trap_manager_execute_trap(SIGINT);
+            (void)trap_manager_consume_interrupt();
         }
         // idle is a temporary handoff, not a submission. retain the buffer and
         // cursor, release editor-owned memory, and resume after running the hooks.
@@ -1039,6 +1043,15 @@ void main_process_loop() {
 
         if (!next_command.has_value()) {
             continue;
+        }
+
+        // A Zsh trap function can interrupt evaluation. A signal that arrived at the prompt must
+        // not interrupt the new command line.
+        if (config::dialect_policy().execution.scoped_traps) {
+            (void)shell->process_pending_signals();
+            if (cjsh_env::exit_requested()) {
+                break;
+            }
         }
 
         command_to_run = std::move(*next_command);

@@ -226,6 +226,7 @@ struct DialectPolicy {
         bool posix_signal_defaults = false;
         bool preserve_ignored_signals = false;
         bool defer_foreground_interrupt = false;
+        bool exit_trap_in_function = false;
         bool exit_trap_on_signal = true;
         bool prefix_signal_names = false;
         bool print_job_syntax = false;

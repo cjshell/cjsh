@@ -242,7 +242,9 @@ class DirectoryHistoryTests(unittest.TestCase):
         with tempfile.TemporaryDirectory(prefix="cjsh-history-options-") as home:
             path = Path(home, ".cache", "cjsh", "history.txt")
             path.parent.mkdir(parents=True)
-            path.write_text("# cwd=/tmp code=0\necho first\nmalformed\n# cwd=/tmp code=1\necho second\n")
+            first = "# cwd=/tmp code=0\necho first\n"
+            rest = "malformed\n# cwd=/tmp code=1\necho second\n"
+            path.write_text(first + rest)
             env = {"HOME": home, "PATH": "/usr/bin:/bin", "LC_ALL": "C"}
 
             def invoke(command: str) -> subprocess.CompletedProcess[str]:
@@ -267,10 +269,20 @@ class DirectoryHistoryTests(unittest.TestCase):
             result = invoke("history --bad")
             self.assertEqual(result.returncode, 2)
             self.assertIn("invalid option: --bad", result.stderr)
-            result = invoke("history -d 0")
-            self.assertEqual(result.returncode, 0, result.stderr)
-            kept = path.read_text().lstrip("\n").splitlines()
-            self.assertEqual(kept, ["malformed", "# cwd=/tmp code=1", "echo second"])
+            self.assertEqual(path.read_text(), first + rest)
+            # A private file permits a comment in place of the record. Other modes
+            # require a rewrite. Exercise both paths regardless of the test runner's umask.
+            for mode in (0o600, 0o644):
+                with self.subTest(mode=oct(mode)):
+                    path.write_text(first + rest)
+                    path.chmod(mode)
+                    result = invoke("history -d 0")
+                    self.assertEqual(result.returncode, 0, result.stderr)
+                    self.assertEqual(path.stat().st_mode & 0o777, 0o600)
+                    if mode == 0o600:
+                        self.assertEqual(path.read_text(), "#" + " " * (len(first) - 2) + "\n" + rest)
+                    else:
+                        self.assertEqual(path.read_text().lstrip("\n"), rest)
             result = invoke("history -c")
             self.assertEqual(result.returncode, 0, result.stderr)
             self.assertEqual(path.read_text(), "")

@@ -1083,10 +1083,13 @@ bool Parser::is_assignment(const Word& word) const {
     }
     if (text.find("\\\n") != std::string_view::npos) {
         return assignment_equals(join_word_prefix(word, source_, word.span.end),
-                                 rules_.array_assignment, rules_.zsh_assignments)
+                                 rules_.array_assignment, rules_.zsh_assignments,
+                                 rules_.append_assignment)
             .has_value();
     }
-    return assignment_equals(text, rules_.array_assignment, rules_.zsh_assignments).has_value();
+    return assignment_equals(text, rules_.array_assignment, rules_.zsh_assignments,
+                             rules_.append_assignment)
+        .has_value();
 }
 
 void Parser::parse_trailing_redirections(Command& command) {
@@ -1608,16 +1611,25 @@ Command Parser::parse_case() {
     reject_array_literal(subject.word);
     command.words.push_back(std::move(subject.word));
     skip_newlines();
-    expect_keyword("in");
+    // Zsh accepts { and } in place of in and esac.
+    const bool braces = at_zsh_group();
+    const std::string_view closer = braces ? "}" : "esac";
+    const RestoreFlag restore_compact{compact_function_brace_body_, compact_function_brace_body_};
+    if (braces) {
+        pos_ = next().span.begin + 1;
+        compact_function_brace_body_ = true;
+    } else {
+        expect_keyword("in");
+    }
     // A saved item can end before a blank or comment on the next line.
     const size_t key = command.span.begin;
     (void)resume_at(key, ResumeKind::CaseItems);
     const size_t before_newlines = peek().span.begin;
     skip_newlines();
     save_resume_after_continuation(key, ResumeKind::CaseItems, before_newlines);
-    while (!peek_keyword("esac")) {
+    while (!peek_keyword(closer)) {
         if (peek().kind == TokenKind::End) {
-            fail("'case' statement missing 'esac'", command.span.begin);
+            fail("'case' statement missing '" + std::string(closer) + "'", command.span.begin);
         }
         CaseItem item;
         const bool zsh = rules_.pattern_syntax;
@@ -1645,7 +1657,7 @@ Command Parser::parse_case() {
                 pattern.word.span = last_word_;
                 pattern.word.parts.emplace_back().span = last_word_;
             } else if (pattern.kind != TokenKind::Word) {
-                unexpected(pattern, "a pattern or 'esac'");
+                unexpected(pattern, "a pattern or '" + std::string(closer) + "'");
             }
             reject_array_literal(pattern.word);
             item.patterns.push_back(std::move(pattern.word));
@@ -1663,8 +1675,8 @@ Command Parser::parse_case() {
             skip_newlines();
             (void)peek();
             save_resume_after_continuation(key, ResumeKind::CaseItems, terminator.span.end);
-        } else if (!peek_keyword("esac")) {
-            unexpected(peek(), "';;' or 'esac'");
+        } else if (!peek_keyword(closer)) {
+            unexpected(peek(), "';;' or '" + std::string(closer) + "'");
         }
         command.items.push_back(std::move(item));
     }

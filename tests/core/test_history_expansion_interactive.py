@@ -308,13 +308,15 @@ class HistoryExpansionTests(unittest.TestCase):
             "echo META ALPHA\n"
             "# rank=-2\n"
             "echo META ZULU\n"
-            "# rank=2\n"
+            "# ic_event_id=internal-id rank=2\n"
             "echo META BRAVO\n"
         )
         session = self.session()
         start = len(session.output)
         session.write(b"\x12META")
         session.wait_for_normalized(b"3 matches found", start)
+        session.wait_for_normalized(b"Rank: 2", start)
+        self.assertNotIn(b"internal-id", session.output[start:])
 
         for order in (b"command A-Z", b"command Z-A", b"rank asc", b"rank desc", b"recent"):
             start = len(session.output)
@@ -371,6 +373,44 @@ class HistoryExpansionTests(unittest.TestCase):
         self.command(second, "echo SAME")
         self.command(second, "history -c")
         self.expansion(first, "!!", "echo SAME", "SAME\n")
+
+    def test_history_delete_distinguishes_equal_commands_in_two_sessions(self):
+        for dialect in ("cjsh", "bash"):
+            first = self.session("--dialect", dialect)
+            second = self.session("--dialect", dialect)
+            for separate_directories in (True, False):
+                if separate_directories:
+                    self.command(second, "cd /")
+                else:
+                    self.command(second, "cd " + shlex.quote(os.getcwd()))
+                    for session in (first, second):
+                        self.command(session, "HISTCONTROL=")
+                for index, expected in ((1, "echo SAME"), (0, "echo older")):
+                    with self.subTest(dialect=dialect, different_cwd=separate_directories, index=index):
+                        self.command(first, "history -c")
+                        self.command(first, "echo older")
+                        self.command(first, "echo SAME")
+                        self.command(second, "echo SAME")
+                        lines = self.command(first, "history").splitlines()
+                        copies = [line.split()[0] for line in lines if line.endswith("  echo SAME")]
+                        self.assertEqual(len(copies), 2, lines)
+                        self.command(first, "history -d " + copies[index])
+                        self.assertEqual(self.records().count("echo SAME"), 1)
+                        self.expansion(first, "!-3:p", expected, "")
+
+    def test_history_delete_range_removes_only_local_events(self):
+        first = self.session("--dialect", "bash")
+        second = self.session("--dialect", "bash")
+        for session in (first, second):
+            self.command(session, "HISTCONTROL=")
+        self.command(first, "HISTIGNORE='history*'")
+        self.command(first, "echo older")
+        self.command(first, "echo SAME")
+        self.command(second, "echo SAME")
+        self.command(first, "history -s echo added")
+        self.command(first, "history -d -2--1")
+        self.assertEqual(self.records()[-2:], ["echo older", "echo SAME"])
+        self.expansion(first, "!!:p", "echo SAME", "")
 
     def test_shared_events_include_other_sessions(self):
         first = self.session()

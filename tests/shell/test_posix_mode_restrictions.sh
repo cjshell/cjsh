@@ -135,7 +135,8 @@ if [ "$status" -eq 2 ] && [ "$output" = "cjsh: assignment: syntax error: [POSIX0
 else
     fail "Expected status 2 and the POSIX005 error, got status=$status output=$output"
 fi
-run_expect_posix_code "+= assignment disabled" "x=1; x+=2" "POSIX006"
+run_expect_posix_code "+= does not enable array elements" "a[0]+=2" "POSIX005"
+run_expect_posix_code "+= does not enable array literals" "a+=(2)" "POSIX005"
 run_expect_posix_code "|& pipeline disabled" "echo hi |& cat" "POSIX007"
 run_expect_posix_code "&^ auto-background disabled" "true &^" "POSIX012"
 run_expect_posix_code "&^! auto-background silent disabled" "true &^!" "POSIX012"
@@ -357,6 +358,24 @@ else
     clean_output=$(printf "%s" "$handler_output" | tr '\n' ' ')
     fail "Expected default command-not-found behavior, got '$clean_output'"
 fi
+
+# libtool runs this check before it uses +=.
+for mode in "--dialect bash" "--dialect cjsh" "--posix"; do
+    log_test "+= appends after set -o posix ($mode)"
+    output=$("$SHELL_TO_TEST" --no-config $mode -c '
+        set -o posix
+        x=a
+        x+=b 2>/dev/null && echo "append works"
+        echo "x=$x"
+    ' 2>&1)
+    status=$?
+    if [ "$status" -eq 0 ] && [ "$output" = "append works
+x=ab" ]; then
+        pass
+    else
+        fail "Expected an append, got status=$status output=$output"
+    fi
+done
 
 log_test "cjshexit ignored in POSIX mode"
 cjshexit_output=$("$SHELL_TO_TEST" --posix -c '

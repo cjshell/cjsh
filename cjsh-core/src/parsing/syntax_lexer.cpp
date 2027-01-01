@@ -90,31 +90,6 @@ std::string here_document_delimiter(std::string_view text, bool& quoted) {
     return delimiter;
 }
 
-bool is_scan_command_start_keyword(std::string_view text) {
-    if (text.empty() || text.size() > 5) {
-        return false;
-    }
-    switch (text[0]) {
-        case '{':
-        case '!':
-            return text.size() == 1;
-        case 'i':
-            return text == "if";
-        case 'd':
-            return text == "do";
-        case 't':
-            return text == "then" || text == "time";
-        case 'e':
-            return text == "else" || text == "elif";
-        case 'w':
-            return text == "while";
-        case 'u':
-            return text == "until";
-        default:
-            return false;
-    }
-}
-
 }  // namespace
 
 // POSIX has ${name}, ${#name}, and the -, =, ?, +, #, and % operators.
@@ -1898,83 +1873,6 @@ bool Parser::unterminated(const std::string& message, size_t begin) {
         fail(message, begin);
     }
     return true;
-}
-
-// Read tokens with the tolerant lexer and add them to tokens when it is not null.
-// In a substitution, stop after the ) that closes it and return true. Return false
-// at the end of the source.
-bool Parser::scan_tokens(std::vector<ScanToken>* tokens, bool substitution) {
-    const RestoreFlag restore_discard{discard_ast_, std::exchange(discard_ast_, true)};
-    size_t parens = 0;
-    size_t cases = 0;  // A ) after a case pattern does not close the substitution.
-    std::string_view here_document_op;
-    bool command_start = true;  // a case or esac word here is a reserved word
-    for (;;) {
-        Token token = lex();
-        if (token.kind == TokenKind::End) {
-            return false;
-        }
-        // A delimiter with an unclosed quote starts no here-document.
-        // The regions of the word are the last ones that the lexer recorded.
-        const auto open_quote = [&] {
-            const auto& regions = scan_->regions;
-            for (auto it = regions.rbegin(); it != regions.rend(); ++it) {
-                if (it->span.begin < token.span.begin) {
-                    return false;
-                }
-                if (!it->closed) {
-                    return true;
-                }
-            }
-            return false;
-        };
-        if (!here_document_op.empty() && token.kind == TokenKind::Word && !open_quote()) {
-            add_here_document(here_document_op, token.word);
-        }
-        here_document_op = {};
-        ScanToken scanned;
-        scanned.span = token.span;
-        if (token.kind == TokenKind::Newline) {
-            scanned.kind = ScanTokenKind::Newline;
-        } else if (token.kind == TokenKind::Word) {
-            if (command_start && token.literal && token.text == "case") {
-                ++cases;
-            } else if (command_start && token.literal && token.text == "esac" && cases > 0) {
-                --cases;
-            }
-        } else {
-            scanned.kind = ScanTokenKind::Operator;
-            if (token.text == "<<" || token.text == "<<-") {
-                here_document_op = token.text;
-            } else if (token.text == "(") {
-                const size_t second = paren_at(token.span.end);
-                if (second != std::string_view::npos &&
-                    try_arithmetic(token.span.begin, second + 1, true)) {
-                    scanned.kind = ScanTokenKind::Arithmetic;
-                    scanned.span.end = pos_;
-                    record(RegionKind::Arithmetic, scanned.span);
-                } else {
-                    pos_ = token.span.end;
-                    ++parens;
-                }
-            } else if (token.text == ")") {
-                if (substitution && parens == 0 && cases == 0) {
-                    return true;
-                }
-                parens -= parens > 0 ? 1 : 0;
-            }
-        }
-        // The next word starts a command after a newline, a control operator, or a
-        // reserved word that a command follows.
-        command_start =
-            scanned.kind == ScanTokenKind::Newline ||
-            (scanned.kind == ScanTokenKind::Operator && !is_redirection_operator(token.text)) ||
-            (scanned.kind == ScanTokenKind::Word && token.literal &&
-             is_scan_command_start_keyword(token.text));
-        if (tokens != nullptr) {
-            tokens->push_back(scanned);
-        }
-    }
 }
 
 }  // namespace syntax

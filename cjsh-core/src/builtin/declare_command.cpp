@@ -1106,7 +1106,9 @@ int declare_command(const std::vector<std::string>& args, Shell* shell,
 
         if (!is_valid_identifier(base_name) ||
             (normalized_target.size() > base_name.size() && normalized_target.back() != ']') ||
-            (config::is_posix_mode() && operand.name != base_name)) {
+            (config::is_posix_mode() && normalized_target != base_name) ||
+            (append && config::is_posix_mode() &&
+             (!operand.has_assignment || !config::active_profile().grammar.append_assignment))) {
             fail("invalid variable name: " + operand.name);
             continue;
         }
