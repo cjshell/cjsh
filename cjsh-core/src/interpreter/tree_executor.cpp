@@ -1879,30 +1879,6 @@ int ShellScriptInterpreter::execute_source(const std::string& source, size_t fir
     }
 }
 
-// Run the ERR trap after a command that returned status. True when errexit ends the shell.
-bool ShellScriptInterpreter::failure_stops_shell(int status) {
-    if (status == 0 || interrupt_status_) {
-        return false;
-    }
-    // Bash skips the trap after an expansion error. After an arithmetic error it also
-    // ignores errexit and continues at the next line.
-    const bool line_dropped = list_abort_;
-    if (!line_dropped || !config::dialect_policy().execution.assignment_failure_aborts_list) {
-        // Zsh runs ERR once for a failure that propagates through function calls.
-        if (!zsh_err_handled_ && !shell->errexit_suppressed()) {
-            zsh_err_handled_ = trap_manager_execute_err_trap(status) &&
-                               config::dialect_policy().execution.scoped_traps;
-            if (trap_manager_consume_interrupt()) {
-                return false;
-            }
-        }
-        list_abort_ = line_dropped;
-    } else if (arithmetic_abort_) {
-        return false;
-    }
-    return shell->should_abort_on_nonzero_exit(status);
-}
-
 ShellScriptInterpreter::BashCommandScope::BashCommandScope(ShellScriptInterpreter& interpreter)
     : interpreter_(interpreter), saved_(interpreter.variable_manager.command_text()) {
 }
@@ -1931,15 +1907,6 @@ int ShellScriptInterpreter::execute_eval(const std::string& source) {
     // With set -v, Bash also writes the text that eval reads. Zsh does not.
     return execute_source(source, line > 0 ? line - 1 : 0, false, false, false,
                           config::dialect_policy().builtin.verbose_eval);
-}
-
-bool ShellScriptInterpreter::run_debug_trap() {
-    if (!trap_manager_has_active_debug_trap()) {
-        return true;
-    }
-    const int status = trap_manager_execute_debug_trap();
-    return !trap_manager_consume_interrupt() &&
-           (status == 0 || !shell->get_shell_option(ShellOption::Extdebug));
 }
 
 // Set BASH_COMMAND and run the DEBUG trap for each command that the pipeline itself starts. A
