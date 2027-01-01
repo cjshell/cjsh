@@ -657,7 +657,7 @@ static void edit_completion_menu(ic_env_t* env, editor_t* eb, ssize_t selected) 
     ssize_t last_rows_visible = 0;
     ssize_t last_max_scroll_offset = 0;
     ssize_t last_header_rows = 1;
-    ssize_t count_displayed = count;
+    ssize_t count_displayed;
     code_t c = 0;
     ssize_t max_display_width;
 

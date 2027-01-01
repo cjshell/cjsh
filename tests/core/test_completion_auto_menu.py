@@ -41,6 +41,7 @@ import struct
 import sys
 import tempfile
 import termios
+import time
 
 from pty_support import open_fifo_writer
 from test_idle_hook_interactive import IdleHookSession, normalize_terminal_output
@@ -164,7 +165,10 @@ def open_loading_menu(binary: str, home: Path, commands: Path, files: Path,
         start = len(session.output)
         session.write(b"automenu-tool1 \t")
         session.wait_for(b"esc:cancel", start)
+        deadline = time.monotonic() + 4
         while not (home / "reader-started").exists():
+            if time.monotonic() > deadline:
+                raise AssertionError("Tab did not start the manual page reader")
             session.pump(0.01)
         start = len(session.output)
         session.write(b"-")

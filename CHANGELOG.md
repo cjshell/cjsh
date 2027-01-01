@@ -84,8 +84,6 @@ date where available and the tag date otherwise, in the tag's local time zone.
 - Keep Bash `extglob` separate from Zsh `extendedglob` when a scoped command or a sticky function switches dialects.
 - `Ctrl+C` stops an agent executor that ignores the interrupt. The executor has two seconds to exit, and a second `Ctrl+C` stops it immediately.
   cjsh does not wait for a detached process that keeps the output of the executor open.
-- Ignore selection keys while the completion menu waits for candidates. In a debug build, `Tab` and then `Enter` stopped the shell.
-  `Enter` closes the waiting menu and keeps the line, because this key accepts a candidate in the menu.
 - An agent executor gets one interrupt for each `Ctrl+C`, not a continuous series.
 - Limit the output that cjsh keeps from an agent executor to 4 MiB for each stream. cjsh stops an executor that writes more to standard output.
 - Accept an agent response after log lines such as `[INFO] loading model` or JSON log records.
@@ -93,6 +91,8 @@ date where available and the tag date otherwise, in the tag's local time zone.
 - Keep empty arguments in the agent executor command and in `BROWSER`.
 - Keep an escaped space at the end of a suggested command.
 - `cjshopt agent-mode set` reports an option without a value. It no longer ignores the option.
+- Ignore selection keys while the completion menu waits for candidates. In a debug build, `Tab` and then `Enter` stopped the shell.
+  `Enter` closes the waiting menu and keeps the line, because this key accepts a candidate in the menu.
 - Count whole characters for `read -n` and `read -N` in native and Bash modes when the locale supports them.
 - Keep the elements of an associative array when `read -a` or `compgen -V` rejects it.
 - Keep the array when `mapfile -u` names a closed descriptor.
