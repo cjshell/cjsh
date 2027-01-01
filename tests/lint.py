@@ -70,7 +70,6 @@ DIALECT_NAME_EXCEPTIONS = {
     "cjsh-core/src/builtin/directory_stack_commands.cpp": 16,
     "cjsh-core/src/builtin/job_control_commands.cpp": 52,
     "cjsh-core/src/builtin/printf_command.cpp": 6,
-    "cjsh-core/src/builtin/read_command.cpp": 36,
     "cjsh-core/src/builtin/set_command.cpp": 18,
     "cjsh-core/src/builtin/trap_command.cpp": 24,
     "cjsh-core/src/dialect/shell_dialect.cpp": 4,

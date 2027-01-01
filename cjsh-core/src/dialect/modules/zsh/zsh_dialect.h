@@ -48,6 +48,7 @@ int zsh_functions_command(ShellScriptInterpreter& interpreter,
 class Built_ins;
 int zsh_command(Built_ins& builtins, const std::vector<std::string>& args);
 int zsh_loop_command(Built_ins& builtins, const std::vector<std::string>& args);
+int zsh_read(Built_ins& builtins, const std::vector<std::string>& args);
 int zsh_whence(Built_ins& builtins, const std::vector<std::string>& args);
 
 namespace prompt {
@@ -120,7 +121,6 @@ constexpr DialectProfile zsh_profile(DialectProfile profile) {
     policy.builtin.echo_escapes = true;
     policy.builtin.extended_aliases = true;
     policy.builtin.extended_printf_formats = true;
-    policy.builtin.extended_read = true;
     policy.builtin.fatal_option_errors = true;
     policy.builtin.literal_builtin_operand = true;
     policy.builtin.literal_eval_operands = true;

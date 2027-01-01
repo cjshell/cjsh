@@ -52,7 +52,6 @@
 #include "dialect/modules/zsh/zsh_dialect.h"
 #include "dialect_builtins.h"
 #include "echo_command.h"
-#include "read_command.h"
 #include "shell.h"
 #include "shell_env.h"
 #include "zsh_options.h"
@@ -370,7 +369,7 @@ int zsh_print(Built_ins& state, const std::vector<std::string>& args) {
     return output(out);
 }
 
-constexpr std::array<BuiltinEntry, 23> kBuiltins = {{
+constexpr std::array<BuiltinEntry, 24> kBuiltins = {{
     {"alias", &zsh_alias, kFlagAlias | kFlagTextAssignment},
     {"autoload", &zsh_functions, kFlagNone},
     {"bindkey",
@@ -415,17 +414,14 @@ constexpr std::array<BuiltinEntry, 23> kBuiltins = {{
      },
      kFlagDeclaration},
     {"functions", &zsh_functions, kFlagNone},
-    {"getln",
-     [](Built_ins& s, const std::vector<std::string>& a) {
-         return ::read_command(a, s.owner_shell());
-     },
-     kFlagNone},
+    {"getln", &zsh_read, kFlagNone},
     {"integer",
      [](Built_ins& s, const std::vector<std::string>& a) {
          return ::declare_command(a, s.owner_shell());
      },
      kFlagDeclaration},
     {"print", &zsh_print, kFlagNone},
+    {"read", &zsh_read, kFlagLeaf},
     {"setopt",
      [](Built_ins& s, const std::vector<std::string>& a) {
          return ::setopt_command(a, s.owner_shell());

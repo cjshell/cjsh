@@ -79,7 +79,6 @@ struct DialectPolicy {
         bool extended_escapes = true;
         bool extended_aliases = false;
         bool extended_printf_formats = false;
-        bool extended_read = false;
         bool fatal_option_errors = false;
         bool force_exit = false;
         bool intercept_builtin_help = false;

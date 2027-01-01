@@ -386,3 +386,61 @@ cd is bin/cd
 bin/tool
 bin/tool
 1
+=== read fields, options, and targets
+show() { print -r -- "$? <$a> <$b> <$REPLY>"; a= b= REPLY=; }
+print -r '  x  y  z  ' | { read; show; }
+print -r '  x  y  z  ' | { read a b; show; }
+print -r 'x y\ ' | { read a b; show; }
+print -r 'x:y:z:' | { IFS=: read a b; show; }
+print -r 'x\y\\z' | { IFS='\' read a b; show; }
+print -rn $'x y\\\nz;w' | { read -d ';' a b; show; }
+print -rn $'x\\;y z;w' | { read -d ';' a b; show; }
+print -r 'x y' | { read -e a b; show; }
+print -r 'x y' | { read -E a b; show; }
+print -r 'x y' | { read 'a?prompt' b; show; }
+print -r 'x y' | { read '?prompt'; show; }
+print -r 'xyz' | { read -u 0 -k 2 a b; show; }
+print -r 'y' | { read -u 0 -q a; show; }
+print -r 'z' | { read -u 0 -q; show; }
+print -r 'y' | { read -u 0 -qA; print -r -- "<$REPLY> <$reply>"; }
+print -rn 'x y' | { read a b; show; }
+print -r 'x y' | { set -- 1; read 3 1; print -r -- $# "$@"; }
+print -r 'x:y:' | { IFS=: read -A list; print -r -- $#list "<$^list>"; }
+print | { read -A; print -r -- $#reply "<$reply>"; }
+print -r 'x y' | { read -eA list; print -r -- $? $#list; }
+print -rn $'x\0y' | { read a; print -r -- ${#a}; }
+print -z 'x y\ z'; read -z a b; show
+print -z 'x y\ z'; getln a b; show
+print -r '  1  ' | { select a in x y; do print -r -- "<$REPLY> <$a>"; break; done 2>/dev/null; }
+--- 0
+0 <> <> <x  y  z>
+0 <x> <y  z> <>
+0 <x> <y> <>
+0 <x> <y:z:> <>
+0 <x> <y\z> <>
+0 <x> <y
+z> <>
+0 <xy> <z> <>
+x
+y
+0 <> <> <>
+x
+y
+0 <x> <y> <>
+0 <x> <y> <>
+0 <> <> <x y>
+0 <xy> <> <>
+0 <y> <> <>
+1 <> <> <n>
+<> <y>
+1 <x> <y> <>
+3 y  x
+3 <x y >
+1 <>
+x
+y
+0 3
+3
+0 <x> <y z> <>
+0 <x> <y z> <>
+<  1  > <x>

@@ -54,7 +54,6 @@
 #include <exception>
 #include <iostream>
 #include <limits>
-#include <memory>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -65,7 +64,6 @@
 #include "coproc_command.h"
 #include "error_out.h"
 #include "expansion_engine.h"
-#include "flags.h"
 #include "interpreter.h"
 #include "numeric_utils.h"
 #include "parser_utils.h"
@@ -88,16 +86,6 @@ namespace {
 
 constexpr const char* kReadCommandName = "read";
 constexpr const char* kDefaultReplyVariable = "REPLY";
-constexpr const char* kDefaultDelimiter = "\n";
-
-enum class ReadInputStatus : std::uint8_t {
-    Success,
-    TimeoutNoData,
-    Timeout,
-    EndOfFileNoData,
-    EndOfFile,
-    Error,
-};
 
 struct ReadOptions : ReadLineOptions {
     ReadOptions() = default;
@@ -106,20 +94,9 @@ struct ReadOptions : ReadLineOptions {
     }
 
     bool validate_at_assignment = false;
-    bool from_stack = false;
-    bool exact_nchars = false;
-    bool silent = false;
     bool use_readline = false;
-    bool explicit_fd = false;
-    bool query = false;
-    char echo = 0;
-    int nchars = -1;
     std::string initial_text;
     std::optional<std::string> array_name;
-    std::string delim = kDefaultDelimiter;
-    bool has_timeout = false;
-    double timeout_seconds = 0.0;
-    int input_fd = STDIN_FILENO;
 };
 
 class ScopedReadTerminalMode {
@@ -191,38 +168,19 @@ void clear_input_stream_state() {
 // Return 0, or the exit status of `read` for the first error.
 int parse_read_options(const std::vector<std::string>& args, size_t& start_index,
                        ReadOptions& options, bool before_help = false) {
-    const bool zsh = config::dialect_policy().builtin.extended_read;
     std::vector<BuiltinParsedShortOption> parsed_options;
-    const bool options_ok = builtin_parse_short_options_ex(
-        args, start_index, kReadCommandName,
-        [zsh](char option) {
-            if (zsh) {
-                return std::string_view("rseEAnpkqdtuz").find(option) != std::string_view::npos;
-            }
-
-            return option == 'r' || option == 's' || option == 'e' || option == 'E' ||
-                   option == 'i' || option == 'a' || option == 'n' || option == 'N' ||
-                   option == 'p' || option == 'd' || option == 't' || option == 'u';
-        },
-        [zsh](char option) {
-            if (option == 'p') {
-                return !zsh;
-            }
-            return option == 'a' || option == 'i' || (option == 'n' && !zsh) || option == 'N' ||
-                   option == 'd' || option == 't' || option == 'u';
-        },
-        parsed_options, true, false, zsh ? "kt" : "");
-    if (!options_ok) {
-        return zsh ? 1 : 2;
+    if (!builtin_parse_short_options_ex(
+            args, start_index, kReadCommandName,
+            [](char option) {
+                return std::string_view("rseEianNpdtu").find(option) != std::string_view::npos;
+            },
+            [](char option) {
+                return std::string_view("ianNpdtu").find(option) != std::string_view::npos;
+            },
+            parsed_options)) {
+        return 2;
     }
 
-    if (zsh) {
-        const auto has = [&](char flag) {
-            return std::any_of(parsed_options.begin(), parsed_options.end(),
-                               [flag](const auto& item) { return item.option == flag; });
-        };
-        options.from_stack = (options.from_stack || has('z')) && !has('k') && !has('q');
-    }
     for (const auto& option : parsed_options) {
         if (config::is_posix_mode() && option.option != 'r' && option.option != 'd') {
             print_error({ErrorType::INVALID_ARGUMENT,
@@ -231,12 +189,8 @@ int parse_read_options(const std::vector<std::string>& args, size_t& start_index
                          {}});
             return 2;
         }
-        const std::string option_value =
-            option.value.value_or(zsh && option.option == 't' ? "0" : "");
+        const std::string option_value = option.value.value_or("");
         switch (option.option) {
-            case 'A':
-                options.array_name.emplace();
-                break;
             case 'a':
                 if (!before_help && !is_valid_identifier(option_value)) {
                     print_error({ErrorType::INVALID_ARGUMENT,
@@ -255,28 +209,14 @@ int parse_read_options(const std::vector<std::string>& args, size_t& start_index
                 break;
             case 'e':
             case 'E':
-                if (zsh) {
-                    options.echo = option.option;
-                } else {
-                    options.use_readline = true;
-                }
+                options.use_readline = true;
                 break;
             case 'i':
                 options.initial_text = option_value;
                 break;
-            case 'q':
-                options.query = true;
-                options.nchars = 1;
-                options.exact_nchars = true;
-                options.raw_mode = true;
-                break;
-            case 'k':
             case 'n':
             case 'N':
-                if (zsh && option.option == 'n') {
-                    break;
-                }
-                if (!numeric_utils::parse_int_strict(option.value.value_or("1"), options.nchars)) {
+                if (!numeric_utils::parse_int_strict(option_value, options.nchars)) {
                     print_error({ErrorType::INVALID_ARGUMENT,
                                  kReadCommandName,
                                  "invalid number of characters: " + option_value,
@@ -291,21 +231,8 @@ int parse_read_options(const std::vector<std::string>& args, size_t& start_index
                     return 1;
                 }
                 options.exact_nchars = option.option != 'n';
-                if (zsh) {
-                    options.raw_mode = true;
-                }
                 break;
             case 'p':
-                if (zsh) {
-                    options.input_fd = coprocess_input_fd();
-                    if (options.input_fd < 0 || fcntl(options.input_fd, F_GETFD) < 0) {
-                        print_error(
-                            {ErrorType::INVALID_ARGUMENT, "read", "no active coprocess", {}});
-                        return 1;
-                    }
-                    options.explicit_fd = true;
-                    break;
-                }
                 options.prompt = option_value;
                 break;
             case 'd':
@@ -318,22 +245,19 @@ int parse_read_options(const std::vector<std::string>& args, size_t& start_index
                 // exponents, and trailing text, and a nan or infinite deadline is undefined when
                 // converted to a clock duration.
                 std::string_view number = option_value;
-                if (!zsh && !number.empty() && number.front() == '+') {
+                if (!number.empty() && number.front() == '+') {
                     number.remove_prefix(1);
                 }
                 const bool has_digits = !number.empty() && number != ".";
                 const bool valid_syntax =
-                    (has_digits || !zsh) &&
                     number.find_first_not_of("0123456789.") == std::string_view::npos &&
                     std::count(number.begin(), number.end(), '.') <= 1;
                 double seconds = valid_syntax ? 0.0 : -1.0;
                 try {
                     if (valid_syntax && has_digits) {
                         seconds = std::stod(std::string(number));
-                        if (!zsh) {
-                            // Bash rounds to microseconds. A zero result checks readiness.
-                            seconds = std::round(seconds * 1e6) / 1e6;
-                        }
+                        // Bash rounds to microseconds. A zero result checks readiness.
+                        seconds = std::round(seconds * 1e6) / 1e6;
                     }
                 } catch (const std::exception&) {
                     seconds = -1.0;
@@ -351,12 +275,10 @@ int parse_read_options(const std::vector<std::string>& args, size_t& start_index
                 break;
             }
             case 'u':
-                options.explicit_fd = true;
                 if (!numeric_utils::parse_int_strict(option_value, options.input_fd) ||
                     options.input_fd < 0 ||
-                    (!options.from_stack &&
-                     (cjsh_filesystem::PrivateFd::contains(options.input_fd) ||
-                      fcntl(options.input_fd, F_GETFD) < 0))) {
+                    cjsh_filesystem::PrivateFd::contains(options.input_fd) ||
+                    fcntl(options.input_fd, F_GETFD) < 0) {
                     print_error({ErrorType::INVALID_ARGUMENT,
                                  kReadCommandName,
                                  "invalid file descriptor: " + option_value,
@@ -465,7 +387,13 @@ struct ReadFileCache {
 
 ReadFileCache g_read_cache;
 
-ReadInputStatus collect_input(const ReadOptions& options, std::string& input) {
+}  // namespace
+
+ReadInputStatus read_record(const ReadLineOptions& options, std::string& input) {
+    clear_input_stream_state();
+    if (!options.prompt.empty() && isatty(options.input_fd) != 0) {
+        std::cerr << options.prompt << std::flush;
+    }
     std::optional<std::chrono::steady_clock::time_point> deadline;
     if (options.has_timeout) {
         deadline = std::chrono::steady_clock::now() +
@@ -526,7 +454,7 @@ ReadInputStatus collect_input(const ReadOptions& options, std::string& input) {
             input.append(chunk, avail);
             g_read_cache.pos = g_read_cache.len;
         }
-        if (delim_char != '\0' && !config::dialect_policy().builtin.extended_read) {
+        if (delim_char != '\0' && !options.keep_nul) {
             (void)input.erase(std::remove(input.begin(), input.end(), '\0'), input.end());
         }
     } else {
@@ -577,7 +505,7 @@ ReadInputStatus collect_input(const ReadOptions& options, std::string& input) {
             if (!options.exact_nchars && !escaped && options.delim.find(c) != std::string::npos) {
                 break;
             }
-            if (c == '\0' && !config::dialect_policy().builtin.extended_read) {
+            if (c == '\0' && !options.keep_nul) {
                 continue;
             }
             const bool mid_char = count_chars && std::mbsinit(&state) == 0;
@@ -639,137 +567,56 @@ ReadInputStatus collect_input(const ReadOptions& options, std::string& input) {
     return ReadInputStatus::Success;
 }
 
-int zsh_position(const std::string& name) {
-    int position = 0;
-    if (!config::dialect_policy().builtin.extended_read || name.empty() || name.front() < '0' ||
-        name.front() > '9' || !numeric_utils::parse_int_strict(name, position) || position <= 0 ||
-        static_cast<size_t>(position) >= ExpansionEngine::MAX_EXPANSION_SIZE) {
-        return 0;
-    }
-    return position;
+bool read_ended_by_interrupt() {
+    return (SignalHandler::startup_interrupted() && !SignalHandler::executing_trap()) ||
+           interrupt_ends_read();
 }
 
-bool assign_single_variable(const std::string& var_name, const std::string& value,
-                            const ReadOptions& options, Shell* shell) {
-    if (options.echo) {
-        std::cout << value;
-        if (options.nchars < 0) {
-            std::cout << '\n';
-        }
-        if (options.echo == 'e') {
-            return true;
-        }
-    }
-    if (const int position = zsh_position(var_name)) {
-        auto parameters = flags::get_positional_parameters();
-        const auto size = static_cast<size_t>(position);
-        if (size > parameters.size()) {
-            parameters.resize(size);
-        }
-        parameters[size - 1] = value;
-        flags::set_positional_parameters(parameters);
-        return true;
-    }
-    if (options.validate_at_assignment && !is_valid_identifier(var_name)) {
-        print_error(
-            {ErrorType::INVALID_ARGUMENT, kReadCommandName, "invalid identifier: " + var_name, {}});
-        return false;
-    }
-    if (!readonly_manager_can_assign(var_name, kReadCommandName)) {
-        return false;
-    }
-    if (!cjsh_env::set_shell_or_local_variable_value(shell, var_name, value)) {
-        print_error({ErrorType::INVALID_ARGUMENT,
-                     kReadCommandName,
-                     var_name + ": cannot assign variable",
-                     {}});
-        return false;
-    }
-    return true;
+bool read_input_ready(int fd) {
+    read_command_flush_buffer();
+    return input_is_ready(fd);
 }
 
-bool assign_read_fields(const std::vector<std::string>& args, size_t var_begin, size_t var_count,
-                        const std::string& raw, const ReadOptions& options, Shell* shell) {
-    const bool zsh = config::dialect_policy().builtin.extended_read;
-    std::string ifs_storage;
-    std::string_view ifs = cjsh_env::get_ifs_delimiters_view(ifs_storage);
+void ReadFields::push(size_t begin, size_t end) {
+    if (heap_.empty() && count_ < stack_.size()) {
+        stack_[count_++] = {begin, end};
+        return;
+    }
+    if (heap_.empty()) {
+        heap_.reserve(32);
+        heap_.insert(heap_.end(), stack_.begin(), stack_.end());
+    }
+    heap_.emplace_back(begin, end);
+    ++count_;
+}
 
-    const bool backslash_ifs = zsh && ifs.find('\\') != std::string_view::npos;
-    const bool raw_mode = options.raw_mode || backslash_ifs;
-    const char continuation = zsh ? options.delim.front() : '\n';
+std::string unescape_read_record(const std::string& input, char continuation,
+                                 std::vector<bool>& quoted) {
     std::string unescaped;
-    std::vector<bool> quoted;
-    const std::string* input_ptr = &raw;
-    if (!raw_mode) {
-        unescaped.reserve(raw.size());
-        quoted.reserve(raw.size());
-        for (size_t i = 0; i < raw.size(); ++i) {
-            if (options.from_stack && raw[i] == '\\' && i + 1 == raw.size()) {
-                break;
+    unescaped.reserve(input.size());
+    quoted.reserve(input.size());
+    for (size_t i = 0; i < input.size(); ++i) {
+        if (input[i] == '\\' && i + 1 < input.size()) {
+            if (input[++i] != continuation) {
+                unescaped += input[i];
+                quoted.push_back(true);
             }
-            if (raw[i] == '\\' && i + 1 < raw.size()) {
-                if (raw[++i] != continuation) {
-                    unescaped += raw[i];
-                    quoted.push_back(true);
-                }
-            } else {
-                unescaped += raw[i];
-                quoted.push_back(false);
-            }
+        } else {
+            unescaped += input[i];
+            quoted.push_back(false);
         }
-        input_ptr = &unescaped;
     }
-    const std::string& input = *input_ptr;
+    return unescaped;
+}
 
-    if (var_count == 0 && !options.array_name) {
-        static const std::string kReplyVar(kDefaultReplyVariable);
-        return assign_single_variable(kReplyVar, input, options, shell);
-    }
-    if (options.nchars >= 0 && config::dialect_policy().builtin.extended_read &&
-        !options.array_name) {
-        return assign_single_variable(args[var_begin], input, options, shell);
-    }
-    if (options.exact_nchars && !options.array_name) {
-        for (size_t i = 0; i < var_count; ++i) {
-            const std::string& val = (i == 0) ? input : std::string{};
-            if (!assign_single_variable(args[var_begin + i], val, options, shell)) {
-                return false;
-            }
-        }
-        return true;
-    }
-    if (ifs.empty() && var_count == 1 && !options.array_name) {
-        return assign_single_variable(args[var_begin], input, options, shell);
-    }
-
-    std::array<std::pair<size_t, size_t>, 16> stack_fields{};
-    std::vector<std::pair<size_t, size_t>> heap_fields;
-    size_t field_count = 0;
-    auto push_field = [&](size_t begin, size_t end) {
-        if (heap_fields.empty() && field_count < stack_fields.size()) {
-            stack_fields[field_count++] = {begin, end};
-            return;
-        }
-        if (heap_fields.empty()) {
-            heap_fields.reserve(32);
-            heap_fields.insert(heap_fields.end(), stack_fields.begin(), stack_fields.end());
-        }
-        heap_fields.emplace_back(begin, end);
-        ++field_count;
-    };
-    auto get_field = [&](size_t index) -> std::pair<size_t, size_t> {
-        return heap_fields.empty() ? stack_fields[index] : heap_fields[index];
-    };
-
-    // The last scalar reads the rest of the saved line, including embedded delimiters.
-    const auto stop = options.from_stack ? input.find(continuation) : std::string::npos;
-    const size_t input_size = options.array_name ? std::min(stop, input.size()) : input.size();
+void split_read_fields(std::string_view input, const std::vector<bool>& quoted,
+                       std::string_view ifs, ReadFields& fields) {
+    const size_t input_size = input.size();
     const char* const input_data = input.data();
     const bool multibyte_ifs =
         MB_CUR_MAX > 1 &&
         std::any_of(ifs.begin(), ifs.end(), [](unsigned char ch) { return ch >= 0x80; });
 
-    size_t end = input_size;
     if (!multibyte_ifs) {
         std::array<std::uint8_t, 256> ifs_flags{};
         for (const char ch : ifs) {
@@ -777,11 +624,11 @@ bool assign_read_fields(const std::vector<std::string>& args, size_t var_begin, 
             ifs_flags[uc] = (ch == ' ' || ch == '\t' || ch == '\n') ? 3U : 1U;
         }
         auto delimiter = [&](size_t pos) {
-            return pos < input_size && (raw_mode || !quoted[pos]) &&
+            return pos < input_size && (quoted.empty() || !quoted[pos]) &&
                    (ifs_flags[static_cast<unsigned char>(input_data[pos])] & 1U) != 0;
         };
         auto whitespace = [&](size_t pos) {
-            return pos < input_size && (raw_mode || !quoted[pos]) &&
+            return pos < input_size && (quoted.empty() || !quoted[pos]) &&
                    (ifs_flags[static_cast<unsigned char>(input_data[pos])] & 2U) != 0;
         };
 
@@ -795,7 +642,7 @@ bool assign_read_fields(const std::vector<std::string>& args, size_t var_begin, 
                 ++pos;
                 continue;
             }
-            push_field(start, pos);
+            fields.push(start, pos);
             if (whitespace(pos)) {
                 while (whitespace(pos)) {
                     ++pos;
@@ -812,10 +659,11 @@ bool assign_read_fields(const std::vector<std::string>& args, size_t var_begin, 
             start = pos;
         }
         if (start < input_size) {
-            push_field(start, input_size);
+            fields.push(start, input_size);
         }
-        while (end > 0 && whitespace(end - 1)) {
-            --end;
+        fields.line_end = input_size;
+        while (fields.line_end > 0 && whitespace(fields.line_end - 1)) {
+            --fields.line_end;
         }
     } else {
         std::vector<std::string_view> ifs_chars;
@@ -840,7 +688,7 @@ bool assign_read_fields(const std::vector<std::string>& args, size_t var_begin, 
             const size_t len =
                 string_utils::character_length(input_view.substr(offset), input_state);
             bool char_quoted = false;
-            if (!raw_mode) {
+            if (!quoted.empty()) {
                 for (size_t b = 0; b < len; ++b) {
                     if (quoted[offset + b]) {
                         char_quoted = true;
@@ -866,7 +714,7 @@ bool assign_read_fields(const std::vector<std::string>& args, size_t var_begin, 
                 ++idx;
                 continue;
             }
-            push_field(start_offset, chars[idx].offset);
+            fields.push(start_offset, chars[idx].offset);
             if (chars[idx].is_whitespace) {
                 while (idx < chars.size() && chars[idx].is_whitespace) {
                     ++idx;
@@ -883,43 +731,88 @@ bool assign_read_fields(const std::vector<std::string>& args, size_t var_begin, 
             start_offset = idx < chars.size() ? chars[idx].offset : input_size;
         }
         if (start_offset < input_size) {
-            push_field(start_offset, input_size);
+            fields.push(start_offset, input_size);
         }
         size_t trim_idx = chars.size();
         while (trim_idx > 0 && chars[trim_idx - 1].is_whitespace) {
             --trim_idx;
         }
-        end = trim_idx < chars.size() ? chars[trim_idx].offset : input_size;
+        fields.line_end = trim_idx < chars.size() ? chars[trim_idx].offset : input_size;
+    }
+}
+
+bool assign_read_variable(const std::string& var_name, const std::string& value, Shell* shell) {
+    if (!readonly_manager_can_assign(var_name, kReadCommandName)) {
+        return false;
+    }
+    if (!cjsh_env::set_shell_or_local_variable_value(shell, var_name, value)) {
+        print_error({ErrorType::INVALID_ARGUMENT,
+                     kReadCommandName,
+                     var_name + ": cannot assign variable",
+                     {}});
+        return false;
+    }
+    return true;
+}
+
+namespace {
+
+bool assign_single_variable(const std::string& var_name, const std::string& value,
+                            const ReadOptions& options, Shell* shell) {
+    if (options.validate_at_assignment && !is_valid_identifier(var_name)) {
+        print_error(
+            {ErrorType::INVALID_ARGUMENT, kReadCommandName, "invalid identifier: " + var_name, {}});
+        return false;
+    }
+    return assign_read_variable(var_name, value, shell);
+}
+
+bool assign_read_fields(const std::vector<std::string>& args, size_t var_begin, size_t var_count,
+                        const std::string& raw, const ReadOptions& options, Shell* shell) {
+    std::string ifs_storage;
+    const std::string_view ifs = cjsh_env::get_ifs_delimiters_view(ifs_storage);
+
+    std::string unescaped;
+    std::vector<bool> quoted;
+    if (!options.raw_mode) {
+        unescaped = unescape_read_record(raw, '\n', quoted);
+    }
+    const std::string& input = options.raw_mode ? raw : unescaped;
+
+    if (var_count == 0 && !options.array_name) {
+        static const std::string kReplyVar(kDefaultReplyVariable);
+        return assign_single_variable(kReplyVar, input, options, shell);
+    }
+    if (options.exact_nchars && !options.array_name) {
+        for (size_t i = 0; i < var_count; ++i) {
+            const std::string& val = (i == 0) ? input : std::string{};
+            if (!assign_single_variable(args[var_begin + i], val, options, shell)) {
+                return false;
+            }
+        }
+        return true;
+    }
+    if (ifs.empty() && var_count == 1 && !options.array_name) {
+        return assign_single_variable(args[var_begin], input, options, shell);
     }
 
+    ReadFields fields;
+    split_read_fields(input, quoted, ifs, fields);
+    const char* const input_data = input.data();
+
     if (options.array_name) {
-        const bool complete = !options.from_stack || stop != std::string::npos;
         const std::string& name = *options.array_name;
-        auto* interpreter = shell->get_interpreter();
-        auto& variables = interpreter->get_variable_manager();
+        auto& variables = shell->get_interpreter()->get_variable_manager();
         const std::string resolved = variables.resolve_nameref_reference(name);
-        if (options.echo != 'e' && (!readonly_manager_can_assign(resolved, kReadCommandName) ||
-                                    !variables.writable(resolved, kReadCommandName))) {
+        if (!readonly_manager_can_assign(resolved, kReadCommandName) ||
+            !variables.writable(resolved, kReadCommandName)) {
             return false;
         }
         std::vector<std::string> values;
-        values.reserve(field_count);
-        for (size_t i = 0; i < field_count; ++i) {
-            const auto [begin, field_end] = get_field(i);
+        values.reserve(fields.size());
+        for (size_t i = 0; i < fields.size(); ++i) {
+            const auto [begin, field_end] = fields[i];
             values.emplace_back(input_data + begin, field_end - begin);
-        }
-        if (field_count == 0 ? config::dialect_policy().builtin.extended_read
-                             : config::dialect_policy().builtin.extended_read &&
-                                   get_field(field_count - 1).second < input_size) {
-            values.emplace_back();
-        }
-        if (options.echo) {
-            for (const auto& value : values) {
-                std::cout << value << '\n';
-            }
-            if (options.echo == 'e') {
-                return complete;
-            }
         }
         if (config::dialect_policy().builtin.require_indexed_read &&
             variables.is_associative_array(name)) {
@@ -929,65 +822,26 @@ bool assign_read_fields(const std::vector<std::string>& args, size_t var_begin, 
                          {}});
             return false;
         }
-        // Zsh keeps the read status when a special parameter rejects the array.
-        const bool assigned = variables.set_indexed_array_elements(name, values, false);
-        return complete && (assigned || (config::dialect_policy().builtin.extended_read &&
-                                         interpreter->line_stopped()));
+        return variables.set_indexed_array_elements(name, values, false);
     }
-    if (stop != std::string::npos && var_count > 1 &&
-        (field_count < var_count - 1 || get_field(var_count - 2).second >= stop)) {
-        while (field_count && get_field(field_count - 1).first >= stop) {
-            --field_count;
-        }
-        if (field_count) {
-            auto& last =
-                heap_fields.empty() ? stack_fields[field_count - 1] : heap_fields[field_count - 1];
-            last.second = std::min(last.second, stop);
-        }
-        end = std::min(end, stop);
-    }
-    // These shells trim IFS whitespace even after a backslash in the final variable.
-    if (zsh) {
-        while (end > 0 &&
-               (input_data[end - 1] == ' ' || input_data[end - 1] == '\t' ||
-                input_data[end - 1] == '\n') &&
-               ifs.find(input_data[end - 1]) != std::string_view::npos) {
-            --end;
-        }
-    }
+    const size_t end = fields.line_end;
     std::string field_value;
     for (size_t i = 0; i < var_count; ++i) {
-        const std::string& var_name = args[var_begin + i];
-        if (i < field_count) {
-            const auto [begin, field_stop] = get_field(i);
-            const bool last = i + 1 == var_count;
-            const bool remainder = last && (zsh || i + 1 < field_count);
+        if (i < fields.size()) {
+            const auto [begin, field_stop] = fields[i];
+            const bool remainder = i + 1 == var_count && i + 1 < fields.size();
             size_t slice_end = remainder ? end : field_stop;
-            if (remainder && !raw_mode && options.remainder_end && i + 1 < field_count) {
+            if (remainder && !options.raw_mode && options.remainder_end) {
                 const auto adjusted =
                     options.remainder_end(std::string_view(input).substr(0, end), quoted, ifs,
-                                          field_stop, get_field(i + 1).first);
+                                          field_stop, fields[i + 1].first);
                 slice_end = std::clamp(adjusted, begin, end);
             }
-            if (last && zsh) {
-                slice_end = std::max(begin, std::min(slice_end, end));
-            }
-
             field_value.assign(input_data + begin, slice_end - begin);
-            if (last && zsh && backslash_ifs && !options.raw_mode) {
-                size_t out = 0;
-                for (size_t j = 0; j < field_value.size(); ++j) {
-                    if (field_value[j] == '\\' && ++j == field_value.size()) {
-                        break;
-                    }
-                    field_value[out++] = field_value[j];
-                }
-                field_value.resize(out);
-            }
         } else {
             field_value.clear();
         }
-        if (!assign_single_variable(var_name, field_value, options, shell)) {
+        if (!assign_single_variable(args[var_begin + i], field_value, options, shell)) {
             return false;
         }
     }
@@ -997,24 +851,11 @@ bool assign_read_fields(const std::vector<std::string>& args, size_t var_begin, 
 int read_and_assign(const std::vector<std::string>& names, size_t start_index, size_t var_count,
                     Shell* shell, const ReadOptions& options) {
     const int error_status = config::is_posix_mode() ? 2 : 1;
-    if (!options.prompt.empty() && isatty(options.input_fd) != 0) {
-        std::cerr << options.prompt << std::flush;
-    }
-
     std::string input;
-    ReadInputStatus read_status = collect_input(options, input);
-    if ((SignalHandler::startup_interrupted() && !SignalHandler::executing_trap()) ||
-        interrupt_ends_read()) {
+    const ReadInputStatus read_status = read_record(options, input);
+    if (read_ended_by_interrupt()) {
         return 128 + SIGINT;
     }
-    if (options.query) {
-        const bool yes = input == "y" || input == "Y";
-        if (!assign_single_variable(names[start_index], yes ? "y" : "n", options, shell)) {
-            return 1;
-        }
-        return read_status == ReadInputStatus::Success ? (yes ? 0 : 1) : 2;
-    }
-
     if (read_status != ReadInputStatus::Success) {
         if (read_status == ReadInputStatus::EndOfFile ||
             read_status == ReadInputStatus::EndOfFileNoData ||
@@ -1029,7 +870,7 @@ int read_and_assign(const std::vector<std::string>& names, size_t start_index, s
         }
         if (read_status == ReadInputStatus::Timeout ||
             read_status == ReadInputStatus::TimeoutNoData) {
-            return config::dialect_policy().builtin.extended_read ? 1 : 128 + SIGALRM;
+            return 128 + SIGALRM;
         }
         return 1;
     }
@@ -1041,7 +882,6 @@ int read_and_assign(const std::vector<std::string>& names, size_t start_index, s
 }  // namespace
 
 int read_variables(const std::vector<std::string>& names, Shell* shell, ReadLineOptions options) {
-    clear_input_stream_state();
     return read_and_assign(names, 0, names.size(), shell, ReadOptions(std::move(options)));
 }
 
@@ -1058,14 +898,19 @@ void read_command_flush_buffer() {
     g_read_cache.len = 0;
 }
 
+bool read_command_help(const std::vector<std::string>& args) {
+    return builtin_handle_help(args, read_help_lines(), BuiltinHelpScanMode::FirstArgument);
+}
+
+bool is_read_target(const std::string& name) {
+    const size_t bracket = name.find('[');
+    return is_valid_identifier(name) ||
+           (!config::is_posix_mode() && bracket != std::string::npos && name.back() == ']' &&
+            bracket > 0 && bracket + 2 < name.size() &&
+            is_valid_identifier(name.substr(0, bracket)));
+}
+
 int read_command(const std::vector<std::string>& args, Shell* shell) {
-    if (!args.empty() && args.front() == "getln" &&
-        builtin_handle_help(args,
-                            {"Usage: getln [name ...]",
-                             "Read a saved editor line. Preserve backslashes. See read -rz."},
-                            BuiltinHelpScanMode::FirstArgument)) {
-        return 0;
-    }
     if (const auto before_help = builtin_options_before_help(args); !before_help.empty()) {
         size_t end = 1;
         ReadOptions ignored;
@@ -1074,19 +919,14 @@ int read_command(const std::vector<std::string>& args, Shell* shell) {
             return status;
         }
     }
-    if (builtin_handle_help(args, read_help_lines(), BuiltinHelpScanMode::FirstArgument)) {
+    if (read_command_help(args)) {
         return 0;
     }
 
     // POSIX keeps status 1 for the end of input. An error gives a greater status.
     const int error_status = config::is_posix_mode() ? 2 : 1;
-    clear_input_stream_state();
 
     ReadOptions options;
-    if (config::active_profile().editor && !args.empty() && args.front() == "getln") {
-        options.from_stack = true;
-        options.raw_mode = true;
-    }
     size_t start_index = 1;
     if (args.size() >= 2 && args[1] == "-r" &&
         (args.size() == 2 || args[2].empty() || args[2][0] != '-')) {
@@ -1098,80 +938,19 @@ int read_command(const std::vector<std::string>& args, Shell* shell) {
             return option_status;
         }
     }
-    const bool zsh = config::dialect_policy().builtin.extended_read;
-
-    std::vector<std::string> operands;
-    std::unique_ptr<FILE, decltype(&std::fclose)> terminal(nullptr, &std::fclose);
-    if (zsh) {
-        operands.assign(args.begin() + static_cast<std::ptrdiff_t>(start_index), args.end());
-        start_index = 0;
-        if (!operands.empty()) {
-            const auto query = operands.front().find('?');
-            if (query != std::string::npos) {
-                options.prompt = operands.front().substr(query + 1);
-                if (zsh && query == 0) {
-                    operands.erase(operands.begin());
-                } else {
-                    operands.front().resize(query);
-                }
-            }
-        }
-        if (options.array_name && options.array_name->empty()) {
-            if (zsh && operands.size() > 1) {
-                print_error({ErrorType::INVALID_ARGUMENT, "read", "expected one array name", {}});
-                return 1;
-            }
-            options.array_name = operands.empty() ? "reply" : operands.front();
-            if (!is_valid_identifier(*options.array_name)) {
-                print_error({ErrorType::INVALID_ARGUMENT, "read", "invalid array name", {}});
-                return zsh ? cjsh_env::script_error_exit(1) : 1;
-            }
-        }
-        if (operands.empty()) {
-            operands.emplace_back(kDefaultReplyVariable);
-        }
-
-        if (zsh && options.nchars >= 0 && !options.explicit_fd) {
-            terminal.reset(std::fopen("/dev/tty", "r"));
-            if (!terminal) {
-                print_error({ErrorType::RUNTIME_ERROR, "read", "cannot open the terminal", {}});
-                return 1;
-            }
-            options.input_fd = fileno(terminal.get());
-        }
-    }
-    if (!options.from_stack && options.has_timeout && options.timeout_seconds == 0.0) {
-        read_command_flush_buffer();
-        const bool ready = input_is_ready(options.input_fd);
-        if (!ready || !zsh) {
-            return ready ? 0 : 1;
-        }
-        options.has_timeout = false;
+    if (options.has_timeout && options.timeout_seconds == 0.0) {
+        return read_input_ready(options.input_fd) ? 0 : 1;
     }
 
-    const auto& names = zsh ? operands : args;
     const size_t var_count =
-        options.array_name || start_index >= names.size() ? 0 : names.size() - start_index;
+        options.array_name || start_index >= args.size() ? 0 : args.size() - start_index;
     for (size_t i = 0; i < var_count; ++i) {
-        const std::string& name = names[start_index + i];
-        const size_t bracket = name.find('[');
-        const bool valid_indexed = !config::is_posix_mode() && bracket != std::string::npos &&
-                                   name.back() == ']' && bracket > 0 && bracket + 2 < name.size() &&
-                                   is_valid_identifier(name.substr(0, bracket));
-        if (!is_valid_identifier(name) && !valid_indexed && zsh_position(name) == 0) {
+        const std::string& name = args[start_index + i];
+        if (!is_read_target(name)) {
             print_error(
                 {ErrorType::INVALID_ARGUMENT, kReadCommandName, "invalid identifier: " + name, {}});
-            return zsh ? cjsh_env::script_error_exit(1) : error_status;
+            return error_status;
         }
     }
-
-    if (options.from_stack) {
-        auto line =
-            config::active_profile().editor ? shell->dialect_editor().pop_line() : std::nullopt;
-        const bool nonempty = line && !line->empty();
-        const bool assigned = assign_read_fields(names, start_index, var_count,
-                                                 std::move(line).value_or(""), options, shell);
-        return nonempty && assigned ? 0 : 1;
-    }
-    return read_and_assign(names, start_index, var_count, shell, options);
+    return read_and_assign(args, start_index, var_count, shell, options);
 }
