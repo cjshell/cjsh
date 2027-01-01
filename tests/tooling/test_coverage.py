@@ -84,7 +84,10 @@ class CoveragePresetTests(unittest.TestCase):
         for key in ("CMAKE_C_FLAGS", "CMAKE_CXX_FLAGS"):
             flags = shlex.split(cache_vars[key])
             self.assertIn("-fprofile-instr-generate", flags)
+            self.assertNotIn("-fcoverage-mapping", flags)
+            self.assertNotIn("-mllvm", flags)
             self.assertNotIn("${sourceDir}", cache_vars[key])
+        self.assertNotIn("${sourceDir}", cache_vars["CJSH_COVERAGE_COMPILE_OPTIONS"])
         test_preset = next(p for p in presets["testPresets"] if p["name"] == "coverage")
         self.assertIn("LLVM_PROFILE_FILE", test_preset.get("environment", {}))
         coverage_script = (ROOT / "tests/coverage.py").read_text()
@@ -103,6 +106,7 @@ class CoverageAccountingTests(unittest.TestCase):
             self.skipTest("requires upstream Clang 23 or later on PATH")
         llvm_bin = Path(compiler).parent
         flags = shlex.split(preset[f"CMAKE_{language}_FLAGS"])
+        compile_options = preset["CJSH_COVERAGE_COMPILE_OPTIONS"].split(";")
         self.assertNotIn("${sourceDir}", preset[f"CMAKE_{language}_FLAGS"])
         with tempfile.TemporaryDirectory(prefix="cjsh coverage ") as tmp:
             root = Path(tmp)
@@ -110,8 +114,13 @@ class CoverageAccountingTests(unittest.TestCase):
             profiles.mkdir(parents=True)
             source = root / f"probe.{suffix}"
             source.write_text(SOURCE)
+            obj = root / "probe.o"
             binary = root / "probe"
-            subprocess.run([compiler, *flags, source, "-o", binary], check=True)
+            subprocess.run([compiler, *flags, *compile_options, "-c", source, "-o", obj], check=True)
+            subprocess.run(
+                [compiler, *flags, "-Werror=unused-command-line-argument", obj, "-o", binary],
+                check=True,
+            )
             env = os.environ.copy()
             env["LLVM_PROFILE_FILE"] = str(profiles / "%m%c.profraw")
             subprocess.run([binary], check=True, env=env)
@@ -144,7 +153,7 @@ class CoverageAccountingTests(unittest.TestCase):
         if "Apple clang" in version or not major or int(major[1]) < 23:
             self.skipTest("requires upstream Clang 23 or later on PATH")
         llvm_bin = Path(compiler).parent
-        flags = shlex.split(preset["CMAKE_CXX_FLAGS"])
+        flags = shlex.split(preset["CMAKE_CXX_FLAGS"]) + preset["CJSH_COVERAGE_COMPILE_OPTIONS"].split(";")
         with tempfile.TemporaryDirectory(prefix="cjsh coverage fallback ") as tmp:
             root = Path(tmp)
             profiles = root / "profiles"
