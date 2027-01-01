@@ -158,6 +158,9 @@ class VariableManager {
     bool is_declared_unset(const std::string& name, bool force_global = false) const;
     void set_variable_attribute(const std::string& name, std::uint16_t mask, bool enable,
                                 bool local_scope, bool force_global);
+    // As in Bash, give OPTIND the integer attribute when the shell starts. Modes with other rules
+    // for OPTIND ignore this attribute, also after a switch. They obey an explicit declare -i.
+    void initialize_optind();
     std::uint16_t get_variable_attributes(const std::string& name) const;
     void set_float_precision(const std::string& name, int precision, bool local_scope,
                              bool force_global);
@@ -563,6 +566,7 @@ class VariableManager {
     AttributeStack local_attribute_stack;
     DisplayStack local_display_stack;
     AttributeMap global_variable_attributes;
+    bool optind_has_initial_attribute_ = false;
     DisplayMap global_display;
     std::unordered_set<std::string> global_declared_unset;
     std::vector<std::vector<std::string>> local_readonly_stack;

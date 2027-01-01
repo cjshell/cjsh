@@ -420,6 +420,20 @@ declare -- OPTIND="1+1"' ]; then
     fi
 done
 
+# Only native and Bash modes give OPTIND the integer attribute, also after a switch.
+for mode in cjsh bash; do
+    OUT=$("$CJSH_PATH" --no-config --dialect "$mode" -c \
+        'cjshopt dialect posix { OPTIND=2; OPTIND+=1; echo $OPTIND; }; OPTIND=2; OPTIND+=1; echo $OPTIND
+         declare -i OPTIND; cjshopt dialect posix { OPTIND=1+1; echo $OPTIND; }' 2>/dev/null)
+    if [ "$OUT" = "21
+3
+2" ]; then
+        pass_test "a switch to POSIX mode hides the integer attribute of OPTIND ($mode)"
+    else
+        fail_test "a switch to POSIX mode hides the integer attribute of OPTIND ($mode, got '$OUT')"
+    fi
+done
+
 echo ""
 echo "Getopts Comprehensive Tests Summary:"
 echo "Passed: $TESTS_PASSED"
