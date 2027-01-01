@@ -172,3 +172,8 @@ error "${*: -1:-1}"
 error "${*: -2:-1}"
 [] [] [] 0
 [] []
+=== negative slice length of an unset parameter in PS4
+a=(1 2); v=ab; exec 2>&1; PS4='[${u:0:-1}${1:0:-1}${n[0]:0:-1}${n[*]:0:-1}${*:9:-1}${a[*]:9:-1}${v:0:-1}]+ '; set -x; echo ran
+--- 0
+[a]+ echo ran
+ran

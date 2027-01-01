@@ -1234,10 +1234,14 @@ bool ParameterExpansionEvaluator::try_evaluate_substring(const std::string& para
     const bool array_join =
         var_name.size() >= 3 && (var_name.compare(var_name.size() - 3, 3, "[@]") == 0 ||
                                  var_name.compare(var_name.size() - 3, 3, "[*]") == 0);
-    if (shell && shell->get_shell_option(ShellOption::Nounset) && !nounset_exempt(var_name) &&
-        !array_join && !is_variable_set(var_name)) {
+    const bool unset = !nounset_exempt(var_name) && !is_variable_set(var_name);
+    if (unset && !array_join && shell && shell->get_shell_option(ShellOption::Nounset)) {
         throw InterpreterError("parameter expansion error: " + var_name + ": parameter not set",
                                InterpreterError::Kind::Nounset);
+    }
+    if (unset && !config::active_profile().expansion) {
+        result.clear();
+        return true;
     }
     std::string var_value = read_variable(var_name);
 
