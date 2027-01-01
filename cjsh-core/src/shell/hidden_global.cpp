@@ -65,6 +65,10 @@ TemporaryEnvAssignmentScope::HiddenGlobal::HiddenGlobal(const std::string& name)
     }
     auto& variables = scope_->shell_->get_interpreter()->get_variable_manager();
     auto& global = backup_->global.emplace(variables.copy_global_declaration(name));
+    if (backup_->owns_attributes) {
+        global.attributes.reset();
+        global.display.reset();
+    }
     global.scalar = backup_->shell_value;
     global.exported = backup_->exported;
     global.declared_readonly = variables.take_hidden_readonly(name);
@@ -72,6 +76,10 @@ TemporaryEnvAssignmentScope::HiddenGlobal::HiddenGlobal(const std::string& name)
     if (!hiding.empty() && hiding.back().is_global()) {
         global.indexed = std::move(hiding.back().indexed);
         global.associative = std::move(hiding.back().associative);
+        if (backup_->owns_attributes) {
+            global.attributes = hiding.back().attributes;
+            global.display = hiding.back().display;
+        }
         hiding.pop_back();
     }
 }

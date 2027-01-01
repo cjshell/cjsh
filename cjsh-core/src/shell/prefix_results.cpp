@@ -42,12 +42,17 @@
 
 namespace cjsh_env {
 
-void TemporaryEnvAssignmentScope::keep_results_of(const std::vector<std::string>& command) {
+void TemporaryEnvAssignmentScope::runs_builtin(const std::vector<std::string>& command) {
     const auto name = std::find_if(command.begin(), command.end(), [](const std::string& word) {
         return word != "command" && word != "builtin" && word.rfind('-', 0) != 0;
     });
     keeps_results_ = restores_exports_ && name != command.end() &&
                      (*name == "printf" || *name == "let" || *name == "getopts" || *name == "wait");
+    // As in Bash, a prefix of the builtin command also belongs to a declaration that eval runs.
+    declares_ =
+        name != command.end() &&
+        (*name == "export" || *name == "readonly" || *name == "declare" || *name == "typeset" ||
+         *name == "local" || std::find(command.begin(), name, "builtin") != name);
 }
 
 TemporaryEnvAssignmentScope::Backup* TemporaryEnvAssignmentScope::find_result(

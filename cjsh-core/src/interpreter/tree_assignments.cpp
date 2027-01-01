@@ -796,6 +796,9 @@ void ShellScriptInterpreter::assign_declaration_array(const std::string& utility
             const VariableManager::GlobalReadonly global_readonly(variable_manager, name);
             return readonly_manager_is(name);
         };
+        if (makes_local && !global && !config::dialect_policy().variables.typeset_attributes) {
+            variable_manager.shadow_caller_readonly(name);
+        }
         if (is_readonly() && !shadows_module) {
             throw InterpreterError(name + ": readonly variable", InterpreterError::Kind::ListAbort);
         }

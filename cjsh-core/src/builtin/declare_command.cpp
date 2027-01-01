@@ -1210,6 +1210,9 @@ int declare_command(const std::vector<std::string>& args, Shell* shell,
                                    InterpreterError::Kind::InputAbort);
         }
         const bool creates_local = local_scope && !reuse_local && !was_current_local;
+        if (creates_local && !config::dialect_policy().variables.typeset_attributes) {
+            variable_manager.shadow_caller_readonly(base_name);
+        }
         const bool hide_special =
             creates_local && config::dialect_policy().variables.typeset_attributes &&
             (opts.hide == AttributeAction::Set ||
@@ -1272,6 +1275,8 @@ int declare_command(const std::vector<std::string>& args, Shell* shell,
                                       was_current_local &&
                                       !variable_manager.parameter_local(base_name);
         if (creates_local && opts.nameref_action != AttributeAction::Set) {
+            const auto prefix_value = cjsh_env::TemporaryEnvAssignmentScope::value_for_local(
+                base_name, associative || indexed);
             if (hide_special) {
                 variable_manager.declare_local_unset(base_name, true);
                 variable_manager.set_variable_attribute(base_name, VariableManager::AttrOrdinary,
@@ -1279,9 +1284,8 @@ int declare_command(const std::vector<std::string>& args, Shell* shell,
             } else {
                 variable_manager.declare_local(base_name, opts.inherit);
             }
-            if (const auto value =
-                    cjsh_env::TemporaryEnvAssignmentScope::value_for_local(base_name)) {
-                variable_manager.set_local_variable(base_name, *value);
+            if (prefix_value) {
+                variable_manager.set_local_variable(base_name, *prefix_value);
             }
         }
         const auto is_array = [&] {
@@ -1378,10 +1382,13 @@ int declare_command(const std::vector<std::string>& args, Shell* shell,
         if (!local_scope && !changes_hidden &&
             (opts.export_action == AttributeAction::Set ||
              opts.readonly_action == AttributeAction::Set)) {
-            (void)cjsh_env::TemporaryEnvAssignmentScope::keep(
+            using Prefix = cjsh_env::TemporaryEnvAssignmentScope;
+            const bool make_readonly = opts.readonly_action == AttributeAction::Set;
+            (void)Prefix::keep(
                 base_name,
                 operand.has_assignment ? std::optional<std::string>(operand.value) : std::nullopt,
-                opts.readonly_action == AttributeAction::Set);
+                make_readonly);
+            (void)Prefix::keep_from_command(base_name, make_readonly);
         }
 
         bool assignment_ok = true;

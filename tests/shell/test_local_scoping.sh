@@ -800,6 +800,29 @@ n
 local
 declare -x V="zn"
 declare -rx V="n"'
+    if [ "$mode" = bash ]; then
+        # Bash 5.3 does not keep the prefix variable of eval after export or readonly.
+        EXPECTED='p
+declare -a V=([0]="o" [1]="x")
+2
+declare -a V=([0]="ay" [1]="b" [2]="x")
+p
+2 x z
+5
+declare -ai V=([0]="1" [1]="8")
+declare -- V="n"
+declare -- V="n"
+declare -- V="n"
+declare -- V="on"
+1 x
+declare -a V=([0]="a" [2]="x")
+local
+declare -- V="n"
+local
+local
+declare -- V="on"
+declare -- V="n"'
+    fi
     if [ "$OUT" = "$EXPECTED" ]; then
         pass_test "declare -g reaches elements and combines with export behind a prefix ($mode)"
     else
