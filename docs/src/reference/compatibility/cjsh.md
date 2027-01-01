@@ -410,6 +410,7 @@ scalar. Use `declare -gx NAME` to export the global without changing its value o
 `declare -g +x NAME` to remove its export. Both leave local variables unchanged.
 A prefix assignment such as `NAME=value function` is also local to the function.
 `declare -g` changes the global behind it, and the function keeps the prefix value.
+An element such as `declare -g 'NAME[1]=value'` follows the same rule. Bash 5.2 changes the visible variable instead.
 A bare `local NAME` hides the global from the function, but child processes still
 see the nearest exported value. An exported local with an assigned value, even
 an empty string, takes precedence over the global in child processes. When the

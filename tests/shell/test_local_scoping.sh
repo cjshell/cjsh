@@ -761,7 +761,7 @@ V=p f; declare -p V
 unset V; V=(a b c); f() { declare -g "V[V]=x"; declare -g "V[0]+=y"; echo "${V[@]}"; }
 V=2 f; declare -p V
 unset V; declare -A V=([k]=a); f() { declare -g "V[k]=x" "V[\$V]=z"; echo "$V"; }
-V=p f; declare -p V
+V=p f; echo "${#V[@]} ${V[k]} ${V[p]}"
 unset V; declare -ai V=(1 2); f() { declare -g "V[1]+=V+1"; echo "$V"; }
 V=5 f; declare -p V
 unset V; V=o; V=p eval "declare -g V=n; export V"; declare -p V; printenv V
@@ -775,7 +775,7 @@ declare -a V=([0]="o" [1]="x")
 2
 declare -a V=([0]="ay" [1]="b" [2]="x")
 p
-declare -A V=([p]="z" [k]="x" )
+2 x z
 5
 declare -ai V=([0]="1" [1]="8")
 declare -x V="n"
