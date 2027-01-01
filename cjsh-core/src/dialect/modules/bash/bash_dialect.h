@@ -80,6 +80,7 @@ constexpr DialectProfile bash_profile(DialectProfile profile) {
     policy.execution.stale_hash = StaleHash::CheckOption;
     policy.execution.substitution_errexit = SubstitutionErrexit::ClearUnlessRequested;
     policy.execution.eval_caller_line = true;
+    policy.execution.exit_trap_in_function = true;
     policy.execution.fatal_assignment_errors = true;
     policy.execution.inherit_substitution_traps = true;
     policy.execution.list_installed_traps_only = true;

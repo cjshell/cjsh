@@ -1788,6 +1788,13 @@ void request_exit() {
     detail::g_exit_reason = detail::ExitReason::Requested;
 }
 
+bool exit_keeps_function_context() {
+    return (detail::g_exit_reason == detail::ExitReason::Requested ||
+            detail::g_exit_reason == detail::ExitReason::Errexit) &&
+           config::dialect_policy().execution.exit_trap_in_function &&
+           !(shell && shell->running_exit_handlers());
+}
+
 void clear_exit_request() {
     detail::g_exit_reason = detail::ExitReason::None;
     g_exit_code.reset();
@@ -1832,7 +1839,12 @@ int errexit_exit(int status) {
         request_exit();
         return status;
     }
-    return script_error_exit(status);
+    const bool exiting = exit_requested();
+    (void)script_error_exit(status);
+    if (!exiting && exit_requested()) {
+        detail::g_exit_reason = detail::ExitReason::Errexit;
+    }
+    return status;
 }
 
 int parameter_error_exit() {
