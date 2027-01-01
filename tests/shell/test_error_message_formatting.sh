@@ -251,9 +251,9 @@ for dialect in cjsh bash; do
         sed 's|^/.*/\./location_source|./location_source|')
     expected="location.sh: line 1: shopt: nope: invalid shell option name
 1
-location.sh: line 2: [: a: integer expression expected
+location.sh: line 2: [: a: integer expected
 2
-location.sh: line 3: test: a: integer expression expected
+location.sh: line 3: test: a: integer expected
 2
 location.sh: line 4: shopt: cannot set and unset shell options simultaneously
 1
@@ -261,11 +261,11 @@ location.sh: line 5: shopt: -z: invalid option
 2
 location.sh: line 6: [: missing closing ']'
 2
-./location_source.sh: line 2: [: b: integer expression expected
+./location_source.sh: line 2: [: b: integer expected
 2
 ./location_source.sh: line 3: shopt: nope: invalid shell option name
 1
-location.sh: line $eval_first: [: c: integer expression expected
+location.sh: line $eval_first: [: c: integer expected
 2
 location.sh: line $((eval_first + 1)): shopt: nope: invalid shell option name
 1"
@@ -280,9 +280,9 @@ location.sh: line $((eval_first + 1)): shopt: nope: invalid shell option name
 [ 1 -eq a ]; echo "$?"
 test 1 -eq a; echo "$?"
 shopt -s nope; echo "$?"' 2>&1)
-    expected="cjsh: line 2: [: a: integer expression expected
+    expected="cjsh: line 2: [: a: integer expected
 2
-cjsh: line 3: test: a: integer expression expected
+cjsh: line 3: test: a: integer expected
 2
 cjsh: line 4: shopt: nope: invalid shell option name
 1"

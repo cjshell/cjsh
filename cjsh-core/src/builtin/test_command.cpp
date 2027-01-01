@@ -97,10 +97,10 @@ long long parse_required_integer(const std::string& text) {
             return 0;
         }
         if (end + 1 != text.size()) {
-            throw TestSyntaxError(text + ": integer expression expected");
+            throw TestSyntaxError(text + ": integer expected");
         }
     } else if (begin == std::string::npos) {
-        throw TestSyntaxError(text + ": integer expression expected");
+        throw TestSyntaxError(text + ": integer expected");
     }
     const bool negative = text[begin] == '-';
     size_t digits_begin = begin;
@@ -115,7 +115,7 @@ long long parse_required_integer(const std::string& text) {
                                    [](char c) { return c >= '0' && c <= '9'; }) &&
                        std::from_chars(parse_start, parse_end, value).ec == std::errc();
     if (!valid) {
-        throw TestSyntaxError(text + ": integer expression expected");
+        throw TestSyntaxError(text + ": integer expected");
     }
     return value;
 }
