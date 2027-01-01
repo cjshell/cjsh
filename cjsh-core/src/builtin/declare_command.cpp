@@ -1091,6 +1091,13 @@ int declare_command(const std::vector<std::string>& args, Shell* shell,
                                  variable_manager.is_local_variable(base_name);
         const bool force_global_scope = in_function_scope && global && !reuse_local;
         const bool local_scope = in_function_scope && !force_global_scope;
+        if (opts.nameref_action == AttributeAction::NoChange &&
+            config::dialect_policy().variables.namerefs) {
+            // As in Bash, a declaration without -n changes the target of a name reference.
+            normalized_target =
+                variable_manager.declaration_target(normalized_target, force_global_scope);
+            base_name = assignment_target_base_name(normalized_target);
+        }
         using Kind = DialectModules::Parameter;
         const auto special = (config::active_profile().modules != nullptr) && !local_scope &&
                                      !variable_manager.has_parameter_binding(base_name)
@@ -1118,9 +1125,7 @@ int declare_command(const std::vector<std::string>& args, Shell* shell,
         std::optional<cjsh_env::TemporaryEnvAssignmentScope::HiddenGlobal> hidden_global;
         if (global && !config::dialect_policy().variables.typeset_attributes &&
             cjsh_env::TemporaryEnvAssignmentScope::HiddenGlobal::any_prefix()) {
-            hidden_global.emplace(opts.nameref_action == AttributeAction::NoChange
-                                      ? variable_manager.write_target_name(base_name, true)
-                                      : base_name);
+            hidden_global.emplace(base_name);
         }
         std::vector<VariableManager::ArrayElement> visible_elements;
         const bool array_text =
@@ -1250,7 +1255,11 @@ int declare_command(const std::vector<std::string>& args, Shell* shell,
         } else if (readonly_manager_is_declared(base_name) &&
                    (operand.has_assignment || local_scope || associative || indexed ||
                     opts.readonly_action == AttributeAction::Clear ||
-                    opts.nameref_action == AttributeAction::Set)) {
+                    opts.nameref_action == AttributeAction::Set ||
+                    opts.integer_action != AttributeAction::NoChange ||
+                    opts.lowercase_action != AttributeAction::NoChange ||
+                    opts.uppercase_action != AttributeAction::NoChange ||
+                    opts.capitalize_action != AttributeAction::NoChange)) {
             fail(base_name + ": readonly variable");
             continue;
         }

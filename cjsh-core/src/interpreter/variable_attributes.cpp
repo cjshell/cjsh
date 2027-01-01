@@ -192,6 +192,16 @@ std::uint16_t VariableManager::attributes_for_frame(const std::string& name, siz
     return bits;
 }
 
+std::uint16_t VariableManager::attributes_behind(const std::string& name,
+                                                 const std::vector<HidingBinding>& bindings) const {
+    for (auto it = bindings.rbegin(); it != bindings.rend(); ++it) {
+        if (!it->is_global()) {
+            return attributes_for_frame(name, it->frame);
+        }
+    }
+    return attributes_for_frame(name, local_variable_stack.size());
+}
+
 std::string VariableManager::transform_scalar(const std::string& name, size_t frame,
                                               const std::string& current, const std::string& value,
                                               bool append) {

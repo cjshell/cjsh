@@ -761,7 +761,7 @@ void ShellScriptInterpreter::assign_declaration_array(const std::string& utility
     const std::string text = target;
     target.pop_back();
     bool append = false;
-    const std::string name = normalize_assignment_target(target, append);
+    std::string name = normalize_assignment_target(target, append);
     const bool makes_local = utility != "export" && utility != "readonly";
     std::string flags;
     for (const auto& option : options) {
@@ -771,6 +771,10 @@ void ShellScriptInterpreter::assign_declaration_array(const std::string& utility
                 flags.push_back(flag);
             }
         }
+    }
+    if (makes_local && is_valid_identifier(name) && variable_manager.has_any_nameref()) {
+        name = variable_manager.declaration_target(
+            name, in_function_scope() && flags.find('g') != std::string::npos);
     }
     if (is_valid_identifier(name)) {
         const bool global = flags.find('g') != std::string::npos || !in_function_scope();

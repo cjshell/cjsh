@@ -119,6 +119,8 @@ int set_process_env(const char* name, const char* value, int overwrite);
 int unset_process_env(const std::string& name);
 // A false result rules out a process value. Use getenv to confirm a possible match.
 bool process_env_may_have(const std::string& name);
+// True if the visible variable NAME supplies its own value to the environment.
+bool supplies_process_env(const std::string& name);
 void mirror_unset_from_process_env(const std::string& name);
 void mark_exported(const std::string& name);
 void forget_exported(const std::string& name);  // Leaves the environment unchanged.
@@ -279,6 +281,15 @@ class TemporaryEnvAssignmentScope {
     static bool write_result(Shell* shell, std::string reference, const std::string& value);
     // Remove the innermost prefix assignment of NAME, which shows the previous variable again.
     static bool remove(const std::string& name);
+    // True if export -n removed the export attribute of the visible prefix variable NAME. The
+    // environment then holds the value from before the prefix.
+    static bool hides_export(const std::string& name,
+                             std::optional<size_t> local_frame = std::nullopt);
+    // Remove the export attribute of the prefix variable NAME, or of the local in LOCAL_FRAME that
+    // took its place. Return false if no prefix has such a variable.
+    static bool unexport(const std::string& name, std::optional<size_t> local_frame = std::nullopt);
+    static void export_again(const std::string& name,
+                             std::optional<size_t> local_frame = std::nullopt);
 
    private:
     struct Backup {
@@ -300,6 +311,7 @@ class TemporaryEnvAssignmentScope {
         bool exported = false;
         bool readonly = false;
         bool masked = false;
+        bool unexported = false;
         // The global variable after declare -g changed it behind this prefix.
         std::optional<VariableManager::DialectBinding> global;
     };
@@ -331,6 +343,7 @@ class TemporaryEnvAssignmentScope {
 
        private:
         void exchange();
+        void show_new_export();
 
         TemporaryEnvAssignmentScope* scope_ = nullptr;
         Backup* backup_ = nullptr;
@@ -341,6 +354,8 @@ class TemporaryEnvAssignmentScope {
 
    private:
     Backup* find(const std::string& name);
+    static Backup* find_visible(const std::string& name,
+                                std::optional<size_t> local_frame = std::nullopt);
     static Backup* find_result(const std::string& reference);
     void restore(Backup& backup);
     void restore_visible(Backup& backup);
@@ -360,6 +375,8 @@ class TemporaryEnvAssignmentScope {
     size_t saved_exports_ = 0;
     TemporaryEnvAssignmentScope* outer_ = nullptr;
     static TemporaryEnvAssignmentScope* active_;
+    // The global that a HiddenGlobal shows in the place of the prefix variable.
+    static const Backup* shown_global_;
 };
 
 bool is_valid_env_name(const std::string& name);

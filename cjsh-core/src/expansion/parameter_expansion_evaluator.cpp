@@ -182,13 +182,9 @@ std::string ParameterExpansionEvaluator::expand(const std::string& param_expr, s
                     if (readonly_manager_is(var_name)) {
                         attrs.push_back('r');
                     }
-                    bool exported = std::getenv(var_name.c_str()) != nullptr;
-                    if (!exported) {
-                        const auto exported_names = cjsh_env::exported_variable_names();
-                        exported = std::find(exported_names.begin(), exported_names.end(),
-                                             var_name) != exported_names.end();
-                    }
-                    if (exported) {
+                    if (interpreter != nullptr
+                            ? interpreter->get_variable_manager().is_exported(var_name)
+                            : std::getenv(var_name.c_str()) != nullptr) {
                         attrs.push_back('x');
                     }
                     for (const auto& [flag, letter] :

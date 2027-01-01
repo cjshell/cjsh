@@ -197,6 +197,9 @@ class VariableManager {
     };
     // Take the hiding bindings out, so that a command can see its prefix assignment.
     std::vector<HidingBinding> take_hiding_bindings(const std::string& name);
+    // The attributes of the variable that a prefix assignment hides.
+    std::uint16_t attributes_behind(const std::string& name,
+                                    const std::vector<HidingBinding>& bindings) const;
     void restore_hiding_bindings(const std::string& name, std::vector<HidingBinding> bindings);
     // Remove the global array that a command gave to a temporary scalar.
     void discard_global_arrays(const std::string& name);
@@ -272,6 +275,8 @@ class VariableManager {
                                          const std::vector<HidingBinding>& bindings);
     void hide_bare_locals(const std::string& name, const std::vector<size_t>& frames);
     static bool global_exported(const std::string& name);
+    // Give a new environment value to a global, also where locals save it.
+    void update_global_export(const std::string& name, const std::string* value);
     void sync_computed_export(const std::string& name);
     static void swap_dialect_binding(const std::string& name, DialectBinding& binding,
                                      bool restore_caller = false);
@@ -309,6 +314,9 @@ class VariableManager {
     void change_scalar_type(const std::string& name);
     // the variable that a write to target changes, after nameref resolution.
     std::string write_target_name(const std::string& target, bool global = false) const;
+    // The variable or element that a declaration changes. It follows a nameref only if it does not
+    // make a new local that hides the nameref. With GLOBAL, only global namerefs apply.
+    std::string declaration_target(const std::string& target, bool global) const;
     bool writable(const std::string& name, const char* command_name = "assignment") const;
     // Give an existing name reference a new target, as a for loop does with its variable.
     bool retarget_nameref(const std::string& name, const std::string& target);
@@ -442,7 +450,6 @@ class VariableManager {
                                    bool format = true) const;
     static std::string apply_case(std::string text, std::uint16_t attrs);
     void export_local_value(const std::string& name, size_t frame, const std::string& value) const;
-    void update_global_export(const std::string& name, const std::string* value);
     VariableLookup lookup_global_scalar(const std::string& name, bool include_value) const;
     ArrayLookup lookup_array_join(const std::string& reference) const;
 

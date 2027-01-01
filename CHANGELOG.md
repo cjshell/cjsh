@@ -123,6 +123,9 @@ date where available and the tag date otherwise, in the tag's local time zone.
 - Use the last of `-t`, `-p`, and `-P` to select the output format of `type` in Bash mode.
 - In native, POSIX, and Bash modes, `wait "$!"` reports the rightmost failed stage of a background pipeline that started with `pipefail` enabled.
 - Export the global variable with `declare -gx` in native and Bash modes when a local variable has the same name. The local variable does not change.
+- Report an integer error in `NAME=value export NAME=expression` and its `readonly` and `declare` forms. The shell crashed before.
+- Show a child process the exported value from before a command prefix when `export -n` or `declare +x` removes the export of the prefix variable.
+- Apply the attributes of a declaration without `-n` to the target of a nameref, and refuse case and integer attribute changes of a readonly variable.
 - Keep the input editable when the prompt is wider than the terminal.
 - In native and Bash modes, an `EXIT` trap sees the parameters and local variables of the function that runs `exit` or fails with `set -e`, as in Bash.
 - Scan Windows drives in the WSL `PATH` in the background. The scan no longer delays the first key at a prompt, even with `completion-auto-menu` on.

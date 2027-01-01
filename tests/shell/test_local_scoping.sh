@@ -929,6 +929,154 @@ set unset'
     fi
 done
 
+# An error in the value that export or readonly keeps ends the command. Native mode keeps the prefix
+# of a special builtin, so "command" makes both modes use a temporary prefix.
+for mode in cjsh bash; do
+    OUT=$("$CJSH_PATH" --no-config --dialect "$mode" -c '
+(declare -i V=1; V=1 command export V=1/0; echo bad); echo "$?"
+(declare -i V=1; V=1 command readonly V=1/0; echo bad); echo "$?"
+(declare -i V=1; V=1/0 command export V; echo bad); echo "$?"
+(f() { local -i V=1; V=1 command export V=1/0; echo bad; }; f; echo bad); echo "$?"
+(declare -i V=5; V=1 command export V=V+1; echo bad); echo "$?"
+(declare -i V=1; V=1 declare -x V=1/0; echo bad); echo "$?"
+declare -i V=5; V=1 command export V=2+3; declare -p V
+V=1 command readonly V=V2+4; declare -p V
+' 2>/dev/null)
+    EXPECTED='1
+1
+1
+1
+1
+1
+declare -ix V="5"
+declare -irx V="4"'
+    if [ "$OUT" = "$EXPECTED" ]; then
+        pass_test "an integer error behind a prefix ($mode)"
+    else
+        fail_test "an integer error behind a prefix ($mode, got '$OUT')"
+    fi
+done
+
+# export -n and declare +x show a child process the value from before the prefix.
+for mode in cjsh bash; do
+    OUT=$("$CJSH_PATH" --no-config --dialect "$mode" -c '
+export A=0
+k() { /bin/sh -c "echo \${A-unset}"; }
+g() { export -n A; k; }
+f() { local A=1; A=5 g; }; f; A=5 g; k
+g() { declare +x A; k; }; f; A=5 g; k
+g() { local A; export -n A; k; }; A=5 g
+g() { export -n A; A=6; k; declare -p A; echo "${A@a}"; export A; k; }; A=5 g; declare -p A
+g() { export -n A; A=(1 2); k; }; A=5 g; declare -p A
+h() { export -n A; k; }; g() { A=6 h; k; }; A=5 g
+h() { k; local A=3; k; }; g() { export -n A; h; A=7 k; k; }; A=5 g
+A=5 command eval "export -n A; k; export A=6; k"; A=0
+h() { export -n A; declare -g A=9; k; }; g() { export -n A; A=6 h; k; }; A=5 g; declare -p A
+h() { declare -g A=8; k; }; g() { export -n A; local -x A=3; h; }; A=5 g; declare -p A
+B=old; g() { export -n B; /bin/sh -c "echo \${B-unset}"; }; B=5 g; declare -p B
+' 2>&1)
+    EXPECTED='1
+0
+0
+1
+0
+0
+0
+0
+declare -- A="6"
+
+6
+declare -x A="0"
+0
+declare -x A="0"
+5
+5
+0
+0
+7
+0
+0
+6
+9
+9
+declare -x A="9"
+3
+declare -x A="8"
+unset
+declare -- B="old"'
+    if [ "$OUT" = "$EXPECTED" ]; then
+        pass_test "export -n behind a prefix ($mode)"
+    else
+        fail_test "export -n behind a prefix ($mode, got '$OUT')"
+    fi
+done
+
+# A declaration without -n changes the target of a nameref.
+for mode in cjsh bash; do
+    OUT=$("$CJSH_PATH" --no-config --dialect "$mode" -c '
+declare -n V=W
+f() { declare -gi V=2+3; declare -gx V; }; f; declare -p V W; unset W
+for flag in i x l u r; do
+    (f() { declare "-g$flag" V; }; f; declare -p V W)
+    (f() { declare "-g$flag" V=Ab; }; f; declare -p V W)
+    (f() { declare "-g$flag" W=Ab; }; f; declare -p W)
+done
+declare -ixl V=4; declare -p V W; declare +i +x V; f() { declare -g +l V; }; f; declare -p V W; unset W
+f() { declare -gi V=(1+1 2+2); }; f; declare -p V W; unset W
+f() { local -n R=L; declare -i R=2+3; declare -p R L; }; f; echo "${L-unset}"
+f() { local V=own; declare -i V=1+1; declare -p V; }; f; declare -p V
+declare -n E="a[1]"; a=(1 2); f() { declare -gi E=3+4; }; f; declare -p E a
+readonly W=ro; declare -i V 2>/dev/null; echo "$?"; declare -p W
+' 2>&1)
+    EXPECTED='declare -n V="W"
+declare -ix W="5"
+declare -n V="W"
+declare -i W
+declare -n V="W"
+declare -i W="0"
+declare -i W="0"
+declare -n V="W"
+declare -x W
+declare -n V="W"
+declare -x W="Ab"
+declare -x W="Ab"
+declare -n V="W"
+declare -l W
+declare -n V="W"
+declare -l W="ab"
+declare -l W="ab"
+declare -n V="W"
+declare -u W
+declare -n V="W"
+declare -u W="AB"
+declare -u W="AB"
+declare -n V="W"
+declare -r W
+declare -n V="W"
+declare -r W="Ab"
+declare -r W="Ab"
+declare -n V="W"
+declare -ixl W="4"
+declare -n V="W"
+declare -- W="4"
+declare -n V="W"
+declare -ai W=([0]="2" [1]="4")
+declare -n R="L"
+declare -i L="5"
+unset
+declare -i V="2"
+declare -n V="W"
+declare -n E="a[1]"
+declare -ai a=([0]="1" [1]="7")
+1
+declare -r W="ro"'
+    if [ "$OUT" = "$EXPECTED" ]; then
+        pass_test "the attributes of a nameref target ($mode)"
+    else
+        fail_test "the attributes of a nameref target ($mode, got '$OUT')"
+    fi
+done
+
 echo ""
 echo "Local Variable Scoping Tests Summary:"
 echo "Passed: $TESTS_PASSED"
