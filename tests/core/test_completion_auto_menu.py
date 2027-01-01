@@ -30,6 +30,7 @@
 
 from __future__ import annotations
 
+import contextlib
 import fcntl
 import os
 from pathlib import Path
@@ -41,6 +42,7 @@ import sys
 import tempfile
 import termios
 
+from pty_support import open_fifo_writer
 from test_idle_hook_interactive import IdleHookSession, normalize_terminal_output
 
 
@@ -139,6 +141,123 @@ def check_status_below_menu(binary: str, home: Path, commands: Path) -> None:
             raise AssertionError(f"expected room for the input and one status row: {redraw!r}")
     finally:
         session.close()
+
+
+def open_loading_menu(binary: str, home: Path, commands: Path, files: Path,
+                      man: Path) -> IdleHookSession | None:
+    """Return a session whose menu had candidates and now waits, or None if it did not wait."""
+    session = IdleHookSession(
+        binary, str(home), editor_args=["--no-syntax-highlighting", "--no-history"],
+        terminal_size=(24, 120),
+    )
+    try:
+        session.wait_for_prompt(0)
+        session.run_command(
+            (
+                f"export PATH={shlex.quote(str(commands))} "
+                f"CJSH_MAN_PATH={shlex.quote(str(man))}; cd {shlex.quote(str(files))}; "
+                "PS1='cjsh> '; unset RPS1 RPROMPT PS1_FINAL RPS1_FINAL; "
+                "cjshopt status-line off; cjshopt status-hints off; "
+                "cjshopt completion-learning on"
+            ).encode()
+        )
+        start = len(session.output)
+        session.write(b"automenu-tool1 \t")
+        session.wait_for(b"esc:cancel", start)
+        while not (home / "reader-started").exists():
+            session.pump(0.01)
+        start = len(session.output)
+        session.write(b"-")
+        session.wait_for_normalized(b"cjsh> automenu-tool1 -", start)
+        if b"Loading completion options..." in session.output[start:]:
+            return session
+    except BaseException:
+        session.close()
+        raise
+    session.close()
+    return None
+
+
+def check_loading_menu_keys(binary: str, root: Path, commands: Path) -> None:
+    """Hold the manual page reader, and use the menu before the candidates arrive."""
+    files = root / "files"
+    files.mkdir()
+    for name in ("aa", "ab"):
+        (files / name).touch()
+    line = "automenu-tool1 -"
+    cases = (
+        # The name, the keys to press in the loading state, and the line that the menu keeps.
+        ("no selection key", b"", line),
+        ("Tab", b"\t", line),
+        ("Shift+Tab", b"\x1b[Z", line),
+        ("Down", b"\x1b[B", line),
+        ("Up", b"\x1b[A", line),
+        ("Page Down", b"\x1b[6~", line),
+        ("Page Up", b"\x1b[5~", line),
+        ("Shift+Down", b"\x1b[1;2B", line),
+        ("Shift+Up", b"\x1b[1;2A", line),
+        ("wheel down", b"\x1b[<65;5;3M", line),
+        ("wheel up", b"\x1b[<64;5;3M", line),
+        ("digit", b"1", line + "1"),
+        ("arrival", b"\t\x1b[B\x1b[6~", "automenu-tool1 --second"),
+    )
+    for index, (name, keys, expected) in enumerate(cases):
+        for attempt in range(5):
+            # A new home has no cached documentation, so each attempt starts a reader.
+            home = root / f"loading-home{index}-{attempt}"
+            home.mkdir()
+            gate = home / "gate"
+            os.mkfifo(gate)
+            man = home / "held-man"
+            # The editor does not wait again until the previous reader ends. Let the main process
+            # end immediately, and let its child keep the pipe open.
+            executable(
+                man,
+                "#!/bin/sh\n"
+                f"{{ read -r line < {shlex.quote(str(gate))}\n"
+                "printf 'NAME\\n    automenu-tool1 - fixture command\\n"
+                "OPTIONS\\n    --first    First option\\n    --second    Second option\\n'\n"
+                "} &\n"
+                f": > {shlex.quote(str(home / 'reader-started'))}\n",
+            )
+            session = None
+            writer = None
+            try:
+                session = open_loading_menu(binary, home, commands, files, man)
+                if session is None:
+                    continue
+                result = home / "result"
+                start = len(session.output)
+                if name == "arrival":
+                    session.write(keys)
+                    # Each reader takes one line.
+                    writer = open_fifo_writer(gate)
+                    os.write(writer, b"\n" * 8)
+                    session.wait_for(b"esc:cancel", start)
+                    session.write(b"\x1b[B\r")
+                else:
+                    session.write(keys + b"\r")
+                # Print the line that the editor kept. The menu must not submit it.
+                start = len(session.output)
+                session.write(b"\x01echo \x05 > " + shlex.quote(str(result)).encode() + b"\r")
+                session.wait_for_prompt(start, command_completed=True)
+                kept = result.read_text().strip() if result.exists() else None
+                if kept != expected:
+                    raise AssertionError(f"the editor kept the line {kept!r}")
+                break
+            except AssertionError as error:
+                raise AssertionError(f"loading menu, {name}: {error}") from error
+            finally:
+                if session is not None:
+                    session.close()
+                if writer is None:
+                    with contextlib.suppress(AssertionError):
+                        writer = open_fifo_writer(gate, 1.0)
+                        os.write(writer, b"\n" * 8)
+                if writer is not None:
+                    os.close(writer)
+        else:
+            raise AssertionError(f"loading menu, {name}: the menu did not wait for candidates")
 
 
 def main(binary: str) -> None:
@@ -338,7 +457,8 @@ def main(binary: str) -> None:
         finally:
             session.close()
         check_status_below_menu(os.path.abspath(binary), home, commands)
-    print("All 19 automatic completion menu integration tests passed")
+        check_loading_menu_keys(os.path.abspath(binary), root, commands)
+    print("All 32 automatic completion menu integration tests passed")
 
 
 if __name__ == "__main__":
