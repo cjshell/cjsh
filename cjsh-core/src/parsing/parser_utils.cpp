@@ -73,956 +73,950 @@ int case_brace_change(std::string_view word) {
     return std::count(word.begin(), word.end(), '{') > std::count(word.begin(), word.end(), '}')
                ? 1
                : 0;
+}
 
-    std::string decode_dollar_quotes(std::string_view text) {
-        const size_t body = text.find('\'') + 1;
-        return decode_ansi_c_escapes(text.substr(body, text.size() - body - 1), true);
-    }
+std::string decode_dollar_quotes(std::string_view text) {
+    const size_t body = text.find('\'') + 1;
+    return decode_ansi_c_escapes(text.substr(body, text.size() - body - 1), true);
+}
 
-    std::string decode_ansi_c_escapes(std::string_view text, bool dollar_quote) {
-        std::string value;
-        for (size_t i = 0; i < text.size(); ++i) {
-            char c = text[i];
-            if (c == '\\' && i + 1 < text.size()) {
-                c = text[++i];
-                switch (c) {
-                    case 'a':
-                        c = '\a';
+std::string decode_ansi_c_escapes(std::string_view text, bool dollar_quote) {
+    std::string value;
+    for (size_t i = 0; i < text.size(); ++i) {
+        char c = text[i];
+        if (c == '\\' && i + 1 < text.size()) {
+            c = text[++i];
+            switch (c) {
+                case 'a':
+                    c = '\a';
+                    break;
+                case 'b':
+                    c = '\b';
+                    break;
+                case 'e':
+                case 'E':
+                    c = '\x1b';
+                    break;
+                case 'f':
+                    c = '\f';
+                    break;
+                case 'n':
+                    c = '\n';
+                    break;
+                case 'r':
+                    c = '\r';
+                    break;
+                case 't':
+                    c = '\t';
+                    break;
+                case 'v':
+                    c = '\v';
+                    break;
+                case '\\':
+                case '\'':
+                case '"':
+                case '?':
+                    break;
+                case 'c':
+                    if (i + 1 == text.size()) {
+                        value += '\\';
                         break;
-                    case 'b':
-                        c = '\b';
+                    }
+                    c = text[++i];
+                    if (dollar_quote && c == '\\' && i + 1 < text.size() && text[i + 1] == '\\') {
+                        ++i;
+                    }
+                    if (c == '?') {
+                        c = '\x7f';
+                    } else {
+                        c = static_cast<char>(static_cast<unsigned char>(c) & 0x1fU);
+                    }
+                    break;
+                case 'u':
+                case 'U': {
+                    // POSIX.1-2024: \u takes up to 4 and \U up to 8 hex digits, as UTF-8.
+                    unsigned long code_point = 0;
+                    int digits = 0;
+                    while (i + 1 < text.size() && digits < (c == 'u' ? 4 : 8) &&
+                           is_hex_digit(text[i + 1])) {
+                        code_point =
+                            code_point * 16 + static_cast<unsigned>(from_hex_digit(text[++i]));
+                        ++digits;
+                    }
+                    if (digits == 0) {
+                        value += '\\';
                         break;
-                    case 'e':
-                    case 'E':
-                        c = '\x1b';
-                        break;
-                    case 'f':
-                        c = '\f';
-                        break;
-                    case 'n':
-                        c = '\n';
-                        break;
-                    case 'r':
-                        c = '\r';
-                        break;
-                    case 't':
-                        c = '\t';
-                        break;
-                    case 'v':
-                        c = '\v';
-                        break;
-                    case '\\':
-                    case '\'':
-                    case '"':
-                    case '?':
-                        break;
-                    case 'c':
-                        if (i + 1 == text.size()) {
-                            value += '\\';
-                            break;
-                        }
-                        c = text[++i];
-                        if (dollar_quote && c == '\\' && i + 1 < text.size() &&
-                            text[i + 1] == '\\') {
+                    }
+                    append_utf8(value, static_cast<std::uint32_t>(code_point));
+                    continue;
+                }
+                default:
+                    if ((c >= '0' && c <= '7') || c == 'x') {
+                        const bool hex = c == 'x';
+                        unsigned value_byte = hex ? 0 : static_cast<unsigned>(c - '0');
+                        int digits = hex ? 0 : 1;
+                        while (i + 1 < text.size() && digits < (hex ? 2 : 3)) {
+                            const char next = text[i + 1];
+                            if (hex ? !is_hex_digit(next) : (next < '0' || next > '7')) {
+                                break;
+                            }
+                            value_byte = value_byte * (hex ? 16 : 8) +
+                                         (hex ? from_hex_digit(next) : next - '0');
                             ++i;
-                        }
-                        if (c == '?') {
-                            c = '\x7f';
-                        } else {
-                            c = static_cast<char>(static_cast<unsigned char>(c) & 0x1fU);
-                        }
-                        break;
-                    case 'u':
-                    case 'U': {
-                        // POSIX.1-2024: \u takes up to 4 and \U up to 8 hex digits, as UTF-8.
-                        unsigned long code_point = 0;
-                        int digits = 0;
-                        while (i + 1 < text.size() && digits < (c == 'u' ? 4 : 8) &&
-                               is_hex_digit(text[i + 1])) {
-                            code_point =
-                                code_point * 16 + static_cast<unsigned>(from_hex_digit(text[++i]));
                             ++digits;
                         }
-                        if (digits == 0) {
-                            value += '\\';
-                            break;
-                        }
-                        append_utf8(value, static_cast<std::uint32_t>(code_point));
-                        continue;
-                    }
-                    default:
-                        if ((c >= '0' && c <= '7') || c == 'x') {
-                            const bool hex = c == 'x';
-                            unsigned value_byte = hex ? 0 : static_cast<unsigned>(c - '0');
-                            int digits = hex ? 0 : 1;
-                            while (i + 1 < text.size() && digits < (hex ? 2 : 3)) {
-                                const char next = text[i + 1];
-                                if (hex ? !is_hex_digit(next) : (next < '0' || next > '7')) {
-                                    break;
-                                }
-                                value_byte = value_byte * (hex ? 16 : 8) +
-                                             (hex ? from_hex_digit(next) : next - '0');
-                                ++i;
-                                ++digits;
-                            }
-                            if (digits != 0) {
-                                c = static_cast<char>(value_byte);
-                            } else {
-                                value += '\\';
-                            }
+                        if (digits != 0) {
+                            c = static_cast<char>(value_byte);
                         } else {
                             value += '\\';
                         }
-                }
+                    } else {
+                        value += '\\';
+                    }
             }
-            value += c;
         }
-        if (!config::dialect_policy().variables.typeset_attributes) {
-            value.resize(std::min(value.find('\0'), value.size()));
-        }
-        return value;
+        value += c;
     }
+    if (!config::dialect_policy().variables.typeset_attributes) {
+        value.resize(std::min(value.find('\0'), value.size()));
+    }
+    return value;
+}
 
-    size_t posix_parameter_name_end(std::string_view expression) {
-        if (expression.empty()) {
-            return std::string_view::npos;
+size_t posix_parameter_name_end(std::string_view expression) {
+    if (expression.empty()) {
+        return std::string_view::npos;
+    }
+    auto is_posix_operator_at = [&](size_t pos) {
+        return pos < expression.size() &&
+               (std::string_view("-=+?#%").find(expression[pos]) != std::string_view::npos ||
+                (expression[pos] == ':' && pos + 1 < expression.size() &&
+                 std::string_view("-=+?").find(expression[pos + 1]) != std::string_view::npos));
+    };
+    if (expression[0] == '#') {
+        if (expression.size() == 1) {
+            return 1;
         }
-        auto is_posix_operator_at = [&](size_t pos) {
-            return pos < expression.size() &&
-                   (std::string_view("-=+?#%").find(expression[pos]) != std::string_view::npos ||
-                    (expression[pos] == ':' && pos + 1 < expression.size() &&
-                     std::string_view("-=+?").find(expression[pos + 1]) != std::string_view::npos));
-        };
-        if (expression[0] == '#') {
-            if (expression.size() == 1) {
-                return 1;
-            }
-            const std::string_view tail = expression.substr(1);
-            const bool tail_is_digits = std::all_of(
-                tail.begin(), tail.end(), [](unsigned char ch) { return std::isdigit(ch) != 0; });
-            const bool tail_is_special = tail.size() == 1 && std::string_view("@*#?$!-").find(
-                                                                 tail[0]) != std::string_view::npos;
-            if (tail_is_digits || is_valid_identifier(tail) || tail_is_special) {
-                return expression.size();
-            }
-            if (is_posix_operator_at(1)) {
-                return 1;
-            }
-            return std::string_view::npos;
+        const std::string_view tail = expression.substr(1);
+        const bool tail_is_digits = std::all_of(
+            tail.begin(), tail.end(), [](unsigned char ch) { return std::isdigit(ch) != 0; });
+        const bool tail_is_special =
+            tail.size() == 1 && std::string_view("@*#?$!-").find(tail[0]) != std::string_view::npos;
+        if (tail_is_digits || is_valid_identifier(tail) || tail_is_special) {
+            return expression.size();
         }
-        size_t end = 0;
-        if (std::isdigit(static_cast<unsigned char>(expression[end]))) {
-            while (end < expression.size() &&
-                   std::isdigit(static_cast<unsigned char>(expression[end]))) {
-                ++end;
-            }
-        } else if (is_valid_identifier_start(expression[end])) {
-            while (end < expression.size() && is_valid_identifier_char(expression[end])) {
-                ++end;
-            }
-        } else if (std::string_view("@*#?$!-").find(expression[end]) != std::string_view::npos) {
-            ++end;
-        }
-        if (end == 0) {
-            return std::string_view::npos;
-        }
-        if (end == expression.size()) {
-            return end;
-        }
-        if (is_posix_operator_at(end)) {
-            return end;
+        if (is_posix_operator_at(1)) {
+            return 1;
         }
         return std::string_view::npos;
     }
+    size_t end = 0;
+    if (std::isdigit(static_cast<unsigned char>(expression[end]))) {
+        while (end < expression.size() &&
+               std::isdigit(static_cast<unsigned char>(expression[end]))) {
+            ++end;
+        }
+    } else if (is_valid_identifier_start(expression[end])) {
+        while (end < expression.size() && is_valid_identifier_char(expression[end])) {
+            ++end;
+        }
+    } else if (std::string_view("@*#?$!-").find(expression[end]) != std::string_view::npos) {
+        ++end;
+    }
+    if (end == 0) {
+        return std::string_view::npos;
+    }
+    if (end == expression.size()) {
+        return end;
+    }
+    if (is_posix_operator_at(end)) {
+        return end;
+    }
+    return std::string_view::npos;
+}
 
-    bool is_hex_digit(char c) {
-        return std::isxdigit(static_cast<unsigned char>(c)) != 0;
+bool is_hex_digit(char c) {
+    return std::isxdigit(static_cast<unsigned char>(c)) != 0;
+}
+
+int from_hex_digit(char c) {
+    if (c >= '0' && c <= '9') {
+        return c - '0';
+    }
+    if (c >= 'a' && c <= 'f') {
+        return c - 'a' + 10;
+    }
+    if (c >= 'A' && c <= 'F') {
+        return c - 'A' + 10;
+    }
+    return -1;
+}
+
+namespace {
+
+size_t find_token_end_with_quotes(const std::string& text, size_t start, size_t end,
+                                  const std::string& delimiter_chars) {
+    if (start >= end || start >= text.size()) {
+        return start;
     }
 
-    int from_hex_digit(char c) {
-        if (c >= '0' && c <= '9') {
-            return c - '0';
+    utils::QuoteState quote_state;
+    size_t i = start;
+    while (i < end) {
+        char ch = text[i];
+        if (ch == '\\' && !quote_state.in_single_quote && i + 1 < end) {
+            i += 2;
+            continue;
         }
-        if (c >= 'a' && c <= 'f') {
-            return c - 'a' + 10;
+        (void)quote_state.consume_forward(ch);
+        if ((!quote_state.inside_quotes()) &&
+            (std::isspace(static_cast<unsigned char>(ch)) != 0 ||
+             (!delimiter_chars.empty() && delimiter_chars.find(ch) != std::string::npos))) {
+            break;
         }
-        if (c >= 'A' && c <= 'F') {
-            return c - 'A' + 10;
-        }
-        return -1;
+
+        ++i;
     }
 
-    namespace {
+    return i;
+}
 
-    size_t find_token_end_with_quotes(const std::string& text, size_t start, size_t end,
-                                      const std::string& delimiter_chars) {
-        if (start >= end || start >= text.size()) {
-            return start;
-        }
+}  // namespace
 
-        utils::QuoteState quote_state;
-        size_t i = start;
-        while (i < end) {
-            char ch = text[i];
-            if (ch == '\\' && !quote_state.in_single_quote && i + 1 < end) {
-                i += 2;
-                continue;
-            }
-            (void)quote_state.consume_forward(ch);
-            if ((!quote_state.inside_quotes()) &&
-                (std::isspace(static_cast<unsigned char>(ch)) != 0 ||
-                 (!delimiter_chars.empty() && delimiter_chars.find(ch) != std::string::npos))) {
-                break;
-            }
-
-            ++i;
-        }
-
-        return i;
-    }
-
-    }  // namespace
-
-    bool is_char_escaped(const std::string& str, size_t pos) {
-        if (pos == 0) {
-            return false;
-        }
-        size_t backslash_count = 0;
-        size_t i = pos - 1;
-        while (true) {
-            if (str[i] == '\\') {
-                ++backslash_count;
-                if (i == 0) {
-                    break;
-                }
-                --i;
-            } else {
-                break;
-            }
-        }
-        return (backslash_count % 2) == 1;
-    }
-
-    namespace {
-
-    size_t find_inline_comment_start(const std::string& s, size_t start, size_t end) {
-        if (start >= s.size()) {
-            return std::string::npos;
-        }
-        end = std::min(end, s.size());
-
-        bool in_quotes = false;
-        bool in_brace_expansion = false;
-        char quote = '\0';
-
-        for (size_t i = start; i < end; ++i) {
-            char c = s[i];
-
-            if (!in_quotes && c == '$' && i + 1 < end && s[i + 1] == '{') {
-                in_brace_expansion = true;
-            } else if (in_brace_expansion && c == '}') {
-                in_brace_expansion = false;
-            }
-
-            if (!in_quotes && !in_brace_expansion && c == '$' && i + 1 < end) {
-                char next = s[i + 1];
-                if (next == '#' || next == '?' || next == '$' || next == '*' || next == '@' ||
-                    next == '!' || (std::isdigit(static_cast<unsigned char>(next)) != 0)) {
-                    ++i;
-                    continue;
-                }
-            }
-
-            if (c == '"' || c == '\'') {
-                if (!is_char_escaped(s, i)) {
-                    if (!in_quotes) {
-                        in_quotes = true;
-                        quote = c;
-                    } else if (quote == c) {
-                        in_quotes = false;
-                        quote = '\0';
-                    }
-                }
-            } else if (!in_quotes && !in_brace_expansion && c == '#' && !is_char_escaped(s, i) &&
-                       (i == start ||
-                        (!is_char_escaped(s, i - 1) &&
-                         (std::isspace(static_cast<unsigned char>(s[i - 1])) ||
-                          std::string_view(";&|()<>").find(s[i - 1]) != std::string_view::npos)))) {
-                return i;
-            }
-        }
-        return std::string::npos;
-    }
-
-    }  // namespace
-
-    std::string strip_inline_comment(const std::string& s) {
-        if (s.find('#') == std::string::npos) {
-            return s;
-        }
-        std::string result = s;
-        size_t comment_start = find_inline_comment_start(result, 0, std::string::npos);
-        while (comment_start != std::string::npos) {
-            const size_t newline = result.find('\n', comment_start);
-            if (newline == std::string::npos) {
-                result.erase(comment_start);
-                break;
-            }
-            // Keep offsets and later lines intact when the input contains a whole group.
-            result.replace(comment_start, newline - comment_start, newline - comment_start, ' ');
-            comment_start = find_inline_comment_start(result, newline + 1, std::string::npos);
-        }
-        return result;
-    }
-
-    bool parser_starts_with_keyword_token(std::string_view text, std::string_view keyword,
-                                          bool allow_open_paren_boundary) {
-        if (text == keyword) {
-            return true;
-        }
-        if (text.size() <= keyword.size()) {
-            return false;
-        }
-        if (text.compare(0, keyword.size(), keyword) != 0) {
-            return false;
-        }
-
-        char next = text[keyword.size()];
-        return (std::isspace(static_cast<unsigned char>(next)) != 0) ||
-               (allow_open_paren_boundary && next == '(');
-    }
-
-    namespace {
-
-    bool parser_is_word_boundary(const std::string& text, size_t start, size_t length) {
-        auto is_boundary_char = [](char c) {
-            return (std::isspace(static_cast<unsigned char>(c)) != 0) || c == ';' || c == '&' ||
-                   c == '|' || c == '(' || c == ')' || c == '{' || c == '}';
-        };
-
-        if (start > text.size()) {
-            return false;
-        }
-
-        size_t end = start + length;
-        bool start_ok = (start == 0) || is_boundary_char(text[start - 1]);
-        bool end_ok = (end >= text.size()) || is_boundary_char(text[end]);
-        return start_ok && end_ok;
-    }
-
-    }  // namespace
-
-    bool parser_is_command_group_brace(const std::string& text, size_t position) {
-        if (position >= text.size() || (text[position] != '{' && text[position] != '}')) {
-            return false;
-        }
-
-        auto is_token_boundary = [](char c) {
-            return (std::isspace(static_cast<unsigned char>(c)) != 0) || c == ';' || c == '&' ||
-                   c == '|' || c == '(' || c == ')';
-        };
-
-        if ((position > 0 && !is_token_boundary(text[position - 1])) ||
-            (position + 1 < text.size() && !is_token_boundary(text[position + 1]))) {
-            return false;
-        }
-
-        size_t previous = position;
-        bool follows_newline = false;
-        while (previous > 0 && std::isspace(static_cast<unsigned char>(text[previous - 1])) != 0) {
-            follows_newline = follows_newline || text[previous - 1] == '\n';
-            --previous;
-        }
-
-        if (previous == 0 || follows_newline) {
-            return true;
-        }
-
-        char previous_char = text[previous - 1];
-        if (previous_char == ';' || previous_char == '&' || previous_char == '|' ||
-            previous_char == '(' || previous_char == ')' || previous_char == '{') {
-            return true;
-        }
-
-        size_t word_start = previous;
-        while (word_start > 0 &&
-               std::isalpha(static_cast<unsigned char>(text[word_start - 1])) != 0) {
-            --word_start;
-        }
-        std::string_view previous_word(text.data() + word_start, previous - word_start);
-        return previous_word == "if" || previous_word == "then" || previous_word == "elif" ||
-               previous_word == "else" || previous_word == "do" || previous_word == "while" ||
-               previous_word == "until" || previous_word == "time" || previous_char == '!';
-    }
-
-    size_t parser_find_keyword_token(const std::string& text, const std::string& keyword,
-                                     size_t search_from) {
-        if (keyword.empty() || search_from >= text.size()) {
-            return std::string::npos;
-        }
-
-        std::string stripped_storage;
-        const std::string& source = text.find('#') == std::string::npos
-                                        ? text
-                                        : (stripped_storage = strip_inline_comment(text));
-        utils::QuoteState state;
-        bool command_start = true;
-        for (size_t i = 0; i < source.size(); ++i) {
-            const char c = source[i];
-            if (state.consume_forward(c) == utils::QuoteAdvanceResult::Continue ||
-                state.inside_quotes()) {
-                command_start = false;
-                continue;
-            }
-            if (c == '$' && i + 1 < source.size() &&
-                (source[i + 1] == '(' || source[i + 1] == '{')) {
-                const size_t end = source[i + 1] == '(' ? find_matching_paren(source, i + 1)
-                                                        : find_matching_brace(source, i + 1);
-                if (end != std::string::npos) {
-                    i = end;
-                }
-                command_start = false;
-                continue;
-            }
-            if (c == '\n' || c == ';' || c == '&' || c == '|' || c == '(' || c == ')' || c == '{' ||
-                c == '}') {
-                command_start = true;
-                continue;
-            }
-            if (std::isspace(static_cast<unsigned char>(c)) != 0) {
-                continue;
-            }
-            if (command_start && i >= search_from &&
-                source.compare(i, keyword.size(), keyword) == 0 &&
-                parser_is_word_boundary(source, i, keyword.size())) {
-                return i;
-            }
-            size_t end = i;
-            while (end < source.size() &&
-                   (std::isalnum(static_cast<unsigned char>(source[end])) != 0 ||
-                    source[end] == '_')) {
-                ++end;
-            }
-            if (end > i) {
-                const std::string_view word(source.data() + i, end - i);
-                command_start =
-                    command_start && parser_is_word_boundary(source, i, end - i) &&
-                    (word == "if" || word == "then" || word == "elif" || word == "else" ||
-                     word == "while" || word == "until" || word == "do");
-                i = end - 1;
-            } else {
-                command_start = false;
-            }
-        }
-
-        return std::string::npos;
-    }
-
-    size_t parser_find_inline_do_position(const std::string& text, size_t search_from) {
-        size_t pos = parser_find_keyword_token(text, "do", search_from);
-        while (pos != std::string::npos) {
-            size_t prev = pos;
-            while (prev > 0 && (std::isspace(static_cast<unsigned char>(text[prev - 1])) != 0)) {
-                --prev;
-            }
-            if (prev > 0 && text[prev - 1] == ';') {
-                return pos;
-            }
-            pos = parser_find_keyword_token(text, "do", pos + 2);
-        }
-        return std::string::npos;
-    }
-
-    size_t parser_find_block_end(const std::string& text, const std::vector<std::string>& openers,
-                                 const std::string& closer, int& depth) {
-        size_t search_from = 0;
-        while (search_from < text.size()) {
-            size_t next = parser_find_keyword_token(text, closer, search_from);
-            bool closing = true;
-            size_t length = closer.size();
-            for (const auto& opener : openers) {
-                const size_t pos = parser_find_keyword_token(text, opener, search_from);
-                if (pos < next) {
-                    next = pos;
-                    closing = false;
-                    length = opener.size();
-                }
-            }
-            if (next == std::string::npos) {
-                break;
-            }
-            depth += closing ? -1 : 1;
-            if (depth == 0) {
-                return next;
-            }
-            search_from = next + length;
-        }
-        return std::string::npos;
-    }
-
-    bool parser_find_matching_parameter_expansion_end(std::string_view text, size_t opening,
-                                                      size_t& end_out) {
-        if (opening >= text.size() || text[opening] != '{') {
-            return false;
-        }
-        struct Frame {
-            int depth = 1;
-            char quote = '\0';
-        };
-        std::vector<Frame> frames;
-        frames.push_back({});
-        for (size_t i = opening + 1; i < text.size(); ++i) {
-            Frame& frame = frames.back();
-            const char ch = text[i];
-            if (ch == '\\' && frame.quote != '\'') {
-                ++i;
-                continue;
-            }
-            if (frame.quote != '\'' && ch == '$' && i + 1 < text.size() && text[i + 1] == '{') {
-                frames.push_back({});
-                ++i;
-                continue;
-            }
-            if ((ch == '\'' || ch == '"') && (frame.quote == '\0' || frame.quote == ch)) {
-                frame.quote = frame.quote == '\0' ? ch : '\0';
-                continue;
-            }
-            if (frame.quote != '\0') {
-                continue;
-            }
-            if (ch == '{') {
-                ++frame.depth;
-            }
-            if (ch == '}' && --frame.depth == 0) {
-                frames.pop_back();
-                if (frames.empty()) {
-                    end_out = i;
-                    return true;
-                }
-            }
-        }
+bool is_char_escaped(const std::string& str, size_t pos) {
+    if (pos == 0) {
         return false;
     }
-
-    bool parser_find_balanced_double_parens(std::string_view text, size_t open_pos,
-                                            size_t& content_start_out, size_t& content_end_out,
-                                            size_t& after_close_out) {
-        if (open_pos + 1 >= text.size() || text.compare(open_pos, 2, "((") != 0) {
-            return false;
-        }
-
-        int depth = 1;
-        bool in_single = false;
-        bool in_double = false;
-        bool escaped = false;
-
-        for (size_t i = open_pos + 2; i < text.size();) {
-            char ch = text[i];
-
-            if (escaped) {
-                escaped = false;
-                ++i;
-                continue;
+    size_t backslash_count = 0;
+    size_t i = pos - 1;
+    while (true) {
+        if (str[i] == '\\') {
+            ++backslash_count;
+            if (i == 0) {
+                break;
             }
-
-            if (ch == '\\' && !in_single) {
-                escaped = true;
-                ++i;
-                continue;
-            }
-
-            if (!in_double && ch == '\'') {
-                in_single = !in_single;
-                ++i;
-                continue;
-            }
-
-            if (!in_single && ch == '"') {
-                in_double = !in_double;
-                ++i;
-                continue;
-            }
-
-            if (in_single || in_double) {
-                ++i;
-                continue;
-            }
-
-            if (i + 1 < text.size() && text.compare(i, 2, "((") == 0) {
-                ++depth;
-                i += 2;
-                continue;
-            }
-
-            if (i + 1 < text.size() && text.compare(i, 2, "))") == 0) {
-                --depth;
-                if (depth == 0) {
-                    content_start_out = open_pos + 2;
-                    content_end_out = i;
-                    after_close_out = i + 2;
-                    return true;
-                }
-                i += 2;
-                continue;
-            }
-
-            ++i;
-        }
-
-        return false;
-    }
-
-    std::string trim_whitespace(const std::string& s) {
-        return string_utils::trim_ascii_whitespace_copy(s);
-    }
-
-    NamedLoopHeader parse_named_loop_header(std::string header, std::string_view keyword,
-                                            bool posix_mode) {
-        NamedLoopHeader result;
-        header = trim_whitespace(header);
-        if (!header.empty() && header.back() == ';' &&
-            !is_char_escaped(header, header.size() - 1)) {
-            header.pop_back();
-            header = trim_whitespace(header);
-        }
-
-        size_t pos = keyword.size();
-        auto next_word = [&] {
-            while (pos < header.size() && std::isspace(static_cast<unsigned char>(header[pos]))) {
-                ++pos;
-            }
-            const size_t start = pos;
-            pos = find_token_end_with_quotes(header, pos, header.size(), ";&|<>()");
-            if (pos == start && pos < header.size()) {
-                ++pos;
-            }
-            return header.substr(start, pos - start);
-        };
-
-        result.variable = next_word();
-        if (result.variable.empty()) {
-            result.error = "expected a loop variable after '" + std::string(keyword) + "'";
-            return result;
-        }
-        if (!is_valid_identifier(result.variable)) {
-            result.error = "invalid loop variable '" + result.variable + "'";
-            return result;
-        }
-        if (!posix_mode && result.variable == "in") {
-            result.error = "unexpected 'in' where a loop variable was expected after '" +
-                           std::string(keyword) + "'; use a variable name such as 'i'";
-            return result;
-        }
-
-        const std::string token = next_word();
-        if (token.empty()) {
-            return result;
-        }
-        if (token != "in") {
-            result.error = "unexpected token '" + token + "' after loop variable '" +
-                           result.variable + "'; expected 'in' or the end of the loop header";
-            return result;
-        }
-
-        result.has_in = true;
-        result.words = trim_whitespace(header.substr(pos));
-        return result;
-    }
-
-    bool parse_assignment(const std::string& arg, std::string& name, std::string& value) {
-        return split_on_first_equals(arg, name, value, true);
-    }
-
-    bool parse_env_assignment(const std::string& arg, std::string& name, std::string& value) {
-        std::string parsed_name;
-        std::string parsed_value;
-        if (!parse_assignment(arg, parsed_name, parsed_value)) {
-            return false;
-        }
-
-        parsed_name = trim_whitespace(parsed_name);
-        if (!is_valid_identifier(parsed_name) &&
-            !(config::dialect_policy().variables.typeset_attributes && parsed_name == "0")) {
-            return false;
-        }
-
-        name = std::move(parsed_name);
-        value = std::move(parsed_value);
-        return true;
-    }
-
-    AssignmentOperand parse_assignment_operand(const std::string& arg, const std::string& builtin) {
-        AssignmentOperand operand;
-        std::string parsed_name;
-        std::string parsed_value;
-        // The subscript of name[subscript]=value can contain an equals sign.
-        size_t name_end = 0;
-        if (const size_t open = arg.find('['); open != std::string::npos && open < arg.find('=')) {
-            size_t depth = 0;
-            for (size_t i = open; i < arg.size(); ++i) {
-                depth += arg[i] == '[' ? 1 : 0;
-                if (arg[i] == ']' && --depth == 0) {
-                    name_end = i;
-                    break;
-                }
-            }
-        }
-        if (parse_assignment(arg.substr(name_end), parsed_name, parsed_value)) {
-            operand.name = arg.substr(0, name_end) + parsed_name;
-            operand.value = std::move(parsed_value);
-            operand.has_assignment = true;
+            --i;
         } else {
-            operand.name = arg;
+            break;
+        }
+    }
+    return (backslash_count % 2) == 1;
+}
+
+namespace {
+
+size_t find_inline_comment_start(const std::string& s, size_t start, size_t end) {
+    if (start >= s.size()) {
+        return std::string::npos;
+    }
+    end = std::min(end, s.size());
+
+    bool in_quotes = false;
+    bool in_brace_expansion = false;
+    char quote = '\0';
+
+    for (size_t i = start; i < end; ++i) {
+        char c = s[i];
+
+        if (!in_quotes && c == '$' && i + 1 < end && s[i + 1] == '{') {
+            in_brace_expansion = true;
+        } else if (in_brace_expansion && c == '}') {
+            in_brace_expansion = false;
         }
 
-        if (config::dialect_policy().variables.typeset_attributes &&
-            (!is_valid_identifier(assignment_target_base_name(operand.name)) ||
-             operand.name.back() == '+')) {
-            throw InterpreterError(builtin + ": invalid declaration name: " + operand.name,
-                                   InterpreterError::Kind::InputAbort);
+        if (!in_quotes && !in_brace_expansion && c == '$' && i + 1 < end) {
+            char next = s[i + 1];
+            if (next == '#' || next == '?' || next == '$' || next == '*' || next == '@' ||
+                next == '!' || (std::isdigit(static_cast<unsigned char>(next)) != 0)) {
+                ++i;
+                continue;
+            }
         }
-        return operand;
+
+        if (c == '"' || c == '\'') {
+            if (!is_char_escaped(s, i)) {
+                if (!in_quotes) {
+                    in_quotes = true;
+                    quote = c;
+                } else if (quote == c) {
+                    in_quotes = false;
+                    quote = '\0';
+                }
+            }
+        } else if (!in_quotes && !in_brace_expansion && c == '#' && !is_char_escaped(s, i) &&
+                   (i == start ||
+                    (!is_char_escaped(s, i - 1) &&
+                     (std::isspace(static_cast<unsigned char>(s[i - 1])) ||
+                      std::string_view(";&|()<>").find(s[i - 1]) != std::string_view::npos)))) {
+            return i;
+        }
+    }
+    return std::string::npos;
+}
+
+}  // namespace
+
+std::string strip_inline_comment(const std::string& s) {
+    if (s.find('#') == std::string::npos) {
+        return s;
+    }
+    std::string result = s;
+    size_t comment_start = find_inline_comment_start(result, 0, std::string::npos);
+    while (comment_start != std::string::npos) {
+        const size_t newline = result.find('\n', comment_start);
+        if (newline == std::string::npos) {
+            result.erase(comment_start);
+            break;
+        }
+        // Keep offsets and later lines intact when the input contains a whole group.
+        result.replace(comment_start, newline - comment_start, newline - comment_start, ' ');
+        comment_start = find_inline_comment_start(result, newline + 1, std::string::npos);
+    }
+    return result;
+}
+
+bool parser_starts_with_keyword_token(std::string_view text, std::string_view keyword,
+                                      bool allow_open_paren_boundary) {
+    if (text == keyword) {
+        return true;
+    }
+    if (text.size() <= keyword.size()) {
+        return false;
+    }
+    if (text.compare(0, keyword.size(), keyword) != 0) {
+        return false;
     }
 
-    std::string normalize_assignment_target(std::string target, bool& append) {
-        append = false;
-        if (!target.empty() && target.back() == '+') {
-            append = true;
-            target.pop_back();
-        }
-        return target;
+    char next = text[keyword.size()];
+    return (std::isspace(static_cast<unsigned char>(next)) != 0) ||
+           (allow_open_paren_boundary && next == '(');
+}
+
+namespace {
+
+bool parser_is_word_boundary(const std::string& text, size_t start, size_t length) {
+    auto is_boundary_char = [](char c) {
+        return (std::isspace(static_cast<unsigned char>(c)) != 0) || c == ';' || c == '&' ||
+               c == '|' || c == '(' || c == ')' || c == '{' || c == '}';
+    };
+
+    if (start > text.size()) {
+        return false;
     }
 
-    std::string assignment_target_base_name(const std::string& target) {
-        const size_t left_bracket = target.find('[');
-        return left_bracket == std::string::npos ? target : target.substr(0, left_bracket);
+    size_t end = start + length;
+    bool start_ok = (start == 0) || is_boundary_char(text[start - 1]);
+    bool end_ok = (end >= text.size()) || is_boundary_char(text[end]);
+    return start_ok && end_ok;
+}
+
+}  // namespace
+
+bool parser_is_command_group_brace(const std::string& text, size_t position) {
+    if (position >= text.size() || (text[position] != '{' && text[position] != '}')) {
+        return false;
     }
 
-    bool split_on_first_equals(const std::string& value, std::string& left, std::string& right,
-                               bool require_nonempty_left) {
-        size_t equals_pos = value.find('=');
-        if (equals_pos == std::string::npos) {
-            return false;
-        }
-        if (require_nonempty_left && equals_pos == 0) {
-            return false;
-        }
+    auto is_token_boundary = [](char c) {
+        return (std::isspace(static_cast<unsigned char>(c)) != 0) || c == ';' || c == '&' ||
+               c == '|' || c == '(' || c == ')';
+    };
 
-        left = value.substr(0, equals_pos);
-        right = value.substr(equals_pos + 1);
+    if ((position > 0 && !is_token_boundary(text[position - 1])) ||
+        (position + 1 < text.size() && !is_token_boundary(text[position + 1]))) {
+        return false;
+    }
+
+    size_t previous = position;
+    bool follows_newline = false;
+    while (previous > 0 && std::isspace(static_cast<unsigned char>(text[previous - 1])) != 0) {
+        follows_newline = follows_newline || text[previous - 1] == '\n';
+        --previous;
+    }
+
+    if (previous == 0 || follows_newline) {
         return true;
     }
 
-    namespace {
+    char previous_char = text[previous - 1];
+    if (previous_char == ';' || previous_char == '&' || previous_char == '|' ||
+        previous_char == '(' || previous_char == ')' || previous_char == '{') {
+        return true;
+    }
 
-    bool is_assignment_lhs(const std::string& lhs) {
-        if (lhs.empty()) {
-            return false;
-        }
+    size_t word_start = previous;
+    while (word_start > 0 && std::isalpha(static_cast<unsigned char>(text[word_start - 1])) != 0) {
+        --word_start;
+    }
+    std::string_view previous_word(text.data() + word_start, previous - word_start);
+    return previous_word == "if" || previous_word == "then" || previous_word == "elif" ||
+           previous_word == "else" || previous_word == "do" || previous_word == "while" ||
+           previous_word == "until" || previous_word == "time" || previous_char == '!';
+}
 
-        std::string candidate = lhs;
-        if (!candidate.empty() && candidate.back() == '+') {
-            candidate.pop_back();
-        }
-        if (candidate.empty()) {
-            return false;
-        }
+size_t parser_find_keyword_token(const std::string& text, const std::string& keyword,
+                                 size_t search_from) {
+    if (keyword.empty() || search_from >= text.size()) {
+        return std::string::npos;
+    }
 
-        if (is_valid_identifier(candidate)) {
-            return true;
+    std::string stripped_storage;
+    const std::string& source = text.find('#') == std::string::npos
+                                    ? text
+                                    : (stripped_storage = strip_inline_comment(text));
+    utils::QuoteState state;
+    bool command_start = true;
+    for (size_t i = 0; i < source.size(); ++i) {
+        const char c = source[i];
+        if (state.consume_forward(c) == utils::QuoteAdvanceResult::Continue ||
+            state.inside_quotes()) {
+            command_start = false;
+            continue;
         }
-
-        if (candidate.front() == '[') {
-            if (candidate.back() != ']') {
-                return false;
+        if (c == '$' && i + 1 < source.size() && (source[i + 1] == '(' || source[i + 1] == '{')) {
+            const size_t end = source[i + 1] == '(' ? find_matching_paren(source, i + 1)
+                                                    : find_matching_brace(source, i + 1);
+            if (end != std::string::npos) {
+                i = end;
             }
-            return candidate.size() > 2;
+            command_start = false;
+            continue;
         }
-
-        size_t left_bracket = candidate.find('[');
-        if (left_bracket == std::string::npos || candidate.back() != ']') {
-            return false;
+        if (c == '\n' || c == ';' || c == '&' || c == '|' || c == '(' || c == ')' || c == '{' ||
+            c == '}') {
+            command_start = true;
+            continue;
         }
-
-        std::string name = candidate.substr(0, left_bracket);
-        if (!is_valid_identifier(name)) {
-            return false;
+        if (std::isspace(static_cast<unsigned char>(c)) != 0) {
+            continue;
         }
-
-        return (left_bracket + 2) < candidate.size();
+        if (command_start && i >= search_from && source.compare(i, keyword.size(), keyword) == 0 &&
+            parser_is_word_boundary(source, i, keyword.size())) {
+            return i;
+        }
+        size_t end = i;
+        while (end < source.size() &&
+               (std::isalnum(static_cast<unsigned char>(source[end])) != 0 || source[end] == '_')) {
+            ++end;
+        }
+        if (end > i) {
+            const std::string_view word(source.data() + i, end - i);
+            command_start = command_start && parser_is_word_boundary(source, i, end - i) &&
+                            (word == "if" || word == "then" || word == "elif" || word == "else" ||
+                             word == "while" || word == "until" || word == "do");
+            i = end - 1;
+        } else {
+            command_start = false;
+        }
     }
 
-    }  // namespace
+    return std::string::npos;
+}
 
-    bool declaration_utility(std::string_view name) {
-        return builtin_has_flag(name, kFlagDeclaration);
+size_t parser_find_inline_do_position(const std::string& text, size_t search_from) {
+    size_t pos = parser_find_keyword_token(text, "do", search_from);
+    while (pos != std::string::npos) {
+        size_t prev = pos;
+        while (prev > 0 && (std::isspace(static_cast<unsigned char>(text[prev - 1])) != 0)) {
+            --prev;
+        }
+        if (prev > 0 && text[prev - 1] == ';') {
+            return pos;
+        }
+        pos = parser_find_keyword_token(text, "do", pos + 2);
     }
+    return std::string::npos;
+}
 
-    size_t declaration_operand_prefix(std::string_view text) {
-        size_t i = 0;
-        while (i < text.size() &&
-               (std::isalnum(static_cast<unsigned char>(text[i])) != 0 || text[i] == '_')) {
+size_t parser_find_block_end(const std::string& text, const std::vector<std::string>& openers,
+                             const std::string& closer, int& depth) {
+    size_t search_from = 0;
+    while (search_from < text.size()) {
+        size_t next = parser_find_keyword_token(text, closer, search_from);
+        bool closing = true;
+        size_t length = closer.size();
+        for (const auto& opener : openers) {
+            const size_t pos = parser_find_keyword_token(text, opener, search_from);
+            if (pos < next) {
+                next = pos;
+                closing = false;
+                length = opener.size();
+            }
+        }
+        if (next == std::string::npos) {
+            break;
+        }
+        depth += closing ? -1 : 1;
+        if (depth == 0) {
+            return next;
+        }
+        search_from = next + length;
+    }
+    return std::string::npos;
+}
+
+bool parser_find_matching_parameter_expansion_end(std::string_view text, size_t opening,
+                                                  size_t& end_out) {
+    if (opening >= text.size() || text[opening] != '{') {
+        return false;
+    }
+    struct Frame {
+        int depth = 1;
+        char quote = '\0';
+    };
+    std::vector<Frame> frames;
+    frames.push_back({});
+    for (size_t i = opening + 1; i < text.size(); ++i) {
+        Frame& frame = frames.back();
+        const char ch = text[i];
+        if (ch == '\\' && frame.quote != '\'') {
             ++i;
+            continue;
         }
-        if (i == 0 || std::isdigit(static_cast<unsigned char>(text[0])) != 0) {
-            return 0;
-        }
-        if (i < text.size() && text[i] == '[') {
-            int depth = 0;
-            char quote = '\0';
-            for (; i < text.size(); ++i) {
-                const char ch = text[i];
-                if (ch == '\\' && quote != '\'' && i + 1 < text.size()) {
-                    ++i;
-                    continue;
-                }
-                if (quote != '\0') {
-                    if (ch == quote) {
-                        quote = '\0';
-                    }
-                    continue;
-                }
-                if (ch == '\'' || ch == '"') {
-                    quote = ch;
-                    continue;
-                }
-                if (ch == '[') {
-                    ++depth;
-                } else if (ch == ']' && --depth == 0) {
-                    break;
-                }
-            }
-            if (i++ == text.size()) {
-                return 0;
-            }
-        }
-        if (i < text.size() && text[i] == '+') {
+        if (frame.quote != '\'' && ch == '$' && i + 1 < text.size() && text[i + 1] == '{') {
+            frames.push_back({});
             ++i;
+            continue;
         }
-        return i < text.size() && text[i] == '=' ? i + 1 : 0;
-    }
-
-    bool looks_like_assignment(const std::string& value) {
-        std::string name;
-        std::string rhs;
-        if (!split_on_first_equals(value, name, rhs, true)) {
-            return false;
+        if ((ch == '\'' || ch == '"') && (frame.quote == '\0' || frame.quote == ch)) {
+            frame.quote = frame.quote == '\0' ? ch : '\0';
+            continue;
         }
-
-        return is_assignment_lhs(name);
-    }
-
-    namespace {
-
-    size_t find_matching_delimiter(const std::string& text, size_t start_pos, char opening,
-                                   char closing) {
-        if (start_pos >= text.length() || text[start_pos] != opening) {
-            return std::string::npos;
+        if (frame.quote != '\0') {
+            continue;
         }
-
-        std::string stripped_storage;
-        const std::string& source = text.find('#') == std::string::npos
-                                        ? text
-                                        : (stripped_storage = strip_inline_comment(text));
-        utils::QuoteState state;
-        int depth = 0;
-        // a case pattern ends with an unbalanced ')' and can start with '('. one entry for each
-        // open case: 0 waits for `in`, 1 expects a pattern, 2 runs the commands of a pattern.
-        std::vector<int> cases;
-        // The open braces of each case. A Zsh case can use { and } in place of in and esac.
-        std::vector<size_t> case_braces;
-        auto command_word_at = [&](size_t i, std::string_view word) {
-            if (source.compare(i, word.size(), word) != 0 ||
-                !parser_is_word_boundary(source, i, word.size())) {
-                return false;
-            }
-            size_t j = i;
-            while (j > start_pos && (source[j - 1] == ' ' || source[j - 1] == '\t')) {
-                --j;
-            }
-            if (std::string_view(";&|(){}\n").find(source[j - 1]) != std::string_view::npos) {
+        if (ch == '{') {
+            ++frame.depth;
+        }
+        if (ch == '}' && --frame.depth == 0) {
+            frames.pop_back();
+            if (frames.empty()) {
+                end_out = i;
                 return true;
             }
-            static constexpr std::array<std::string_view, 3> kKeywords{"then", "do", "else"};
-            return std::any_of(kKeywords.begin(), kKeywords.end(), [&](std::string_view keyword) {
-                const size_t k = keyword.size();
-                return j >= k && source.compare(j - k, k, keyword) == 0 &&
-                       parser_is_word_boundary(source, j - k, k);
-            });
-        };
-        for (size_t i = start_pos; i < source.length(); ++i) {
-            if (state.consume_forward(source[i]) == utils::QuoteAdvanceResult::Continue ||
-                state.inside_quotes()) {
-                continue;
-            }
+        }
+    }
+    return false;
+}
 
-            if (opening == '(' && i > start_pos) {
-                const char c = source[i];
-                const int top = cases.empty() ? -1 : cases.back();
-                if (top == 0 && c == '{' && (source[i - 1] == ' ' || source[i - 1] == '\n') &&
-                    syntax::current_grammar_rules().zsh_groups) {
-                    cases.back() = 1;
-                    case_braces.back() = 1;
-                    continue;
-                }
-                if (top > 0 && case_braces.back() > 0 && (c == '{' || c == '}')) {
-                    case_braces.back() += c == '{' ? 1 : -1;
-                    if (case_braces.back() == 0) {
-                        cases.pop_back();
-                        case_braces.pop_back();
-                    }
-                    continue;
-                }
-                if (top == 1 && (c == '(' || c == ')')) {
-                    cases.back() = c == ')' ? 2 : 1;
-                    continue;
-                }
-                if (top == 2 && c == ';' && i + 1 < source.size() &&
-                    (source[i + 1] == ';' || source[i + 1] == '&' ||
-                     (source[i + 1] == '|' && syntax::current_grammar_rules().zsh_groups))) {
-                    cases.back() = 1;
-                    ++i;
-                    continue;
-                }
-                if (top == 0 && source.compare(i, 2, "in") == 0 &&
-                    parser_is_word_boundary(source, i, 2)) {
-                    cases.back() = 1;
-                    ++i;
-                    continue;
-                }
-                if (top > 0 && case_braces.back() == 0 && command_word_at(i, "esac")) {
-                    cases.pop_back();
-                    case_braces.pop_back();
-                    i += 3;
-                    continue;
-                }
-                if (command_word_at(i, "case")) {
-                    cases.push_back(0);
-                    case_braces.push_back(0);
-                    i += 3;
-                    continue;
-                }
-            }
+bool parser_find_balanced_double_parens(std::string_view text, size_t open_pos,
+                                        size_t& content_start_out, size_t& content_end_out,
+                                        size_t& after_close_out) {
+    if (open_pos + 1 >= text.size() || text.compare(open_pos, 2, "((") != 0) {
+        return false;
+    }
 
-            if (source[i] == opening) {
-                depth++;
-            } else if (source[i] == closing) {
-                depth--;
-                if (depth == 0) {
-                    return i;
-                }
-            }
+    int depth = 1;
+    bool in_single = false;
+    bool in_double = false;
+    bool escaped = false;
+
+    for (size_t i = open_pos + 2; i < text.size();) {
+        char ch = text[i];
+
+        if (escaped) {
+            escaped = false;
+            ++i;
+            continue;
         }
 
+        if (ch == '\\' && !in_single) {
+            escaped = true;
+            ++i;
+            continue;
+        }
+
+        if (!in_double && ch == '\'') {
+            in_single = !in_single;
+            ++i;
+            continue;
+        }
+
+        if (!in_single && ch == '"') {
+            in_double = !in_double;
+            ++i;
+            continue;
+        }
+
+        if (in_single || in_double) {
+            ++i;
+            continue;
+        }
+
+        if (i + 1 < text.size() && text.compare(i, 2, "((") == 0) {
+            ++depth;
+            i += 2;
+            continue;
+        }
+
+        if (i + 1 < text.size() && text.compare(i, 2, "))") == 0) {
+            --depth;
+            if (depth == 0) {
+                content_start_out = open_pos + 2;
+                content_end_out = i;
+                after_close_out = i + 2;
+                return true;
+            }
+            i += 2;
+            continue;
+        }
+
+        ++i;
+    }
+
+    return false;
+}
+
+std::string trim_whitespace(const std::string& s) {
+    return string_utils::trim_ascii_whitespace_copy(s);
+}
+
+NamedLoopHeader parse_named_loop_header(std::string header, std::string_view keyword,
+                                        bool posix_mode) {
+    NamedLoopHeader result;
+    header = trim_whitespace(header);
+    if (!header.empty() && header.back() == ';' && !is_char_escaped(header, header.size() - 1)) {
+        header.pop_back();
+        header = trim_whitespace(header);
+    }
+
+    size_t pos = keyword.size();
+    auto next_word = [&] {
+        while (pos < header.size() && std::isspace(static_cast<unsigned char>(header[pos]))) {
+            ++pos;
+        }
+        const size_t start = pos;
+        pos = find_token_end_with_quotes(header, pos, header.size(), ";&|<>()");
+        if (pos == start && pos < header.size()) {
+            ++pos;
+        }
+        return header.substr(start, pos - start);
+    };
+
+    result.variable = next_word();
+    if (result.variable.empty()) {
+        result.error = "expected a loop variable after '" + std::string(keyword) + "'";
+        return result;
+    }
+    if (!is_valid_identifier(result.variable)) {
+        result.error = "invalid loop variable '" + result.variable + "'";
+        return result;
+    }
+    if (!posix_mode && result.variable == "in") {
+        result.error = "unexpected 'in' where a loop variable was expected after '" +
+                       std::string(keyword) + "'; use a variable name such as 'i'";
+        return result;
+    }
+
+    const std::string token = next_word();
+    if (token.empty()) {
+        return result;
+    }
+    if (token != "in") {
+        result.error = "unexpected token '" + token + "' after loop variable '" + result.variable +
+                       "'; expected 'in' or the end of the loop header";
+        return result;
+    }
+
+    result.has_in = true;
+    result.words = trim_whitespace(header.substr(pos));
+    return result;
+}
+
+bool parse_assignment(const std::string& arg, std::string& name, std::string& value) {
+    return split_on_first_equals(arg, name, value, true);
+}
+
+bool parse_env_assignment(const std::string& arg, std::string& name, std::string& value) {
+    std::string parsed_name;
+    std::string parsed_value;
+    if (!parse_assignment(arg, parsed_name, parsed_value)) {
+        return false;
+    }
+
+    parsed_name = trim_whitespace(parsed_name);
+    if (!is_valid_identifier(parsed_name) &&
+        !(config::dialect_policy().variables.typeset_attributes && parsed_name == "0")) {
+        return false;
+    }
+
+    name = std::move(parsed_name);
+    value = std::move(parsed_value);
+    return true;
+}
+
+AssignmentOperand parse_assignment_operand(const std::string& arg, const std::string& builtin) {
+    AssignmentOperand operand;
+    std::string parsed_name;
+    std::string parsed_value;
+    // The subscript of name[subscript]=value can contain an equals sign.
+    size_t name_end = 0;
+    if (const size_t open = arg.find('['); open != std::string::npos && open < arg.find('=')) {
+        size_t depth = 0;
+        for (size_t i = open; i < arg.size(); ++i) {
+            depth += arg[i] == '[' ? 1 : 0;
+            if (arg[i] == ']' && --depth == 0) {
+                name_end = i;
+                break;
+            }
+        }
+    }
+    if (parse_assignment(arg.substr(name_end), parsed_name, parsed_value)) {
+        operand.name = arg.substr(0, name_end) + parsed_name;
+        operand.value = std::move(parsed_value);
+        operand.has_assignment = true;
+    } else {
+        operand.name = arg;
+    }
+
+    if (config::dialect_policy().variables.typeset_attributes &&
+        (!is_valid_identifier(assignment_target_base_name(operand.name)) ||
+         operand.name.back() == '+')) {
+        throw InterpreterError(builtin + ": invalid declaration name: " + operand.name,
+                               InterpreterError::Kind::InputAbort);
+    }
+    return operand;
+}
+
+std::string normalize_assignment_target(std::string target, bool& append) {
+    append = false;
+    if (!target.empty() && target.back() == '+') {
+        append = true;
+        target.pop_back();
+    }
+    return target;
+}
+
+std::string assignment_target_base_name(const std::string& target) {
+    const size_t left_bracket = target.find('[');
+    return left_bracket == std::string::npos ? target : target.substr(0, left_bracket);
+}
+
+bool split_on_first_equals(const std::string& value, std::string& left, std::string& right,
+                           bool require_nonempty_left) {
+    size_t equals_pos = value.find('=');
+    if (equals_pos == std::string::npos) {
+        return false;
+    }
+    if (require_nonempty_left && equals_pos == 0) {
+        return false;
+    }
+
+    left = value.substr(0, equals_pos);
+    right = value.substr(equals_pos + 1);
+    return true;
+}
+
+namespace {
+
+bool is_assignment_lhs(const std::string& lhs) {
+    if (lhs.empty()) {
+        return false;
+    }
+
+    std::string candidate = lhs;
+    if (!candidate.empty() && candidate.back() == '+') {
+        candidate.pop_back();
+    }
+    if (candidate.empty()) {
+        return false;
+    }
+
+    if (is_valid_identifier(candidate)) {
+        return true;
+    }
+
+    if (candidate.front() == '[') {
+        if (candidate.back() != ']') {
+            return false;
+        }
+        return candidate.size() > 2;
+    }
+
+    size_t left_bracket = candidate.find('[');
+    if (left_bracket == std::string::npos || candidate.back() != ']') {
+        return false;
+    }
+
+    std::string name = candidate.substr(0, left_bracket);
+    if (!is_valid_identifier(name)) {
+        return false;
+    }
+
+    return (left_bracket + 2) < candidate.size();
+}
+
+}  // namespace
+
+bool declaration_utility(std::string_view name) {
+    return builtin_has_flag(name, kFlagDeclaration);
+}
+
+size_t declaration_operand_prefix(std::string_view text) {
+    size_t i = 0;
+    while (i < text.size() &&
+           (std::isalnum(static_cast<unsigned char>(text[i])) != 0 || text[i] == '_')) {
+        ++i;
+    }
+    if (i == 0 || std::isdigit(static_cast<unsigned char>(text[0])) != 0) {
+        return 0;
+    }
+    if (i < text.size() && text[i] == '[') {
+        int depth = 0;
+        char quote = '\0';
+        for (; i < text.size(); ++i) {
+            const char ch = text[i];
+            if (ch == '\\' && quote != '\'' && i + 1 < text.size()) {
+                ++i;
+                continue;
+            }
+            if (quote != '\0') {
+                if (ch == quote) {
+                    quote = '\0';
+                }
+                continue;
+            }
+            if (ch == '\'' || ch == '"') {
+                quote = ch;
+                continue;
+            }
+            if (ch == '[') {
+                ++depth;
+            } else if (ch == ']' && --depth == 0) {
+                break;
+            }
+        }
+        if (i++ == text.size()) {
+            return 0;
+        }
+    }
+    if (i < text.size() && text[i] == '+') {
+        ++i;
+    }
+    return i < text.size() && text[i] == '=' ? i + 1 : 0;
+}
+
+bool looks_like_assignment(const std::string& value) {
+    std::string name;
+    std::string rhs;
+    if (!split_on_first_equals(value, name, rhs, true)) {
+        return false;
+    }
+
+    return is_assignment_lhs(name);
+}
+
+namespace {
+
+size_t find_matching_delimiter(const std::string& text, size_t start_pos, char opening,
+                               char closing) {
+    if (start_pos >= text.length() || text[start_pos] != opening) {
         return std::string::npos;
     }
 
-    }  // namespace
+    std::string stripped_storage;
+    const std::string& source = text.find('#') == std::string::npos
+                                    ? text
+                                    : (stripped_storage = strip_inline_comment(text));
+    utils::QuoteState state;
+    int depth = 0;
+    // a case pattern ends with an unbalanced ')' and can start with '('. one entry for each
+    // open case: 0 waits for `in`, 1 expects a pattern, 2 runs the commands of a pattern.
+    std::vector<int> cases;
+    // The open braces of each case. A Zsh case can use { and } in place of in and esac.
+    std::vector<size_t> case_braces;
+    auto command_word_at = [&](size_t i, std::string_view word) {
+        if (source.compare(i, word.size(), word) != 0 ||
+            !parser_is_word_boundary(source, i, word.size())) {
+            return false;
+        }
+        size_t j = i;
+        while (j > start_pos && (source[j - 1] == ' ' || source[j - 1] == '\t')) {
+            --j;
+        }
+        if (std::string_view(";&|(){}\n").find(source[j - 1]) != std::string_view::npos) {
+            return true;
+        }
+        static constexpr std::array<std::string_view, 3> kKeywords{"then", "do", "else"};
+        return std::any_of(kKeywords.begin(), kKeywords.end(), [&](std::string_view keyword) {
+            const size_t k = keyword.size();
+            return j >= k && source.compare(j - k, k, keyword) == 0 &&
+                   parser_is_word_boundary(source, j - k, k);
+        });
+    };
+    for (size_t i = start_pos; i < source.length(); ++i) {
+        if (state.consume_forward(source[i]) == utils::QuoteAdvanceResult::Continue ||
+            state.inside_quotes()) {
+            continue;
+        }
 
-    size_t find_matching_paren(const std::string& text, size_t start_pos) {
-        return find_matching_delimiter(text, start_pos, '(', ')');
+        if (opening == '(' && i > start_pos) {
+            const char c = source[i];
+            const int top = cases.empty() ? -1 : cases.back();
+            if (top == 0 && c == '{' && (source[i - 1] == ' ' || source[i - 1] == '\n') &&
+                syntax::current_grammar_rules().zsh_groups) {
+                cases.back() = 1;
+                case_braces.back() = 1;
+                continue;
+            }
+            if (top > 0 && case_braces.back() > 0 && (c == '{' || c == '}')) {
+                case_braces.back() += c == '{' ? 1 : -1;
+                if (case_braces.back() == 0) {
+                    cases.pop_back();
+                    case_braces.pop_back();
+                }
+                continue;
+            }
+            if (top == 1 && (c == '(' || c == ')')) {
+                cases.back() = c == ')' ? 2 : 1;
+                continue;
+            }
+            if (top == 2 && c == ';' && i + 1 < source.size() &&
+                (source[i + 1] == ';' || source[i + 1] == '&' ||
+                 (source[i + 1] == '|' && syntax::current_grammar_rules().zsh_groups))) {
+                cases.back() = 1;
+                ++i;
+                continue;
+            }
+            if (top == 0 && source.compare(i, 2, "in") == 0 &&
+                parser_is_word_boundary(source, i, 2)) {
+                cases.back() = 1;
+                ++i;
+                continue;
+            }
+            if (top > 0 && case_braces.back() == 0 && command_word_at(i, "esac")) {
+                cases.pop_back();
+                case_braces.pop_back();
+                i += 3;
+                continue;
+            }
+            if (command_word_at(i, "case")) {
+                cases.push_back(0);
+                case_braces.push_back(0);
+                i += 3;
+                continue;
+            }
+        }
+
+        if (source[i] == opening) {
+            depth++;
+        } else if (source[i] == closing) {
+            depth--;
+            if (depth == 0) {
+                return i;
+            }
+        }
     }
 
-    size_t find_matching_brace(const std::string& text, size_t start_pos) {
-        return find_matching_delimiter(text, start_pos, '{', '}');
-    }
+    return std::string::npos;
+}
+
+}  // namespace
+
+size_t find_matching_paren(const std::string& text, size_t start_pos) {
+    return find_matching_delimiter(text, start_pos, '(', ')');
+}
+
+size_t find_matching_brace(const std::string& text, size_t start_pos) {
+    return find_matching_delimiter(text, start_pos, '{', '}');
+}

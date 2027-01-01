@@ -43,6 +43,7 @@
 
 #include "cjsh_filesystem.h"
 #include "command_lookup.h"
+#include "grammar_rules.h"
 #include "parser_utils.h"
 #include "shell.h"
 #include "shell_env.h"

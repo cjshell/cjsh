@@ -141,7 +141,7 @@ case $x { 5) case a { a) print inner ;; } ;| 5) { print braces } ;& 7) if [[ a =
 case $x { 5) case a in a) print esac ;; esac ;; esac) print wrong ;; }
 case $x { 5) print pipe ;; } | cat
 case $x { 5) (exit 4) ;; } || print $?
-case {a,b} { {a,b}) print wrong ;; *) print word ;; }
+case {a,b} { {a,b}) print word ;; *) print wrong ;; }
 print "$(case $x { 5) print substitution ;; 6) { print no } ;; })"
 print "`case $x { 5) print backquote ;; }`"
 f() { case $1 { a) print fa ;; *) print fother ;; } }
