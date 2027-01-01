@@ -176,6 +176,29 @@ hit
 hit
 hit
 hit
+=== Keep aliases out of the patterns of both case forms
+alias five=wrong esac=wrong hit='print hit'
+eval 'case five in }) print a;; five) print in;; esac; hit'
+eval 'case five { esac) print a;; five) print braces;; }; hit'
+eval 'case five { a) case b in b) esac ;; esac ;; five) hit }; hit'
+eval 'case five { five) { case b in }) :;; b) hit ;; esac } ;; five) print a ;; }; hit'
+eval 'case a {}; hit'
+eval 'case a {}
+hit'
+case a {} && print empty
+case {a,b} {} || print wrong
+--- 0
+in
+hit
+braces
+hit
+hit
+hit
+hit
+hit
+hit
+hit
+empty
 === Reject a case that mixes braces with in or esac
 eval 'case 5 { 5) print wrong ;; esac' 2>/dev/null; print $?
 eval 'case 5 in 5) print wrong ;; }' 2>/dev/null; print $?

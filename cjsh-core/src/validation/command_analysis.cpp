@@ -418,6 +418,8 @@ std::vector<CasePatternRange> case_pattern_ranges(const std::string& analysis,
             } else if (state.phase == Phase::In && word_is(token, "in")) {
                 state.phase = Phase::Patterns;
                 state.pattern.span.begin = token.span.end;
+            } else if (state.phase == Phase::In && zsh && word_is(token, "{}")) {
+                cases.pop_back();
             } else if (state.phase == Phase::In && zsh && analysis[token.span.begin] == '{') {
                 state.phase = Phase::Patterns;
                 state.pattern.span.begin = token.span.begin + 1;

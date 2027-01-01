@@ -610,6 +610,7 @@ void test_dialect_rules() {
              Case{"case a in a) :;| b) :;; esac", false, false},
              Case{"cjshopt dialect zsh { case a in a) :;| b) :;; esac; }", true, true},
              Case{"case a { a) :;; }", false, false},
+             Case{"case a {}", false, false},
              Case{"cjshopt dialect zsh { case a { a) :;; }; }", true, true},
              Case{"! ! true", true, false},
              Case{"foo-bar() { :; }", true, false},
@@ -1054,6 +1055,8 @@ void test_word_scanner() {
              "x=$(case a { a) echo;; (b|c) { echo }; if [[ 1 = 1 ]] {echo} ;; } |) ; ls",
              "x=$(case a {{a,b}) case b in b) echo;; esac ;; c) echo ${x};;}; echo |) ; ls",
              "x=$(case a\n{ }; echo |) ; ls",
+             "x=$(case a {}; case {a,b} in }) :;; c) :;; esac; case {a,b} { esac) :;; }; echo |) ; "
+             "ls",
          }) {
         expect(substitution_closes(source, source.rfind(')') + 1, zsh),
                "the patterns of a Zsh case with braces do not close the substitution");

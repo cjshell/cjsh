@@ -904,9 +904,14 @@ bool test_parser_delimiter_helpers() {
     const std::string braces =
         "(case x { (x) { case ${y} in y) echo }; esac } ;; {a,b}) :;; }; case z {z) :;;}) tail";
     config::set_shell_dialect(config::ShellDialect::Zsh);
-    ok = expect(find_matching_paren(braces, 0) == braces.rfind(')'),
-                "A Zsh case with braces preserves the outer group delimiter") &&
-         ok;
+    for (const std::string& source :
+         {braces, std::string("(case {a,b} in x) :;; }) :;; esac) tail"),
+          std::string("(case \\\n{a,b} { x) :;; esac) :;; }; case a\t{}; case a {}) tail"),
+          std::string("(case \\{ {a) :;; }) tail")}) {
+        ok = expect(find_matching_paren(source, 0) == source.rfind(')'),
+                    ("A Zsh case preserves the outer group delimiter: " + source).c_str()) &&
+             ok;
+    }
     config::set_shell_dialect(config::ShellDialect::Cjsh);
     const std::string loop = "for item in do re mi; do echo ok; done";
     ok = expect(parser_find_inline_do_position(loop) == loop.find("; do") + 2,

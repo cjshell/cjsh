@@ -925,6 +925,7 @@ size_t find_matching_delimiter(const std::string& text, size_t start_pos, char o
     std::vector<int> cases;
     // The open braces of each case. A Zsh case can use { and } in place of in and esac.
     std::vector<size_t> case_braces;
+    size_t case_subject = 0;  // the text after the last case word
     auto command_word_at = [&](size_t i, std::string_view word) {
         if (source.compare(i, word.size(), word) != 0 ||
             !parser_is_word_boundary(source, i, word.size())) {
@@ -953,7 +954,9 @@ size_t find_matching_delimiter(const std::string& text, size_t start_pos, char o
         if (opening == '(' && i > start_pos) {
             const char c = source[i];
             const int top = cases.empty() ? -1 : cases.back();
-            if (top == 0 && c == '{' && (source[i - 1] == ' ' || source[i - 1] == '\n') &&
+            if (top == 0 && c == '{' &&
+                std::string_view(" \t\n").find(source[i - 1]) != std::string_view::npos &&
+                source.find_first_not_of(" \t\n\\", case_subject) < i &&
                 syntax::current_grammar_rules().zsh_groups) {
                 cases.back() = 1;
                 case_braces.back() = 1;
@@ -994,6 +997,7 @@ size_t find_matching_delimiter(const std::string& text, size_t start_pos, char o
                 cases.push_back(0);
                 case_braces.push_back(0);
                 i += 3;
+                case_subject = i + 1;
                 continue;
             }
         }

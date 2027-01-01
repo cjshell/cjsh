@@ -1945,10 +1945,12 @@ bool Parser::scan_tokens(std::vector<ScanToken>* tokens, bool substitution) {
         } else if (token.kind == TokenKind::Word) {
             const std::string_view text =
                 source_.substr(token.span.begin, token.span.end - token.span.begin);
-            const bool opener = case_head == 1;
-            case_head = std::max(case_head - 1, 0);
-            if (opener && rules_.zsh_groups && text.front() == '{') {
+            if (std::exchange(case_head, std::max(case_head - 1, 0)) == 1 && rules_.zsh_groups &&
+                text.front() == '{') {
                 cases.back() = 1;
+                if (text == "{}") {
+                    cases.pop_back();
+                }
             } else if (command_start && token.literal && token.text == "case") {
                 cases.push_back(0);
                 case_head = 2;
