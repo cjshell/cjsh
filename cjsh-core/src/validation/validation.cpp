@@ -556,6 +556,15 @@ void push_function_context(
     control_stack.push_back({context, context, display_line});
 }
 
+bool parses(const std::string& source, const syntax::GrammarRules& rules) {
+    try {
+        (void)syntax::parse_program(source, rules);
+        return true;
+    } catch (const syntax::SyntaxError&) {
+        return false;
+    }
+}
+
 }  // namespace
 
 std::vector<ShellScriptInterpreter::SyntaxError> ShellScriptInterpreter::validate_input(
@@ -566,10 +575,14 @@ std::vector<ShellScriptInterpreter::SyntaxError> ShellScriptInterpreter::validat
         const bool may_have_dialect_block = source.find("cjshopt") != std::string::npos &&
                                             source.find("dialect") != std::string::npos &&
                                             source.find('{') != std::string::npos;
+        const auto rules = syntax::current_grammar_rules();
         if (!may_have_dialect_block && source.find('\n') == std::string::npos) {
-            return validate_comprehensive_syntax(lines);
+            // The structure checks know only the sh forms of compound commands.
+            // In Zsh mode, they describe the error only after the parser rejects the line.
+            return validate_comprehensive_syntax(lines,
+                                                 !rules.zsh_groups || !parses(source, rules));
         }
-        syntax::Parser parser(source, syntax::current_grammar_rules());
+        syntax::Parser parser(source, rules);
         while (parser.next_complete_command()) {
         }
         return validate_variable_usage(lines);
@@ -1131,22 +1144,27 @@ std::vector<ShellScriptInterpreter::SyntaxError> ShellScriptInterpreter::validat
 }
 
 std::vector<ShellScriptInterpreter::SyntaxError>
-ShellScriptInterpreter::validate_comprehensive_syntax(const std::vector<std::string>& lines) {
+ShellScriptInterpreter::validate_comprehensive_syntax(const std::vector<std::string>& lines,
+                                                      bool check_structure) {
     std::vector<SyntaxError> all_errors;
 
     auto add_errors = [&all_errors](const std::vector<SyntaxError>& new_errors) {
         (void)all_errors.insert(all_errors.end(), new_errors.begin(), new_errors.end());
     };
 
-    add_errors(validate_script_syntax(lines));
+    if (check_structure) {
+        add_errors(validate_script_syntax(lines));
+    }
     add_errors(validate_variable_usage(lines));
     add_errors(validate_redirection_syntax(lines));
     add_errors(validate_arithmetic_expressions(lines));
     add_errors(validate_parameter_expansions(lines));
     add_errors(validate_pipeline_syntax(lines));
-    add_errors(validate_function_syntax(lines));
-    add_errors(validate_loop_syntax(lines));
-    add_errors(validate_conditional_syntax(lines));
+    if (check_structure) {
+        add_errors(validate_function_syntax(lines));
+        add_errors(validate_loop_syntax(lines));
+        add_errors(validate_conditional_syntax(lines));
+    }
     add_errors(validate_array_syntax(lines));
     add_errors(validate_heredoc_syntax(lines));
 

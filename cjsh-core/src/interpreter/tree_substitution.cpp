@@ -698,6 +698,7 @@ bool ShellScriptInterpreter::try_spawn_substitution(const syntax::List& body,
 bool ShellScriptInterpreter::expand_arithmetic_text(const std::vector<syntax::WordPart>& parts,
                                                     std::string_view source, size_t begin,
                                                     size_t end, std::string& out) {
+    const ValueJoinScope join(*this, true);
     const bool native = config::dialect_policy().expansion.preserve_substitution_quotes;
     const auto keep_quotes = [&] {
         return !native ||

@@ -233,7 +233,15 @@ Interactive sessions support bash-style expansion before the line is parsed:
 !^            # first argument of the previous command
 !*            # all arguments of the previous command
 ^old^new      # replace the first "old" in the previous command
+!-2           # the command before the previous command
+!12           # entry 12 in the output of history
 ```
+
+`!!`, `!$`, `!^`, `!*`, `!:N`, `!-N`, and `^old^new` use only the commands that the current session added to its history.
+Commands from other terminals do not change them. In a new session, these events report `event not found`.
+Bash differs here, because it loads the saved history when it starts.
+
+`!N`, `!string`, and `!?string?` search the shared history, as `history` and recall do.
 
 Expansion is interactive-only. It turns off for scripts, `cjsh -c`, and non-TTY input. Use
 `--no-history-expansion` to disable it at startup, or `--no-history` to disable history altogether.

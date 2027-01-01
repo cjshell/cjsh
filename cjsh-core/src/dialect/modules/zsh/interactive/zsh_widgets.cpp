@@ -500,7 +500,7 @@ bool ZshEditor::handle_descriptor(Shell& owner) {
 
     const pipeline_status_utils::ScopedStatus saved_status;
     arguments.insert(arguments.begin(), it->name);
-    const bool suspend = ic_suspend_readline_terminal();
+    const bool restore = ic_set_readline_widget_mode(true);
     try {
         (void)owner.get_interpreter()->invoke_function(arguments);
         std::cout.flush();
@@ -508,8 +508,8 @@ bool ZshEditor::handle_descriptor(Shell& owner) {
     } catch (const std::exception& error) {
         print_error({ErrorType::INVALID_ARGUMENT, "zle", error.what(), {}});
     }
-    if (suspend) {
-        (void)ic_resume_readline_terminal();
+    if (restore) {
+        (void)ic_set_readline_widget_mode(false);
     }
     refresh();
     return true;
@@ -707,7 +707,7 @@ int ZshEditor::invoke(const std::string& name, Shell& owner,
                 nested ? previous->keys : last_keys, count};
     active = &frame;
     ++depth;
-    const bool suspend = !previous && !widget.builtin && ic_suspend_readline_terminal();
+    const bool restore = !previous && !widget.builtin && ic_set_readline_widget_mode(true);
     int result = 1;
     try {
         if (widget.builtin) {
@@ -740,8 +740,8 @@ int ZshEditor::invoke(const std::string& name, Shell& owner,
     if (!no_last && widget.function != "reset-prompt") {
         last_widget = name;
     }
-    if (suspend) {
-        (void)ic_resume_readline_terminal();
+    if (restore) {
+        (void)ic_set_readline_widget_mode(false);
     }
     if (!previous) {
         refresh();

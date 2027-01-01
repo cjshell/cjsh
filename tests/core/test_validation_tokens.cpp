@@ -487,6 +487,43 @@ bool test_control_validator_filter() {
     return ok;
 }
 
+// The status line of the editor reports these errors. Each form is valid only in Zsh mode.
+bool test_zsh_input_validation() {
+    auto* interpreter = shell->get_interpreter();
+    const auto has_error = [&](const char* source) {
+        const auto errors = interpreter->validate_input(source);
+        return std::any_of(errors.begin(), errors.end(), [](const auto& error) {
+            return error.severity == ErrorSeverity::ERROR ||
+                   error.severity == ErrorSeverity::CRITICAL;
+        });
+    };
+    const auto previous = config::shell_dialect();
+    bool ok = true;
+    for (const char* source : {
+             "for ((i = 0; i < 2; i++)) print $i",
+             "for ((i = 0; i < 2; i++)) { print $i }",
+             "for x (a b) print $x",
+         }) {
+        config::set_shell_dialect(config::ShellDialect::Zsh);
+        ok = expect(!has_error(source), (std::string("Zsh accepts ") + source).c_str()) && ok;
+        config::set_shell_dialect(config::ShellDialect::Bash);
+        ok = expect(has_error(source), (std::string("Bash rejects ") + source).c_str()) && ok;
+    }
+    config::set_shell_dialect(config::ShellDialect::Zsh);
+    for (const char* source : {"for ((i = 0; i < 2; i++))", "if true", "done"}) {
+        ok = expect(has_error(source), (std::string("Zsh rejects ") + source).c_str()) && ok;
+    }
+    // The other checks still examine a line that the parser accepts.
+    for (const char* source : {"print $((1/0))", "print $((1+))", "cat <<E",
+                               "for ((i = 0; i < 2; i++)) print $((1/0))"}) {
+        ok = expect(!interpreter->validate_input(source).empty(),
+                    (std::string("Zsh mode keeps the diagnostic for ") + source).c_str()) &&
+             ok;
+    }
+    config::set_shell_dialect(previous);
+    return ok;
+}
+
 bool test_literal_control_keywords() {
     auto* interpreter = shell->get_interpreter();
     const std::string marker_text =
@@ -626,28 +663,42 @@ bool test_lexer_quotes() {
     }
     // One scan for each line. A line 4 times as long must take less than 8 times as
     // long. A scan for each occurrence takes about 16 times as long.
-    const auto line_of = [](const char* item, int count) {
-        std::string line = "true";
+    const auto line_of = [](std::string line, const char* item, int count) {
         for (int i = 0; i < count; ++i) {
             line += item;
         }
         return line;
     };
-    const auto grows_linearly = [&](const char* item, auto&& validate) {
-        return paired_growth(line_of(item, 750), line_of(item, 3000),
-                             [&](std::string_view line) { (void)validate(std::string(line)); }) < 8;
+    const auto grows_linearly = [&](const char* item, auto&& validate, const char* prefix = "true",
+                                    int count = 750) {
+        // Use longer samples to reduce the effect of a single slow call on the ratio.
+        const double ratio =
+            paired_growth<5>(line_of(prefix, item, count), line_of(prefix, item, 4 * count),
+                             [&](std::string_view line) { (void)validate(std::string(line)); });
+        if (ratio < 8) {
+            return true;
+        }
+        (void)std::fprintf(stderr,
+                           "%d occurrences of '%s' took %.2f times as long as %d (limit 8)\n",
+                           4 * count, item, ratio, count);
+        return false;
     };
-    ok = expect(grows_linearly(" \\$(a",
-                               [&](const std::string& line) {
-                                   return interpreter->validate_parameter_expansions({line});
-                               }),
+    // At 750 escapes, only the larger input needed new memory pages on Linux.
+    const auto escaped = [&](const std::string& line) {
+        return interpreter->validate_parameter_expansions({line});
+    };
+    ok = expect(grows_linearly(" \\$(a", escaped, "true", 3000),
                 "escaped substitutions validate in linear time") &&
          ok;
-    ok = expect(grows_linearly(" >/dev/null",
-                               [&](const std::string& line) {
-                                   return interpreter->validate_redirection_syntax({line});
-                               }),
+    const auto redirections = [&](const std::string& line) {
+        return interpreter->validate_redirection_syntax({line});
+    };
+    ok = expect(grows_linearly(" >/dev/null", redirections),
                 "redirections validate in linear time") &&
+         ok;
+    // One substitution forces the validator to map its end once for the whole line.
+    ok = expect(grows_linearly(" >/dev/null", redirections, "true >$(echo out)", 3000),
+                "redirections share one substitution scan per line") &&
          ok;
     ok = expect(grows_linearly(" a=(1)",
                                [&](const std::string& line) {
@@ -1020,6 +1071,7 @@ int main() {
     const bool assignments_ok = test_assignment_diagnostics();
     const bool prime_loop_ok = test_inline_prime_loop_diagnostics();
     const bool control_ok = test_control_validator_filter();
+    const bool zsh_input_ok = test_zsh_input_validation();
     const bool literal_keywords_ok = test_literal_control_keywords();
     const bool unexpected_then_ok = test_unexpected_then();
     const bool lexer_quotes_ok = test_lexer_quotes();
@@ -1029,15 +1081,15 @@ int main() {
     const bool control_diagnostics_ok = test_control_diagnostics();
     shell.reset();
     if (tokens_ok && scanning_edges_ok && diagnostics_ok && execution_ok && assignments_ok &&
-        prime_loop_ok && control_ok && literal_keywords_ok && unexpected_then_ok &&
+        prime_loop_ok && control_ok && zsh_input_ok && literal_keywords_ok && unexpected_then_ok &&
         lexer_quotes_ok && expressions_ok && posix_ok && delimiters_ok && control_diagnostics_ok) {
-        std::puts("All 14 validation token tests passed");
+        std::puts("All 15 validation token tests passed");
         return 0;
     }
-    (void)std::fprintf(stderr, "%d/14 validation token tests failed\n",
+    (void)std::fprintf(stderr, "%d/15 validation token tests failed\n",
                        !tokens_ok + !scanning_edges_ok + !diagnostics_ok + !execution_ok +
                            !assignments_ok + !prime_loop_ok + !control_ok + !literal_keywords_ok +
                            !unexpected_then_ok + !lexer_quotes_ok + !expressions_ok + !posix_ok +
-                           !delimiters_ok + !control_diagnostics_ok);
+                           !delimiters_ok + !control_diagnostics_ok + !zsh_input_ok);
     return 1;
 }

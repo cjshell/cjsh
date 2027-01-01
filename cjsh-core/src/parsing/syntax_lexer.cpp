@@ -506,6 +506,7 @@ Word Parser::here_document_word() {
 }
 
 std::vector<Word> Parser::word_list(std::string_view delimiters) {
+    join_names_ = false;
     std::vector<Word> words;
     Word word;
     const auto finish_word = [&] {
@@ -725,21 +726,21 @@ Word Parser::scan_word() {
                 word.parts.push_back(scan_extended_glob(pos_));
                 continue;
             }
-            if (!in_double_bracket_ && after_literal &&
-                (word.parts.size() == 1 || rules_.zsh_assignments)) {
-                const std::string_view text =
-                    source_.substr(word.span.begin, pos_ - word.span.begin);
-                const auto equals = assignment_equals(text, true, rules_.zsh_assignments);
-                if (equals && *equals + 1 == text.size()) {
-                    if (!rules_.array_assignment) {
-                        if (scan_ != nullptr || !rules_.diagnose_extensions) {
-                            break;  // The next token is the opening parenthesis.
-                        }
-                        not_available("array assignment", word.span.begin);
+            if (!word.parts.empty() && word.parts.back().kind == WordPartKind::Literal &&
+                (rules_.zsh_assignments || std::all_of(word.parts.begin(), word.parts.end(),
+                                                       [](const WordPart& part) {
+                                                           return part.kind ==
+                                                                  WordPartKind::Literal;
+                                                       })) &&
+                after_assignment_operator(word.span.begin, word.parts.back().span.end)) {
+                if (!rules_.array_assignment) {
+                    if (scan_ != nullptr || !rules_.diagnose_extensions) {
+                        break;  // The next token is the opening parenthesis.
                     }
-                    word.parts.push_back(scan_array_literal(pos_));
-                    continue;
+                    not_available("array assignment", word.span.begin);
                 }
+                word.parts.push_back(scan_array_literal(pos_));
+                continue;
             }
             if (at_zsh_glob_group()) {
                 word.parts.push_back(scan_extended_glob(pos_));
@@ -828,6 +829,25 @@ Word Parser::scan_word() {
     word.span.end = pos_;
     finish_word(word);
     return word;
+}
+
+// True if the word from begin to pos_ is name= or name+=. Its last literal ends at literal_end.
+// As in Bash, a line continuation can split the name, the operator, and the value.
+bool Parser::after_assignment_operator(size_t begin, size_t literal_end) const {
+    const bool join = !rules_.zsh_assignments;
+    if (in_double_bracket_ || (join ? skip_continuations(literal_end) : literal_end) != pos_) {
+        return false;
+    }
+    std::string_view text = source_.substr(begin, literal_end - begin);
+    std::string joined;
+    if (join && text.find("\\\n") != std::string_view::npos) {
+        for (size_t i = skip_continuations(begin); i < literal_end; i = skip_continuations(i + 1)) {
+            joined += source_[i];
+        }
+        text = joined;
+    }
+    const auto equals = assignment_equals(text, true, rules_.zsh_assignments);
+    return equals && *equals + 1 == text.size();
 }
 
 bool Parser::at_zsh_glob_group() const {
@@ -928,18 +948,14 @@ void Parser::scan_word_discard_ast(Token& token) {
                 (void)scan_extended_glob(pos_);
                 continue;
             }
-            if (!in_double_bracket_ && after_literal &&
-                ((all_literal && literal_count == 1) || rules_.zsh_assignments)) {
-                const std::string_view text = source_.substr(word_begin, pos_ - word_begin);
-                const auto equals = assignment_equals(text, true, rules_.zsh_assignments);
-                if (equals && *equals + 1 == text.size()) {
-                    if (!rules_.array_assignment) {
-                        break;  // A tolerant POSIX scan ends the word before (.
-                    }
-                    all_literal = false;
-                    (void)scan_array_literal(pos_);
-                    continue;
+            if (literal_count > 0 && (all_literal || rules_.zsh_assignments) &&
+                after_assignment_operator(word_begin, last_literal.end)) {
+                if (!rules_.array_assignment) {
+                    break;  // A tolerant POSIX scan ends the word before (.
                 }
+                all_literal = false;
+                (void)scan_array_literal(pos_);
+                continue;
             }
             break;
         }
@@ -1198,18 +1214,18 @@ std::optional<WordPart> Parser::scan_dollar(bool in_double_quotes) {
         return std::nullopt;
     }
     pos_ = name + 1;
-    if (named) {
-        while (pos_ < source_.size() && is_valid_identifier_char(source_[pos_])) {
-            ++pos_;
+    // A bare positional number in Zsh includes every digit. Its subscript needs braces.
+    if (named || (digit && rules_.parameter_syntax)) {
+        const auto name_char = digit ? is_digit : is_valid_identifier_char;
+        // A continuation belongs to the name only if another character of the name follows.
+        const auto after_name = [this] { return join_names_ ? skip_continuations(pos_) : pos_; };
+        for (size_t next = after_name(); next < source_.size() && name_char(source_[next]);
+             next = after_name()) {
+            pos_ = next + 1;
         }
     }
     if (rules_.parameter_syntax) {
-        // A bare positional number includes every digit. Its subscript needs braces.
-        if (digit) {
-            while (pos_ < source_.size() && is_digit(source_[pos_])) {
-                ++pos_;
-            }
-        } else if (pos_ < source_.size() && source_[pos_] == '[') {
+        if (!digit && pos_ < source_.size() && source_[pos_] == '[') {
             if (const auto close = find_subscript_close(pos_, true)) {
                 auto& parts = std::get<WordPart::Parts>(part.payload);
                 ++pos_;
@@ -1555,6 +1571,7 @@ WordPart Parser::scan_nested_list(size_t begin, size_t body_begin, WordPartKind 
                                    std::exchange(allow_zsh_glob_word_, false)};
     // A ) closes this body, so a } is not the end of a ${ list; } substitution here.
     const RestoreFlag restore_nofork{nofork_body_, std::exchange(nofork_body_, false)};
+    const RestoreFlag restore_names{join_names_, std::exchange(join_names_, true)};
     // A newline inside the substitution reads only the here-documents that
     // start inside it. The body of an earlier here-document on the enclosing
     // line starts after the line that ends the enclosing command.
@@ -1572,13 +1589,7 @@ WordPart Parser::scan_nested_list(size_t begin, size_t body_begin, WordPartKind 
         // not end the substitution. Without the grammar, it reads tokens up to
         // the ) that closes the substitution. A failed offset is not tried again.
         if (scan_ == nullptr || not_list_.count(begin) == 0) {
-            struct RestoreDiscardAst {
-                bool& flag;
-                bool previous;
-                ~RestoreDiscardAst() {
-                    flag = previous;
-                }
-            } restore_discard{discard_ast_, std::exchange(discard_ast_, false)};
+            const RestoreFlag restore_discard{discard_ast_, std::exchange(discard_ast_, false)};
             try {
                 *substitution.body = parse_list(false);
                 part.span = {begin, expect_operator(")")};
@@ -1616,6 +1627,7 @@ WordPart Parser::scan_nofork_substitution(size_t begin, size_t body_begin, bool 
     const DepthGuard guard = enter(begin);
     const bool in_double_bracket = std::exchange(in_double_bracket_, false);
     const RestoreFlag restore_nofork{nofork_body_, std::exchange(nofork_body_, true)};
+    const RestoreFlag restore_names{join_names_, std::exchange(join_names_, true)};
     const RestoreFlag restore_reserved{reserved_ok_, std::exchange(reserved_ok_, true)};
     auto enclosing = std::exchange(pending_here_documents_, {});
     const size_t regions = scan_ != nullptr ? scan_->regions.size() : 0;
@@ -1630,13 +1642,7 @@ WordPart Parser::scan_nofork_substitution(size_t begin, size_t body_begin, bool 
     bool closed = true;
     try {
         if (scan_ == nullptr || not_list_.count(begin) == 0) {
-            struct RestoreDiscardAst {
-                bool& flag;
-                bool previous;
-                ~RestoreDiscardAst() {
-                    flag = previous;
-                }
-            } restore_discard{discard_ast_, std::exchange(discard_ast_, false)};
+            const RestoreFlag restore_discard{discard_ast_, std::exchange(discard_ast_, false)};
             try {
                 *substitution.body = parse_list(false);
                 part.span = {begin, expect_keyword("}")};
@@ -1878,13 +1884,7 @@ bool Parser::unterminated(const std::string& message, size_t begin) {
 // In a substitution, stop after the ) that closes it and return true. Return false
 // at the end of the source.
 bool Parser::scan_tokens(std::vector<ScanToken>* tokens, bool substitution) {
-    struct RestoreDiscardAst {
-        bool& flag;
-        bool previous;
-        ~RestoreDiscardAst() {
-            flag = previous;
-        }
-    } restore_discard{discard_ast_, std::exchange(discard_ast_, true)};
+    const RestoreFlag restore_discard{discard_ast_, std::exchange(discard_ast_, true)};
     size_t parens = 0;
     size_t cases = 0;  // A ) after a case pattern does not close the substitution.
     std::string_view here_document_op;

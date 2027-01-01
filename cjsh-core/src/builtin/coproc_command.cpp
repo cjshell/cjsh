@@ -30,9 +30,14 @@
 #include "exec.h"
 
 #include <fcntl.h>
+#include <poll.h>
+#include <sys/ioctl.h>
+#include <sys/stat.h>
 #include <sys/types.h>
+#include <sys/wait.h>
 #include <unistd.h>
 
+#include <algorithm>
 #include <cerrno>
 #include <cstdio>
 #include <cstring>
@@ -54,13 +59,84 @@
 
 namespace {
 
-int coprocess_read_fd = -1;
-int coprocess_write_fd = -1;
-
 void close_fd(int& descriptor) {
     if (descriptor >= 0) {
         (void)close(descriptor);
         descriptor = -1;
+    }
+}
+
+// One end of a coprocess pipe. The script can close the descriptor and use its number again, so
+// each access compares the open file with the pipe.
+class PipeEnd {
+   public:
+    PipeEnd() = default;
+    explicit PipeEnd(int descriptor) : descriptor_(descriptor) {
+        if (fstat(descriptor_, &pipe_) != 0) {
+            descriptor_ = -1;
+        }
+    }
+    int get() const {
+        struct stat current{};
+        return descriptor_ >= 0 && fstat(descriptor_, &current) == 0 &&
+                       current.st_dev == pipe_.st_dev && current.st_ino == pipe_.st_ino
+                   ? descriptor_
+                   : -1;
+    }
+    void close() {
+        cjsh_filesystem::safe_close(get());
+        descriptor_ = -1;
+    }
+
+   private:
+    int descriptor_ = -1;
+    struct stat pipe_{};
+};
+
+struct Coprocess {
+    std::string name;
+    pid_t pid = -1;
+    pid_t owner = -1;
+    // An assignment fails if the script made the variable readonly. The variable stays then.
+    bool owns_array = false;
+    bool owns_pid = false;
+    PipeEnd reader;
+    PipeEnd writer;
+};
+
+// Each coprocess whose variables the shell must still remove. The last one owns open descriptors.
+std::vector<Coprocess> coprocesses;
+
+// True until the script reads the output to its end. A child of the coprocess can still write.
+bool has_unread_output(const Coprocess& coprocess) {
+    struct pollfd output{coprocess.reader.get(), POLLIN, 0};
+    if (output.fd < 0) {
+        return false;
+    }
+    // Look for the last writer first. No output can arrive after it ends.
+    const bool open_writer = poll(&output, 1, 0) <= 0 || (output.revents & POLLHUP) == 0;
+    int available = 0;
+    return open_writer || (ioctl(output.fd, FIONREAD, &available) == 0 && available > 0);
+}
+
+// The status can wait for its collector, for example in a subshell that handles no SIGCHLD.
+bool has_ended(const Coprocess& coprocess) {
+    siginfo_t status{};
+    return coprocess.owner == getpid() && (waitid(P_PID, static_cast<id_t>(coprocess.pid), &status,
+                                                  WEXITED | WNOHANG | WNOWAIT) != 0
+                                               ? errno == ECHILD
+                                               : status.si_pid != 0);
+}
+
+// Keep the descriptors away from the numbers that scripts use, as Bash does.
+void move_to_high_descriptor(int& descriptor) {
+    int moved = cjsh_filesystem::dup_cloexec(descriptor, 60);
+    if (moved < 0) {
+        moved = cjsh_filesystem::dup_cloexec(descriptor, 10);
+    }
+    if (moved >= 0) {
+        close_fd(descriptor);
+        descriptor = moved;
     }
 }
 
@@ -154,20 +230,27 @@ int launch_coprocess(const std::string& variable_name, const std::string& comman
     (void)exec_utils::set_process_group(child, child);
     close_fd(input_pipe[0]);
     close_fd(output_pipe[1]);
-    close_fd(coprocess_read_fd);
-    close_fd(coprocess_write_fd);
-    coprocess_read_fd = output_pipe[0];
-    coprocess_write_fd = input_pipe[1];
-    set_close_on_exec(coprocess_read_fd);
-    set_close_on_exec(coprocess_write_fd);
-
+    for (auto& previous : coprocesses) {
+        previous.reader.close();
+        previous.writer.close();
+    }
+    (void)coprocesses.erase(
+        std::remove_if(coprocesses.begin(), coprocesses.end(),
+                       [&](const Coprocess& previous) { return previous.name == variable_name; }),
+        coprocesses.end());
+    move_to_high_descriptor(output_pipe[0]);
+    move_to_high_descriptor(input_pipe[1]);
+    set_close_on_exec(output_pipe[0]);
+    set_close_on_exec(input_pipe[1]);
     auto& variables = shell->get_interpreter()->get_variable_manager();
-    (void)variables.set_indexed_array_elements(
-        variable_name, {std::to_string(coprocess_read_fd), std::to_string(coprocess_write_fd)},
-        true);
+    const bool owns_array = variables.set_indexed_array_elements(
+        variable_name, {std::to_string(output_pipe[0]), std::to_string(input_pipe[1])}, true);
     // As in Bash, the process ID goes through a visible nameref, also a local one.
-    (void)variables.assign_global_variable(
+    const bool owns_pid = variables.assign_global_variable(
         variables.resolve_nameref_reference(variable_name + "_PID"), std::to_string(child), false);
+    coprocesses.push_back({variable_name, child, getpid(), owns_array, owns_pid,
+                           PipeEnd(output_pipe[0]), PipeEnd(input_pipe[1])});
+    coprocess_variables_active = true;
 
     auto& jobs = JobManager::instance();
     int job_id = jobs.add_job(child, {child}, command_display, true, false);
@@ -191,8 +274,35 @@ bool check_coprocess_support() {
 
 }  // namespace
 
+bool coprocess_variables_active = false;
+
 int coprocess_input_fd() {
-    return coprocess_read_fd;
+    return coprocesses.empty() ? -1 : coprocesses.back().reader.get();
+}
+
+void remove_ended_coprocesses() {
+    // In Zsh, a script reads the output with "read -p" also after the coprocess ends.
+    if (config::uses_job_slots()) {
+        return;
+    }
+    auto& variables = shell->get_interpreter()->get_variable_manager();
+    for (auto it = coprocesses.begin(); it != coprocesses.end();) {
+        if (!has_ended(*it) || (!config::dialect_policy().builtin.discard_coprocess_output &&
+                                has_unread_output(*it))) {
+            ++it;
+            continue;
+        }
+        it->reader.close();
+        it->writer.close();
+        if (it->owns_array) {
+            (void)variables.unset_global_binding(it->name);
+        }
+        if (it->owns_pid) {
+            (void)variables.unset_global_binding(it->name + "_PID");
+        }
+        it = coprocesses.erase(it);
+    }
+    coprocess_variables_active = !coprocesses.empty();
 }
 
 int run_coprocess(const std::string& name, const std::string& display, Shell* shell,

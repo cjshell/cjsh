@@ -239,7 +239,7 @@ std::string describe_error(const ErrorInfo& error) {
         return std::string(message.substr(0, message.rfind(':'))) + ": bad variable name";
     }
     if (command == "test" || command == "[") {
-        if (ends(message, ": integer expression expected")) {
+        if (ends(message, ": integer expected")) {
             return "Illegal number: " + std::string(message.substr(0, message.rfind(':')));
         }
         if (message == "missing ')'") {

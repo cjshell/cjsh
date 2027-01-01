@@ -138,7 +138,8 @@ class ShellScriptInterpreter {
     std::vector<SyntaxError> validate_input(const std::string& source);
     std::vector<SyntaxError> validate_script_syntax(const std::vector<std::string>& lines);
 
-    std::vector<SyntaxError> validate_comprehensive_syntax(const std::vector<std::string>& lines);
+    std::vector<SyntaxError> validate_comprehensive_syntax(const std::vector<std::string>& lines,
+                                                           bool check_structure = true);
 
     std::vector<SyntaxError> validate_variable_usage(const std::vector<std::string>& lines,
                                                      bool include_usage = true);
@@ -518,8 +519,10 @@ class ShellScriptInterpreter {
     void expand_complex_word(const syntax::Word& word, std::string_view source,
                              std::vector<std::string>& out,
                              std::vector<ProcessSubstitution>* substitutions, Pathnames pathnames);
+    // DECLARATION is true for the array operand of declare, local, and similar commands.
     std::vector<VariableManager::ArrayElement> expand_array_assignment(
-        const syntax::WordPart& array, std::string_view source, bool associative);
+        const syntax::WordPart& array, std::string_view source, bool associative,
+        bool declaration = false);
     static void append_command_trace_array(
         std::string& line, const std::vector<VariableManager::ArrayElement>& elements);
     void trace_array_assignment(const std::string& target, const syntax::WordPart& array,
@@ -538,6 +541,25 @@ class ShellScriptInterpreter {
     ParameterExpansionEvaluator& parameter_evaluator();
     std::unique_ptr<ParameterExpansionEvaluator> param_evaluator_;
     ParamExpandContext* active_param_context_ = nullptr;
+    // True where Bash splits no fields but separates the values of "${array[@]^}" with a space:
+    // patterns, case words, [[ operands, here-documents, replacements, and subscripts.
+    // Assignments and other operands use the first IFS character.
+    bool space_joined_values_ = false;
+    class ValueJoinScope {
+       public:
+        ValueJoinScope(ShellScriptInterpreter& interpreter, bool space)
+            : flag_(interpreter.space_joined_values_), saved_(std::exchange(flag_, space)) {
+        }
+        ~ValueJoinScope() {
+            flag_ = saved_;
+        }
+        ValueJoinScope(const ValueJoinScope&) = delete;
+        ValueJoinScope& operator=(const ValueJoinScope&) = delete;
+
+       private:
+        bool& flag_;
+        bool saved_;
+    };
     size_t source_depth = 0;
     // expand_value_part writes nothing for this part, which an append already holds.
     const syntax::WordPart* skipped_part_ = nullptr;
@@ -568,6 +590,9 @@ class ShellScriptInterpreter {
     PatternMatcher pattern_matcher;
     bool match_pattern(const std::string& text, const std::string& pattern,
                        bool top_level_alternatives = false);
+    // Set MATCH, match, and their offsets for the bytes from BEGIN to END of TEXT.
+    void store_pattern_match(const PatternMatcher::Captures& captures, std::string_view text,
+                             size_t begin, size_t end);
     bool skip_validation_mode = false;
     bool run_next_subshell_in_place_ = false;
     // Only a subshell can replace its process with an external command.

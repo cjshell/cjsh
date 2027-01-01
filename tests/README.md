@@ -330,7 +330,8 @@ Use these measurements to compare runs with the same coverage toolchain and simi
 CI rejects increases to ceilings and removals of ceilings from the base commit.
 CI fails if a measurement or ceiling is missing.
 When a workload exceeds an existing ceiling, CI compares both commits on the same runner.
-CI times five pairs of runs and alternates which commit runs first.
+CI runs each suite on both commits before it starts the next suite.
+It times five pairs of runs and alternates which commit runs first.
 For each pair, CI divides the current time by the base time.
 CI fails if the median ratio exceeds 1.25.
 New workloads and workloads with tighter ceilings must meet their absolute ceilings.

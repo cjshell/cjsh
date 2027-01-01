@@ -1508,7 +1508,8 @@ Command Parser::parse_for(CommandKind kind) {
             next();
         }
         skip_newlines();
-        if (peek().kind == TokenKind::Word && !peek_keyword("do") && !peek_keyword("{")) {
+        if (!rules_.short_loops && peek().kind == TokenKind::Word && !peek_keyword("do") &&
+            !peek_keyword("{")) {
             fail("invalid C-style loop header: unexpected text after '))'", peek().span.begin);
         }
         parse_do_group(command);
