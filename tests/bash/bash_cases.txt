@@ -1942,6 +1942,28 @@ HOME/d
 === aliases in structures
 shopt -s expand_aliases; alias hi='echo hello' two='echo a; echo b' tr_='echo x ' nx='y'; hi there; two; tr_ nx; if true; then hi; fi; for i in 1; do hi $i; done; { hi; }; (hi); f() { hi; }; f; case a in a) hi;; esac; hi | cat; hi && hi; ! hi; \hi 2>/dev/null; echo $?; 'hi' 2>/dev/null; echo $?; x=$(hi sub); echo $x; eval hi e; while hi; do break; done; if hi; then :
 --- 2
+=== wait again for the same process
+w() { wait "$pid" 2>/dev/null; printf ' %s' "$?"; }; ended() { while kill -0 "$1" 2>/dev/null; do :; done; }
+(exit 7) & pid=$!; w; w; w; echo
+(exit 7) & pid=$!; wait -n; w; w; w; echo
+(exit 7) & pid=$!; wait %%; w; w; w; echo
+(exit 7) & pid=$!; ended "$pid"; wait; w; w; w; echo
+(sleep 1; exit 7) & pid=$!; wait; w; w; w; echo
+(exit 7) & a=$!; (exit 8) & b=$!; ended "$a"; ended "$b"; wait; pid=$a; w; pid=$b; w; echo
+(exit 7) & pid=$!; w; wait; w; echo
+(exit 7) & pid=$!; w; (w); echo "$(w)"; w; echo
+set -o pipefail; (exit 7) | true & pid=$!; w; w; echo
+--- 0
+ 7 7 7
+ 7 7 7
+ 7 7 7
+ 7 7 7
+ 127 127 127
+ 127 8
+ 7 127
+ 7 127 7
+ 7
+ 7 7
 === wait options and ids
 sleep 0.1 & wait -n $!; echo $?; (exit 4) & p=$!; wait -n -p id $p; echo $?; [ "$id" = "$p" ]; echo $?; echo $?; kill %2; wait; wait -n; echo $?; wait -Z; echo $?; wait 1; echo $?; wait %9; echo $?; (exit 6) & wait -f $!; echo $?; trap 'echo usr' USR1; (sleep 0.2; kill -USR1 $$) & wait; [ $? -eq $((128 + $(kill -l USR1))) ]; echo $?; wait
 --- 0

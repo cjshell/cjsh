@@ -1364,6 +1364,61 @@ if [ "$?" -ne 0 ] || [ "$kill_output" != "INT
     status=1
 fi
 
+# A wait reads the saved status of a process again, except in POSIX mode.
+check_saved_status() {
+    local name=$1 script=$2 kept=$3 posix=$4 dialect expected actual
+    for dialect in cjsh bash posix; do
+        expected=$kept
+        [ "$dialect" = posix ] && expected=$posix
+        actual=$("$CJSH_PATH" --no-config --dialect "$dialect" -c "
+            again() { wait \"\$pid\"; printf '%s ' \"\$?\"; }
+            ended() { while kill -0 \"\$1\" 2>/dev/null; do :; done; }
+            $script" 2>/dev/null)
+        if [ "$actual" = "$expected " ]; then
+            echo "PASS: $name ($dialect)"
+        else
+            echo "FAIL: $name ($dialect, expected '$expected', got '$actual')"
+            status=1
+        fi
+    done
+}
+
+check_saved_status "wait PID keeps the status" \
+    '(exit 7) & pid=$!; again; again; again' "7 7 7" "7 127 127"
+check_saved_status "wait -n keeps the status for wait PID" \
+    '(exit 7) & pid=$!; wait -n; again; again; again' "7 7 7" "127 127 127"
+check_saved_status "wait -n PID keeps the status for wait PID" \
+    '(exit 7) & pid=$!; wait -n "$pid"; again; again' "7 7" "127 127"
+check_saved_status "wait %% keeps the status for wait PID" \
+    '(exit 7) & pid=$!; wait %%; again; again; again' "7 7 7" "127 127 127"
+check_saved_status "wait keeps the status of the last job that ended before" \
+    '(exit 7) & pid=$!; ended "$pid"; wait; again; again; again' "7 7 7" "127 127 127"
+check_saved_status "wait forgets the status of a running job" \
+    '(sleep 1; exit 7) & pid=$!; wait; again; again; again' "127 127 127" "127 127 127"
+check_saved_status "wait keeps only the last of the jobs that ended before" \
+    '(exit 7) & a=$!; (exit 8) & b=$!; ended "$a"; ended "$b"; wait; pid=$a; again; pid=$b; again' \
+    "127 8" "127 127"
+check_saved_status "wait forgets a status that an earlier wait reported" \
+    '(exit 7) & pid=$!; again; wait; again' "7 127" "7 127"
+check_saved_status "wait that a signal interrupts keeps the statuses" \
+    'trap : USR1; (exit 7) & pid=$!; again; (sleep 0.2; kill -s USR1 $$; sleep 0.5) & wait; again' \
+    "7 7" "7 127"
+check_saved_status "a pipeline keeps the status of the job" \
+    'set -o pipefail; (exit 7) | true & pid=$!; again; again' "7 7" "7 127"
+check_saved_status "wait -n reports each process one time" \
+    '(exit 7) & a=$!; wait "$a"; (exit 8) & b=$!; wait "$b"; wait -n "$a" "$b"; printf "%s " "$?"' "127" "127"
+check_saved_status "a subshell cannot read a saved status of its parent" \
+    '(exit 7) & pid=$!; again; (again); again' "7 127 7" "7 127 127"
+check_saved_status "a process that is not a child has no status" 'pid=1; again; again' "127 127" "127 127"
+check_saved_status "foreground commands do not replace a saved status" \
+    '(exit 7) & pid=$!; again; i=0; while [ "$i" -lt 300 ]; do (exit 1); i=$((i + 1)); done; again' \
+    "7 7" "7 127"
+# The shell saves 256 statuses and then forgets the oldest one.
+check_saved_status "the number of saved statuses has a limit" \
+    '(exit 7) & first=$!; wait "$first"; (exit 8) & second=$!; wait "$second"
+     i=0; while [ "$i" -lt 255 ]; do (exit 9) & wait "$!"; i=$((i + 1)); done
+     pid=$first; again; pid=$second; again; pid=$!; again' "127 8 9" "127 127 127"
+
 wait_status=$("$CJSH_PATH" --no-config -c 'false & wait %+; echo "$? [$PIPESTATUS]"
 (exit 3) & wait $!; echo "$? [$PIPESTATUS]"')
 if [ "$wait_status" != "1 [1]

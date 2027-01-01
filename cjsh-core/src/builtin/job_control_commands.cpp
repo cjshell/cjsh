@@ -736,7 +736,12 @@ int wait_command(const std::vector<std::string>& args, WaitRules rules) {
                     print_error({ErrorType::UNKNOWN_ERROR, job->display_command(), message, {}});
                 }
             }
-            if (!keep_pid) {
+            if (JobManager::keeps_waited_statuses()) {
+                // Each process of a pipeline gives the status of the job.
+                for (const pid_t pid : job->pids) {
+                    job_manager.save_pid_status(pid, job->exit_status, had_operands || wait_next);
+                }
+            } else if (!keep_pid) {
                 for (pid_t pid : job->pids) {
                     (void)job_manager.consume_completed_pid_status(pid);
                 }
@@ -808,7 +813,10 @@ int wait_command(const std::vector<std::string>& args, WaitRules rules) {
                         finish_job(target.job);
                         return status;
                     }
-                } else if (auto cached = job_manager.consume_completed_pid_status(target.pid)) {
+                } else if (job_manager.is_waited_pid(target.pid)) {
+                    // wait -n reports each process one time, so a loop can reach the next one.
+                    continue;
+                } else if (auto cached = job_manager.read_pid_status(target.pid)) {
                     publish_waited_id(target.pid);
                     return *cached;
                 }
@@ -862,7 +870,26 @@ int wait_command(const std::vector<std::string>& args, WaitRules rules) {
             }
 
             publish_waited_id(pid);
+            if (JobManager::keeps_waited_statuses()) {
+                (void)job_manager.read_pid_status(pid);
+            }
             return exec_internal::extract_exit_code(status);
+        }
+    }
+
+    // As in Bash, wait without operands forgets all statuses except one. It keeps the status
+    // of $! if that job ended before this wait and no earlier wait reported it.
+    std::optional<std::pair<pid_t, int>> kept_status;
+    const bool forgets_statuses = !had_operands && JobManager::keeps_waited_statuses();
+    if (const pid_t last = job_manager.get_last_background_pid();
+        forgets_statuses && last > 0 && !job_manager.is_waited_pid(last)) {
+        const auto job = job_manager.get_job_by_pid(last);
+        if (!job) {
+            if (const auto saved = job_manager.peek_pid_status(last)) {
+                kept_status.emplace(last, *saved);
+            }
+        } else if (job->waitable && job->completed()) {
+            kept_status.emplace(last, job->exit_status);
         }
     }
 
@@ -939,7 +966,7 @@ int wait_command(const std::vector<std::string>& args, WaitRules rules) {
             continue;
         }
 
-        if (auto cached = job_manager.consume_completed_pid_status(target.pid)) {
+        if (auto cached = job_manager.read_pid_status(target.pid)) {
             last_exit_status = *cached;
             publish_waited_id(target.pid);
             continue;
@@ -954,7 +981,7 @@ int wait_command(const std::vector<std::string>& args, WaitRules rules) {
                 return *interrupted;
             }
             // The dispatch can collect the status of this process.
-            reaped = job_manager.consume_completed_pid_status(target.pid);
+            reaped = job_manager.read_pid_status(target.pid);
             if (reaped) {
                 break;
             }
@@ -969,7 +996,7 @@ int wait_command(const std::vector<std::string>& args, WaitRules rules) {
             continue;
         }
         if (waited < 0) {
-            if (auto cached = job_manager.consume_completed_pid_status(target.pid)) {
+            if (auto cached = job_manager.read_pid_status(target.pid)) {
                 last_exit_status = *cached;
                 publish_waited_id(target.pid);
                 continue;
@@ -987,10 +1014,17 @@ int wait_command(const std::vector<std::string>& args, WaitRules rules) {
         last_exit_status =
             WIFSTOPPED(status) ? 128 + WSTOPSIG(status) : exec_internal::extract_exit_code(status);
         job_manager.handle_child_status(waited, status);
+        if (JobManager::keeps_waited_statuses()) {
+            (void)job_manager.read_pid_status(waited);
+        }
         if (auto interrupted = dispatch_signals(false)) {
             return *interrupted;
         }
         publish_waited_id(waited);
+    }
+
+    if (forgets_statuses) {
+        job_manager.forget_pid_statuses(kept_status);
     }
 
     // Bash/POSIX define operand-less wait as successful once all waitable jobs have been
