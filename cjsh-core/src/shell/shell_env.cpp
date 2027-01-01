@@ -1787,13 +1787,16 @@ size_t g_stack_budget = 0;
 
 void record_stack_base(const void* base) {
     g_stack_base = reinterpret_cast<std::uintptr_t>(base);
+    refresh_stack_budget();
+}
+
+void refresh_stack_budget() {
     struct rlimit limit{};
     size_t size = 8U * 1024U * 1024U;
-    if (getrlimit(RLIMIT_STACK, &limit) == 0 && limit.rlim_cur != RLIM_INFINITY &&
-        limit.rlim_cur > 0) {
+    if (getrlimit(RLIMIT_STACK, &limit) == 0 && limit.rlim_cur != RLIM_INFINITY) {
         size = static_cast<size_t>(limit.rlim_cur);
     }
-    // the main thread rarely gets more than this, even with a larger limit.
+    // The main thread rarely gets more than this, even with a larger limit.
     size = std::min<size_t>(size, 64U * 1024U * 1024U);
     g_stack_budget = size / 4 * 3;
 }

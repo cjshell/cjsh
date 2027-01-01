@@ -41,6 +41,7 @@
 #include "builtin.h"
 #include "builtin_option_parser.h"
 #include "error_out.h"
+#include "shell_env.h"
 
 namespace {
 
@@ -128,6 +129,9 @@ int apply_limit(const Limit& limit, char mode, bool all, const std::string* oper
     if (conflict || setrlimit(limit.resource, &current) != 0) {
         return limit_error(std::string("error setting limit (") +
                            std::strerror(conflict ? EINVAL : errno) + ")");
+    }
+    if (limit.resource == RLIMIT_STACK) {
+        cjsh_env::refresh_stack_budget();
     }
     return 0;
 }

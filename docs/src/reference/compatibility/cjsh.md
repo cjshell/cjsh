@@ -123,6 +123,8 @@ An indexed array subscript is an arithmetic expression. An associative array sub
 A key can contain spaces, a tilde prefix, quoted text, and the value of a parameter.
 `read`, `printf -v`, `unset`, `test -v`, `${!name}`, and namerefs accept a subscript that comes from a value.
 Such a subscript can use parameters and arithmetic. For safety, it cannot run a command, although Bash allows it.
+If a subscript expands itself until the shell approaches its stack limit, the shell reports a recursion error.
+The next line can read status 1. The recursion check uses the new stack limit after a successful `ulimit -s` change.
 
 The integer, lowercase, and uppercase attributes apply to each assignment.
 Examples are `read`, `printf -v`, `getopts`, and the variable of a `for` or `select` loop.

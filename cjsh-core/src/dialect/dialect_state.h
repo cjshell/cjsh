@@ -29,7 +29,7 @@
 #ifndef CJSH_CORE_SRC_DIALECT_DIALECT_STATE_H
 #define CJSH_CORE_SRC_DIALECT_DIALECT_STATE_H
 
-#include <unistd.h>
+#include <sys/types.h>
 #include <array>
 #include <cstddef>
 #include <cstdint>
