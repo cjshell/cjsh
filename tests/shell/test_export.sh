@@ -264,6 +264,196 @@ else
     fail_test "nameref temporary prefix assignments returned '$OUTPUT'"
 fi
 
+# The attributes that a function gives to the prefix variable of its call end with the call.
+# The expected output comes from Bash 5.3.20.
+for mode in cjsh bash; do
+    OUTPUT=$("$CJSH_PATH" --no-config --dialect "$mode" -c '
+c() { declare -p A; /bin/sh -c "echo \"child=\${A-unset}\""; }
+reset() { unset A; A=0; }
+reset; f() { export A=8; echo "in=$A"; /bin/sh -c "echo \"child=\${A-unset}\""; }; A=5 f; c; A=1; c
+reset; f() { export A; }; A=5 f; c
+reset; f() { declare -x A=8; echo "in=$A"; }; A=5 f; c
+reset; g() { export A=8; }; f() { g; echo "f=$A"; }; A=5 f; c
+reset; f() { A=6 g; echo "f=$A"; /bin/sh -c "echo \"child=\${A-unset}\""; }; A=5 f; c
+reset; f() { local A=1; A=5 g; echo "f=$A"; declare -p A; /bin/sh -c "echo \"child=\${A-unset}\""; }; f; c
+reset; f() { local -x A=1; A=5 g; echo "f=$A"; declare -p A; /bin/sh -c "echo \"child=\${A-unset}\""; }; f; c
+unset A; f() { export A=8; }; A=5 f; echo "${A-unset}"; A=3; c
+reset; export A; f() { export A=8; }; A=5 f; c; A=2; c
+reset; export A; f() { export -n A; }; A=5 f; c; A=2; c
+reset; f() { A=8; }; A=5 f; c
+reset; f() { :; }; A=5 f; c
+reset; f() { unset A; }; A=5 f; c
+reset; f() { declare -gx A=9; }; A=5 f; c
+unset A; A=(1 2); f() { export A=8; }; A=5 f; c
+B=0; f() { readonly B=8; echo "in=$B"; }; B=5 f; B=1; declare -p B
+B=0; f() { readonly B; }; B=5 f; B=1; declare -p B
+B=0; g() { readonly B=8; }; f() { g; echo "f=$B"; }; B=5 f; B=1; declare -p B
+B=0; f() { local B=1; B=5 g; echo "f=$B"; B=2; echo "f=$B"; }; f; B=4; declare -p B
+B=0; f() { local B=1; readonly B; echo "$B"; }; B=5 f; B=4; declare -p B
+unset B; f() { readonly B=8; }; B=5 f; B=1; declare -p B
+C=0; f() { declare -gr C=9; }; C=5 f; (C=1 && echo bad); echo "$C"
+readonly R=1; f() { :; }; R=5 f; (R=2 && echo bad); echo "$R"
+' 2>/dev/null)
+    EXPECTED='in=8
+child=8
+declare -- A="0"
+child=unset
+declare -- A="1"
+child=unset
+declare -- A="0"
+child=unset
+in=8
+declare -- A="0"
+child=unset
+f=8
+declare -- A="0"
+child=unset
+f=5
+child=5
+declare -- A="0"
+child=unset
+f=1
+declare -- A="1"
+child=unset
+declare -- A="0"
+child=unset
+f=1
+declare -x A="1"
+child=1
+declare -- A="0"
+child=unset
+unset
+declare -- A="3"
+child=unset
+declare -x A="0"
+child=0
+declare -x A="2"
+child=2
+declare -x A="0"
+child=0
+declare -x A="2"
+child=2
+declare -- A="0"
+child=unset
+declare -- A="0"
+child=unset
+declare -- A="0"
+child=unset
+declare -x A="9"
+child=9
+declare -a A=([0]="1" [1]="2")
+child=unset
+in=8
+declare -- B="1"
+declare -- B="1"
+f=8
+declare -- B="1"
+f=1
+f=2
+declare -- B="4"
+1
+declare -- B="4"
+declare -- B="1"
+9
+1'
+    if [ "$OUTPUT" = "$EXPECTED" ]; then
+        pass_test "a prefix variable loses export and readonly when the function returns ($mode)"
+    else
+        fail_test "export or readonly of a prefix variable in a function ($mode, got '$OUTPUT')"
+    fi
+done
+
+# A prefix hides the locals of the callers, so an export in the function does not change them or
+# the exported global behind them. The expected output comes from Bash 5.3.20.
+for mode in cjsh bash; do
+    OUTPUT=$("$CJSH_PATH" --no-config --dialect "$mode" -c '
+k() { /bin/sh -c "echo \"k=\${A-unset}\""; }
+export A=0; f() { local A=1; A=5 g; k; echo $A; }; g() { A=8; k; }; f; k; declare -p A
+export A=0; f() { local A=1; A=5 g; k; }; g() { export A=8; k; }; f; k; declare -p A
+export A=0; f() { local A=1; A=5 g; k; }; g() { export -n A; }; f; k; declare -p A
+export A=0; f() { local A; A=5 g; k; }; g() { export -n A; A=7; }; f; k; declare -p A
+export A=0; f() { local A=1; A=5 g; k; }; g() { unset A; k; }; f; k; declare -p A
+export A=0; f() { local A=1; A=5 g; k; }; g() { declare -g A=3; k; }; f; k; declare -p A
+export A=0; f() { local A=1; A=5 g; k; }; g() { A=8; declare -g A=3; A=9; k; }; f; k; declare -p A
+export A=0; f() { local A=1; A=5 g; k; }; g() { declare -g +x A; k; }; f; k; declare -p A
+export A=0; f() { local A=1; A=5 g; k; }; g() { local A=2; export A; k; A=3; }; f; k; declare -p A
+export A=0; f() { local A=1; h; k; }; h() { local A=2; A=5 g; k; }; g() { A=8; A=6 i; k; }; i() { export A=9; k; }; f; k; declare -p A
+export A=0; f() { local A=1; export -n A; A=5 g; k; }; g() { A=8; k; }; f; k; declare -p A
+export -n A; A=0; f() { local A=1; export A; A=5 g; k; }; g() { export A=8; k; }; f; k; declare -p A
+export -n A; A=0; f() { local A=1; A=5 g; k; }; g() { declare -gx A=8; k; }; f; k; declare -p A
+export A=0; f() { local A=1 B=2; A=5 B=6 g; k; }; g() { unset A; export -n B; k; }; f; k; declare -p A
+A=0; export A; f() { export -n A; set -o posix; }; A=5 f; set +o posix; A=3; k
+export -n A; A=0; f() { export A=8; set -o posix; }; A=5 f; set +o posix; A=3; k
+unset A; export A; f() { A=8; }; A=5 f; declare -p A; k
+' 2>/dev/null)
+    EXPECTED='k=8
+k=1
+1
+k=0
+declare -x A="0"
+k=8
+k=1
+k=0
+declare -x A="0"
+k=1
+k=0
+declare -x A="0"
+k=0
+k=0
+declare -x A="0"
+k=1
+k=1
+k=0
+declare -x A="0"
+k=5
+k=1
+k=3
+declare -x A="3"
+k=9
+k=1
+k=3
+declare -x A="3"
+k=5
+k=1
+k=unset
+declare -- A="0"
+k=2
+k=1
+k=0
+declare -x A="0"
+k=9
+k=8
+k=2
+k=1
+k=0
+declare -x A="0"
+k=8
+k=0
+k=0
+declare -x A="0"
+k=8
+k=1
+k=unset
+declare -- A="0"
+k=5
+k=8
+k=8
+declare -x A="8"
+k=1
+k=1
+k=0
+declare -x A="0"
+k=3
+k=unset
+declare -x A
+k=unset'
+    if [ "$OUTPUT" = "$EXPECTED" ]; then
+        pass_test "a prefix keeps the exports of its callers ($mode)"
+    else
+        fail_test "exports of the callers behind a prefix ($mode, got '$OUTPUT')"
+    fi
+done
+
 echo ""
 echo "Export Tests Summary:"
 echo "Passed: $TESTS_PASSED"

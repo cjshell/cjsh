@@ -595,8 +595,8 @@ void test_dialect_rules() {
              Case{"ls e=(1 2)", false, false},
              Case{"a=( inside=() )", false, false},
              Case{"[[ a =~ a=(x) ]]", true, false},
-             Case{"x+=1", true, false},
-             Case{"x+=$y", true, false},
+             Case{"x+=1", true, true},
+             Case{"x+=$y", true, true},
              Case{"a[0]=1", true, false},
              Case{"echo ${a[0]} ${#a[1]}", true, false},
              Case{"echo ${x:1:2} ${x/a/b} ${x^^} ${x,,} ${x@Q} ${!x}", true, false},
@@ -607,6 +607,11 @@ void test_dialect_rules() {
              Case{"cat <(echo) >(cat)", true, false},
              Case{"case a in a) :;& b) :;; esac", true, true},
              Case{"case a in a) :;;& b) :;; esac", true, false},
+             Case{"case a in a) :;| b) :;; esac", false, false},
+             Case{"cjshopt dialect zsh { case a in a) :;| b) :;; esac; }", true, true},
+             Case{"case a { a) :;; }", false, false},
+             Case{"case a {}", false, false},
+             Case{"cjshopt dialect zsh { case a { a) :;; }; }", true, true},
              Case{"! ! true", true, false},
              Case{"foo-bar() { :; }", true, false},
              Case{"eval() { :; }", true, false},
@@ -857,6 +862,7 @@ void test_completeness() {
              Row{"echo a\n", "C"},
              Row{"cjshopt dialect bash {\n[[ a == a ]]\n}\n", "..C"},
              Row{"cjshopt dialect \\\nzsh {\nfor n (1 2) { print $n }\n}\n", "...C"},
+             Row{"cjshopt dialect zsh {\ncase a\n{\na) { :\n} ;;\n\nb) : }\n}\n", ".......C"},
              Row{"cjshopt dialect bash {\ncjshopt dialect sh {\n:\n}\n}\n", "....C"},
              Row{"if true\nthen echo a\nfi\n", "..C"},
              Row{"f() {\n  echo a\n\n  echo b\n}\n", "....C"},
@@ -1029,8 +1035,9 @@ void test_word_scanner() {
            "a case pattern does not close the substitution");
     // The grammar rejects "|)", so the scan reads the tokens again. An argument
     // case starts no case command there.
-    const auto substitution_closes = [](std::string_view source, size_t end) {
-        for (const auto& region : syntax::scan_words(source, native()).regions) {
+    const auto substitution_closes = [](std::string_view source, size_t end,
+                                        const syntax::GrammarRules& rules = native()) {
+        for (const auto& region : syntax::scan_words(source, rules).regions) {
             if (region.kind == syntax::RegionKind::CommandSubstitution) {
                 return region.closed && region.span.end == end;
             }
@@ -1043,6 +1050,18 @@ void test_word_scanner() {
     const std::string in_then = "x=$(if :; then case a in a) echo;; esac; fi |) ; ls";
     expect(substitution_closes(in_then, in_then.rfind(')') + 1),
            "a case command after then is still a case command");
+    const auto zsh = syntax::grammar_rules(config::ShellDialect::Zsh, false);
+    for (const std::string source : {
+             "x=$(case a { a) echo;; (b|c) { echo }; if [[ 1 = 1 ]] {echo} ;; } |) ; ls",
+             "x=$(case a {{a,b}) case b in b) echo;; esac ;; c) echo ${x};;}; echo |) ; ls",
+             "x=$(case a\n{ }; echo |) ; ls",
+             "x=$(case b { a) [[ } = } ]] ;; b) :;; }; echo |) ; ls",
+             "x=$(case a {}; case {a,b} in }) :;; c) :;; esac; case {a,b} { esac) :;; }; echo |) ; "
+             "ls",
+         }) {
+        expect(substitution_closes(source, source.rfind(')') + 1, zsh),
+               "the patterns of a Zsh case with braces do not close the substitution");
+    }
 
     const auto here_documents = [](std::string_view source) {
         const auto regions = syntax::scan_words(source, native()).regions;
@@ -1135,21 +1154,33 @@ void test_word_scanner() {
     expect(seconds < 1.0,
            "deep unclosed input scans within one second (" + std::to_string(seconds) + " s)");
 
-    // An enclosing retry reads each backquote body again. Keep the first result.
-    // The control input has single-quoted strings in place of the backquotes. A
-    // new parse of each body for each retry takes about 50 times as long as it.
+    // Each retry of an enclosing substitution must reuse the first scan of each
+    // backquote body. Compare the same input with single quotes in place of backquotes.
+    constexpr int item_count = 240;
     const auto deep_input = [](const char* item) {
         std::string text = ": ";
         for (int i = 0; i < 80; ++i) {
             text += "$(\"";
         }
-        for (int i = 0; i < 240; ++i) {
+        // Close the innermost double quote. Otherwise the apostrophes are literal
+        // and the $( in each item nests until the control hits the depth limit.
+        text += '"';
+        for (int i = 0; i < item_count; ++i) {
             text += item;
         }
         return text;
     };
     const std::string backquotes = deep_input("`a $(b \"c` ");
     const std::string control = deep_input("'a $(b \"c' ");
+    const auto scans_all = [](std::string_view source, syntax::RegionKind kind) {
+        const auto scan = syntax::scan_words(source, posix());
+        return scan.complete &&
+               std::count_if(scan.regions.begin(), scan.regions.end(), [kind](const auto& region) {
+                   return region.kind == kind;
+               }) == item_count;
+    };
+    expect(scans_all(backquotes, syntax::RegionKind::Backquote), "scan all 240 backquotes");
+    expect(scans_all(control, syntax::RegionKind::SingleQuoted), "scan all 240 single quotes");
     const double backquote_seconds =
         fastest_run([&] { (void)syntax::QuoteMap(backquotes, posix()); });
     const double control_seconds = fastest_run([&] { (void)syntax::QuoteMap(control, posix()); });

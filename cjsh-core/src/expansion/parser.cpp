@@ -306,6 +306,7 @@ class AliasExpander {
     const std::string* operator_alias(std::string_view raw, std::string& name) const;
     void pass_word(Slot at, std::string_view raw, const std::string& name, bool quoted);
     void pass_command_word(std::string_view raw, const std::string& name, bool quoted);
+    void close_case();
     void pass_operator(std::string_view op);
     void pass_newline();
     bool expand_line(size_t line_begin, size_t line_end, const syntax::ScanToken* tokens,
@@ -346,6 +347,8 @@ class AliasExpander {
     bool function_name_ = false;  // the next word is the name after the function keyword
     Loop loop_ = Loop::None;
     std::vector<Case> cases_;
+    // The open braces of each case. The count is zero when the case uses in and esac.
+    std::vector<size_t> case_braces_;
 };
 
 AliasExpander::Slot AliasExpander::slot() const {
@@ -480,6 +483,13 @@ const std::string* AliasExpander::word(std::string_view raw, std::string* name) 
 
 void AliasExpander::pass_word(Slot at, std::string_view raw, const std::string& name, bool quoted) {
     const bool is_do = !quoted && (name == "do" || name == "{");
+    bool in_test = false;
+    if (!condition_ && !cases_.empty() && case_braces_.back() > 0 &&
+        (cases_.back() == Case::Body || cases_.back() == Case::Item) &&
+        closes_brace_case(raw, false, in_test, case_braces_.back())) {
+        close_case();
+        return;
+    }
     switch (at) {
         case Slot::Operand:
             operand_ = false;
@@ -519,12 +529,18 @@ void AliasExpander::pass_word(Slot at, std::string_view raw, const std::string& 
         case Slot::CaseIn:
             if (!quoted && name == "in") {
                 cases_.back() = Case::Item;
+            } else if (zsh_ && !raw.empty() && raw.front() == '{') {
+                // { opens the case. The first pattern can follow it without a blank.
+                cases_.back() = raw.size() == 1 ? Case::Item : Case::AfterPattern;
+                case_braces_.back() = 1;
+                if (raw == "{}") {
+                    close_case();
+                }
             }
             break;
         case Slot::CaseItem:
-            if (!quoted && name == "esac") {
-                cases_.pop_back();
-                command_ = false;
+            if (!quoted && name == "esac" && case_braces_.back() == 0) {
+                close_case();
             } else {
                 cases_.back() = Case::AfterPattern;
             }
@@ -540,6 +556,12 @@ void AliasExpander::pass_word(Slot at, std::string_view raw, const std::string& 
         case Slot::Argument:
             break;
     }
+}
+
+void AliasExpander::close_case() {
+    cases_.pop_back();
+    case_braces_.pop_back();
+    command_ = false;
 }
 
 void AliasExpander::pass_command_word(std::string_view raw, const std::string& name, bool quoted) {
@@ -559,9 +581,10 @@ void AliasExpander::pass_command_word(std::string_view raw, const std::string& n
         loop_ = Loop::Name;
     } else if (name == "case") {
         cases_.push_back(Case::Word);
+        case_braces_.push_back(0);
     } else if (name == "esac") {
-        if (!cases_.empty()) {
-            cases_.pop_back();
+        if (!cases_.empty() && case_braces_.back() == 0) {
+            close_case();
         }
     } else if (name == "function" && rules_.function_keyword) {
         function_name_ = true;
@@ -601,7 +624,7 @@ void AliasExpander::pass_operator(std::string_view op) {
     }
     operand_ = false;
     function_name_ = false;
-    if (op == ";;" || op == ";&" || op == ";;&") {
+    if (is_case_terminator(op)) {
         loop_ = Loop::None;
         if (cases_.empty()) {
             command_ = true;

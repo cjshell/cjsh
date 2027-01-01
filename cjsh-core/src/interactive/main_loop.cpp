@@ -267,14 +267,16 @@ CommandProcessResult process_command_line(const std::string& command, size_t& in
                 }
                 if (config::history_enabled && !ignore_history_command(command, expanded_command)) {
                     const std::string command_directory = history_working_directory();
+                    const auto id =
+                        history_command_record_entry(expanded_command, command_directory);
                     const ic_history_metadata_t metadata[] = {
                         {"timestamp", "0"},
                         {"frequency", "0"},
                         {"code", "0"},
                         {"ms", "0"},
                         {"cwd", command_directory.c_str()},
+                        {IC_HISTORY_EVENT_ID_KEY, id.c_str()},
                     };
-                    history_command_record_entry(expanded_command, command_directory);
                     ic_history_add_with_metadata(expanded_command.c_str(), metadata,
                                                  sizeof(metadata) / sizeof(metadata[0]));
                 }
@@ -368,14 +370,15 @@ CommandProcessResult process_command_line(const std::string& command, size_t& in
         !ignore_history_command(command, expanded_command)) {
         const std::string exit_code_str = std::to_string(exit_code);
         const std::string elapsed_ms_str = std::to_string(static_cast<long long>(elapsed_ms));
+        const auto id = history_command_record_entry(expanded_command, command_directory);
         const ic_history_metadata_t metadata[] = {
             {"timestamp", "0"},
             {"frequency", "0"},
             {"code", exit_code_str.c_str()},
             {"ms", elapsed_ms_str.c_str()},
             {"cwd", command_directory.c_str()},
+            {IC_HISTORY_EVENT_ID_KEY, id.c_str()},
         };
-        history_command_record_entry(expanded_command, command_directory);
         if (history_status == 2 || (history && history->writes_editor_file())) {
             (void)ic_history_add_session(expanded_command.c_str(), command_directory.c_str());
         } else {

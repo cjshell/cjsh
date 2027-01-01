@@ -53,7 +53,7 @@ else:
 class TimeTestDialectTests(unittest.TestCase):
     def test_shell_discovery(self):
         self.assertEqual(timer.BASELINE_SHELLS, [
-            "cjsh", "bash", "zsh", "fish", "nu", "osh", "yash", "elvish", "ion", "shed",
+            "cjsh", "bash", "zsh", "dash", "fish", "nu", "osh", "yash", "elvish", "ion", "shed",
         ])
         output = io.StringIO()
         with patch.object(timer, "CJSH_BINARY", CJSH), patch.object(
@@ -61,10 +61,12 @@ class TimeTestDialectTests(unittest.TestCase):
         ), contextlib.redirect_stdout(output), contextlib.redirect_stderr(output):
             timer.main(["--workload", "exit", "--runs", "1", "--warmup", "0"])
             self.assertIn("Skipping bash", output.getvalue())
-            for args in (["--shell", "bash"], ["--warmup", "-1"]):
+            self.assertIn("Skipping dash", output.getvalue())
+            for args in (["--shell", "bash"], ["--shell", "dash"], ["--warmup", "-1"]):
                 with self.subTest(args=args), self.assertRaises(SystemExit) as error:
                     timer.main(args)
                 self.assertEqual(error.exception.code, 2)
+            self.assertIn("Cannot find dash on PATH.", output.getvalue())
 
     def test_new_workloads_check_the_answer(self):
         for key in ("exit", "arithmetic", "parameter_expansion", "command_substitution",
@@ -78,7 +80,7 @@ class TimeTestDialectTests(unittest.TestCase):
                 self.assertFalse(valid)
 
     def test_native_workloads(self):
-        for shell in ("ion", "elvish"):
+        for shell in ("dash", "ion", "elvish"):
             for spec in timer.COMMAND_PLAN:
                 command = timer.get_shell_command(shell, spec["key"])
                 if spec["key"] != "vampire_numbers":

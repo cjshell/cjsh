@@ -66,6 +66,22 @@ Fish uses its own syntax for the same tasks. The comparison excludes `vampire_nu
 To reproduce the report on macOS, use the commit above.
 Follow the [test guide](https://github.com/cjshell/cjsh/blob/master/tests/README.md#readme-measurements).
 
+### Compare a dialect with its reference shell
+
+To compare the cjsh Dash dialect with Dash, install `dash` on `PATH`.
+Run these commands from the repository root on an idle machine.
+
+```sh
+cmake --preset release -DCJSH_DIALECTS=all
+cmake --build --preset release --target cjsh
+python3 tests/time_test_binaries.py --shell dash --warmup 5 --runs 50
+```
+
+The runner includes every compiled cjsh dialect.
+For each shared task, compare the `Median` values for `./cjsh --dialect dash` and `dash` in milliseconds.
+The `Ratio` column uses native cjsh as its baseline.
+Use `--shell bash` or `--shell zsh` for the corresponding comparison.
+
 ## Conformance tests
 
 The table below records an earlier comparison with reference shells.

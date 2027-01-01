@@ -50,6 +50,7 @@
 #include "double_bracket_command.h"
 #include "exec.h"
 #include "shell.h"
+#include "shell_dialect.h"
 #include "shell_env.h"
 #include "status_line.h"
 #include "suggestion_utils.h"
@@ -450,6 +451,34 @@ bool test_case_pattern_status() {
                         .find("Unknown command: " + esac_pattern_unknown) != std::string::npos,
                 "status treats parenthesized esac as a pattern") &&
          ok;
+    const auto previous = config::shell_dialect();
+    config::set_shell_dialect(config::ShellDialect::Zsh);
+    ok = expect(status_for("case value in v*) : ;| " + pattern + ") : ;; esac")
+                        .find("Unknown command") == std::string::npos,
+                "a Zsh pattern after ;| does not appear as an unknown command") &&
+         ok;
+    ok = expect(status_for("case value in v*) : ;| *e) " + unknown + " ;; esac")
+                        .find("Unknown command: " + unknown) != std::string::npos,
+                "status reports an unknown command after a pattern that follows ;|") &&
+         ok;
+    ok = expect(status_for("case value { " + pattern + ") { : } ;; *e) : ;; }; :")
+                        .find("Unknown command") == std::string::npos,
+                "patterns of a Zsh case with braces do not appear as unknown commands") &&
+         ok;
+    ok = expect(status_for("case value {v*) { : } ;; }; " + unknown + " ")
+                        .find("Unknown command: " + unknown) != std::string::npos,
+                "status reports a command after a Zsh case with braces") &&
+         ok;
+    for (const std::string& source :
+         {std::string("case value {}; "), std::string("case {a,b} in }) : ;; c) : ;; esac; "),
+          std::string("case {a,b} { esac) : ;; c) : ;; }; "),
+          std::string("case a { b) [[ } = } ]] ;; c|d) : ;; }; ")}) {
+        const std::string status = status_for(source + unknown + " ");
+        ok = expect(status.find("Unknown command: " + unknown) != std::string::npos,
+                    ("status reports a command after " + source).c_str()) &&
+             ok;
+    }
+    config::set_shell_dialect(previous);
     return ok;
 }
 

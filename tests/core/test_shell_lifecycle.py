@@ -80,6 +80,16 @@ class ShellLifecycleTests(unittest.TestCase):
             time.sleep(.01)
         self.fail(f"missing {token!r} in {path}")
 
+    def wait_process_end(self, pid: int) -> None:
+        deadline = time.monotonic() + 3
+        while time.monotonic() < deadline:
+            try:
+                os.kill(pid, 0)
+            except ProcessLookupError:
+                return
+            time.sleep(.01)
+        self.fail(f"process {pid} did not end")
+
     def track_job(self, path: Path) -> int:
         pid = int(self.wait_file(path).splitlines()[0])
         def cleanup():
@@ -239,11 +249,13 @@ class ShellLifecycleTests(unittest.TestCase):
                 finally:
                     pid = self.track_job(path)
                 self.assertEqual(result.returncode, 0)
+                # The shell waits only 100 ms for its jobs. A slow job can end later.
                 if mode in ("default", "exit"):
-                    with self.assertRaises(ProcessLookupError):
-                        os.kill(pid, 0)
+                    self.wait_process_end(pid)
                 else:
                     os.kill(pid, 0)
+                if mode in ("handle", "stop") and not protection:
+                    self.wait_file(path, "CONT" if mode == "stop" else "HUP")
                 text = path.read_text()
                 if mode in ("handle", "stop", "exit") and not protection:
                     self.assertEqual(text.count("HUP"), 1, text)
@@ -268,6 +280,8 @@ class ShellLifecycleTests(unittest.TestCase):
                 pid = self.track_job(path)
                 self.assertEqual(result.returncode, 0)
                 os.kill(pid, 0)
+                if hup:
+                    self.wait_file(path, "HUP")
                 self.assertEqual("HUP" in path.read_text(), hup)
 
     def test_signal_traps_return_and_can_exit(self) -> None:

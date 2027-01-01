@@ -51,6 +51,7 @@ All dialects enable `hashall` by default. Use `set +h` to disable automatic comm
 | Named file descriptors | Supported extension | Supports `{fd}>file`, `{fd}<file`, and `{fd}>&-` to allocate and close descriptors `>= 10` dynamically. Disabled in POSIX mode. |
 | No-fork command substitution | Supported extension | Supports `$(< file)`, `${ cmd; }`, and `${| cmd; }` without forking a subshell. As in Bash, the `}` closes the substitution where a reserved word can be, also before other text. Disabled in POSIX mode. |
 | `shopt` options | Supported extension | Native mode supports `autocd`, `dotglob`, `expand_aliases`, `extdebug`, `extglob`, `failglob`, `globskipdots`, `globstar`, `huponexit`, `nocaseglob`, `nocasematch`, and `nullglob`. Use `shopt -o` for `set -o` options. See [Bash](bash.md) for additional Bash-mode options. |
+| `EXIT` trap in functions | Supported extension | In native and `bash` modes, the trap sees the positional parameters, local variables and `FUNCNAME` of the function that runs `exit`, that fails with `set -e`, or that a signal ends. After an expansion error such as an unset variable with `set -u`, it sees the parameters of the script. POSIX mode always uses the parameters of the script. |
 | `DEBUG` and `RETURN` traps | Supported extension | `trap COMMAND DEBUG` runs before commands and `trap COMMAND RETURN` runs after functions or sourced files in native and `bash` modes. Functions inherit `DEBUG` and `RETURN` traps only when `set -T` (`functrace`) is active. An inherited `DEBUG` trap also runs once when the function starts, before its first command. `BASH_COMMAND` then contains the call. `shopt -s extdebug` also enables `functrace` and `errtrace`. A nonzero `DEBUG` trap then skips the next command, or the function that starts. The skipped function call gets the status of the trap. Rejected in POSIX mode. |
 | Case continuation | POSIX.1-2024 and extension | `;&` executes the next clause body without testing its pattern and is available in POSIX mode. `;;&` continues testing subsequent patterns and is rejected in POSIX mode. |
 | ANSI-C and locale quoting | POSIX.1-2024 and extension | `$'…'` decodes escapes such as `\n`, `\t`, `\e`, `\x41`, `\101`, `\u00e9`, `\U0001F600`, `\'`, and `\cA` in all dialects. The `$` that ends `$$` does not start one, so `$$'x'` is the process ID followed by `x`. `$"…"` performs double-quoted expansion in non-POSIX modes. |
@@ -419,6 +420,7 @@ scalar. Use `declare -gx NAME` to export the global without changing its value o
 `declare -g` also ignores a local nameref with the same name, and follows a global nameref.
 A prefix assignment such as `NAME=value function` is also local to the function.
 `declare -g` changes the global behind it, and the function keeps the prefix value.
+When the function returns, the old variable returns with its own export and readonly attributes.
 An element such as `declare -g 'NAME[1]=value'` follows the same rule. Bash 5.2 changes the visible variable instead.
 A bare `local NAME` hides the global from the function, but child processes still
 see the nearest exported value. An exported local with an assigned value, even

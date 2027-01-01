@@ -509,8 +509,27 @@ bool test_zsh_input_validation() {
         config::set_shell_dialect(config::ShellDialect::Bash);
         ok = expect(has_error(source), (std::string("Bash rejects ") + source).c_str()) && ok;
     }
+    // Outside Zsh mode, ;| in an expansion or a group does not end a clause.
+    for (const auto dialect : {config::ShellDialect::Cjsh, config::ShellDialect::Bash}) {
+        config::set_shell_dialect(dialect);
+        for (const char* source :
+             {"case a in a) if true; then echo ${PATH:-;|}; fi;; esac",
+              "echo $(case a in a) [[ 'a;' =~ (a;|b) ]] ;; esac); y=1; echo $y"}) {
+            ok = expect(interpreter->validate_input(source).empty(),
+                        (std::string("no diagnostic for ") + source).c_str()) &&
+                 ok;
+        }
+    }
     config::set_shell_dialect(config::ShellDialect::Zsh);
-    for (const char* source : {"for ((i = 0; i < 2; i++))", "if true", "done"}) {
+    for (const char* source :
+         {"case ab in a*) print 1 ;| *b) print 2 ;; esac",
+          "print $(case ab in a*) print 1 ;| *b) print 2 ;; esac)", "case ab { a*) print 1 ;; }",
+          "case ab {a*) { print 1 } ;;}", "print $(case ab { a*) print 1 ;; *) print 2 })"}) {
+        ok = expect(!has_error(source), (std::string("Zsh accepts ") + source).c_str()) && ok;
+    }
+    for (const char* source :
+         {"for ((i = 0; i < 2; i++))", "if true", "done", "case ab { a*) print 1 ;;",
+          "case ab { a*) print 1 ;; esac", "case ab in a*) print 1 ;; }"}) {
         ok = expect(has_error(source), (std::string("Zsh rejects ") + source).c_str()) && ok;
     }
     // The other checks still examine a line that the parser accepts.
@@ -896,6 +915,18 @@ bool test_parser_delimiter_helpers() {
     ok = expect(find_matching_paren("(case x in x) :;; esac", 0) == std::string::npos,
                 "A case pattern cannot close an unfinished group") &&
          ok;
+    const std::string braces =
+        "(case x { (x) { case ${y} in y) echo }; esac } ;; {a,b}) :;; }; case z {z) :;;}) tail";
+    config::set_shell_dialect(config::ShellDialect::Zsh);
+    for (const std::string& source :
+         {braces, std::string("(case {a,b} in x) :;; }) :;; esac) tail"),
+          std::string("(case \\\n{a,b} { x) :;; esac) :;; }; case a\t{}; case a {}) tail"),
+          std::string("(case \\{ {a) :;; }) tail")}) {
+        ok = expect(find_matching_paren(source, 0) == source.rfind(')'),
+                    ("A Zsh case preserves the outer group delimiter: " + source).c_str()) &&
+             ok;
+    }
+    config::set_shell_dialect(config::ShellDialect::Cjsh);
     const std::string loop = "for item in do re mi; do echo ok; done";
     ok = expect(parser_find_inline_do_position(loop) == loop.find("; do") + 2,
                 "A loop item named do does not start the body") &&

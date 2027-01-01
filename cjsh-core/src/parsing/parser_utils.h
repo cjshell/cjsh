@@ -65,6 +65,18 @@ inline bool is_valid_identifier(std::string_view name) {
            std::all_of(name.begin(), name.end(), is_valid_identifier_char);
 }
 
+// The operators after the body of a case clause. ;;& and the Zsh form ;| test the next patterns.
+inline bool is_case_terminator(std::string_view op) {
+    return op == ";;" || op == ";&" || op == ";;&" || op == ";|";
+}
+// Update the count of open braces after a word of a Zsh case command that uses { and }.
+// Return true when the word closes the case. The words of [[ ]] change nothing. IN_TEST keeps
+// that state between the words.
+bool closes_brace_case(std::string_view word, bool command_start, bool& in_test, size_t& braces);
+inline bool continues_case_matching(std::string_view op) {
+    return op == ";;&" || op == ";|";
+}
+
 struct NamedLoopHeader {
     std::string variable;
     bool has_in = false;

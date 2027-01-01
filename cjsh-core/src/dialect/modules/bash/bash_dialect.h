@@ -72,6 +72,7 @@ constexpr DialectProfile bash_profile(DialectProfile profile) {
     policy.builtin.reject_errexit_severity = true;
     policy.builtin.require_indexed_read = true;
     policy.builtin.reusable_symbolic_mask = true;
+    policy.builtin.shopt_use_set_option_errors = true;
     policy.builtin.signal_table = true;
     policy.builtin.strict_return = true;
     policy.builtin.truncate_printf_nul = true;
@@ -82,6 +83,7 @@ constexpr DialectProfile bash_profile(DialectProfile profile) {
     policy.execution.stale_hash = StaleHash::CheckOption;
     policy.execution.substitution_errexit = SubstitutionErrexit::ClearUnlessRequested;
     policy.execution.eval_caller_line = true;
+    policy.execution.exit_trap_in_function = true;
     policy.execution.fatal_assignment_errors = true;
     policy.execution.inherit_substitution_traps = true;
     policy.execution.list_installed_traps_only = true;
