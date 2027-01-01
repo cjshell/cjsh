@@ -100,6 +100,8 @@ PROMPT_COMMAND=('printf "first=%s;" "$?"' '' 'printf "second=%s;" "$?"')
             run(b"PROMPT_COMMAND=()", marker)
             run(b"PS0='$(printf BEFORE)'", marker)
             run(b"true", b"BEFORE")
+            # Keep the trip to the stack guard short on instrumented builds.
+            session.run_command(b"ulimit -S -s 2048")
             start = len(session.output)
             session.run_command(b"PS1=PLAINMARK; recurse() { recurse; }; PROMPT_COMMAND=recurse")
             if b"maximum nesting depth exceeded" not in session.output[start:]:

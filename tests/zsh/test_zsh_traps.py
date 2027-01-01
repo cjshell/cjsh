@@ -149,7 +149,8 @@ def main(binary):
             session.run_command(b"precmd() { log hook; eval 'kill -USR1 $$; log no'; log no; }")
             session.run_command(b"unfunction precmd; for i in 5; do log loop $i; done")
             # A failing precmd must not stop the next line before it starts.
-            session.run_command(b"recurse() { recurse; }")
+            # Keep the trip to the stack guard short on instrumented builds.
+            session.run_command(b"ulimit -S -s 2048; recurse() { recurse; }")
             start = len(session.output)
             session.run_command(b"precmd() { recurse; }")
             if b"maximum nesting depth exceeded" not in session.output[start:]:
