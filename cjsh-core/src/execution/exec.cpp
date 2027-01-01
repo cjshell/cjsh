@@ -344,6 +344,9 @@ CommandExecutionPlan resolve_command_exec_plan(
                                                  bool is_builtin,
                                                  const std::string& cached_exec_path) {
     if (is_builtin) {
+        if (auto* interpreter = shell ? shell->get_interpreter() : nullptr) {
+            interpreter->note_builtin_child();
+        }
         int exit_code = 0;
         try {
             exit_code = execute_builtin_or_special_command(cmd_args);

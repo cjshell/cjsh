@@ -178,8 +178,8 @@ cjsh does not export this value. An empty `PATH` from the environment stays empt
 The `shift`, `return`, and `exit` builtins accept `--` before an optional numeric operand.
 
 In native and `bash` modes, `exit`, `return`, `shift`, `break`, and `continue` with more than one operand are errors and stop the commands that run.
-With `-c`, the shell then exits with status 1. A subshell also ends with status 1.
-A script file, standard input, and an interactive shell continue at the next line with status 2.
+With `-c`, the shell then exits with status 1. A command substitution also ends with status 1.
+A script file, standard input, and an interactive shell continue at the next line with status 2. A subshell in such input ends with status 2.
 If the action of another trap makes this error while the `EXIT` trap runs, only that action ends. In Bash, the `EXIT` trap also ends.
 A startup file ends there, and the shell then runs its command, script, or prompt.
 Bash 5.3 continues after `exit` with an invalid status, such as `exit abc`. cjsh exits with status 2, as Bash 5.2 does.

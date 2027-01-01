@@ -496,8 +496,8 @@ else
 fi
 
 # exit, return, shift, break and continue with too many operands end the shell for -c. A script file
-# and standard input continue at the next line. The expected output comes from Bash 5.3.20. The rows with a DEBUG, ERR, or USR1 trap
-# come from Bash 5.2.21, with the status 2 of Bash 5.3.20 in place of 1. A DEBUG trap that stays set
+# and standard input continue at the next line. The expected output comes from Bash 5.3.20. The rows
+# with a DEBUG, ERR, or USR1 trap come from Bash 5.2.21, with the status 2 of Bash 5.3.20 in place of 1. A DEBUG trap that stays set
 # ends the EXIT trap of Bash 5.2.21. cjsh runs the complete EXIT trap.
 check_abandoned_input() {
     printf '%s\n' "trap 'echo \"\$? \$A \$1 \${FUNCNAME[0]-none}\"' EXIT; A=0; set -- main" "$1" \
@@ -544,6 +544,17 @@ for i in 1 2; do continue -1 2; echo no; done~1 0 main none
 return 1 2; echo no~1 0 main none
 shift -1 2; echo no~1 0 main none
 f() { shift abc 2; echo "$? $#"; }; f a b~2 2,next 0,0 0 main none~2 2,next 0,0 0 main none
+shift 99999999999 2; echo no~1 0 main none
+f() { (shift 1 2); echo "sub $?"; }; f~sub 1,next 0,0 0 main none~sub 2,next 0,0 0 main none
+(trap "echo no" USR1; eval "shift 1 2"); echo "sub $?"~sub 1,next 0,0 0 main none~sub 2,next 0,0 0 main none
+: | { shift 1 2; }; echo "sub $?"~sub 1,next 0,0 0 main none~sub 2,next 0,0 0 main none
+f() { shift 1 2; }; : | f; echo "sub $?"~sub 1,next 0,0 0 main none~sub 2,next 0,0 0 main none
+{ shift 1 2; } & wait $!; echo "sub $?"~sub 1,next 0,0 0 main none~sub 2,next 0,0 0 main none
+(exit 1 2) & wait $!; echo "sub $?"~sub 1,next 0,0 0 main none~sub 2,next 0,0 0 main none
+: | shift 1 2; echo "sub $?"~sub 1,next 0,0 0 main none~sub 1,next 0,0 0 main none
+shift 1 2 & wait $!; echo "sub $?"~sub 1,next 0,0 0 main none~sub 1,next 0,0 0 main none
+v=$( (shift 1 2) ); echo "sub $?"~sub 1,next 0,0 0 main none~sub 1,next 0,0 0 main none
+(v=$(shift 1 2); echo "sub $?")~sub 1,next 0,0 0 main none~sub 1,next 0,0 0 main none
 shift "" 2; echo "$?"~2,next 0,0 0 main none~2,next 0,0 0 main none
 return abc 2; echo "$?"~2,next 0,0 0 main none~2,next 0,0 0 main none
 command shift 1 2; echo no~1 0 main none
@@ -553,9 +564,9 @@ eval "shift 1 2; echo no"; echo no~1 0 main none
 . ./return-many; echo no~1 0 main none
 trap "echo no" ERR; shift 1 2~1 0 main none
 trap "shift 1 2; echo no" USR1; kill -USR1 $$; echo no~1 0 main none
-(shift 1 2; echo no); echo "sub $?"~sub 1,next 0,0 0 main none~sub 1,next 0,0 0 main none
+(shift 1 2; echo no); echo "sub $?"~sub 1,next 0,0 0 main none~sub 2,next 0,0 0 main none
 v=$(f() { return 1 2; }; f; echo no); echo "<$v> $?"~<> 1,next 0,0 0 main none~<> 1,next 0,0 0 main none
-(for i in 1; do break 1 2; done; echo no); echo "sub $?"~sub 1,next 0,0 0 main none~sub 1,next 0,0 0 main none
+(for i in 1; do break 1 2; done; echo no); echo "sub $?"~sub 1,next 0,0 0 main none~sub 2,next 0,0 0 main none
 f() { local A=8; exit 1 2; echo no; }; f x; echo no~1 0 main none
 f() { A=8; exit 1 2; echo no; }; A=5 f x; echo no~1 0 main none
 eval "exit 1 2; echo no"; echo no~1 0 main none
@@ -570,7 +581,7 @@ trap "exit 1 2; echo no" USR1; kill -USR1 $$; echo no~1 0 main none
 trap "echo no" ERR; exit 1 2~1 0 main none
 f() { trap "echo no" RETURN; exit 1 2; }; f~1 0 main none
 trap "echo no" RETURN; . ./too-many~1 0 main none
-(exit 1 2; echo no); echo "sub $?"~sub 1,next 0,0 0 main none~sub 1,next 0,0 0 main none
+(exit 1 2; echo no); echo "sub $?"~sub 1,next 0,0 0 main none~sub 2,next 0,0 0 main none
 v=$(exit 1 2; echo no); echo "<$v> $?"~<> 1,next 0,0 0 main none~<> 1,next 0,0 0 main none
 trap "echo trap; exit 1 2; echo no" EXIT; (exit 5)~next 5,trap~next 5,trap
 trap "trap - DEBUG; echo D; exit 1 2; echo no" DEBUG; echo no; echo no~D,1 0 main none~D,next 2,0 0 main none
