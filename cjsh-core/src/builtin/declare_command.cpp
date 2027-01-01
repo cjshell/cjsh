@@ -1151,7 +1151,8 @@ int declare_command(const std::vector<std::string>& args, Shell* shell,
                     index =
                         cjsh_env::quote_shell_value(interpreter->expand_subscript(index, false));
                 }
-                normalized_target = base_name + '[' + index + ']';
+                normalized_target = base_name;
+                normalized_target.append(1, '[').append(index).append(1, ']');
             }
             hidden_global->show();
         }
