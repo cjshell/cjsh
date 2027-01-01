@@ -574,9 +574,13 @@ test('the header shows the number of stars next to the GitHub logo', async ({ pa
   const link = page.getByRole('link', { name: 'cjsh on GitHub' })
   await expect(link.locator('svg')).toBeVisible()
   await expect.poll(() => link.innerText()).toBe('51')
+  await expect(link).toHaveAccessibleName('cjsh on GitHub 51 stars')
+  await expect(link.locator('.md-source__fact--stars')).toHaveCSS('animation-name', 'none')
   await link.hover()
   await expect(link).toHaveCSS('color', 'rgb(146, 152, 170)')
   await expect(link.locator('.md-source__facts')).toHaveCSS('color', 'rgb(146, 152, 170)')
+  await page.setViewportSize({ width: 390, height: 844 })
+  await expect(link).toHaveAccessibleName('cjsh on GitHub')
 })
 
 for (const width of [390, 1440]) {
