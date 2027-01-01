@@ -229,6 +229,8 @@ struct DialectProfile {
     std::unique_ptr<DialectRedirections> (*redirections)(const Command&) = nullptr;
     const DialectJobs* jobs = nullptr;
     const DialectSearch* search = nullptr;
+    // If present, this handler reads the operands of source and dot, and runs the file.
+    int (*source)(const std::vector<std::string>& args) = nullptr;
     void (*trim_positional)(std::vector<std::string>&, const PositionalPattern&) = nullptr;
     const DialectExpansion* expansion = nullptr;
     CharacterWidth (*character_width)(std::string_view) = nullptr;

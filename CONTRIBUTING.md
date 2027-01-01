@@ -163,6 +163,12 @@ All lint modes count blank lines, comments, and the last line even without a fin
 `CORE_LINE_EXCEPTIONS` in `tests/lint.py` caps the remaining large files at their current sizes.
 Lower the cap when a file shrinks. Remove the entry when the file meets the limit or you delete it.
 
+Keep code for one dialect in its [module](cjsh-core/README.md#adding-a-dialect).
+All lint modes reject a name that contains `bash`, `zsh`, or `dash` in shared C++ code under `cjsh-core/src/`.
+The check ignores comments and strings. New modules extend the list of names.
+`DIALECT_NAME_EXCEPTIONS` in `tests/lint.py` counts the remaining names in each file.
+Lower the count when you move code into a module. Remove the entry at zero.
+
 The lint script sets the macOS SDK paths for Homebrew LLVM. Use `--build-dir build/debug`
 to analyze the debug configuration, and `--jobs 4` to limit parallel workers.
 `--clang-format` and `--clang-tidy` select specific tool executables. For example:

@@ -248,6 +248,49 @@ class LintTests(unittest.TestCase):
                 self.assertEqual(len((ROOT / name).read_bytes().splitlines()), limit,
                                  "Update the cap when the file shrinks. Remove it at 2,000 lines.")
 
+    def test_dialect_names_stay_in_their_modules(self):
+        name = "cjsh-core/src/shared.cpp"
+        modules = lint.DIALECT_MODULES
+        for dialect in ("cjsh", "posix", "bash", "dash", "zsh"):
+            self.make_file(f"{modules}/{dialect}/{dialect}_dialect.h", "extern int zsh_dialect, bash;\n")
+        allowed = (
+            "// A Zsh loop \\\n const bool zsh = true;\n/* bool bash = true; */\n",
+            'const char* text = "zsh \\" bash";\nconst char quote = \'"\';\n',
+            'const char* raw = R"x(" bool zsh; )x";\n',
+            "bool posix_mode = true;\nint cjsh_version = 1;\nbool has_dash = false;\n",
+        )
+        rejected = ("const bool zsh = true;\n", "struct ZshTrace {};\n", "bool is_bash_mode();\n",
+                    "const bool dash = true;\n", 'const char* text = "zsh"; bool bash;\n')
+        with patch.dict(lint.DIALECT_NAME_EXCEPTIONS, {}, clear=True), \
+                patch.object(lint.shutil, "which", return_value="/fake/tool"), \
+                patch.object(lint, "run_checks", return_value=True):
+            for expected, samples in ((0, allowed), (1, rejected)):
+                for code in samples:
+                    for args in ((), ("--format-only",), ("--tidy-only",)):
+                        with self.subTest(code=code, args=args):
+                            self.make_file(name, code)
+                            self.entries = [self.entry(self.cpp), self.entry(self.c),
+                                            self.entry(self.root / name)]
+                            self.save_database()
+                            self.assertEqual(self.run_main(*args), expected)
+
+    def test_dialect_name_exceptions_do_not_allow_growth(self):
+        name = "cjsh-core/src/shared.cpp"
+        self.make_file(f"{lint.DIALECT_MODULES}/zsh/zsh_dialect.h", "#pragma once\n")
+        with patch.dict(lint.DIALECT_NAME_EXCEPTIONS, {name: 2}, clear=True), \
+                patch.object(lint.shutil, "which", return_value="/fake/tool"), \
+                patch.object(lint, "run_checks", return_value=True):
+            self.make_file(name, "bool zsh;\nbool use = zsh;\n")
+            self.assertEqual(self.run_main("--format-only"), 0)
+            self.make_file(name, "bool zsh;\nbool use = zsh || zsh;\n")
+            self.assertEqual(self.run_main("--format-only"), 1)
+
+    def test_dialect_name_exceptions_match_the_remaining_names(self):
+        found = lint.dialect_names(ROOT, lint.discover_files(ROOT))
+        self.assertEqual({path: len(names) for path, names in found.items()},
+                         lint.DIALECT_NAME_EXCEPTIONS,
+                         "Move the new names into a module. Lower a count when names leave shared code.")
+
     def test_deferral_marker_fails_when_tools_pass(self):
         with patch.object(lint.shutil, "which", return_value="/fake/tool"), \
                 patch.object(lint, "run_checks", return_value=True):

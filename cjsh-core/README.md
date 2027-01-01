@@ -134,6 +134,10 @@ An executable named `example-sh` selects the profile without a flag.
 - A parameter provider can supply an [array writer](src/dialect/dialect_array_writer.h). Omit individual operations to keep ordinary array behavior.
 - Set `profile.subscript` to resolve scalar and array ranges. Return zero-based bounds that include both endpoints.
 - Set `profile.encode_function` to choose the [environment representation](src/dialect/function_export.h) of an exported function.
+- Set `profile.source` to replace operand parsing and the file search of `source` and `.`.
+  The [Zsh handler](src/dialect/modules/zsh/builtin/zsh_control.cpp) reuses the shared `PATH` search.
+- Do not test one policy to find the active shell. Name a shared setting for its behavior.
+  The [lint script](../CONTRIBUTING.md#code-style) rejects new dialect names in shared code.
 - Put provider implementations in `.cpp` files in the same module. Assign callbacks or service factories in the profile.
 - Use paths relative to `src/` for headers in another subdirectory of the same module. Keep other modules independent.
 - Use [`ScopedDialect`](src/dialect/shell_dialect.h) for temporary selection. The shell restores the caller’s options and preserves the dialect of sticky definitions.

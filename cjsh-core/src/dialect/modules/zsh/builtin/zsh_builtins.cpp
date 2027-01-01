@@ -371,7 +371,7 @@ int zsh_print(Built_ins& state, const std::vector<std::string>& args) {
     return output(out);
 }
 
-constexpr std::array<BuiltinEntry, 18> kBuiltins = {{
+constexpr std::array<BuiltinEntry, 20> kBuiltins = {{
     {"alias", &zsh_alias, kFlagAlias | kFlagTextAssignment},
     {"autoload", &zsh_functions, kFlagNone},
     {"bindkey",
@@ -386,6 +386,7 @@ constexpr std::array<BuiltinEntry, 18> kBuiltins = {{
          return zsh_editor(owner).bindkey(a, owner);
      },
      kFlagNone},
+    {"break", &zsh_loop_command, kFlagPosixSpecial | kFlagNoSpecialAbort | kFlagFastStandalone},
     {"compadd",
      [](Built_ins& s, const std::vector<std::string>& a) {
          auto& owner = *s.owner_shell();
@@ -402,6 +403,7 @@ constexpr std::array<BuiltinEntry, 18> kBuiltins = {{
      },
      kFlagNone, config::DialectFeature::Shared,
      [] { return shell && zsh_modules(*shell).has_compadd(); }},
+    {"continue", &zsh_loop_command, kFlagPosixSpecial | kFlagNoSpecialAbort | kFlagFastStandalone},
     {"emulate",
      [](Built_ins& s, const std::vector<std::string>& a) {
          return ::emulate_command(a, s.owner_shell());
