@@ -203,7 +203,10 @@ syntax::SplitPattern zsh_split_pattern(const syntax::WordPart& part, std::string
             case Kind::CommandSubstitution:
             case Kind::ProcessSubstitution:
             case Kind::Arithmetic:
-                return bad_pattern();
+                // SH_GLOB makes the open parenthesis an ordinary character.
+                return open || PatternMatcher::supports_groups()
+                           ? bad_pattern()
+                           : syntax::SplitPattern{{}, false, {}, true};
             case Kind::SingleQuoted:
             case Kind::DoubleQuoted:
             case Kind::DollarSingleQuoted:

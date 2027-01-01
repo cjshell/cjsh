@@ -1300,7 +1300,8 @@ bool closes_before_brace(std::string_view text) {
     for (size_t i = 1; i < text.size(); ++i) {
         const char ch = text[i];
         if (ch == '\\') {
-            ++i;
+            // A backslash does not quote the ' that closes the quote.
+            i += open.empty() && i + 1 < text.size() && text[i + 1] == '\'' ? 0 : 1;
         } else if (open.empty() ? ch == '\'' || ch == '}' : ch == open.back()) {
             if (open.empty()) {
                 return ch == '\'';
@@ -1393,7 +1394,8 @@ WordPart Parser::scan_braced_parameter(size_t begin, size_t body, bool in_double
                       (rules_.bash_parameter_operators &&
                        std::string_view("/^,~").find(ch) != std::string_view::npos);
         } else if (pattern && source_[op] == '/' && ch == '/' &&
-                   pos_ > op + (source_[op + 1] == '/' ? 2 : 1)) {
+                   pos_ > op + (source_[op + 1] == '/' && !rules_.parameter_syntax ? 2 : 1)) {
+            // In Zsh, the third slash of ${name///text} ends an empty pattern.
             // The replacement has its own quotes, as the pattern has.
             pattern = false;
             replacement = true;

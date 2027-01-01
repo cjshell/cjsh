@@ -339,12 +339,44 @@ std::string preserve_quoted_glob_chars(const std::string& pattern) {
     return result;
 }
 
+// Return the position of the slash that ends the component at BEGIN, or the end of PATTERN. In Zsh,
+// a slash in a bracket belongs to the bracket.
+size_t component_end(const std::string& pattern, size_t begin) {
+    const size_t slash = std::min(pattern.find('/', begin), pattern.size());
+    if (!config::dialect_policy().expansion.qualified_globs || slash == pattern.size()) {
+        return slash;
+    }
+    for (size_t i = begin; i < pattern.size(); ++i) {
+        if (pattern[i] == '\\') {
+            ++i;
+        } else if (pattern[i] == '/') {
+            return i;
+        } else if (pattern[i] == '[') {
+            size_t close = i + 1;
+            close += close < pattern.size() && (pattern[close] == '!' || pattern[close] == '^');
+            close += close < pattern.size() && pattern[close] == ']';
+            while (close < pattern.size() && pattern[close] != ']') {
+                const size_t name_end = pattern.compare(close, 2, "[:") == 0
+                                            ? pattern.find(":]", close + 2)
+                                            : std::string::npos;
+                if (name_end != std::string::npos) {
+                    close = name_end + 2;
+                } else {
+                    close += pattern[close] == '\\' ? 2 : 1;
+                }
+            }
+            i = close < pattern.size() ? close : i;
+        }
+    }
+    return pattern.size();
+}
+
 ParsedGlobPattern parse_glob_pattern(const std::string& pattern, bool globstar) {
     ParsedGlobPattern parsed;
     size_t pos = std::min(pattern.find_first_not_of('/'), pattern.size());
     parsed.root = pattern.substr(0, pos);
     while (pos < pattern.size()) {
-        const size_t end = std::min(pattern.find('/', pos), pattern.size());
+        const size_t end = component_end(pattern, pos);
         const size_t next = std::min(pattern.find_first_not_of('/', end), pattern.size());
         // Zsh recurses for **/ and treats a final ** as a single *.
         append_component(parsed, pattern.substr(pos, end - pos), pattern.substr(end, next - end),

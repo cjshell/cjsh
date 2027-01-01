@@ -721,6 +721,11 @@ size_t append_split_suffix(const syntax::WordPart& part, size_t begin,
         // expand_split_quote gives the text of these quotes.
         return part.span.end;
     }
+    if (part.kind == syntax::WordPartKind::CommandSubstitution ||
+        part.kind == syntax::WordPartKind::Arithmetic) {
+        // expand_split_quote gives the text of these parts too.
+        return part.span.end;
+    }
     if (part.kind != syntax::WordPartKind::DoubleQuoted) {
         suffix.insert(suffix.end(), parts.begin(), parts.end());
         return pos;
@@ -756,7 +761,7 @@ void ShellScriptInterpreter::run_split_commands(const std::vector<std::string>& 
                            InterpreterError::Kind::InputAbort);
 }
 
-// Expand the text after BEGIN in a '...' or $'...' quote that a slash divides. If the slash also
+// Expand the text after BEGIN in a quote or a substitution that a slash divides. If the slash also
 // divides a backquote, run COMMANDS.
 std::string ShellScriptInterpreter::expand_split_quote(
     const syntax::WordPart& part, std::string_view source, bool quoted, size_t begin,
@@ -816,6 +821,31 @@ std::string ShellScriptInterpreter::expand_split_quote(
         }
         return value + '\'';
     }
+    if (part.kind == syntax::WordPartKind::CommandSubstitution) {
+        // The rest of $(...) has no opening text, so it is not a command.
+        return std::string(source.substr(begin, part.span.end - begin));
+    }
+    if (part.kind == syntax::WordPartKind::Arithmetic) {
+        // Zsh replaces only the expansions in the rest of $((...)).
+        const auto text = source.substr(begin, part.span.end - begin);
+        syntax::Word word;
+        try {
+            word = syntax::Parser(text,
+                                  syntax::with_runtime_extensions(syntax::current_grammar_rules()))
+                       .here_document_word();
+        } catch (const syntax::SyntaxError&) {
+            return std::string(text);
+        }
+        std::string value;
+        for (const auto& item : word.parts) {
+            if (item.kind == syntax::WordPartKind::Literal) {
+                value += text.substr(item.span.begin, item.span.end - item.span.begin);
+            } else {
+                (void)expand_value_part(item, text, true, value);
+            }
+        }
+        return value;
+    }
     for (const auto& child : part.parts()) {
         if (child.span.begin < begin && child.span.end > begin) {
             return expand_split_quote(child, source,
@@ -843,7 +873,8 @@ std::string ShellScriptInterpreter::expand_parameter_operand(
                          source[begin] == '=' &&
                          config::dialect_policy().expansion.equals_expansion &&
                          shell->get_shell_option(ShellOption::Equals);
-    if (!emit_default && !mark_patsub_amp && !command &&
+    const bool divided_before = child != part.parts().begin() && std::prev(child)->span.end > begin;
+    if (!emit_default && !mark_patsub_amp && !command && !divided_before &&
         (child == last_child || child->span.begin >= end)) {
         const std::string_view raw = source.substr(begin, end - begin);
         if (raw.find_first_of("\\'\"~`") == std::string_view::npos) {

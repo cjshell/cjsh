@@ -10258,6 +10258,16 @@ SCRIPT_CASES = {
          "it's it's 'Y'} 'a'}\nb}cd'/Y} b}cYd\n"),
         (r'''x=b; y=q; print -r -- "${x/'b|/c'$'\t'"$y"'$y'/Y}"; x='/b'; print -r -- "${x/'\/b'/Y}" "${x/\/'b'/'Y'}"''',
          "c'$'\\t'q'q'/Yb\nY 'Y'\n"),
+        # A backslash does not quote the single quote that ends a pattern.
+        (r'''x='C:\dir'; print -r -- "${x//'\'//}" "${x/'\'}" "${x/':\'/Y}" "${x//['\']/Y}" "${x#*'\'}" "${x%'\'*}" "${${x}//'\'//}"; x='a\'; print -r -- "${x/'a\'/Y}"; x='C:\}'; print -r -- "${x/'\'}'/Y}"''',
+         "C:/dir C:dir CYdir C:Ydir dir C: C:/dir\nY\nC:}'/Y}\n"),
+        # The third slash of ${name///text} ends an empty pattern.
+        ('''x=ab; print -r -- "${x///$'b'}" "${x///$'/'}" "${x////_}" "${x///it's}"''',
+         "$'b'a$'b'b $'/'a$'/'b /_a/_b it'sait'sb\n"),
+        # SH_GLOB makes the parenthesis of a divided substitution an ordinary character.
+        ('''setopt shglob; x=ab; p=q; print -r -- "${x/$(print a/b)/Y}" ${x/$((4/2))/Y} "${x/${v:-$(print a/b)}/Y}"; x='$(print a'; print -r -- "${x/$(print a/$(print c) $p 'd')/Y$p}"; x='$((4'; print -r -- ${x/$((4/2+$p+$((1+1))+"$p"*\*))/Y}''',
+         "ab ab ab\n$(print c) $p 'd')/Yq\n2+q+2+\"q\"*\\*))/Y\n"),
+        ('emulate sh; x=ab; echo "${x/$(print a/b)/Y}"', 'ab\n'),
         # The replacement reports an open backquote, so a pattern with (#m) must match first.
         ('setopt extendedglob; x=ab; print "${x/(#m)`print a/b`print hi >&2;`print c`/Y}"', 'ab\n'),
         (r'''x='k$p"abc'; p=1; print -r -- "${x/$p"a/Q"/Y}" ${x/?"a?/Q"/Y}; HOME=/h; x='k"a'; print -r -- ${x/"a/"~/Y}; x='a"b""c'; print -r -- "${x/"b""c/Q"/Y}"''',
@@ -11913,6 +11923,11 @@ g'''
         status, out, err = run(program, flags, "x=b; (exit 9); eval 'print ${x/[a/Y}'; print $?")
         check(f"Zsh eval keeps the status after a replacement error {program}",
               (status, out, err.count("\n")), (0, "9\n", 1))
+        with tempfile.TemporaryDirectory() as directory:
+            script = (f"cd {directory}; mkdir sub; : > sub/fq; "
+                      "print -r -- sub/f[q/] s[u/]b/f* [!/]*/* sub/f[[:alpha:]/]")
+            check(f"Zsh keeps a slash in a bracket in one component {program}",
+                  run(program, flags, script), (0, " ".join(["sub/fq"] * 4) + "\n", ""))
         # A bracket with a slash is a pattern, also after the operand loses an escape.
         for script, expected in [("print -r -- [/]q", ""),
                                  ("x='[/]q'; print -r -- ${x/$(printf %s [\\/]q)/Y}", "Y[/]q\n")]:
