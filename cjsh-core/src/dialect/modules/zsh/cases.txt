@@ -245,3 +245,144 @@ current 0
 127
 nested
 127
+=== describe each kind of name with each lookup command
+setopt aliases
+alias al='ls -l'
+alias -g gal='| cat'
+alias -s sfx='cat -n'
+fn() { print hi; }
+for lookup in 'whence -w' 'whence -v' 'whence -c' 'which' 'command -v' 'command -V' 'type -f'; do
+  for name in al \gal a.sfx if export cd missing; do
+    ${=lookup} $name
+    print "$lookup $name $?"
+  done
+done
+whence -w fn
+whence -c fn
+whence fn
+d=$(mktemp -d) && mkdir $d/bin && cd $d
+print > bin/cd && print > bin/tool && chmod +x bin/cd bin/tool
+saved=($path)
+path=(bin)
+whence -a missing cd
+print $?
+whence -v tool
+type -p tool cd
+which tool
+command -v tool
+path=($saved)
+cd / && rm -r $d
+whence
+print $?
+--- 0
+al: alias
+whence -w al 0
+gal: global alias
+whence -w gal 0
+sfx: suffix alias
+whence -w a.sfx 0
+if: reserved
+whence -w if 0
+export: reserved
+whence -w export 0
+cd: builtin
+whence -w cd 0
+missing: none
+whence -w missing 1
+al is an alias for ls -l
+whence -v al 0
+gal is a global alias for | cat
+whence -v gal 0
+sfx is a suffix alias for cat -n
+whence -v a.sfx 0
+if is a reserved word
+whence -v if 0
+export is a reserved word
+whence -v export 0
+cd is a shell builtin
+whence -v cd 0
+missing not found
+whence -v missing 1
+al: aliased to ls -l
+whence -c al 0
+gal: globally aliased to | cat
+whence -c gal 0
+sfx: suffix aliased to cat -n
+whence -c a.sfx 0
+if: shell reserved word
+whence -c if 0
+export: shell reserved word
+whence -c export 0
+cd: shell built-in command
+whence -c cd 0
+missing not found
+whence -c missing 1
+al: aliased to ls -l
+which al 0
+gal: globally aliased to | cat
+which gal 0
+sfx: suffix aliased to cat -n
+which a.sfx 0
+if: shell reserved word
+which if 0
+export: shell reserved word
+which export 0
+cd: shell built-in command
+which cd 0
+missing not found
+which missing 1
+alias al='ls -l'
+command -v al 0
+alias -g gal='| cat'
+command -v gal 0
+cat -n
+command -v a.sfx 0
+if
+command -v if 0
+export
+command -v export 0
+cd
+command -v cd 0
+command -v missing 1
+al is an alias for ls -l
+command -V al 0
+gal is a global alias for | cat
+command -V gal 0
+sfx is a suffix alias for cat -n
+command -V a.sfx 0
+if is a reserved word
+command -V if 0
+export is a reserved word
+command -V export 0
+cd is a shell builtin
+command -V cd 0
+missing not found
+command -V missing 1
+al is an alias for ls -l
+type -f al 0
+gal is a global alias for | cat
+type -f gal 0
+sfx is a suffix alias for cat -n
+type -f a.sfx 0
+if is a reserved word
+type -f if 0
+export is a reserved word
+type -f export 0
+cd is a shell builtin
+type -f cd 0
+missing not found
+type -f missing 1
+fn: function
+fn () {
+	print hi
+}
+fn
+cd
+bin/cd
+0
+tool is bin/tool
+tool is bin/tool
+cd is bin/cd
+bin/tool
+bin/tool
+1

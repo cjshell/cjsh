@@ -258,9 +258,11 @@ class LintTests(unittest.TestCase):
             'const char* text = "zsh \\" bash";\nconst char quote = \'"\';\n',
             'const char* raw = R"x(" bool zsh; )x";\n',
             "bool posix_mode = true;\nint cjsh_version = 1;\nbool has_dash = false;\n",
+            "const auto quote = u8'\"'; const char* text = \"zsh\";\n",
         )
         rejected = ("const bool zsh = true;\n", "struct ZshTrace {};\n", "bool is_bash_mode();\n",
-                    "const bool dash = true;\n", 'const char* text = "zsh"; bool bash;\n')
+                    "const bool dash = true;\n", 'const char* text = "zsh"; bool bash;\n',
+                    "const int n = 1'000; const bool zsh = f('x');\n")
         with patch.dict(lint.DIALECT_NAME_EXCEPTIONS, {}, clear=True), \
                 patch.object(lint.shutil, "which", return_value="/fake/tool"), \
                 patch.object(lint, "run_checks", return_value=True):
