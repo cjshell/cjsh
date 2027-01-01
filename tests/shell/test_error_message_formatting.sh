@@ -149,7 +149,9 @@ expect_invalid_option_message() {
 }
 
 run_option_cmd() {
-    output=$("$SHELL_TO_TEST" --secure -c "$1" 2>"$WORK_DIR/option.stderr")
+    cmd=$1
+    shift
+    output=$("$SHELL_TO_TEST" --secure "$@" -c "$cmd" 2>"$WORK_DIR/option.stderr")
     status=$?
     error_output=$(cat "$WORK_DIR/option.stderr")
 }
@@ -159,8 +161,9 @@ expect_option_error() {
     cmd="$2"
     expected_status="$3"
     needle="$4"
+    shift 4
     log_test "$name"
-    run_option_cmd "$cmd"
+    run_option_cmd "$cmd" "$@"
     if [ "$status" -eq "$expected_status" ] && [ -z "$output" ] &&
        printf '%s' "$error_output" | grep -Fq -- "$needle"; then
         pass
@@ -292,6 +295,19 @@ cjsh: line 4: shopt: nope: invalid shell option name
         fail "got: $output"
     fi
 done
+
+for flags in '-s -o' '-u -o' '-o' '-q -o' '-p -o'; do
+    case "$flags" in
+        '-s -o'|'-u -o') bash_status=0 ;;
+        *) bash_status=1 ;;
+    esac
+    expect_option_error "shopt $flags reports an unknown name in Bash mode" \
+        "shopt $flags nope" "$bash_status" "shopt: nope: invalid option name" --dialect bash
+    expect_option_error "shopt $flags rejects an unknown name in native mode" \
+        "shopt $flags nope" 1 "shopt: nope: invalid shell option name"
+done
+expect_option_error "shopt -so changes valid options after an unknown name in Bash mode" \
+    "shopt -so nope noglob && shopt -qo noglob" 0 "shopt: nope: invalid option name" --dialect bash
 
 log_test "test names the line in POSIX mode"
 output=$("$SHELL_TO_TEST" --no-config --posix -c ':

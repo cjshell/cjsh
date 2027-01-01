@@ -140,5 +140,5 @@ Only use initialization commands from tools you trust.
 
 - `BASH_VERSION` and `BASH` remain unset intentionally. `BASH_VERSINFO` is populated for version checks.
 - Subscripts supplied from a value (`read`, `printf -v`, `unset`, `test -v`, `${!name}`, namerefs) can use parameters and arithmetic, but for safety cannot run commands.
-- The `shopt` registry supports a broad subset of Bash options. Unknown options fail.
+- `shopt` reports unknown option names and returns 1. Like Bash, `shopt -so` and `shopt -uo` report unknown names but return 0.
 - For shared extensions and runtime behavior inherited from native mode, see [Native (cjsh)](cjsh.md).
