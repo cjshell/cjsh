@@ -883,19 +883,6 @@ void ShellScriptInterpreter::expand_here_document(std::string& body, std::string
     std::string expanded;
     expanded.reserve(body.size());
     for (const auto& part : word.parts) {
-        if (double_quoted && part.kind == syntax::WordPartKind::Literal) {
-            for (size_t i = part.span.begin; i < part.span.end; ++i) {
-                const char next = i + 1 < part.span.end ? body[i + 1] : '\0';
-                if (body[i] == '\\' && (next == '"' || next == '\n')) {
-                    ++i;
-                    if (next == '\n') {
-                        continue;
-                    }
-                }
-                expanded += body[i];
-            }
-            continue;
-        }
         if (!expand_value_part(part, body, true, expanded)) {
             if (parameter_expansion_failed()) {
                 return;

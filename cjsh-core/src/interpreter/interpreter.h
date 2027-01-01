@@ -385,8 +385,8 @@ class ShellScriptInterpreter {
     std::string expand_prompt_parts(const PromptTemplate& prompt,
                                     const VariableManager::PromptTextScope& texts);
     // Expand the body of a here-document. SOURCE is the text that holds the body, when the
-    // body comes from a redirection. With DOUBLE_QUOTED, a backslash also quotes a double quote and
-    // a newline.
+    // body comes from a redirection. With DOUBLE_QUOTED, BODY is an expansion of a prompt
+    // template, which follows the rules of double-quoted text.
     void expand_here_document(std::string& body, std::string_view source = {},
                               bool double_quoted = false);
     bool variable_is_set(const std::string& var_name);
