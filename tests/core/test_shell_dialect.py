@@ -10903,6 +10903,8 @@ SCRIPT_CASES = {
         ("print '\\141\\0141\\x41\\u0041\\e\\E\\Z'", 'a\x0c1AA\x1b\x1bZ\n'),
         ('printf \'%q\\n\' \'a b\' "hi\'yo" \'\' foo \'x=y\' \'=x\' \'#fn\' \'a,b\' \'*\' \'a\nb\'',
          "a\\ b\nhi\\'yo\n''\nfoo\nx=y\n\\=x\n\\#fn\na,b\n\\*\na$'\\n'b\n"),
+        ("printf '[%q][%q]\\n' a; printf '[%q]\\n'; printf '[%5q]\\n'; printf '[%q]\\n' ''",
+         "[a][]\n[]\n[     ]\n['']\n"),
         ('printf \'[%d]\' \'3oops\' 2>/dev/null; echo "$?"; printf \'[%d]\' 64#a 2>/dev/null; echo "$?"',
          '[0]1\n[0]1\n'),
         ('printf 2>/dev/null; echo "$?"; printf \'[%(%Y)T]\' 0 2>/dev/null; echo "$?"', '1\n[1\n'),

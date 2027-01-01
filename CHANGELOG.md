@@ -81,8 +81,7 @@ date where available and the tag date otherwise, in the tag's local time zone.
 
 ### Fixed
 
-- Separate the values of an operation such as `"${array[@]^}"` with a space when `IFS` is empty and the context gives one word.
-  In `case`, `[[`, patterns, replacements, subscripts, arithmetic, and here-documents, a space separates the values for each `IFS`.
+- Keep the exit status of a process after `wait` reports it. In native and Bash modes, a second `wait "$pid"` returns the same status, not 127.
 - Keep Bash `extglob` separate from Zsh `extendedglob` when a scoped command or a sticky function switches dialects.
 - `Ctrl+C` stops an agent executor that ignores the interrupt. The executor has two seconds to exit, and a second `Ctrl+C` stops it immediately.
   cjsh does not wait for a detached process that keeps the output of the executor open.
@@ -90,12 +89,16 @@ date where available and the tag date otherwise, in the tag's local time zone.
 - Limit the output that cjsh keeps from an agent executor to 4 MiB for each stream. cjsh stops an executor that writes more to standard output.
 - Accept an agent response after log lines such as `[INFO] loading model` or JSON log records.
 - Accept an agent response that wraps the suggestion list in a `commands` field.
+- Print `''` for a `printf %q` directive without an operand, as Bash does. The `zsh` dialect prints nothing, as Zsh does.
 - Keep empty arguments in the agent executor command and in `BROWSER`.
 - Keep an escaped space at the end of a suggested command.
+- Use only commands of the current session for `!!`, `!$`, `!-N`, and `^old^new`. Previously, a command from another terminal could replace the previous command.
 - `cjshopt agent-mode set` reports an option without a value. It no longer ignores the option.
 - Count whole characters for `read -n` and `read -N` in native and Bash modes when the locale supports them.
 - Keep the elements of an associative array when `read -a` or `compgen -V` rejects it.
 - Keep the array when `mapfile -u` names a closed descriptor.
+- Separate the values of an operation such as `"${array[@]^}"` with a space when `IFS` is empty and the context gives one word.
+  In `case`, `[[`, patterns, replacements, subscripts, arithmetic, and here-documents, a space separates the values for each `IFS`.
 - Enable `dotglob` when `GLOBIGNORE` contains only colons.
 - Match `.` and `..` only in a directory when `globskipdots` is off.
 - Preserve the input of a Zsh pipeline. Check descriptor changes in the order of the redirections.
@@ -111,6 +114,7 @@ date where available and the tag date otherwise, in the tag's local time zone.
 - Scan Windows drives in the WSL `PATH` in the background. The scan no longer delays the first key at a prompt, even with `completion-auto-menu` on.
 - Stop drawing an outdated line when new input arrives.
 - Expand a word that mixes quoted text and many brace ranges such as `{1..1}` in one pass. Each range no longer causes a new scan of the word.
+- Read the outer variable in the initializer of a local array with the same name. For example, `local -a args=("${args[@]}" extra)` now keeps the arguments of the caller.
 
 ### Security
 

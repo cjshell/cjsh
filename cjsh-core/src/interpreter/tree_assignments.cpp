@@ -777,8 +777,19 @@ void ShellScriptInterpreter::assign_declaration_array(const std::string& utility
             throw InterpreterError(name + ": readonly variable", InterpreterError::Kind::ListAbort);
         }
         const bool associative = flags.find('A') != std::string::npos;
-        if (makes_local ? (!global || !flags.empty()) : !flags.empty()) {
-            const bool local = makes_local ? !global : is_local_variable(name);
+        const bool declares = makes_local ? (!global || !flags.empty()) : !flags.empty();
+        const bool local = makes_local ? !global : is_local_variable(name);
+        // The type of a hidden variable does not change how the elements of a new local expand.
+        // As in Bash, this is also true when the local inherits that type.
+        const bool hides_type =
+            declares && makes_local && local && !variable_manager.is_current_local_variable(name);
+        const bool has_associative_type = declares && !local
+                                              ? variable_manager.is_global_associative_array(name)
+                                              : variable_manager.is_associative_array(name);
+        // Expand the values first. They can read the variable that the new local hides.
+        const auto expansion = expand_array_assignment(
+            array, source, associative || (!hides_type && has_associative_type), true);
+        if (declares) {
             if (makes_local && local && !variable_manager.is_current_local_variable(name)) {
                 variable_manager.declare_local(name, flags.find('I') != std::string::npos);
             }
@@ -805,8 +816,6 @@ void ShellScriptInterpreter::assign_declaration_array(const std::string& utility
                     InterpreterError::Kind::ListAbort);
             }
         }
-        auto expansion = expand_array_assignment(array, source,
-                                                 variable_manager.is_associative_array(name), true);
         trace_array_assignment(text, array, source, expansion, true);
         const bool ok =
             variable_manager.assign_array_literal(name, expansion, append, makes_local && global);
