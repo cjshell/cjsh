@@ -500,6 +500,18 @@ int ShellScriptInterpreter::execute_function_call(
         return execute_function_call(*functions.find(name), std::move(parameters), explicit_return);
     }
 
+    // A hook, a widget, or a trap at the prompt runs outside an input. An interrupt there ends
+    // with that function.
+    struct InterruptScope {
+        ShellScriptInterpreter& self;
+        bool outermost;
+        ~InterruptScope() {
+            if (outermost && self.interrupt_status_) {
+                self.clear_line_error();
+            }
+        }
+    } interrupt_scope{*this, active_input_depth_ == 0 && function_scope_depth() == 0};
+
     // keep the active definition alive if the body unsets or redefines itself.
     const auto function_definition = function.second;
     std::optional<config::ScopedDialect> sticky_dialect_scope;

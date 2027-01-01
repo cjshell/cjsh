@@ -33,6 +33,7 @@ from pathlib import Path
 import signal
 import sys
 import tempfile
+import time
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "core"))
 from test_agent_mode_interactive import PROMPT_INPUT_START, Session
@@ -62,7 +63,30 @@ after usr2 0
 zerr
 6
 next line
+hook
+loop 1
+loop 2
+loop 0
+hook
+function
+after function
+true 0
+widget
+usr1
+loop 1
+loop 2
+usr1
+loop 3
+true 0
 """
+
+
+def wait_for_event(session, home, text):
+    deadline = time.monotonic() + 8
+    while not (home / "events").read_text().endswith(text):
+        if time.monotonic() > deadline:
+            raise AssertionError(f"The shell did not log {text!r}.")
+        session.pump()
 
 
 def main(binary):
@@ -90,6 +114,20 @@ def main(binary):
             session.run_command(b"false; log no")
             session.run_command(b"log $?")
             session.run_command(b"unfunction TRAPZERR; log next line")
+            # An interrupt in a hook, a widget, or a nested trap ends there.
+            session.run_command(b"unfunction TRAPDEBUG; TRAPZERR() { return 6; }; precmd() { log hook; false; log no; }")
+            session.run_command(b"for i in 1 2; do log loop $i; done; log loop $?")
+            session.run_command(b"unfunction precmd; f() { log function; }; f; log after function")
+            session.run_command(b"true; log true $?")
+            session.run_command(b"unfunction TRAPZERR; w() { log widget; kill -USR1 $$; log no; }")
+            session.run_command(b"zle -N w; bindkey '^T' w")
+            session.write(b"\x14")
+            wait_for_event(session, home, "widget\nusr1\n")
+            session.run_command(b"for i in 1 2; do log loop $i; done")
+            session.run_command(b"TRAPUSR2() { kill -USR1 $$; }")
+            os.kill(session.process.pid, signal.SIGUSR2)
+            session.run_command(b"for i in 3; do log loop $i; done")
+            session.run_command(b"true; log true $?")
             session.enter_text(b"exit 0")
             if session.process.wait(timeout=8) != 0:
                 raise AssertionError("The shell did not exit with status 0.")
