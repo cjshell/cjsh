@@ -120,6 +120,98 @@ for mode in --no-config '--no-config --posix'; do
     fi
 done
 
+# A backslash-newline inside a parameter name joins the name, as in Bash and Dash.
+# Bash 3.2 is /bin/sh on macOS. It joins the lines of a here-document inside $( ), so functions
+# print the texts.
+script_text() {
+    cat <<'SCRIPT_END'
+x=old
+xc=new
+xcd=newer
+set -- one
+echo $x\
+c "$x\
+c" "${unset:-$x\
+c}"
+v=$x\
+c; echo "$v"
+echo $x\
+c\
+d $x\
+\
+c "$x\
+\
+c"
+echo $x\
+-c $x\
+"q" $x\
+ end
+echo $1\
+0 "$1\
+0"
+cat <<E
+$x\
+c
+E
+cat <<"E"
+$x\
+c
+E
+echo '$x\
+c'
+SCRIPT_END
+}
+SCRIPT=$(script_text)
+expected_text() {
+    cat <<'EXPECTED_END'
+new new new
+new
+newer new new
+old-c oldq old end
+one0 one0
+new
+$x\
+c
+$x\
+c
+EXPECTED_END
+}
+EXPECTED=$(expected_text)
+for mode in --no-config '--no-config --posix' '--no-config --dialect bash' '--no-config --dialect sh'; do
+    if OUT=$("$CJSH_PATH" $mode -c "$SCRIPT" 2>&1) && [ "$OUT" = "$EXPECTED" ]; then
+        pass_test "parameter names with line continuations ($mode)"
+    else
+        fail_test "parameter names with line continuations ($mode) produced '$OUT'"
+    fi
+    if OUT=$("$CJSH_PATH" $mode -n -c "$SCRIPT" 2>&1) && [ -z "$OUT" ]; then
+        pass_test "syntax check of continued parameter names ($mode)"
+    else
+        fail_test "syntax check of continued parameter names ($mode) produced '$OUT'"
+    fi
+done
+
+# In Zsh mode, every digit of a bare positional number belongs to the number.
+OUT=$("$CJSH_PATH" --no-config --dialect zsh -c 'x=old; xc=new; set -- a b c d e f g h i ten
+echo $x\
+c "$1\
+0"' 2>&1)
+if [ "$OUT" = "new ten" ]; then
+    pass_test "Zsh parameter names with line continuations"
+else
+    fail_test "Zsh parameter names with line continuations produced '$OUT'"
+fi
+
+# Expansion of a word list keeps the continuation outside the name. A command
+# substitution in the list joins the name. Bash 5.2 gives the same result.
+OUT=$("$CJSH_PATH" --no-config --dialect bash -c 'x=old; xc=new; list='\''$x\
+c $(echo $x\
+c)'\''; compgen -W "$list"' 2>&1)
+if [ "$OUT" = "$(printf 'oldc\nnew')" ]; then
+    pass_test "parameter names in a word list"
+else
+    fail_test "parameter names in a word list produced '$OUT'"
+fi
+
 echo ""
 echo "Line Continuation Tests Summary:"
 echo "Passed: $TESTS_PASSED"
