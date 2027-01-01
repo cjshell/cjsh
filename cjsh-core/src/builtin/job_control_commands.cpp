@@ -446,6 +446,20 @@ int jobs_command(const std::vector<std::string>& args) {
                    "  -s  Show stopped jobs only", "  -Z  Set the process title"})) {
         return 0;
     }
+    bool other_option = false;
+    const auto before_help = builtin_options_before_help(args);
+    for (size_t i = 1; i < before_help.size(); ++i) {
+        for (const char option : before_help[i].substr(1)) {
+            if (option == 'x' && other_option) {
+                print_error({ErrorType::INVALID_ARGUMENT,
+                             "jobs",
+                             "no other options allowed with `-x'",
+                             {}});
+                return 1;
+            }
+            other_option = other_option || option != 'x';
+        }
+    }
     if (!zsh && builtin_handle_help(
                     args, {"Usage: jobs [-lprs] [JOB_SPEC|PID ...]", "List jobs.",
                            "  -l  Show process-group leaders and status",

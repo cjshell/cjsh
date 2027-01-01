@@ -189,7 +189,7 @@ void clear_input_stream_state() {
 
 // Return 0, or the exit status of `read` for the first error.
 int parse_read_options(const std::vector<std::string>& args, size_t& start_index,
-                       ReadOptions& options) {
+                       ReadOptions& options, bool before_help = false) {
     const bool zsh = config::dialect_policy().builtin.extended_read;
     std::vector<BuiltinParsedShortOption> parsed_options;
     const bool options_ok = builtin_parse_short_options_ex(
@@ -237,7 +237,7 @@ int parse_read_options(const std::vector<std::string>& args, size_t& start_index
                 options.array_name.emplace();
                 break;
             case 'a':
-                if (!is_valid_identifier(option_value)) {
+                if (!before_help && !is_valid_identifier(option_value)) {
                     print_error({ErrorType::INVALID_ARGUMENT,
                                  kReadCommandName,
                                  "invalid identifier: " + option_value,
@@ -312,6 +312,9 @@ int parse_read_options(const std::vector<std::string>& args, size_t& start_index
                     option_value.empty() ? std::string(1, '\0') : option_value.substr(0, 1);
                 break;
             case 't': {
+                if (before_help && option_value.empty()) {
+                    break;
+                }
                 // like bash, accept digits with one optional fraction. stod would also
                 // accept nan, inf, exponents, and trailing text, and a nan or infinite
                 // deadline is undefined when converted to a clock duration.
@@ -1052,6 +1055,14 @@ int read_command(const std::vector<std::string>& args, Shell* shell) {
                              "Read a saved editor line. Preserve backslashes. See read -rz."},
                             BuiltinHelpScanMode::FirstArgument)) {
         return 0;
+    }
+    if (const auto before_help = builtin_options_before_help(args); !before_help.empty()) {
+        size_t end = 1;
+        ReadOptions ignored;
+        // Bash checks an array name and an empty timeout only after it reads all options.
+        if (const int status = parse_read_options(before_help, end, ignored, true); status != 0) {
+            return status;
+        }
     }
     if (builtin_handle_help(args, read_help_lines(), BuiltinHelpScanMode::FirstArgument)) {
         return 0;

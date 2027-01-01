@@ -99,6 +99,12 @@ std::string format_compspec(const programmable_completion::CompSpec& spec,
 }  // namespace
 
 int complete_command(const std::vector<std::string>& args, Shell*) {
+    const auto before_help = builtin_options_before_help(args);
+    programmable_completion::ParsedCompArgs ignored;
+    if (!before_help.empty() &&
+        !programmable_completion::parse_comp_args(before_help, true, "complete", ignored)) {
+        return 2;
+    }
     if (builtin_handle_help(
             args,
             {"Usage: complete [-abcdefgjksuv] [-pr] [-DEI] [-o option] [-A action] [-G globpat] "

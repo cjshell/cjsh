@@ -45,8 +45,18 @@ namespace {
 bool help_builtin_request_active = false;
 bool help_option_handled = false;
 
-// Return true if --help comes where the builtin reads its next option.
-bool help_follows_options(const std::vector<std::string>& args, std::string_view options) {
+// Return the index of --help if it comes where the builtin reads its next option. Otherwise,
+// return 0.
+size_t find_help_option(const std::vector<std::string>& args) {
+    const auto help_options = config::active_profile().help_options;
+    if (help_options == nullptr || args.size() < 2) {
+        return 0;
+    }
+    const auto accepted = help_options(args[0]);
+    if (!accepted) {
+        return 0;
+    }
+    std::string_view options = *accepted;
     const bool plus = !options.empty() && options.front() == '+';
     if (plus) {
         options.remove_prefix(1);
@@ -54,19 +64,19 @@ bool help_follows_options(const std::vector<std::string>& args, std::string_view
     for (size_t i = 1; i < args.size(); ++i) {
         const std::string_view arg = args[i];
         if (arg == "--help") {
-            return true;
+            return i;
         }
         if (arg.size() < 2 || arg == "--") {
-            return false;
+            return 0;
         }
         const bool is_option = arg[0] == '-' || (plus && arg[0] == '+');
         if (!is_option) {
-            return false;
+            return 0;
         }
         for (size_t j = 1; j < arg.size(); ++j) {
             const size_t option = options.find(arg[j]);
             if (option == std::string_view::npos || arg[j] == ':' || arg[j] == ';') {
-                return false;
+                return 0;
             }
             const char value = option + 1 < options.size() ? options[option + 1] : '\0';
             if (value != ':' && value != ';') {
@@ -79,7 +89,7 @@ bool help_follows_options(const std::vector<std::string>& args, std::string_view
             break;
         }
     }
-    return false;
+    return 0;
 }
 
 bool is_help_requested(const std::vector<std::string>& args, BuiltinHelpScanMode scan_mode) {
@@ -114,10 +124,9 @@ void print_help_lines(const Lines& help_lines) {
 template <typename Lines>
 bool handle_help(const std::vector<std::string>& args, const Lines& help_lines,
                  BuiltinHelpScanMode scan_mode, bool startup_guard) {
-    const auto help_options = config::active_profile().help_options;
-    if (!startup_guard && !help_builtin_request_active && help_options != nullptr) {
-        const auto options = help_options(args.empty() ? std::string_view{} : args[0]);
-        if (!options || !help_follows_options(args, *options)) {
+    if (!startup_guard && !help_builtin_request_active &&
+        config::active_profile().help_options != nullptr) {
+        if (find_help_option(args) == 0) {
             return false;
         }
         print_help_lines(help_lines);
@@ -162,6 +171,13 @@ bool builtin_handle_help_with_startup_guard(const std::vector<std::string>& args
                                             std::initializer_list<std::string_view> help_lines,
                                             BuiltinHelpScanMode scan_mode) {
     return handle_help(args, help_lines, scan_mode, true);
+}
+
+std::vector<std::string> builtin_options_before_help(const std::vector<std::string>& args) {
+    const size_t help = find_help_option(args);
+    return help > 1 ? std::vector<std::string>(args.begin(),
+                                               args.begin() + static_cast<std::ptrdiff_t>(help))
+                    : std::vector<std::string>{};
 }
 
 int builtin_help_status(int status) {

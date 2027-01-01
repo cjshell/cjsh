@@ -73,7 +73,7 @@ constexpr std::array<HelpOptions, 36> kHelpOptions = {{
     {"read", "ersa:d:i:n:p:t:u:N:E"},
     {"readarray", kMapfileOptions},
     {"readonly", "aAfnp"},
-    {"set", "+abefhkmnptuvxBCEHPTo;"},
+    {"set", "+abefhkmnprtuvxBCEHPTo;"},
     {"shopt", "psuoq"},
     {"source", "p:"},
     {"trap", "lpP"},
