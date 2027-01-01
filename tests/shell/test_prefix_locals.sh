@@ -211,6 +211,42 @@ y
 check_bash 'a prefix for a readonly local' 'h() { A=q local A=1; echo "$A"; }; g() { local -r A=y; h; }; g' \
     '1'
 
+# A declaration that fails does not change the readonly local of a caller.
+check 'a failed name reference over a readonly local' 'g() { local -r A=y; h; echo "g$A"; }; h() { local -n A=1bad; (A=7); }; g' \
+    'gy'
+check 'a name reference to itself over a readonly local' 'g() { local -r A=y; h; echo "g$A"; }; h() { local -n A=A; (A=7); }; g' \
+    'gy'
+check 'a failed array over a readonly local' 'g() { local -r A=y; h; echo "g$A"; }; h() { eval '\''local A=(${x!bad})'\''; (A=7); }; g' \
+    'gy'
+check 'an array value that writes to a readonly local' 'g() { local -r A=y; h; echo "g$A"; }; h() { local A=($((A=9))); echo "h$A"; }; g' \
+    ''
+check 'unset -n of a local over a readonly local' 'g() { local -r A=y; h; echo "g$A"; }; h() { local -n A=B; unset -n A; A=7; echo "h$A"; }; g' \
+    'h7
+gy'
+check 'unset -n of a local in a nested function' 'g() { local -r A=y; h; echo "g$A"; }; h() { local -n A=B; i; (A=7); echo "h$A"; }; i() { unset -n A; }; g' \
+    'hy
+gy'
+check 'unset -n keeps the name local' 'g() { local A=y; h; echo "g$A"; }; h() { local -n A=B; unset -n A; A=7; echo "h$A"; }; g; echo "[$A$B]"' \
+    'h7
+gy
+[]'
+check 'local -I of a readonly local' 'g() { local -r A=y; h; echo "g$A"; }; h() { local -I A; declare -p A; (A=8); echo "h$A"; }; g; A=1; echo $A' \
+    'declare -r A="y"
+hy
+gy
+1'
+check 'local -I with a value over a readonly local' 'g() { local -r A=y; h; echo "g$A"; }; h() { local -I A=9; echo "$?h$A"; }; g' \
+    '1hy
+gy'
+check_bash 'localvar_inherit over a readonly local' 'shopt -s localvar_inherit; g() { local -r A=y; h; echo "g$A"; }; h() { local A; (A=8); echo "h$A"; }; g' \
+    'hy
+gy'
+for mode in posix sh; do
+    check_mode "$mode" 'POSIX mode refuses a local over a readonly local' 'g() { local A=y; readonly A; h; echo "$A"; }; h() { local A=3; echo "$A"; }; g' \
+        'y
+y'
+done
+
 # Only a declaration builtin keeps its prefix. The prefix variable of eval ends with eval.
 check 'export in command eval' 'A=0; A=5 command eval "export A=6"; declare -p A' \
     'declare -- A="0"'

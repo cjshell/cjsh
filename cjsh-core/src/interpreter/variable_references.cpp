@@ -360,7 +360,14 @@ bool VariableManager::unset_nameref(const std::string& name) {
     const size_t frame = find_local_frame(name);
     if (frame < local_variable_stack.size()) {
         unexport_local(name, frame);
-        return local_nameref_stack[frame].erase(name) > 0;
+        const bool removed = local_nameref_stack[frame].erase(name) > 0;
+        if (removed && frame == local_variable_stack.size() - 1 && !config::is_posix_mode() &&
+            !config::dialect_policy().variables.typeset_attributes) {
+            // As in Bash, the name stays local without a value.
+            (void)local_variable_stack[frame].emplace(name, std::nullopt);
+        }
+        show_caller_readonly(name, frame);
+        return removed;
     }
     return global_nameref_variables.erase(name) > 0;
 }

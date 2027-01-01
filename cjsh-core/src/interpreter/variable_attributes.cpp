@@ -359,11 +359,32 @@ void VariableManager::shadow_readonly(const std::string& name) {
     readonly_manager_clear(name);
 }
 
-void VariableManager::shadow_caller_readonly(const std::string& name) {
-    if (readonly_manager_is_declared(name) && is_local_variable(name) &&
-        !is_current_local_variable(name)) {
-        shadow_readonly(name);
+bool VariableManager::hides_caller_readonly(const std::string& name) const {
+    return !config::is_posix_mode() && !config::dialect_policy().variables.typeset_attributes &&
+           readonly_manager_is_declared(name) && is_local_variable(name) &&
+           !is_current_local_variable(name);
+}
+
+bool VariableManager::inherits_locals() {
+    return config::dialect_policy().variables.inherit_local_attributes && shell &&
+           shell->get_shell_option(ShellOption::LocalvarInherit);
+}
+
+VariableManager::CallerReadonly::CallerReadonly(VariableManager& variables, std::string name)
+    : variables_(variables),
+      name_(std::move(name)),
+      hidden_(variables.hides_caller_readonly(name_)) {
+    if (hidden_) {
+        variables_.shadow_readonly(name_);
     }
+}
+
+VariableManager::CallerReadonly::~CallerReadonly() {
+    if (!hidden_ || variables_.is_current_local_variable(name_)) {
+        return;
+    }
+    // The declaration failed before it created the local, so the variable of the caller is visible.
+    variables_.show_caller_readonly(name_, variables_.local_variable_stack.size() - 1);
 }
 
 void VariableManager::show_caller_readonly(const std::string& name, size_t frame) {

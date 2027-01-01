@@ -1210,8 +1210,9 @@ int declare_command(const std::vector<std::string>& args, Shell* shell,
                                    InterpreterError::Kind::InputAbort);
         }
         const bool creates_local = local_scope && !reuse_local && !was_current_local;
-        if (creates_local && !config::dialect_policy().variables.typeset_attributes) {
-            variable_manager.shadow_caller_readonly(base_name);
+        std::optional<VariableManager::CallerReadonly> caller_readonly;
+        if (creates_local) {
+            caller_readonly.emplace(variable_manager, base_name);
         }
         const bool hide_special =
             creates_local && config::dialect_policy().variables.typeset_attributes &&
@@ -1283,6 +1284,14 @@ int declare_command(const std::vector<std::string>& args, Shell* shell,
                                                         true, true, false);
             } else {
                 variable_manager.declare_local(base_name, opts.inherit);
+            }
+            if (caller_readonly->hidden() && (opts.inherit || VariableManager::inherits_locals())) {
+                // As in Bash, the local also inherits the readonly attribute.
+                variable_manager.mark_readonly(base_name);
+                if (operand.has_assignment) {
+                    fail(base_name + ": readonly variable");
+                    continue;
+                }
             }
             if (prefix_value) {
                 variable_manager.set_local_variable(base_name, *prefix_value);

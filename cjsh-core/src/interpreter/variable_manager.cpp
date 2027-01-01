@@ -767,10 +767,7 @@ std::vector<std::string> VariableManager::get_current_local_names() const {
 }
 
 void VariableManager::declare_local(const std::string& name, bool inherit) {
-    if (config::dialect_policy().variables.inherit_local_attributes && shell &&
-        shell->get_shell_option(ShellOption::LocalvarInherit)) {
-        inherit = true;
-    }
+    inherit = inherit || inherits_locals();
     if (!inherit || local_variable_stack.empty()) {
         declare_local_unset(name);
         return;

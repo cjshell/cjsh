@@ -333,8 +333,28 @@ class VariableManager {
     // Mark a variable readonly. A local variable stays readonly until its function scope ends.
     void mark_readonly(const std::string& name);
     void shadow_readonly(const std::string& name);
-    // A new local can hide the readonly local of a caller, but not a readonly global.
-    void shadow_caller_readonly(const std::string& name);
+    // True if a new local NAME hides the readonly local of a caller. It cannot hide a readonly
+    // global. POSIX mode and Zsh have other rules.
+    bool hides_caller_readonly(const std::string& name) const;
+    // True if each new local gets the value and the attributes of the variable that it hides.
+    static bool inherits_locals();
+    // Removes the readonly attribute of the variable of a caller while a declaration creates the
+    // local that hides it. If the declaration fails first, the attribute returns.
+    class CallerReadonly {
+       public:
+        CallerReadonly(VariableManager& variables, std::string name);
+        ~CallerReadonly();
+        CallerReadonly(const CallerReadonly&) = delete;
+        CallerReadonly& operator=(const CallerReadonly&) = delete;
+        bool hidden() const {
+            return hidden_;
+        }
+
+       private:
+        VariableManager& variables_;
+        std::string name_;
+        bool hidden_;
+    };
     // Make the global variable readonly. If a local hides it, the attribute applies when the oldest
     // local ends.
     void set_global_readonly(const std::string& name);

@@ -796,10 +796,11 @@ void ShellScriptInterpreter::assign_declaration_array(const std::string& utility
             const VariableManager::GlobalReadonly global_readonly(variable_manager, name);
             return readonly_manager_is(name);
         };
-        if (makes_local && !global && !config::dialect_policy().variables.typeset_attributes) {
-            variable_manager.shadow_caller_readonly(name);
-        }
-        if (is_readonly() && !shadows_module) {
+        const bool inherits =
+            flags.find('I') != std::string::npos || VariableManager::inherits_locals();
+        const bool hides_readonly =
+            makes_local && !global && !inherits && variable_manager.hides_caller_readonly(name);
+        if (is_readonly() && !shadows_module && !hides_readonly) {
             throw InterpreterError(name + ": readonly variable", InterpreterError::Kind::ListAbort);
         }
         const bool associative = flags.find('A') != std::string::npos;
@@ -845,6 +846,8 @@ void ShellScriptInterpreter::assign_declaration_array(const std::string& utility
         }
         if (declares) {
             if (makes_local && local && !variable_manager.is_current_local_variable(name)) {
+                // The values are complete, so they cannot write to the variable of the caller.
+                const VariableManager::CallerReadonly caller_readonly(variable_manager, name);
                 variable_manager.declare_local(name, flags.find('I') != std::string::npos);
             }
             for (const auto [flag, attribute] : {std::pair{'i', VariableManager::AttrInteger},

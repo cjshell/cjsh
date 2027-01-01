@@ -430,7 +430,7 @@ A prefix assignment such as `NAME=value function` is also local to the function.
 When the function returns, the old variable returns with its own type, export and readonly attributes.
 The prefix variable does not have the attributes of the variable that it hides, such as the integer attribute.
 `local NAME` takes the place of the prefix variable. The new local gets the value of a prefix of the function or of a caller, and `unset` removes both variables.
-A local can hide a readonly local of a caller, but not a readonly global.
+In native and `bash` modes, a local can hide a readonly local of a caller, but not a readonly global. `local -I` also inherits the readonly attribute.
 `export` and `readonly` keep the value of their own prefix. In `NAME=value command eval "export NAME"`, the variable ends with `eval`. A local that `eval` declares behind such a prefix also ends.
 `declare -x` or `declare -r` outside a function keeps the variable after `eval`, as in Bash 5.3.
 If an array is local, `NAME=value declare NAME` does not change it. Bash replaces the array with the prefix value.
