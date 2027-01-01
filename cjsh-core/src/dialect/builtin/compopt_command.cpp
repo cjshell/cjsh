@@ -68,7 +68,6 @@ int compopt_command(const std::vector<std::string>& args, Shell*) {
     bool default_flag = false;
     bool empty_flag = false;
     bool initial_flag = false;
-    std::vector<std::string> operands;
 
     size_t i = 1;
     while (i < args.size()) {
@@ -80,16 +79,11 @@ int compopt_command(const std::vector<std::string>& args, Shell*) {
         }
         if (arg == "--") {
             ++i;
-            while (i < args.size()) {
-                operands.push_back(args[i]);
-                ++i;
-            }
             break;
         }
+        // Like Bash, read no options after the first name.
         if (arg.size() < 2 || (arg[0] != '-' && arg[0] != '+')) {
-            operands.push_back(arg);
-            ++i;
-            continue;
+            break;
         }
 
         const bool enable = (arg[0] == '-');
@@ -120,15 +114,15 @@ int compopt_command(const std::vector<std::string>& args, Shell*) {
                 changes.emplace_back(enable, std::move(value));
                 continue;
             }
-            if (enable && opt == 'D') {
+            if (opt == 'D') {
                 default_flag = true;
                 continue;
             }
-            if (enable && opt == 'E') {
+            if (opt == 'E') {
                 empty_flag = true;
                 continue;
             }
-            if (enable && opt == 'I') {
+            if (opt == 'I') {
                 initial_flag = true;
                 continue;
             }
@@ -140,6 +134,7 @@ int compopt_command(const std::vector<std::string>& args, Shell*) {
         }
         ++i;
     }
+    std::vector<std::string> operands(args.begin() + static_cast<std::ptrdiff_t>(i), args.end());
 
     programmable_completion::keep_first_special_flag(default_flag, empty_flag, initial_flag);
     if (default_flag || empty_flag || initial_flag) {
