@@ -524,12 +524,14 @@ class ShellLifecycleTests(unittest.TestCase):
                     result = self.run_shell("exit " + argument, *(["-i"] if interactive else []))
                     self.assertEqual(result.returncode, expected, result.stderr)
         result = self.run_shell('exit 7 8; printf "continued:%s\\n" "$?"')
-        self.assertEqual(result.stdout.strip(), "continued:1")
+        # As in Bash 5.3, the error ends a -c shell. An interactive shell continues with status 2.
+        self.assertEqual(result.stdout, "")
+        self.assertEqual(result.returncode, 1)
         self.assertIn("too many arguments", result.stderr)
         session = self.session()
         session.run_command(b"exit 7 8")
         session.write(b"exit\r")
-        self.assertEqual(session.wait_for_exit(), 1)
+        self.assertEqual(session.wait_for_exit(), 2)
 
     def test_redirected_stdin_foreground_and_noninteractive_stty(self) -> None:
         session = self.session()
