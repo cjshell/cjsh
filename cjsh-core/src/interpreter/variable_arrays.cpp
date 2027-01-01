@@ -106,43 +106,6 @@ void VariableManager::set_pipeline_status_array(const std::vector<int>& statuses
     pipestatus_from_executor_ = true;
 }
 
-bool VariableManager::clear_for_array_assignment(const std::string& name, bool force_global) {
-    if (!is_valid_identifier(name)) {
-        return false;
-    }
-
-    const std::string resolved = resolve_nameref_reference(name);
-    if (resolved != name) {
-        return clear_for_array_assignment(resolved, force_global);
-    }
-    if (!writable(name)) {
-        return false;
-    }
-
-    const bool local_scope = !force_global && is_local_variable(name);
-    const size_t frame = local_scope ? find_local_frame(name) : local_variable_stack.size();
-    if (local_scope) {
-        // Keep the local binding so the right hand side cannot read the caller's value.
-        if (auto it = local_variable_stack[frame].find(name);
-            it != local_variable_stack[frame].end()) {
-            it->second.reset();
-        }
-    } else {
-        remove_global_scalar_binding(name);
-    }
-    auto& arrays = local_scope ? local_array_stack[frame] : global_array_variables;
-    auto& maps =
-        local_scope ? local_associative_array_stack[frame] : global_associative_array_variables;
-    if (auto it = arrays.find(name); it != arrays.end()) {
-        it->second.clear();
-    }
-    if (auto it = maps.find(name); it != maps.end()) {
-        it->second.clear();
-    }
-    set_unassigned_attribute(name, frame, false);
-    return true;
-}
-
 bool VariableManager::assign_array_literal(const std::string& name,
                                            const std::vector<ArrayElement>& elements, bool append,
                                            bool force_global, bool initializing) {
@@ -578,7 +541,6 @@ std::optional<std::vector<std::string>> VariableManager::get_indexed_array_slice
     }
     if (start < 0) {
         return values;
-        start = 0;
     }
     if (config::dialect_policy().variables.dense_arrays && !indexed->empty() && count > 0 &&
         start <= indexed->rbegin()->first) {

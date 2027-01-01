@@ -164,10 +164,6 @@ VariableManager::DisplayState VariableManager::display_state(const std::string& 
     return it == values.end() ? DisplayState{} : it->second;
 }
 
-int VariableManager::get_float_precision(const std::string& name) const {
-    return display_state(name, find_local_frame(name)).precision;
-}
-
 std::optional<double> VariableManager::get_float_value(const std::string& name) const {
     if (global_display.empty() && local_display_stack.empty()) {
         return std::nullopt;
