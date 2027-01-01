@@ -457,13 +457,13 @@ std::optional<long> config::zsh_select_answer(Shell* shell) {
     options.raw_mode = true;
     std::string line;
     const auto status = read_record(options, line);
-    // The last line of the input does not need a newline.
-    if (read_ended_by_interrupt() ||
-        (status != ReadInputStatus::Success && status != ReadInputStatus::EndOfFile)) {
+    if (read_ended_by_interrupt()) {
         return std::nullopt;
     }
     line.resize(std::min(line.size(), line.find('\0')));
-    if (!assign_read_variable("REPLY", line, shell)) {
+    // The end of the input also clears REPLY. The last line does not need a newline.
+    if (!assign_read_variable("REPLY", line, shell) ||
+        (status != ReadInputStatus::Success && status != ReadInputStatus::EndOfFile)) {
         return std::nullopt;
     }
     return std::strtol(line.c_str(), nullptr, 10);
