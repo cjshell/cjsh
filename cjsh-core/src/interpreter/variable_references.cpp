@@ -443,8 +443,7 @@ std::string VariableManager::resolve_nameref_reference(const std::string& refere
 
 std::string VariableManager::resolve_global_reference(const std::string& reference,
                                                       bool* circular) const {
-    // Bash follows the visible nameref when the name has a subscript.
-    return resolve_nameref_reference(reference, circular, is_valid_identifier(reference));
+    return resolve_nameref_reference(reference, circular, true);
 }
 
 std::vector<std::string> VariableManager::get_variable_names() const {

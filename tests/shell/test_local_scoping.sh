@@ -863,6 +863,8 @@ f() { local -n V=W; declare -gA V=([k]=v); }
 reset; f; declare -p V W
 f() { local -n V=W; declare -g V=new; echo "inside=$V"; }
 reset; V=base; V=prefix f; echo "W=$W V=$V"
+f() { local -n V=W; declare -g "V[1]=x"; }
+reset; V=(a b); W=(c d); f; declare -p V W
 ' 2>&1)
     EXPECTED='inside=target
 child=unset:unset
@@ -895,7 +897,9 @@ declare -- W="target"
 declare -A V=([k]="v" )
 declare -- W="target"
 inside=target
-W=target V=new'
+W=target V=new
+declare -a V=([0]="a" [1]="x")
+declare -a W=([0]="c" [1]="d")'
     if [ "$OUT" = "$EXPECTED" ]; then
         pass_test "declare -g does not write through a local nameref ($mode)"
     else
