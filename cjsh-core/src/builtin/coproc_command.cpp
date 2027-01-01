@@ -245,8 +245,9 @@ int launch_coprocess(const std::string& variable_name, const std::string& comman
     auto& variables = shell->get_interpreter()->get_variable_manager();
     const bool owns_array = variables.set_indexed_array_elements(
         variable_name, {std::to_string(output_pipe[0]), std::to_string(input_pipe[1])}, true);
-    const bool owns_pid =
-        variables.assign_global_variable(variable_name + "_PID", std::to_string(child), false);
+    // As in Bash, the process ID goes through a visible nameref, also a local one.
+    const bool owns_pid = variables.assign_global_variable(
+        variables.resolve_nameref_reference(variable_name + "_PID"), std::to_string(child), false);
     coprocesses.push_back({variable_name, child, getpid(), owns_array, owns_pid,
                            PipeEnd(output_pipe[0]), PipeEnd(input_pipe[1])});
     coprocess_variables_active = true;
