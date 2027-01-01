@@ -111,6 +111,7 @@ struct tty_s {
     nfds_t watch_count;
     struct pollfd ready;
     bool widget_mode;
+    bool editor_callbacks;
 };
 
 static bool tty_setup_wakeup_channel(tty_t* tty) {
@@ -804,6 +805,13 @@ ic_private size_t tty_pending_bytes(const tty_t* tty) {
     return input + read_ahead + (size_t)tty->cpush_count;
 }
 
+static uint8_t tty_decode_return(uint8_t byte, bool swapped) {
+    if (byte == '\n') {
+        return '\r';
+    }
+    return (swapped && byte == '\r' ? '\n' : byte);
+}
+
 ic_private bool tty_capture_pending_raw(tty_t* tty, stringbuf_t* out) {
     if (out == NULL) {
         return false;
@@ -862,11 +870,7 @@ ic_private bool tty_capture_pending_raw(tty_t* tty, stringbuf_t* out) {
         if (bytes_read > 0) {
             if (decode_swapped_crlf || decode_cooked_return) {
                 for (ssize_t i = 0; i < bytes_read; ++i) {
-                    if (buffer[i] == '\n') {
-                        buffer[i] = '\r';
-                    } else if (decode_swapped_crlf && buffer[i] == '\r') {
-                        buffer[i] = '\n';
-                    }
+                    buffer[i] = (char)tty_decode_return((uint8_t)buffer[i], decode_swapped_crlf);
                 }
             }
             (void)sbuf_append_bytes(out, (const uint8_t*)buffer, (size_t)bytes_read);
@@ -932,6 +936,9 @@ static bool tty_read_from_fd(tty_t* tty, uint8_t* c) {
         *c = 0;
         ssize_t nread = read(tty->fd_in, (char*)c, 1);
         if (nread == 1) {
+            if (tty->typeahead_crlf_swapped) {
+                *c = tty_decode_return(*c, true);
+            }
             tty->defer_prepend = false;
             tty->lost_terminal = false;
             return true;
@@ -1265,6 +1272,12 @@ static void tty_block_mode_signals(sigset_t* previous) {
 
 static bool tty_apply_raw(tty_t* tty, bool widget) {
     struct termios modes = tty->raw_ios;
+    if (tty->editor_callbacks) {
+        // A widget can read a line from the terminal. Map Return to LF and Ctrl+J to CR
+        // for the whole edit so that queued keys keep their meaning across callbacks.
+        modes.c_iflag &= ~(tcflag_t)IGNCR;
+        modes.c_iflag |= ICRNL | INLCR;
+    }
     if (widget) {
         // The terminal must still signal foreground commands that the widget runs.
         modes.c_lflag |= tty->orig_ios.c_lflag & ISIG;
@@ -1278,7 +1291,7 @@ static bool tty_apply_raw(tty_t* tty, bool widget) {
     if (changed) {
         tty->widget_mode = widget;
         tty->raw_enabled = true;
-        tty->typeahead_crlf_swapped = false;
+        tty->typeahead_crlf_swapped = tty->editor_callbacks;
     }
     (void)pthread_sigmask(SIG_SETMASK, &previous, NULL);
     return changed;
@@ -1286,6 +1299,13 @@ static bool tty_apply_raw(tty_t* tty, bool widget) {
 
 ic_private bool tty_start_raw(tty_t* tty) {
     return tty != NULL && (tty->raw_enabled || tty_apply_raw(tty, tty->widget_mode));
+}
+
+ic_private bool tty_start_editor(tty_t* tty, bool callbacks) {
+    if (tty != NULL && !tty->raw_enabled) {
+        tty->editor_callbacks = callbacks;
+    }
+    return tty_start_raw(tty);
 }
 
 ic_private bool tty_in_widget_mode(const tty_t* tty) {
@@ -1327,6 +1347,7 @@ ic_private void tty_end_raw(tty_t* tty) {
     tty_block_mode_signals(&previous);
     if (tcsetattr(tty->fd_in, TCSANOW, restore_ios) == 0) {
         tty->raw_enabled = false;
+        tty->editor_callbacks = false;
         tty->typeahead_crlf_swapped =
             (tty->typeahead_capture_mode && (tty->orig_ios.c_iflag & ICRNL) != 0 &&
              (tty->orig_ios.c_iflag & IGNCR) == 0);
@@ -1340,7 +1361,6 @@ ic_private void tty_enable_typeahead_capture_mode(tty_t* tty, bool enable) {
     }
     tty->typeahead_capture_mode = enable;
     if (tty->raw_enabled) {
-        tty->typeahead_crlf_swapped = false;
         return;
     }
 

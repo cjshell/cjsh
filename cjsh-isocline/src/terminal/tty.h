@@ -69,6 +69,7 @@ ic_private bool tty_input_pending(const tty_t* tty);
 ic_private size_t tty_pending_bytes(const tty_t* tty);
 ic_private bool tty_lost_terminal(const tty_t* tty);
 ic_private bool tty_start_raw(tty_t* tty);
+ic_private bool tty_start_editor(tty_t* tty, bool callbacks);
 ic_private bool tty_in_widget_mode(const tty_t* tty);
 ic_private bool tty_set_widget_mode(tty_t* tty, bool enable);
 ic_private void tty_end_raw(tty_t* tty);

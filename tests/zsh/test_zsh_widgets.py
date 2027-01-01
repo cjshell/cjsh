@@ -217,6 +217,15 @@ bindkey '^R' probe
 """
 
 
+READ_INPUT = widget(r"""
+ print -r -- READ-READY
+ IFS= read -t 2 -r reply </dev/tty
+ local result=$?
+ [[ $reply == $'a\rb' ]] && reply=ctrl-j
+ print -r -- "read:$result:$reply" >>log
+""")
+
+
 RECURSIVE = r"""bindkey -e
 PS1='CHECK> '
 typeset -gi step=0
@@ -467,6 +476,8 @@ bindkey '^B' arm
 
 
 WIDGET_CASES = (
+    (READ_INPUT, ((b"\x12", b"READ-READY"), b"abc\r"), "read:0:abc\n"),
+    (READ_INPUT, ((b"\x12", b"READ-READY"), b"a\nb\r"), "read:0:ctrl-j\n"),
     (START + SHOW + r"""pause_input() {
  print -r -- WAITING
  /bin/sh -c 'read line <gate'
@@ -1580,7 +1591,7 @@ def exercise(binary, home, config, keys_to_send, expected, locale='C', reference
         env["LOCPATH"] = os.environ["LOCPATH"]
     with patch.dict(os.environ, env, clear=True):
         session = Session(binary, str(home), cwd=str(home), shell_args=("--dialect=zsh",),
-                          controlling_terminal=recursive or gated or config == RESTORE_INPUT,
+                          controlling_terminal=recursive or gated or config in (RESTORE_INPUT, READ_INPUT),
                           prompt_vars=True, reference_args=("-f", "-i") if reference else None)
     log = home / "log"
 
