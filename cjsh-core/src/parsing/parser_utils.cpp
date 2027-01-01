@@ -62,17 +62,20 @@ void append_utf8(std::string& out, std::uint32_t code_point) {
     }
 }
 
-int case_brace_change(std::string_view word) {
-    if (word == "}") {
-        return -1;
+bool closes_brace_case(std::string_view word, bool command_start, bool& in_test, size_t& braces) {
+    in_test = in_test ? word != "]]" : command_start && word == "[[";
+    if (in_test) {
+        return false;
     }
-    if (word.empty() || word.front() != '{') {
-        return 0;
+    if (word == "}") {
+        return --braces == 0;
     }
     // A word such as {print opens a group. A word such as {a,b} is complete.
-    return std::count(word.begin(), word.end(), '{') > std::count(word.begin(), word.end(), '}')
-               ? 1
-               : 0;
+    if (!word.empty() && word.front() == '{' &&
+        std::count(word.begin(), word.end(), '{') > std::count(word.begin(), word.end(), '}')) {
+        ++braces;
+    }
+    return false;
 }
 
 std::string decode_dollar_quotes(std::string_view text) {

@@ -185,12 +185,15 @@ eval 'case five { five) { case b in }) :;; b) hit ;; esac } ;; five) print a ;; 
 eval 'case a {}; hit'
 eval 'case a {}
 hit'
+eval 'case five { a) [[ } = } ]] ;; five) hit ;; }; hit'
 case a {} && print empty
 case {a,b} {} || print wrong
 --- 0
 in
 hit
 braces
+hit
+hit
 hit
 hit
 hit

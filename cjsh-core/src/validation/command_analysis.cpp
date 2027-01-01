@@ -368,6 +368,7 @@ std::vector<CasePatternRange> case_pattern_ranges(const std::string& analysis,
     };
     std::vector<CaseState> cases;
     std::vector<CasePatternRange> ranges;
+    bool in_test = false;  // in [[ ]] of a case with braces
     bool command_start = true;
     const auto finish_pattern = [&](CaseState& state, size_t end) {
         state.pattern.span.end = end;
@@ -432,10 +433,9 @@ std::vector<CasePatternRange> case_pattern_ranges(const std::string& analysis,
             } else if (state.phase == Phase::Patterns) {
                 state.pattern_has_content = true;
             } else if (state.braces > 0) {
-                state.braces +=
-                    static_cast<size_t>(case_brace_change(std::string_view(analysis).substr(
-                        token.span.begin, token.span.end - token.span.begin)));
-                if (state.braces == 0) {
+                const auto word = std::string_view(analysis).substr(
+                    token.span.begin, token.span.end - token.span.begin);
+                if (closes_brace_case(word, command_start, in_test, state.braces)) {
                     cases.pop_back();
                 }
             } else if (reserved_esac && command_start) {

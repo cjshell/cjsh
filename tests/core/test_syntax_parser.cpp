@@ -1055,6 +1055,7 @@ void test_word_scanner() {
              "x=$(case a { a) echo;; (b|c) { echo }; if [[ 1 = 1 ]] {echo} ;; } |) ; ls",
              "x=$(case a {{a,b}) case b in b) echo;; esac ;; c) echo ${x};;}; echo |) ; ls",
              "x=$(case a\n{ }; echo |) ; ls",
+             "x=$(case b { a) [[ } = } ]] ;; b) :;; }; echo |) ; ls",
              "x=$(case a {}; case {a,b} in }) :;; c) :;; esac; case {a,b} { esac) :;; }; echo |) ; "
              "ls",
          }) {

@@ -1909,7 +1909,8 @@ bool Parser::scan_tokens(std::vector<ScanToken>* tokens, bool substitution) {
     // A ) after a case pattern does not close the substitution. Each open case has the count of
     // its open braces. The count is zero when the case uses in and esac.
     std::vector<size_t> cases;
-    int case_head = 0;  // 2 before the subject of a case, and 1 before its opener
+    int case_head = 0;     // 2 before the subject of a case, and 1 before its opener
+    bool in_test = false;  // in [[ ]] of a case with braces
     const RestoreFlag restore_compact{compact_function_brace_body_, compact_function_brace_body_};
     std::string_view here_document_op;
     bool command_start = true;  // a case or esac word here is a reserved word
@@ -1955,8 +1956,7 @@ bool Parser::scan_tokens(std::vector<ScanToken>* tokens, bool substitution) {
                 cases.push_back(0);
                 case_head = 2;
             } else if (!cases.empty() && cases.back() > 0) {
-                cases.back() += static_cast<size_t>(case_brace_change(text));
-                if (cases.back() == 0) {
+                if (closes_brace_case(text, command_start, in_test, cases.back())) {
                     cases.pop_back();
                 }
             } else if (command_start && token.literal && token.text == "esac" && !cases.empty()) {

@@ -481,13 +481,12 @@ const std::string* AliasExpander::word(std::string_view raw, std::string* name) 
 
 void AliasExpander::pass_word(Slot at, std::string_view raw, const std::string& name, bool quoted) {
     const bool is_do = !quoted && (name == "do" || name == "{");
-    if (!cases_.empty() && case_braces_.back() > 0 &&
-        (cases_.back() == Case::Body || cases_.back() == Case::Item)) {
-        case_braces_.back() += static_cast<size_t>(case_brace_change(raw));
-        if (case_braces_.back() == 0) {
-            close_case();
-            return;
-        }
+    bool in_test = false;
+    if (!condition_ && !cases_.empty() && case_braces_.back() > 0 &&
+        (cases_.back() == Case::Body || cases_.back() == Case::Item) &&
+        closes_brace_case(raw, false, in_test, case_braces_.back())) {
+        close_case();
+        return;
     }
     switch (at) {
         case Slot::Operand:
