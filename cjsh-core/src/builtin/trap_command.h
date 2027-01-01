@@ -31,6 +31,7 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <memory>
 #include <optional>
 #include <string>
 #include <utility>
@@ -40,6 +41,16 @@
 
 class Shell;
 
+namespace function_evaluator {
+struct FunctionDefinition;
+}
+
+// A Zsh function such as TRAPUSR1 that handles a signal.
+struct TrapFunction {
+    std::string name;
+    std::shared_ptr<function_evaluator::FunctionDefinition> definition;
+};
+
 class LocalTrapScope {
    public:
     LocalTrapScope();
@@ -47,7 +58,8 @@ class LocalTrapScope {
     LocalTrapScope(const LocalTrapScope&) = delete;
     LocalTrapScope& operator=(const LocalTrapScope&) = delete;
     void remember(int signal);
-    void execute_exit(int status);
+    // Run the EXIT trap of the function. Return the status of the function.
+    int execute_exit(int status);
 
    private:
     struct Change {
@@ -55,6 +67,7 @@ class LocalTrapScope {
         bool local;
         std::optional<std::string> action;
         config::StickyDialectPtr dialect;
+        std::optional<TrapFunction> function;
     };
     LocalTrapScope* previous;
     std::vector<Change> changes;
@@ -107,6 +120,13 @@ enum class TrapListing : std::uint8_t {
 std::vector<std::pair<int, std::string>> trap_manager_list_traps(
     TrapListing listing = TrapListing::Inherited);
 void trap_manager_update(int signal, const std::string& action);
+// Connect the definition and removal of a Zsh trap function to the trap table.
+void trap_manager_function_defined(
+    const std::string& name,
+    const std::shared_ptr<function_evaluator::FunctionDefinition>& definition);
+void trap_manager_function_removed(const std::string& name);
+// True once after a trap function used "return" with a nonzero status.
+bool trap_manager_consume_interrupt();
 int trap_command(const std::vector<std::string>& args);
 
 #endif  // CJSH_CORE_SRC_BUILTIN_TRAP_COMMAND_H

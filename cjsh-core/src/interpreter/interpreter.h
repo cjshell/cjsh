@@ -172,6 +172,12 @@ class ShellScriptInterpreter {
     std::string function_source(const std::string& name) const;
     bool resolves_to_function(const std::string& name) const;
     bool unset_function(const std::string& name);
+    // Restore or remove a trap function together with its trap. A null definition removes it.
+    void replace_function(const std::string& name,
+                          std::shared_ptr<function_evaluator::FunctionDefinition> definition);
+    // Store in explicit_return whether the function ended with the return builtin.
+    int execute_function_call(const function_evaluator::FunctionMap::value_type& function,
+                              std::vector<std::string> parameters, bool* explicit_return = nullptr);
     std::vector<std::string> get_function_names() const;
     std::optional<std::string> function_body(const std::string& name) const;
     bool set_function_body(const std::string& name, const std::string& body);
@@ -296,6 +302,12 @@ class ShellScriptInterpreter {
     int recover_script_error(int status);
     void clear_line_error();
     int stop_failed_expansion(int status = 1);
+    // Stop the commands that run now, also outside eval and sourced files. The input ends with
+    // this status. Without a running command, only $? changes.
+    void interrupt_evaluation(int status);
+    const std::optional<int>& interrupt_status() const {
+        return interrupt_status_;
+    }
     // True after an error stopped the commands of the line.
     bool line_stopped() const {
         return list_abort_ || parameter_expansion_failed();
@@ -355,8 +367,6 @@ class ShellScriptInterpreter {
     int run_pipeline(const std::vector<Command>& cmds);
 
     function_evaluator::FunctionMap::const_iterator resolve_function(const std::string& name) const;
-    int execute_function_call(const function_evaluator::FunctionMap::value_type& function,
-                              std::vector<std::string> parameters);
     int assign_array_values(const std::string& name,
                             const std::vector<VariableManager::ArrayElement>& elements, bool append,
                             bool external_prefix = false);
@@ -584,6 +594,7 @@ class ShellScriptInterpreter {
     // path stops the rest of its input only after a block that it called itself.
     int input_stop_depth = 0;
     int active_input_depth_ = 0;
+    int evaluation_depth_ = 0;  // active inputs and function calls
     int arithmetic_recursion_depth_ = 0;
     std::optional<int> pending_assignment_exit_status;
     ControlFlowState control_flow;
@@ -607,6 +618,7 @@ class ShellScriptInterpreter {
     bool tree_status_exempt = false;
     bool zsh_err_handled_ = false;
     std::optional<bool> zsh_try_error_;
+    std::optional<int> interrupt_status_;  // the status of interrupt_evaluation
     bool compound_header_failed_ = false;
     bool list_abort_ = false;
     bool arithmetic_abort_ = false;  // an arithmetic error set list_abort_

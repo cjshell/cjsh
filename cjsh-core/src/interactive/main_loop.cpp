@@ -540,6 +540,7 @@ std::optional<std::string> get_next_command() {
             (void)SignalHandler::take_pending_sigint();
             pipeline_status_utils::set_last_status_env(128 + SIGINT);
             trap_manager_execute_trap(SIGINT);
+            (void)trap_manager_consume_interrupt();
         }
         // idle is a temporary handoff, not a submission. retain the buffer and
         // cursor, release editor-owned memory, and resume after running the hooks.
@@ -1042,6 +1043,15 @@ void main_process_loop() {
 
         if (!next_command.has_value()) {
             continue;
+        }
+
+        // A Zsh trap function can interrupt evaluation. A signal that arrived at the prompt must
+        // not interrupt the new command line.
+        if (config::dialect_policy().execution.scoped_traps) {
+            (void)shell->process_pending_signals();
+            if (cjsh_env::exit_requested()) {
+                break;
+            }
         }
 
         command_to_run = std::move(*next_command);

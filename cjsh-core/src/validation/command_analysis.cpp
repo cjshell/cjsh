@@ -43,6 +43,7 @@
 
 #include "cjsh_filesystem.h"
 #include "command_lookup.h"
+#include "grammar_rules.h"
 #include "parser_utils.h"
 #include "shell.h"
 #include "shell_env.h"
@@ -348,7 +349,9 @@ std::vector<CasePatternRange> case_pattern_ranges(const std::string& analysis,
         Phase phase = Phase::Subject;
         CasePatternRange pattern;
         bool pattern_has_content = false;
+        size_t braces = 0;  // the open braces of a Zsh case that uses { and }
     };
+    const bool zsh = syntax::current_grammar_rules().zsh_groups;
 
     const auto word_is = [&](const syntax::ScanToken& token, std::string_view word) {
         if (token.kind != syntax::ScanTokenKind::Word ||
@@ -365,6 +368,7 @@ std::vector<CasePatternRange> case_pattern_ranges(const std::string& analysis,
     };
     std::vector<CaseState> cases;
     std::vector<CasePatternRange> ranges;
+    bool in_test = false;  // in [[ ]] of a case with braces
     bool command_start = true;
     const auto finish_pattern = [&](CaseState& state, size_t end) {
         state.pattern.span.end = end;
@@ -415,12 +419,25 @@ std::vector<CasePatternRange> case_pattern_ranges(const std::string& analysis,
             } else if (state.phase == Phase::In && word_is(token, "in")) {
                 state.phase = Phase::Patterns;
                 state.pattern.span.begin = token.span.end;
-            } else if (state.phase == Phase::Patterns && reserved_esac &&
-                       !state.pattern_has_content) {
+            } else if (state.phase == Phase::In && zsh && word_is(token, "{}")) {
+                cases.pop_back();
+            } else if (state.phase == Phase::In && zsh && analysis[token.span.begin] == '{') {
+                state.phase = Phase::Patterns;
+                state.pattern.span.begin = token.span.begin + 1;
+                state.pattern_has_content = token.span.end > token.span.begin + 1;
+                state.braces = 1;
+            } else if (state.phase == Phase::Patterns && !state.pattern_has_content &&
+                       (state.braces > 0 ? word_is(token, "}") : reserved_esac)) {
                 finish_pattern(state, token.span.begin);
                 cases.pop_back();
             } else if (state.phase == Phase::Patterns) {
                 state.pattern_has_content = true;
+            } else if (state.braces > 0) {
+                const auto word = std::string_view(analysis).substr(
+                    token.span.begin, token.span.end - token.span.begin);
+                if (closes_brace_case(word, command_start, in_test, state.braces)) {
+                    cases.pop_back();
+                }
             } else if (reserved_esac && command_start) {
                 cases.pop_back();
             }

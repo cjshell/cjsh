@@ -1032,7 +1032,9 @@ void SignalHandler::process_trapped_signal(int signum) {
         // As in Bash, the child processes of the action do not start the action again.
         s_sigchld_trap = 0;
     }
-    pipeline_status_utils::set_last_status_env(saved_status);
+    if (!trap_manager_consume_interrupt()) {
+        pipeline_status_utils::set_last_status_env(saved_status);
+    }
 }
 
 bool SignalHandler::child_trap_pending() {
