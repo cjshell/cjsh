@@ -391,6 +391,9 @@ class Parser {
     bool literal_delimiter_ = false;
     // A continuation in $name joins the name, except in a word list, as in Bash.
     bool join_names_ = true;
+    // In "${name-$'text'}", the operand decodes $'...'. In a here-document, a prompt, or a word
+    // list, it stays literal, as in Bash.
+    bool decode_quoted_operands_ = true;
     bool array_element_ = false;  // the next word is an element of an array literal
     bool compact_function_brace_body_ = false;
     bool nofork_body_ = false;  // the tokens are in the body of a ${ list; } substitution

@@ -77,6 +77,7 @@ In `bash` mode, `PPID` is read-only and cjsh provides these dynamic and compatib
 - Like POSIX mode, the `bash` dialect expands aliases in each complete command before parsing, re-reads command substitution bodies when they run, and stops self-nesting through a command substitution after 128 levels (`alias: maximum nesting depth exceeded`).
 - For `command`, the name of the utility must be the first word, as in Bash.
 - `cd -- -/sub` names the directory `-/sub`.
+- In `"${name:-$'text'}"`, Bash reads the decoded text again as shell syntax. It expands a `$` there and reports an error for an unmatched quote. cjsh keeps the decoded text as data.
 - `~\/x` keeps `~/x` rather than ending the tilde prefix at the escaped slash.
 - `umask -S MODE` prints the new mask, as Bash does.
 

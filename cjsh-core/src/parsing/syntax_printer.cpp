@@ -592,10 +592,8 @@ class Printer {
             case WordPartKind::DollarSingleQuoted:
                 if (!quoted) {
                     text += '\'';
-                    for (const char byte : decode_ansi_c_escapes(
-                             source_.substr(value.span.begin + 2,
-                                            value.span.end - value.span.begin - 3),
-                             true)) {
+                    for (const char byte : decode_dollar_quotes(
+                             source_.substr(value.span.begin, value.span.end - value.span.begin))) {
                         text +=
                             byte == '\'' ? std::string_view("'\\''") : std::string_view(&byte, 1);
                     }

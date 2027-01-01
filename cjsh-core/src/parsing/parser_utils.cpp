@@ -61,6 +61,11 @@ void append_utf8(std::string& out, std::uint32_t code_point) {
     }
 }
 
+std::string decode_dollar_quotes(std::string_view text) {
+    const size_t body = text.find('\'') + 1;
+    return decode_ansi_c_escapes(text.substr(body, text.size() - body - 1), true);
+}
+
 std::string decode_ansi_c_escapes(std::string_view text, bool dollar_quote) {
     std::string value;
     for (size_t i = 0; i < text.size(); ++i) {

@@ -110,6 +110,7 @@ constexpr DialectProfile bash_profile(DialectProfile profile) {
     policy.variables.trace_array_source = true;
     profile.regex.report_errors = true;
     profile.grammar.condition_extended_glob = true;
+    profile.grammar.dollar_quotes_in_quoted_operand = true;
     profile.grammar.require_assignment_builtin = true;
     profile.enable({ShellOption::Promptvars, ShellOption::Checkwinsize,
                     ShellOption::PatsubReplacement, ShellOption::Cmdhist, ShellOption::Progcomp,
