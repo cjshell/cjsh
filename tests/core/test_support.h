@@ -69,9 +69,10 @@ double fastest_run(Function&& function) {
 }
 
 // The CPU time of function(large) divided by the CPU time of function(small).
-// Alternate input sizes so both measurements sample similar runner conditions.
-template <typename Function>
+// Alternate input sizes until the small input uses at least sample_ms of CPU time per pair.
+template <std::clock_t sample_ms = 1, typename Function>
 double paired_growth(std::string_view small, std::string_view large, Function&& function) {
+    static_assert(sample_ms > 0);
     const auto ticks = [&](std::string_view source) {
         const auto start = std::clock();
         function(source);
@@ -84,7 +85,7 @@ double paired_growth(std::string_view small, std::string_view large, Function&& 
         do {
             small_ticks += ticks(small);
             large_ticks += ticks(large);
-        } while (small_ticks < CLOCKS_PER_SEC / 1000);
+        } while (small_ticks < sample_ms * CLOCKS_PER_SEC / 1000);
         ratio = static_cast<double>(large_ticks) / static_cast<double>(small_ticks);
     }
     std::sort(ratios.begin(), ratios.end());
