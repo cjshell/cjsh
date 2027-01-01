@@ -390,6 +390,7 @@ ShellScriptInterpreter::ShellScriptInterpreter() : parser(nullptr) {
         variable_manager.set_variable_attribute("KEYTIMEOUT", VariableManager::AttrInteger, true,
                                                 false, true);
     }
+    variable_manager.initialize_optind();
 }
 
 ShellScriptInterpreter::~ShellScriptInterpreter() = default;

@@ -432,7 +432,7 @@ background#123	Start background pipeline, wait $pid
 background#15	wait with nothing to wait for
 background#157	Start background pipeline, wait %job_spec
 background#171	Wait for job and PIPESTATUS
-background#19	wait -n with arguments - arguments are respected
+background#19	wait -n with arguments - arguments are respected	match=exception
 background#196	Wait for job and PIPESTATUS - cat
 background#229	Brace group in background, wait all
 background#236	Wait on background process PID

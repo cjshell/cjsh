@@ -46,6 +46,20 @@
 #include "shell_dialect.h"
 #include "string_utils.h"
 
+namespace {
+bool evaluates_optind() {
+    return !config::is_posix_mode() && !config::dialect_policy().variables.typeset_attributes &&
+           !config::active_profile().parse_optind;
+}
+}  // namespace
+
+void VariableManager::initialize_optind() {
+    if (evaluates_optind()) {
+        set_variable_attribute("OPTIND", AttrInteger, true, false, true);
+        optind_has_initial_attribute_ = true;
+    }
+}
+
 void VariableManager::set_variable_attribute(const std::string& name, std::uint16_t mask,
                                              bool enable, bool local_scope, bool force_global) {
     if (!is_valid_identifier(name) || mask == AttrNone) {
@@ -58,6 +72,9 @@ void VariableManager::set_variable_attribute(const std::string& name, std::uint1
                                                          : &local_attribute_stack.back();
     } else {
         attrs_map = &global_variable_attributes;
+        if (enable && (mask & AttrInteger) != 0 && name == "OPTIND") {
+            optind_has_initial_attribute_ = false;
+        }
     }
     std::uint16_t& bits = (*attrs_map)[name];
     const auto previous = bits;
@@ -186,6 +203,10 @@ std::uint16_t VariableManager::attributes_for_frame(const std::string& name, siz
                                                                   : global_variable_attributes;
     const auto it = attributes.find(name);
     auto bits = it == attributes.end() ? AttrNone : it->second;
+    if (bits != AttrNone && optind_has_initial_attribute_ && name == "OPTIND" &&
+        &attributes == &global_variable_attributes && !evaluates_optind()) {
+        bits = static_cast<std::uint16_t>(bits & ~AttrInteger);
+    }
     if ((config::is_terminal_dimension(name) || config::is_identity_parameter(name) ||
          (config::active_profile().history && (name == "HISTSIZE" || name == "SAVEHIST"))) &&
         !(bits & AttrOrdinary)) {

@@ -115,6 +115,9 @@ class JobManager {
     std::optional<int> read_pid_status(pid_t pid);
     std::optional<int> peek_pid_status(pid_t pid) const;
     bool is_waited_pid(pid_t pid) const;
+    // wait -n reported the saved status of PID, so a later wait -n can report it again.
+    void repeat_pid_status(pid_t pid);
+    bool repeats_pid_status(pid_t pid) const;
     // Forget all statuses except the one that a wait without operands must keep.
     void forget_pid_statuses(const std::optional<std::pair<pid_t, int>>& kept);
 
@@ -141,6 +144,7 @@ class JobManager {
         pid_t pid;
         int status;
         bool waited;
+        bool repeats;
     };
     // The oldest status is first. save_pid_status limits the size.
     std::vector<PidStatus> completed_pid_statuses;

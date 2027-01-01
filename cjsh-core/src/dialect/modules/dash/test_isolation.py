@@ -181,9 +181,16 @@ def check_bindings(check, enabled):
               "alias first=ok; cjshopt dialect bash { alias zed=last; }; alias",
               "first='ok'\nzed='last'\n")
         check("resume option parsing after a nonnumeric outer OPTIND",
-              "OPTIND=bad; cjshopt dialect dash { f() { local OPTIND=2; echo $OPTIND; }; "
-              'f; echo restored=$OPTIND; set -- -a; getopts a flag; echo "$?:$flag:$OPTIND"; }',
+              "declare +i OPTIND; OPTIND=bad; cjshopt dialect dash { f() { local OPTIND=2; "
+              'echo $OPTIND; }; f; echo restored=$OPTIND; set -- -a; getopts a flag; '
+              'echo "$?:$flag:$OPTIND"; }',
               "2\nrestored=bad\n0:a:2\n", session="bash")
+        for start in ("", "OPTIND=3; "):
+            for value in ("bad", "1+1"):
+                check(f"refuse the OPTIND value {value} after {start!r} in Bash",
+                      f"{start}(cjshopt dialect eval dash 'OPTIND={value}; echo unexpected') "
+                      '2>/dev/null; echo "$OPTIND"; OPTIND=1+1; echo "$OPTIND"',
+                      f"{3 if start else 1}\n2\n", session="bash")
         check("keep Bash command paths out of Dash",
               f'cjshopt dialect bash {{ hash -p {TRUE} cjsh_test_mapped; }}; '
               'command -v cjsh_test_mapped; echo "$?"; '

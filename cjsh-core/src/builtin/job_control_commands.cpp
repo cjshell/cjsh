@@ -738,7 +738,11 @@ int wait_command(const std::vector<std::string>& args, WaitRules rules) {
         }
     }
 
-    auto finish_job = [&](const std::shared_ptr<JobControlJob>& job, bool keep_pid = false) {
+    // In POSIX mode, wait forgets the status of a process that it reports by its process ID. As in
+    // Bash, it keeps the status after a job operand, and the last status after a plain wait.
+    const bool posix_statuses = config::is_posix_mode() && !rules.retain_completed;
+    auto finish_job = [&](const std::shared_ptr<JobControlJob>& job, bool keep_pid = false,
+                          bool named_by_job = false) {
         if (!job) {
             return;
         }
@@ -753,10 +757,13 @@ int wait_command(const std::vector<std::string>& args, WaitRules rules) {
                     print_error({ErrorType::UNKNOWN_ERROR, job->display_command(), message, {}});
                 }
             }
-            if (JobManager::keeps_waited_statuses()) {
+            if (JobManager::keeps_waited_statuses() || (posix_statuses && named_by_job)) {
                 // Each process of a pipeline gives the status of the job.
                 for (const pid_t pid : job->pids) {
                     job_manager.save_pid_status(pid, job->exit_status, had_operands || wait_next);
+                    if (wait_next) {
+                        job_manager.repeat_pid_status(pid);
+                    }
                 }
             } else if (!keep_pid) {
                 for (pid_t pid : job->pids) {
@@ -836,9 +843,22 @@ int wait_command(const std::vector<std::string>& args, WaitRules rules) {
                     // wait -n reports each process one time, so a loop can reach the next one.
                     continue;
                 } else if (auto cached = job_manager.read_pid_status(target.pid)) {
+                    job_manager.repeat_pid_status(target.pid);
                     publish_waited_id(target.pid);
                     return *cached;
                 }
+            }
+
+            // As in Bash 5.3, if no operand can still end, repeat a status that wait -n reported.
+            const auto reported =
+                std::find_if(targets.begin(), targets.end(), [&](const WaitTarget& target) {
+                    return !target.job && job_manager.repeats_pid_status(target.pid);
+                });
+            if (reported != targets.end() &&
+                std::none_of(targets.begin(), targets.end(),
+                             [](const WaitTarget& target) { return target.job != nullptr; })) {
+                publish_waited_id(reported->pid);
+                return *job_manager.peek_pid_status(reported->pid);
             }
 
             if (auto stopped = child_trap_status()) {
@@ -891,6 +911,7 @@ int wait_command(const std::vector<std::string>& args, WaitRules rules) {
             publish_waited_id(pid);
             if (JobManager::keeps_waited_statuses()) {
                 (void)job_manager.read_pid_status(pid);
+                job_manager.repeat_pid_status(pid);
             }
             return exec_internal::extract_exit_code(status);
         }
@@ -899,7 +920,8 @@ int wait_command(const std::vector<std::string>& args, WaitRules rules) {
     // As in Bash, wait without operands forgets all statuses except one. It keeps the status
     // of $! if that job ended before this wait and no earlier wait reported it.
     std::optional<std::pair<pid_t, int>> kept_status;
-    const bool forgets_statuses = !had_operands && JobManager::keeps_waited_statuses();
+    const bool forgets_statuses =
+        !had_operands && (JobManager::keeps_waited_statuses() || posix_statuses);
     if (const pid_t last = job_manager.get_last_background_pid();
         forgets_statuses && last > 0 && !job_manager.is_waited_pid(last)) {
         const auto job = job_manager.get_job_by_pid(last);
@@ -981,7 +1003,7 @@ int wait_command(const std::vector<std::string>& args, WaitRules rules) {
                     last_exit_status = *cached;
                 }
             }
-            finish_job(target.job, zsh);
+            finish_job(target.job, zsh, had_operands && target.pid < 0);
             continue;
         }
 

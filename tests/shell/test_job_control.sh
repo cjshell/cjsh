@@ -1390,14 +1390,28 @@ check_saved_status "wait -n keeps the status for wait PID" \
 check_saved_status "wait -n PID keeps the status for wait PID" \
     '(exit 7) & pid=$!; wait -n "$pid"; again; again' "7 7" "127 127"
 check_saved_status "wait %% keeps the status for wait PID" \
-    '(exit 7) & pid=$!; wait %%; again; again; again' "7 7 7" "127 127 127"
+    '(exit 7) & pid=$!; wait %%; again; again; again' "7 7 7" "7 127 127"
+check_saved_status "wait with two job operands keeps both statuses" \
+    '(exit 7) & a=$!; (exit 8) & b=$!; wait %1 %2; pid=$a; again; pid=$b; again; again' "7 8 8" "7 8 127"
+check_saved_status "wait forgets a status that a job operand reported" \
+    '(exit 7) & pid=$!; wait %%; wait; again' "127" "127"
+check_saved_status "a repeated wait -n PID reports the status again" \
+    'next() { wait -n "$@"; printf "%s " "$?"; }
+     (exit 7) & pid=$!; next "$pid"; next "$pid"; next "$pid"; again' "7 7 7 7" "7 127 127 127"
+check_saved_status "wait -n PID reports the status that wait -n reported" \
+    '(exit 7) & pid=$!; wait -n; wait -n -p id "$pid"; printf "%s " "$?" "$((id == pid))"' \
+    "7 1" "127 0"
+check_saved_status "wait -n reports each new process before it repeats a status" \
+    'next() { wait -n "$@"; printf "%s " "$?"; }
+     (exit 7) & a=$!; (sleep 0.2; exit 8) & b=$!; next "$a" "$b"; next "$a" "$b"; next "$a" "$b"' \
+    "7 8 7" "7 8 127"
 check_saved_status "wait keeps the status of the last job that ended before" \
-    '(exit 7) & pid=$!; ended "$pid"; wait; again; again; again' "7 7 7" "127 127 127"
+    '(exit 7) & pid=$!; ended "$pid"; wait; again; again; again' "7 7 7" "7 127 127"
 check_saved_status "wait forgets the status of a running job" \
     '(sleep 1; exit 7) & pid=$!; wait; again; again; again' "127 127 127" "127 127 127"
 check_saved_status "wait keeps only the last of the jobs that ended before" \
     '(exit 7) & a=$!; (exit 8) & b=$!; ended "$a"; ended "$b"; wait; pid=$a; again; pid=$b; again' \
-    "127 8" "127 127"
+    "127 8" "127 8"
 check_saved_status "wait forgets a status that an earlier wait reported" \
     '(exit 7) & pid=$!; again; wait; again' "7 127" "7 127"
 check_saved_status "wait that a signal interrupts keeps the statuses" \

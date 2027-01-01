@@ -538,9 +538,10 @@ class ShellScriptInterpreter {
                              std::vector<std::string>& out,
                              std::vector<ProcessSubstitution>* substitutions, Pathnames pathnames);
     // DECLARATION is true for the array operand of declare, local, and similar commands.
+    // SPLITS_PAIRS expands a list of key and value words as for an indexed array.
     std::vector<VariableManager::ArrayElement> expand_array_assignment(
         const syntax::WordPart& array, std::string_view source, bool associative,
-        bool declaration = false);
+        bool declaration = false, bool splits_pairs = false);
     static void append_command_trace_array(
         std::string& line, const std::vector<VariableManager::ArrayElement>& elements);
     void trace_array_assignment(const std::string& target, const syntax::WordPart& array,

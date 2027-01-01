@@ -120,6 +120,8 @@ In native and `bash` modes, `${!name}` uses the value of `name` as the name of a
 - If `name` does not exist, or its value is not a valid parameter, the expansion is an error.
 
 An indexed array subscript is an arithmetic expression. An associative array subscript is a key.
+In native and `bash` modes, `OPTIND` is an integer variable, so `OPTIND+=1` adds 1.
+If `map` is an associative array, `declare map=(key $words)` splits `$words`. `declare -A map=(key $words)` and `map=(key $words)` do not.
 A key can contain spaces, a tilde prefix, quoted text, and the value of a parameter.
 `read`, `printf -v`, `unset`, `test -v`, `${!name}`, and namerefs accept a subscript that comes from a value.
 Such a subscript can use parameters and arithmetic. For safety, it cannot run a command, although Bash allows it.
@@ -376,7 +378,8 @@ In native, POSIX, and Bash modes, `(wait "$pid")` returns 127 for a job of the p
 The same rule applies to a job ID.
 The parent keeps the exit status, even if the child finished before the subshell started.
 In native and Bash modes, each `wait "$pid"` for the same process returns its saved status. The shell saves the 256 most recent statuses that a `wait` reported, and the 256 most recent others.
-`wait -n` reports each process one time.
+`wait -n` first reports a process that no `wait` reported before. If no operand can still end, it repeats the saved status of the first process ID that an earlier `wait -n` reported. Bash 5.3 can repeat a status before it reports the other processes. Remove each reported process ID from the list before you call `wait -n` in a loop. `wait -n` always prints a message for an invalid operand. Bash 5.3 prints none if it repeats a status.
+In POSIX mode, `wait "$pid"` returns a saved status one time. After `wait %job`, the shell keeps the status for one `wait "$pid"`.
 `wait` without operands discards the saved statuses. It keeps the status of `$!` if that job ended before this `wait` and no earlier `wait` reported it.
 `fg` and `bg` in a subshell fail for a job of the parent shell.
 A command substitution reports the `monitor` option of the shell in `$-`, `set -o`, and `set +o`.

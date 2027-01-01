@@ -390,6 +390,50 @@ b"
     fi
 done
 
+# As in Bash, OPTIND is an integer variable. A local OPTIND does not have that attribute.
+for mode in cjsh bash; do
+    OUT=$("$CJSH_PATH" --no-config --dialect "$mode" -c 'OPTIND+=1; echo $OPTIND; OPTIND=1+1
+        echo $OPTIND; OPTIND=; echo $OPTIND; OPTIND=1; set -- -a -b -c; getopts abc o
+        OPTIND+=1; getopts abc o; echo $o $OPTIND; readonly OPTIND+=1; echo $OPTIND' 2>/dev/null)
+    if [ "$OUT" = '2
+2
+0
+c 4
+5' ]; then
+        pass_test "assignments evaluate OPTIND ($mode)"
+    else
+        fail_test "assignments evaluate OPTIND ($mode, got '$OUT')"
+    fi
+done
+for mode in cjsh bash; do
+    OUT=$("$CJSH_PATH" --no-config --dialect "$mode" -c 'declare -p OPTIND
+        f() { local OPTIND=1; OPTIND+=1; declare -p OPTIND; }; f; echo $OPTIND
+        declare +i OPTIND; OPTIND+=1; echo $OPTIND; unset OPTIND; OPTIND=1+1; declare -p OPTIND')
+    if [ "$OUT" = 'declare -i OPTIND="1"
+declare -- OPTIND="11"
+1
+11
+declare -- OPTIND="1+1"' ]; then
+        pass_test "the integer attribute of OPTIND ($mode)"
+    else
+        fail_test "the integer attribute of OPTIND ($mode, got '$OUT')"
+    fi
+done
+
+# Only native and Bash modes give OPTIND the integer attribute, also after a switch.
+for mode in cjsh bash; do
+    OUT=$("$CJSH_PATH" --no-config --dialect "$mode" -c \
+        'cjshopt dialect posix { OPTIND=2; OPTIND+=1; echo $OPTIND; }; OPTIND=2; OPTIND+=1; echo $OPTIND
+         declare -i OPTIND; cjshopt dialect posix { OPTIND=1+1; echo $OPTIND; }' 2>/dev/null)
+    if [ "$OUT" = "21
+3
+2" ]; then
+        pass_test "a switch to POSIX mode hides the integer attribute of OPTIND ($mode)"
+    else
+        fail_test "a switch to POSIX mode hides the integer attribute of OPTIND ($mode, got '$OUT')"
+    fi
+done
+
 echo ""
 echo "Getopts Comprehensive Tests Summary:"
 echo "Passed: $TESTS_PASSED"

@@ -39,7 +39,6 @@
 #include <optional>
 #include <string>
 #include <unordered_set>
-#include <utility>
 #include <vector>
 #include "error_out.h"
 #include "interpreter.h"
@@ -291,13 +290,7 @@ int readonly_command(const std::vector<std::string>& args) {
                 return 1;
             }
 
-            std::string value = operand.value;
-            if (append) {
-                std::string combined = cjsh_env::get_shell_variable_value(target_name);
-                combined.append(value);
-                value = std::move(combined);
-            }
-
+            const std::string& value = operand.value;
             if (indexed_array_mode || associative_array_mode) {
                 if (!shell || !shell->get_interpreter()) {
                     print_error(
@@ -312,13 +305,13 @@ int readonly_command(const std::vector<std::string>& args) {
                     ok = shell->get_interpreter()->assign_array_text(
                         value, target_name, append, !variables.is_local_variable(target_name));
                 } else if (ok) {
-                    ok = variables.assign_variable(target_name, value);
+                    ok = variables.assign_variable(target_name, value, append);
                 }
                 if (!ok) {
                     return 1;
                 }
-            } else if (!cjsh_env::set_shell_or_local_variable_value(shell.get(), target_name,
-                                                                    value)) {
+            } else if (!cjsh_env::set_shell_or_local_variable_value(shell.get(), target_name, value,
+                                                                    append)) {
                 if (!shell || !shell->get_interpreter()) {
                     print_error(
                         {ErrorType::FATAL_ERROR, "readonly", "shell not initialized properly", {}});
