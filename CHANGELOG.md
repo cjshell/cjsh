@@ -89,12 +89,14 @@ date where available and the tag date otherwise, in the tag's local time zone.
 - Limit the output that cjsh keeps from an agent executor to 4 MiB for each stream. cjsh stops an executor that writes more to standard output.
 - Accept an agent response after log lines such as `[INFO] loading model` or JSON log records.
 - Accept an agent response that wraps the suggestion list in a `commands` field.
+- Print `''` for a `printf %q` directive without an operand, as Bash does. The `zsh` dialect prints nothing, as Zsh does.
 - Keep empty arguments in the agent executor command and in `BROWSER`.
 - Keep an escaped space at the end of a suggested command.
-- `NAME+=VALUE` appends in POSIX mode, as in Bash. It no longer ends the script, so libtool scripts that use `set -o posix` can run.
+- Use only commands of the current session for `!!`, `!$`, `!-N`, and `^old^new`. Previously, a command from another terminal could replace the previous command.
 - `cjshopt agent-mode set` reports an option without a value. It no longer ignores the option.
 - Count whole characters for `read -n` and `read -N` in native and Bash modes when the locale supports them.
 - Keep the elements of an associative array when `read -a` or `compgen -V` rejects it.
+- `NAME+=VALUE` appends in POSIX mode, as in Bash. It no longer ends the script, so libtool scripts that use `set -o posix` can run.
 - Keep the array when `mapfile -u` names a closed descriptor.
 - Enable `dotglob` when `GLOBIGNORE` contains only colons.
 - Match `.` and `..` only in a directory when `globskipdots` is off.

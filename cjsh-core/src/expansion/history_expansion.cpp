@@ -642,6 +642,18 @@ bool HistoryExpansion::contains_history_expansion(const std::string& command) {
 HistoryExpansion::ExpansionResult HistoryExpansion::expand(
     const std::string& command, const std::vector<std::string>& history_entries,
     bool history_includes_current_command) {
+    if (history_includes_current_command && !history_entries.empty()) {
+        // Exclude the current buffer only when the caller has explicitly staged it.
+        std::vector<std::string> committed_history = history_entries;
+        committed_history.pop_back();
+        return expand(command, committed_history, committed_history);
+    }
+    return expand(command, history_entries, history_entries);
+}
+
+HistoryExpansion::ExpansionResult HistoryExpansion::expand(
+    const std::string& command, const std::vector<std::string>& history_entries,
+    const std::vector<std::string>& session_entries) {
     ExpansionResult expansion_result;
     expansion_result.expanded_command = command;
     expansion_result.was_expanded = false;
@@ -652,20 +664,11 @@ HistoryExpansion::ExpansionResult HistoryExpansion::expand(
         return expansion_result;
     }
 
-    const std::vector<std::string>* expansion_history = &history_entries;
-    std::vector<std::string> committed_history;
-    if (history_includes_current_command && !history_entries.empty()) {
-        // Exclude the current buffer only when the caller has explicitly staged it.
-        committed_history = history_entries;
-        committed_history.pop_back();
-        expansion_history = &committed_history;
-    }
-
     if (command[0] == '^') {
         std::string result;
         std::string error;
         bool print_only = false;
-        if (expand_quick_substitution(command, *expansion_history, result, print_only, error)) {
+        if (expand_quick_substitution(command, session_entries, result, print_only, error)) {
             expansion_result.expanded_command = result;
             expansion_result.was_expanded = true;
             expansion_result.print_only = print_only;
@@ -689,7 +692,7 @@ HistoryExpansion::ExpansionResult HistoryExpansion::expand(
             size_t saved_pos = i;
 
             if (!expanded && i + 1 < command.length() && command[i + 1] == '!') {
-                expanded = expand_double_bang(command, i, *expansion_history, result,
+                expanded = expand_double_bang(command, i, session_entries, result,
                                               expansion_result.print_only, error);
             }
 
@@ -697,15 +700,16 @@ HistoryExpansion::ExpansionResult HistoryExpansion::expand(
                 (command[i + 1] == ':' || command[i + 1] == '$' || command[i + 1] == '^' ||
                  command[i + 1] == '*')) {
                 i = saved_pos;
-                expanded = expand_previous_command_designator(
-                    command, i, *expansion_history, result, expansion_result.print_only, error);
+                expanded = expand_previous_command_designator(command, i, session_entries, result,
+                                                              expansion_result.print_only, error);
             }
 
             if (!expanded && i + 1 < command.length() &&
                 (std::isdigit(static_cast<unsigned char>(command[i + 1])) ||
                  command[i + 1] == '-')) {
                 i = saved_pos;
-                expanded = expand_history_number(command, i, *expansion_history, result,
+                const auto& entries = command[i + 1] == '-' ? session_entries : history_entries;
+                expanded = expand_history_number(command, i, entries, result,
                                                  expansion_result.print_only, error);
             }
 
@@ -713,7 +717,7 @@ HistoryExpansion::ExpansionResult HistoryExpansion::expand(
                 (std::isalpha(static_cast<unsigned char>(command[i + 1])) ||
                  command[i + 1] == '?')) {
                 i = saved_pos;
-                expanded = expand_history_search(command, i, *expansion_history, result,
+                expanded = expand_history_search(command, i, history_entries, result,
                                                  expansion_result.print_only, error);
             }
 
