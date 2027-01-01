@@ -265,6 +265,14 @@ int ShellScriptInterpreter::stop_failed_expansion(int status) {
     return cjsh_env::script_error_exit(status);
 }
 
+int ShellScriptInterpreter::interrupt_evaluation(int status) {
+    if (zsh_try_error_.has_value()) {
+        return stop_failed_expansion(status);
+    }
+    abandon_line();
+    return cjsh_env::script_error_exit(status);
+}
+
 // Translate expansion and evaluation failures into shell diagnostics and statuses.
 int ShellScriptInterpreter::handle_runtime_exception(const std::runtime_error& error) {
     const auto* failure = dynamic_cast<const InterpreterError*>(&error);
@@ -470,7 +478,7 @@ int ShellScriptInterpreter::execute_subshell_body(cjsh::FunctionRef<int()> body,
 // an unwind request to the function's caller.
 int ShellScriptInterpreter::execute_function_call(
     const function_evaluator::FunctionMap::value_type& function,
-    std::vector<std::string> parameters) {
+    std::vector<std::string> parameters, bool* explicit_return) {
     // stop runaway recursion before it overflows the stack, as zsh's FUNCNEST does.
     if (cjsh_env::stack_nearly_exhausted()) {
         throw InterpreterError(function.first + ": maximum nesting depth exceeded",
@@ -482,7 +490,7 @@ int ShellScriptInterpreter::execute_function_call(
         if (!load_function(name, parameters)) {
             return set_last_status(1);
         }
-        return execute_function_call(*functions.find(name), std::move(parameters));
+        return execute_function_call(*functions.find(name), std::move(parameters), explicit_return);
     }
 
     // keep the active definition alive if the body unsets or redefines itself.
@@ -560,10 +568,13 @@ int ShellScriptInterpreter::execute_function_call(
 
         if (auto returned = control_flow.consume_return()) {
             exit_code = *returned;
+            if (explicit_return != nullptr) {
+                *explicit_return = true;
+            }
         }
         (void)set_last_status(exit_code);
         if (traps) {
-            traps->execute_exit(exit_code);
+            exit_code = traps->execute_exit(exit_code);
         }
         // As in Bash, the action reads the parameters and local variables of the function.
         if (trap_manager_has_active_return_trap()) {
@@ -1349,8 +1360,18 @@ bool ShellScriptInterpreter::unset_function(const std::string& name) {
         return false;
     }
     exported_function_manager_clear(name);
+    trap_manager_function_removed(name);
     functions.erase(name);
     return true;
+}
+
+void ShellScriptInterpreter::replace_function(
+    const std::string& name, std::shared_ptr<function_evaluator::FunctionDefinition> definition) {
+    if (definition) {
+        functions[name] = std::move(definition);
+    } else {
+        (void)functions.erase(name);
+    }
 }
 
 std::vector<std::string> ShellScriptInterpreter::get_function_names() const {

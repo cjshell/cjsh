@@ -924,6 +924,7 @@ int ShellScriptInterpreter::execute_compound(const syntax::Command& command,
             }
             for (const auto& name : names) {
                 functions[name] = definition;
+                trap_manager_function_defined(name, definition);
                 if (config::dialect_policy().execution.functions_replace_hash) {
                     (void)cjsh_filesystem::remove_path_hash_entry(name);
                 }

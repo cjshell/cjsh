@@ -1885,6 +1885,9 @@ bool ShellScriptInterpreter::failure_stops_shell(int status) {
         if (!zsh_err_handled_ && !shell->errexit_suppressed()) {
             zsh_err_handled_ = trap_manager_execute_err_trap(status) &&
                                config::dialect_policy().execution.scoped_traps;
+            if (trap_manager_consume_interrupt()) {
+                return false;
+            }
         }
         list_abort_ = line_dropped;
     } else if (arithmetic_abort_) {
@@ -1924,8 +1927,12 @@ int ShellScriptInterpreter::execute_eval(const std::string& source) {
 }
 
 bool ShellScriptInterpreter::run_debug_trap() {
-    return !trap_manager_has_active_debug_trap() || trap_manager_execute_debug_trap() == 0 ||
-           !shell->get_shell_option(ShellOption::Extdebug);
+    if (!trap_manager_has_active_debug_trap()) {
+        return true;
+    }
+    const int status = trap_manager_execute_debug_trap();
+    return !trap_manager_consume_interrupt() &&
+           (status == 0 || !shell->get_shell_option(ShellOption::Extdebug));
 }
 
 // Set BASH_COMMAND and run the DEBUG trap for each command that the pipeline itself starts. A

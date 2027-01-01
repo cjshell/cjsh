@@ -37,6 +37,7 @@
 #include <cctype>
 #include <cstddef>
 #include <iostream>
+#include <memory>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -46,6 +47,7 @@
 #include "builtin.h"
 #include "control_flow.h"
 #include "error_out.h"
+#include "function_evaluator.h"
 #include "grammar_rules.h"
 #include "interpreter.h"
 #include "job_control.h"
@@ -71,6 +73,8 @@ struct ActiveTrapFrame {
 struct TrapManagerState {
     std::unordered_map<int, std::string> traps;
     std::unordered_map<int, config::StickyDialectPtr> trap_dialects;
+    std::unordered_map<int, TrapFunction> trap_functions;
+    bool interrupted = false;
     std::optional<std::unordered_map<int, std::string>> inherited_traps_for_display;
     std::unordered_map<int, struct sigaction> original_actions;
     std::vector<ActiveTrapFrame> active_trap_frames;
@@ -107,9 +111,41 @@ int read_current_shell_status() {
     return last_status.empty() ? 0 : numeric_utils::parse_exit_status_or(last_status, 0);
 }
 
+std::optional<TrapFunction> find_trap_function(int signal) {
+    const auto& functions = trap_manager_state().trap_functions;
+    const auto it = functions.find(signal);
+    return it == functions.end() ? std::nullopt : std::optional{it->second};
+}
+
+// Zsh never runs these trap functions inside another trap.
+bool nested_trap_function(int signal) {
+    const auto& state = trap_manager_state();
+    return !state.active_trap_frames.empty() && state.trap_functions.count(signal) != 0;
+}
+
+int run_trap_function(ShellScriptInterpreter& interpreter, const TrapFunction& function, int signal,
+                      bool exits_shell) {
+    // Zsh numbers ZERR and DEBUG after the last standard signal.
+    constexpr int last_signal = 31;
+    const int number = signal == -2 ? last_signal + 1 : signal == -3 ? last_signal + 2 : signal;
+    bool returned = false;
+    const int status = interpreter.execute_function_call({function.name, function.definition},
+                                                         {std::to_string(number)}, &returned);
+    if (!returned || status == 0 || exits_shell || cjsh_env::exit_requested()) {
+        return 0;
+    }
+    // The shell stops as after an interrupt, but keeps the status of the function.
+    (void)interpreter.interrupt_evaluation(status);
+    pipeline_status_utils::set_last_status_env(status);
+    trap_manager_state().interrupted = true;
+    return status;
+}
+
 int execute_trap_body(Shell& owner, std::string_view command, int entry_status,
                       size_t first_line = 0, config::StickyDialectPtr sticky_dialect = nullptr,
-                      bool exit_action = false) {
+                      bool exit_action = false,
+                      const std::optional<TrapFunction>& function = std::nullopt, int signal = 0,
+                      bool exits_shell = false) {
     auto* interpreter = owner.get_interpreter();
     if (!interpreter) {
         return 0;
@@ -144,6 +180,9 @@ int execute_trap_body(Shell& owner, std::string_view command, int entry_status,
     } restore{control, std::exchange(control, {})};
     // A trap may run between a return/break and its enclosing boundary. Give
     // the trap a fresh context, then preserve that interrupted unwind request.
+    if (function) {
+        return run_trap_function(*interpreter, *function, signal, exits_shell);
+    }
     return owner.execute(owned_command, false, first_line);
 }
 
@@ -191,7 +230,7 @@ void trap_manager_enter_subshell(TrapSubshell context) {
         const int signum = it->first;
         const bool ignored_signal = signum > 0 && (it->second.empty() || it->second == "-");
         const bool inherited = (signum == -2 && keep_err_trap) || (signum == -3 && zsh);
-        if (config::dialect_policy().execution.scoped_traps && pipeline && signum > 0 &&
+        if (zsh && (pipeline || state.trap_functions.count(signum) != 0) && signum > 0 &&
             !ignored_signal) {
             SignalHandler::set_signal_disposition(signum, SignalDisposition::TRAPPED);
             ++it;
@@ -200,6 +239,7 @@ void trap_manager_enter_subshell(TrapSubshell context) {
         } else {
             (void)state.original_actions.erase(signum);
             (void)state.trap_dialects.erase(signum);
+            (void)state.trap_functions.erase(signum);
             it = state.traps.erase(it);
         }
     }
@@ -226,10 +266,25 @@ void trap_manager_enter_subshell(TrapSubshell context) {
 }
 
 namespace {
-void trap_manager_set_trap(int signal, const std::string& command,
-                           config::StickyDialectPtr dialect) {
+// Only one form of a trap exists for a signal. The function goes away with its trap.
+void forget_trap_function(int signal) {
+    auto& functions = trap_manager_state().trap_functions;
+    if (const auto it = functions.find(signal); it != functions.end()) {
+        const auto name = it->second.name;
+        (void)functions.erase(it);
+        shell->get_interpreter()->replace_function(name, nullptr);
+    }
+}
+
+void trap_manager_set_trap(int signal, const std::string& command, config::StickyDialectPtr dialect,
+                           const std::optional<TrapFunction>& function = std::nullopt) {
     auto& state = trap_manager_state();
     state.inherited_traps_for_display.reset();
+    forget_trap_function(signal);
+    if (function) {
+        state.trap_functions[signal] = *function;
+        shell->get_interpreter()->replace_function(function->name, function->definition);
+    }
 
     if (signal > 0 && state.traps.find(signal) == state.traps.end()) {
         struct sigaction action{};
@@ -281,6 +336,7 @@ void trap_manager_set_trap(int signal, const std::string& command,
 void trap_manager_remove_trap(int signal) {
     auto& state = trap_manager_state();
     state.inherited_traps_for_display.reset();
+    forget_trap_function(signal);
     (void)state.traps.erase(signal);
     (void)state.trap_dialects.erase(signal);
     auto original = state.original_actions.find(signal);
@@ -328,10 +384,11 @@ void LocalTrapScope::remember(int signal) {
         return;
     }
     const bool local = signal == 0 || shell->get_shell_option(ShellOption::LocalTraps);
-    auto& change = changes.emplace_back(Change{signal, local, std::nullopt, nullptr});
+    auto& change = changes.emplace_back(Change{signal, local, std::nullopt, nullptr, std::nullopt});
     const auto& state = trap_manager_state();
     if (const auto it = state.traps.find(signal); local && it != state.traps.end()) {
         change.action = it->second;
+        change.function = find_trap_function(signal);
         if (const auto owner = state.trap_dialects.find(signal);
             owner != state.trap_dialects.end()) {
             change.dialect = owner->second;
@@ -339,18 +396,43 @@ void LocalTrapScope::remember(int signal) {
     }
 }
 
-void LocalTrapScope::execute_exit(int status) {
+int LocalTrapScope::execute_exit(int status) {
     if (std::any_of(changes.begin(), changes.end(),
                     [](const Change& change) { return change.signal == 0; })) {
         auto& state = trap_manager_state();
         if (state.has_exit_trap && !state.exit_trap_command.empty()) {
             const auto action = state.exit_trap_command;
             const auto dialect = state.exit_trap_dialect;
+            const auto function = find_trap_function(0);
+            const bool nested = nested_trap_function(0);
             trap_manager_remove_trap(0);
-            execute_trap_body(*shell, action, status, 0, dialect, true);
+            if (nested) {
+                return status;
+            }
+            // Evaluation that an error stopped does not run the trap. An exit does, then goes on.
+            const auto reason = cjsh_env::detail::g_exit_reason;
+            const auto exit_code = cjsh_env::get_exit_code();
+            if (reason == cjsh_env::detail::ExitReason::ScriptError ||
+                SignalHandler::termination_signal()) {
+                return status;
+            }
+            cjsh_env::clear_exit_request();
+            pipeline_status_utils::set_last_status_env(exit_code.value_or(status));
+            const int result = execute_trap_body(*shell, action, status, 0, dialect, true, function,
+                                                 0, reason != cjsh_env::detail::ExitReason::None);
+            if (trap_manager_consume_interrupt()) {
+                return result;
+            }
+            if (!cjsh_env::exit_requested()) {
+                cjsh_env::detail::g_exit_reason = reason;
+                if (exit_code) {
+                    cjsh_env::set_exit_code(*exit_code);
+                }
+            }
             pipeline_status_utils::set_last_status_env(status);
         }
     }
+    return status;
 }
 
 LocalTrapScope::~LocalTrapScope() {
@@ -363,7 +445,7 @@ LocalTrapScope::~LocalTrapScope() {
             trap_manager_state().zerr_name = zerr_name;
         }
         if (change.action) {
-            trap_manager_set_trap(change.signal, *change.action, change.dialect);
+            trap_manager_set_trap(change.signal, *change.action, change.dialect, change.function);
         } else {
             trap_manager_remove_trap(change.signal);
         }
@@ -378,10 +460,10 @@ void trap_manager_execute_trap(int signal) {
         const auto dialect_it = state.trap_dialects.find(signal);
         const auto trap_dialect =
             dialect_it == state.trap_dialects.end() ? nullptr : dialect_it->second;
-        execute_trap_body(*state.shell, it->second, entry_status, 0,
-                          trap_dialect);  // the lines start at 1
+        execute_trap_body(*state.shell, it->second, entry_status, 0,  // the lines start at 1
+                          trap_dialect, false, find_trap_function(signal), signal);
         auto* interpreter = state.shell->get_interpreter();
-        if (!cjsh_env::exit_requested() &&
+        if (!state.interrupted && !cjsh_env::exit_requested() &&
             (interpreter == nullptr || !interpreter->control_flow_state().pending())) {
             pipeline_status_utils::set_last_status_env(entry_status);
         }
@@ -455,7 +537,7 @@ bool trap_manager_has_active_err_trap() {
     auto& state = trap_manager_state();
     auto it = state.traps.find(-2);
     if (it == state.traps.end() || it->second.empty() || it->second == "-" ||
-        state.shell == nullptr || state.executing_err_trap) {
+        state.shell == nullptr || state.executing_err_trap || nested_trap_function(-2)) {
         return false;
     }
     auto* interpreter = state.shell->get_interpreter();
@@ -519,7 +601,7 @@ void trap_manager_execute_exit_trap() {
     if (state.has_exit_trap && (state.shell != nullptr) && getpid() == state.exit_trap_pid) {
         const int entry_status = read_current_shell_status();
         execute_trap_body(*state.shell, state.exit_trap_command, entry_status, 0,
-                          state.exit_trap_dialect, true);
+                          state.exit_trap_dialect, true, find_trap_function(0), 0, true);
     }
 }
 
@@ -541,7 +623,7 @@ bool trap_manager_has_active_debug_trap() {
     auto it = state.traps.find(-3);
     if (it == state.traps.end() || it->second.empty() || it->second == "-" ||
         state.shell == nullptr || state.executing_debug_trap || state.debug_trap_suppressed ||
-        getpid() != state.debug_trap_pid) {
+        getpid() != state.debug_trap_pid || nested_trap_function(-3)) {
         return false;
     }
     if (!config::dialect_policy().execution.scoped_traps &&
@@ -590,7 +672,8 @@ int trap_manager_execute_debug_trap() {
     const auto dialect_it = state.trap_dialects.find(-3);
     const auto trap_dialect =
         dialect_it == state.trap_dialects.end() ? nullptr : dialect_it->second;
-    return execute_trap_body(*state.shell, it->second, entry_status, trap_first_line, trap_dialect);
+    return execute_trap_body(*state.shell, it->second, entry_status, trap_first_line, trap_dialect,
+                             false, find_trap_function(-3), -3);
 }
 
 void trap_manager_execute_return_trap(int status, bool from_source, size_t finished_func_depth) {
@@ -650,8 +733,11 @@ bool trap_manager_execute_err_trap(int status) {
     const auto trap_dialect =
         dialect_it == state.trap_dialects.end() ? nullptr : dialect_it->second;
     pipeline_status_utils::set_last_status_env(status);
-    execute_trap_body(*state.shell, it->second, status, trap_first_line, trap_dialect);
-    pipeline_status_utils::set_last_status_env(status);
+    execute_trap_body(*state.shell, it->second, status, trap_first_line, trap_dialect, false,
+                      find_trap_function(-2), -2);
+    if (!state.interrupted) {
+        pipeline_status_utils::set_last_status_env(status);
+    }
     return true;
 }
 
@@ -701,6 +787,13 @@ std::string signal_number_to_name(int signal_number) {
 
 void print_trap_list(const std::vector<std::pair<int, std::string>>& traps) {
     for (const auto& [signal, action] : traps) {
+        if (const auto function = find_trap_function(signal)) {
+            std::cout << shell->get_interpreter()
+                             ->get_function_definition_text(function->name)
+                             .value_or(function->name)
+                      << '\n';
+            continue;
+        }
         std::string quoted;
         if (config::dialect_policy().execution.scoped_traps) {
             try {
@@ -717,6 +810,63 @@ void print_trap_list(const std::vector<std::pair<int, std::string>>& traps) {
     }
 }
 }  // namespace
+
+namespace {
+// The condition of a name such as TRAPUSR1, or -1.
+int trap_function_signal(const std::string& name) {
+    constexpr std::string_view prefix = "TRAP";
+    if (!config::dialect_policy().execution.scoped_traps || name.size() <= prefix.size() ||
+        name.compare(0, prefix.size(), prefix) != 0) {
+        return -1;
+    }
+    const std::string condition = name.substr(prefix.size());
+    if (std::isdigit(static_cast<unsigned char>(condition.front())) != 0 ||
+        condition.rfind("SIG", 0) == 0) {
+        return -1;
+    }
+    const int signal = signal_name_to_number(condition);
+    return signal == SIGKILL || signal == SIGSTOP ? -1 : signal;
+}
+}  // namespace
+
+void trap_manager_function_defined(
+    const std::string& name,
+    const std::shared_ptr<function_evaluator::FunctionDefinition>& definition) {
+    const int signal = trap_function_signal(name);
+    if (signal == -1) {
+        return;
+    }
+    if (shell->dialect_state.trap_scope) {
+        shell->dialect_state.trap_scope->remember(signal);
+    }
+    if (signal == -2) {
+        trap_manager_state().zerr_name = name == "TRAPZERR";
+    }
+    // A function without commands ignores the signal.
+    const auto& body =
+        definition->tree_list->items.front().and_or.pipelines.front().commands.front();
+    const bool empty = body.kind == syntax::CommandKind::Group && body.redirections.empty() &&
+                       std::all_of(body.lists.begin(), body.lists.end(),
+                                   [](const auto& list) { return list.items.empty(); });
+    trap_manager_set_trap(signal, empty ? std::string() : name, nullptr,
+                          TrapFunction{name, definition});
+}
+
+void trap_manager_function_removed(const std::string& name) {
+    const int signal = trap_function_signal(name);
+    const auto function = signal == -1 ? std::nullopt : find_trap_function(signal);
+    if (!function || function->name != name) {
+        return;
+    }
+    if (shell->dialect_state.trap_scope) {
+        shell->dialect_state.trap_scope->remember(signal);
+    }
+    trap_manager_remove_trap(signal);
+}
+
+bool trap_manager_consume_interrupt() {
+    return std::exchange(trap_manager_state().interrupted, false);
+}
 
 int trap_command(const std::vector<std::string>& args) {
     static const std::vector<std::string> help_lines = {

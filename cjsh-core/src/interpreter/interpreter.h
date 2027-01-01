@@ -171,6 +171,12 @@ class ShellScriptInterpreter {
     std::string function_source(const std::string& name) const;
     bool resolves_to_function(const std::string& name) const;
     bool unset_function(const std::string& name);
+    // Restore or remove a trap function together with its trap. A null definition removes it.
+    void replace_function(const std::string& name,
+                          std::shared_ptr<function_evaluator::FunctionDefinition> definition);
+    // Store in explicit_return whether the function ended with the return builtin.
+    int execute_function_call(const function_evaluator::FunctionMap::value_type& function,
+                              std::vector<std::string> parameters, bool* explicit_return = nullptr);
     std::vector<std::string> get_function_names() const;
     std::optional<std::string> function_body(const std::string& name) const;
     bool set_function_body(const std::string& name, const std::string& body);
@@ -291,6 +297,8 @@ class ShellScriptInterpreter {
     int recover_script_error(int status);
     void clear_line_error();
     int stop_failed_expansion(int status = 1);
+    // Stop all input, also outside eval and sourced files, and keep status.
+    int interrupt_evaluation(int status);
     // True after an error stopped the commands of the line.
     bool line_stopped() const {
         return list_abort_ || parameter_expansion_failed();
@@ -350,8 +358,6 @@ class ShellScriptInterpreter {
     int run_pipeline(const std::vector<Command>& cmds);
 
     function_evaluator::FunctionMap::const_iterator resolve_function(const std::string& name) const;
-    int execute_function_call(const function_evaluator::FunctionMap::value_type& function,
-                              std::vector<std::string> parameters);
     int assign_array_values(const std::string& name,
                             const std::vector<VariableManager::ArrayElement>& elements, bool append,
                             bool external_prefix = false);
