@@ -248,9 +248,9 @@ void VariableManager::mark_readonly(const std::string& name) {
     readonly_manager_set(name);
 }
 
-std::string VariableManager::write_target_name(const std::string& target) const {
+std::string VariableManager::write_target_name(const std::string& target, bool global) const {
     ParsedArrayReference parsed;
-    const std::string resolved = resolve_nameref_reference(target);
+    const std::string resolved = resolve_nameref_reference(target, nullptr, global);
     return parse_array_reference(resolved, parsed) ? parsed.name : resolved;
 }
 

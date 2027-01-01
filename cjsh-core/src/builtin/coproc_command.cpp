@@ -165,7 +165,9 @@ int launch_coprocess(const std::string& variable_name, const std::string& comman
     (void)variables.set_indexed_array_elements(
         variable_name, {std::to_string(coprocess_read_fd), std::to_string(coprocess_write_fd)},
         true);
-    (void)variables.assign_global_variable(variable_name + "_PID", std::to_string(child), false);
+    // As in Bash, the process ID goes through a visible nameref, also a local one.
+    (void)variables.assign_global_variable(
+        variables.resolve_nameref_reference(variable_name + "_PID"), std::to_string(child), false);
 
     auto& jobs = JobManager::instance();
     int job_id = jobs.add_job(child, {child}, command_display, true, false);

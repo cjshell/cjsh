@@ -308,7 +308,7 @@ class VariableManager {
     void shadow_readonly(const std::string& name);
     void change_scalar_type(const std::string& name);
     // the variable that a write to target changes, after nameref resolution.
-    std::string write_target_name(const std::string& target) const;
+    std::string write_target_name(const std::string& target, bool global = false) const;
     bool writable(const std::string& name, const char* command_name = "assignment") const;
     // Give an existing name reference a new target, as a for loop does with its variable.
     bool retarget_nameref(const std::string& name, const std::string& target);

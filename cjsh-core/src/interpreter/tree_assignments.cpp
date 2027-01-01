@@ -784,7 +784,7 @@ void ShellScriptInterpreter::assign_declaration_array(const std::string& utility
         std::optional<HiddenGlobal> hidden_global;
         if (makes_local && flags.find('g') != std::string::npos && HiddenGlobal::any_prefix()) {
             // The elements read the prefix value, so expand them before the global replaces it.
-            const std::string resolved = variable_manager.resolve_global_reference(name);
+            const std::string resolved = variable_manager.write_target_name(name, true);
             const bool indexed = !associative && (flags.find('a') != std::string::npos ||
                                                   !HiddenGlobal(resolved).is_associative());
             if (HiddenGlobal(resolved).exists()) {

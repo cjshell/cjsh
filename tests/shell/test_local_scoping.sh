@@ -907,6 +907,28 @@ declare -a W=([0]="c" [1]="d")'
     fi
 done
 
+# A global nameref to an element changes the global behind a prefix. A coprocess still uses a
+# visible nameref for its process ID.
+for mode in cjsh bash; do
+    OUT=$("$CJSH_PATH" --no-config --dialect "$mode" -c '
+declare -A m=([k]=1); declare -n V="m[k]"; f() { declare -g V=x; echo "$m"; }; m=pre f; declare -p m
+a=(a b c); declare -n W="a[1]"; f() { declare -g W=x; echo "$a"; }; a=pre f; declare -p a
+f() { local -n COPROC_PID=X; coproc { cat; }; echo "${X:+set} ${COPROC_PID:+set}"; kill "$!"; }
+f 2>/dev/null; echo "${X:+set} ${COPROC_PID-unset}"
+' 2>&1)
+    EXPECTED='pre
+declare -A m=([k]="x" )
+pre
+declare -a a=([0]="a" [1]="x" [2]="c")
+set set
+set unset'
+    if [ "$OUT" = "$EXPECTED" ]; then
+        pass_test "a global nameref to an element works behind a prefix ($mode)"
+    else
+        fail_test "declare -g with a nameref to an element, or coproc ($mode, got '$OUT')"
+    fi
+done
+
 echo ""
 echo "Local Variable Scoping Tests Summary:"
 echo "Passed: $TESTS_PASSED"

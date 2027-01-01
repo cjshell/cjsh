@@ -1117,7 +1117,7 @@ int declare_command(const std::vector<std::string>& args, Shell* shell,
         if (global && !config::dialect_policy().variables.typeset_attributes &&
             cjsh_env::TemporaryEnvAssignmentScope::HiddenGlobal::any_prefix()) {
             hidden_global.emplace(opts.nameref_action == AttributeAction::NoChange
-                                      ? variable_manager.resolve_global_reference(base_name)
+                                      ? variable_manager.write_target_name(base_name, true)
                                       : base_name);
         }
         std::vector<VariableManager::ArrayElement> visible_elements;
