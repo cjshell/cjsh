@@ -807,6 +807,32 @@ declare -rx V="n"'
     fi
 done
 
+# An error, readonly, and the command path also apply to the global behind a prefix.
+for mode in cjsh bash; do
+    OUT=$("$CJSH_PATH" --no-config --dialect "$mode" -c '
+(f() { declare -gi V=1+; }; V=1 f; echo bad)
+(f() { declare -gai V=("1+"); }; V=1 f; echo bad)
+(f() { declare -gr V=5; }; V=1 f; V=2 && echo bad)
+(f() { declare -gr V; }; V=o; V=1 f; V=2 && echo bad)
+V=o; f() { declare -g V+=x; echo "$V"; }; V=p f; echo "$V"
+unset V; declare -A V=([k]=a); f() { declare -g V=([k]=b [$V]=c); echo "$V"; }; V=p f; echo "${V[k]}${V[p]}"
+PATH=/bin:/usr/bin; f() { declare -g PATH=/usr/bin; echo "$PATH"; type sh >/dev/null; echo $?; }
+PATH=/bin f; echo "$PATH"
+' 2>/dev/null)
+    EXPECTED='p
+ox
+p
+bc
+/bin
+0
+/usr/bin'
+    if [ "$OUT" = "$EXPECTED" ]; then
+        pass_test "declare -g reports errors and keeps readonly behind a prefix ($mode)"
+    else
+        fail_test "declare -g errors or readonly behind a prefix ($mode, got '$OUT')"
+    fi
+done
+
 echo ""
 echo "Local Variable Scoping Tests Summary:"
 echo "Passed: $TESTS_PASSED"
