@@ -118,6 +118,7 @@ date where available and the tag date otherwise, in the tag's local time zone.
   In `case`, `[[`, patterns, replacements, subscripts, arithmetic, and here-documents, a space separates the values for each `IFS`.
 - Describe the `-C` and `-c` options in the help for `mapfile` and `readarray`.
 - In Bash mode, print the help of a builtin for `--help` and return status 2, as Bash does. `echo`, `test`, and the other builtins without options keep `--help` as data.
+- Accept `read -E`, `read -t +N`, and the `+D`, `+E`, and `+I` forms of `compopt` in native and Bash modes. `compopt` reads no options after the first name.
 - `NAME+=VALUE` appends in POSIX mode, as in Bash. It no longer ends the script, so libtool scripts that use `set -o posix` can run.
 - Use the last of `-t`, `-p`, and `-P` to select the output format of `type` in Bash mode.
 - In native, POSIX, and Bash modes, `wait "$!"` reports the rightmost failed stage of a background pipeline that started with `pipefail` enabled.

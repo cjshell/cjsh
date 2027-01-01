@@ -161,7 +161,6 @@ class VariableManager {
     std::uint16_t get_variable_attributes(const std::string& name) const;
     void set_float_precision(const std::string& name, int precision, bool local_scope,
                              bool force_global);
-    int get_float_precision(const std::string& name) const;
     DisplayState display_state(const std::string& name) const;
     void set_display_format(const std::string& name, bool local, std::optional<size_t> width,
                             std::optional<int> base);
@@ -294,7 +293,6 @@ class VariableManager {
     // Assign the elements of name=( ... ). An associative array keeps its type.
     bool assign_array_literal(const std::string& name, const std::vector<ArrayElement>& elements,
                               bool append, bool force_global = false, bool initializing = false);
-    bool clear_for_array_assignment(const std::string& name, bool force_global = false);
     // Assign elements 0..N-1 as an indexed array.
     bool set_indexed_array_elements(const std::string& name,
                                     const std::vector<std::string>& elements,
