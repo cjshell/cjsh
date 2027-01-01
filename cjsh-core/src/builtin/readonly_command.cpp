@@ -319,6 +319,11 @@ int readonly_command(const std::vector<std::string>& args) {
                 }
             } else if (!cjsh_env::set_shell_or_local_variable_value(shell.get(), target_name,
                                                                     value)) {
+                if (!shell || !shell->get_interpreter()) {
+                    print_error(
+                        {ErrorType::FATAL_ERROR, "readonly", "shell not initialized properly", {}});
+                    return 1;
+                }
                 print_error({ErrorType::INVALID_ARGUMENT,
                              "readonly",
                              "invalid assignment target: " + target_name,
