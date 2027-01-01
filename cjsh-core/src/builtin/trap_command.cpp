@@ -60,6 +60,7 @@
 #include "signal_handler.h"
 #include "syntax_parser.h"
 #include "syntax_printer.h"
+#include "syntax_tree.h"
 
 namespace {
 
