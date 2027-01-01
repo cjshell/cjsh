@@ -93,6 +93,7 @@ date where available and the tag date otherwise, in the tag's local time zone.
 - In native and Bash modes, let a local variable hide the readonly local variable of a caller. A readonly global still prevents the declaration.
 - Repeat the status when a second `wait -n "$pid"` names a process that `wait -n` already reported. In POSIX mode, keep the status for `wait "$pid"` after `wait %job`, and the status of `$!` after a plain `wait`.
 - Split the words in `declare map=(key $words)` when `map` is an associative array and the command has no `-A`, as Bash does.
+- In `map=([key]+=value)` for an associative array, add the text to the value that the key had before, as Bash does. Before, the old value was lost.
 - Evaluate `readonly NAME+=VALUE` for an integer variable. Make `OPTIND` an integer variable in native and Bash modes, so `OPTIND+=1` adds 1.
 - Expand a slice with a negative length to an empty value when the parameter is unset or the offset is outside the list.
   `"${1:0:-1}"` without an argument no longer stops the line. Zsh mode still reports an error.

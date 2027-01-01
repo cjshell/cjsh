@@ -259,6 +259,38 @@ run_both_modes "a word with the form of an element does not split in a key and v
 # Bash reads the array from before the assignment for +=, so it stores only q and loses "a b".
 run_both_modes "+= in an associative array list adds to the value from the same list" \
     'declare -A m; m=([a b]="a b" [a b]+=q); declare -p m' 'declare -A m=(["a b"]="a bq" )'
+run_both_modes "+= in an associative array list adds to the old value of the key" \
+    'declare -A m=([x]=1 [y]=2); m=([x]+=q [z]+=w); echo "${m[x]}:${m[y]}:${m[z]}"
+     declare -A m=([x]+=r); echo "${m[x]}:${m[z]-unset}"; declare m=([x]+=s); echo "${m[x]}"
+     m=([x]=t [x]+=u); echo "${m[x]}"; m+=([x]+=v); echo "${m[x]}"; export m=([x]+=w); echo "${m[x]}"
+     declare -n r=m; r=([x]+=x); echo "${m[x]}"; readonly m=([x]+=y); echo "${m[x]}"
+     declare -Ai i=([k]=1); i=([k]+=2 [n]+=3); echo "${i[k]}:${i[n]}"
+     declare -Au u=([k]=a); u=([k]+=b); echo "${u[k]}"' \
+    '1q::w
+1qr:unset
+1qrs
+tu
+tuv
+tuvw
+tuvwx
+tuvwxy
+3:3
+AB'
+run_both_modes "+= in an associative array list uses the array that the assignment changes" \
+    'declare -A m=([x]=1); f() { local -A m=([x]+=l); echo "${m[x]}"; m=([x]+=q); echo "${m[x]}"; }; f
+     g() { declare -gA m=([x]+=g); m=([x]+=h); }; g; echo "${m[x]}"; h() { m=7 g; }; h; echo "${m[x]}"
+     a=(1 2); a=([0]+=q); echo "${a[*]}"' \
+    'l
+lq
+1gh
+1ghg
+q'
+OUT=$("$CJSH_PATH" --no-config --dialect zsh -c 'typeset -A m=([x]=1); m=([x]+=q); echo "$m[x]"' 2>&1)
+if [ "$OUT" = q ]; then
+    pass_test "+= in a Zsh associative array list does not read the old value"
+else
+    fail_test "+= in a Zsh associative array list (got '$OUT')"
+fi
 run_both_modes "readonly NAME+=VALUE uses the integer attribute" \
     'declare -i n=7; readonly n+=5; declare -p n
      declare -ai a=(7 8); readonly a+=5; declare -p a;  declare -i l=7; f() { local -i l=3; readonly l+=5*1; echo $l; }; f; echo $l

@@ -116,6 +116,7 @@ Native and `bash` modes keep a written value in some cases where GNU Bash 5.3 lo
 - `NAME=1 declare -ax NAME=3` stores `3`. Bash stores the value of the prefix.
 - If `REF` is a name reference to `NAME`, `REF=2 declare -a REF=3` stores `3` in `NAME`. Bash does not change `NAME`.
 - In `map=([key]=a [key]+=b)` for an associative array, `+=` adds to the value from the same list. The result is `ab`. Bash stores only `b`.
+  If the list has no earlier value for the key, `+=` adds to the value that `map` had before, as in Bash.
 
 ## Bash prompt and directory tools
 
