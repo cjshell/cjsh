@@ -90,6 +90,7 @@ In `bash` mode, `PPID` is read-only and cjsh provides these dynamic and compatib
 - An error in `((expression))`, `let`, or `[[ ... ]]` only gives that command status 1.
 - A command runs without a prefix assignment to a readonly variable.
 - A bad operand to `wait` gives status 1, and `wait` continues with the next operand.
+- A second `wait "$pid"` returns the saved status again. See [native `wait`](cjsh.md) for the limit and for `wait` without operands.
 - Bash command substitutions can read a copy of a completed job's status.
 - In an interactive top-level `bash` shell, `exit` asks for confirmation when it has a running job or a stopped job.
 

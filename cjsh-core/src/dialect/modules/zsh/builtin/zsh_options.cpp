@@ -325,11 +325,6 @@ void print_zsh_options(const Shell& owner, bool reusable) {
     }
 }
 
-bool zsh_option_enabled(const std::string& name, Shell* shell) {
-    const auto entry = zsh_option(name);
-    return entry && shell && shell->get_shell_option(entry->option) != entry->inverted;
-}
-
 namespace {
 
 // setopt applies changes immediately. emulate saves the changes for its new option scope.

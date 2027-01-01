@@ -10903,6 +10903,8 @@ SCRIPT_CASES = {
         ("print '\\141\\0141\\x41\\u0041\\e\\E\\Z'", 'a\x0c1AA\x1b\x1bZ\n'),
         ('printf \'%q\\n\' \'a b\' "hi\'yo" \'\' foo \'x=y\' \'=x\' \'#fn\' \'a,b\' \'*\' \'a\nb\'',
          "a\\ b\nhi\\'yo\n''\nfoo\nx=y\n\\=x\n\\#fn\na,b\n\\*\na$'\\n'b\n"),
+        ("printf '[%q][%q]\\n' a; printf '[%q]\\n'; printf '[%5q]\\n'; printf '[%q]\\n' ''",
+         "[a][]\n[]\n[     ]\n['']\n"),
         ('printf \'[%d]\' \'3oops\' 2>/dev/null; echo "$?"; printf \'[%d]\' 64#a 2>/dev/null; echo "$?"',
          '[0]1\n[0]1\n'),
         ('printf 2>/dev/null; echo "$?"; printf \'[%(%Y)T]\' 0 2>/dev/null; echo "$?"', '1\n[1\n'),
@@ -11035,6 +11037,9 @@ def runtime(cjsh, check, configured):
 
     native("Zsh keeps P in the join separator", 'a=(one two); print -r -- "${(j:P:)a}"',
            "onePtwo\n", flags=("--dialect=zsh",))
+    for expression in ("v:0:-1", "a[*]:100:-1", "*:5:-1"):
+        native("Zsh rejects a negative slice length of " + expression,
+               f'a=(1 2); print "[${{{expression}}}]"', "", 1, flags=("--dialect=zsh",))
     # The target shell reports the name that the caller passed through argv[0].
     for command, output in (
         ("true; - \"$1\" --no-config -c 'printenv ARGV0 >/dev/null 2>&1 && echo leaked; echo \"$0\"'", "-@cjsh@\n"),

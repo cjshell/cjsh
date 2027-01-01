@@ -97,3 +97,83 @@ mkdir a b; cd a; pushd ../b >/dev/null; dirs +1 +0; echo $?; dirs +9999999999999
 1
 1
 Usage: dirs [-clpv] [+N] [-N]
+=== negative slice length of an unset parameter
+trim() { echo "[${1:0:-1}]"; echo next; }; trim; a=(); declare -A h; declare d; r=nothing
+echo "[${v:0:-1}] $?" "[${a[0]:0:-1}]" "[${a[5]:0:-1}]" "[${h[k]:0:-1}]" "[${d:0:-1}]" "[${!r:0:-1}]" "[${#}]"
+i=0; echo "[${v:i++:i++}]" "[${a[0]:i++:-1}]" "[${v:1/0}]" $i; echo "[${v:$(echo ran >&2; echo 0):-1}]" 2>&1
+v=ab; echo "[${v:5:-1}]" "[${v: -5:-1}]" "[${v:0:-1}]"; v=
+(echo "[${v:0:-1}]"; echo next) 2>/dev/null; echo "set empty $?"
+(unset v; set -u; echo "[${v:0:-1}]"; echo next) 2>/dev/null; echo "nounset $?"
+--- 0
+[]
+next
+[] 0 [] [] [] [] [] [0]
+[] [] [] 0
+[]
+[] [] [a]
+set empty 1
+nounset 1
+=== negative slice length with an offset outside a list
+a=(1 2); s=([5]=x [9]=y); e=(); declare -A h=([k]=1 [l]=2); declare -A n; set -- a b; i=0
+t() { (eval "printf '<%s>' $1") 2>/dev/null || printf 'error'; echo " $1"; }
+for o in 100 3 2 1 0 -1 -2 -3; do t "\"\${a[*]: $o:-1}\""; done
+for o in 11 10 9 0 -1 -10 -11; do t "\"\${s[*]: $o:-1}\""; done
+for o in 4 3 2 0 -2 -3 -4; do t "\"\${h[*]: $o:-1}\""; t "\"\${*: $o:-1}\""; done
+for p in 'e[*]' 'n[*]' 'zz[*]'; do for o in 0 1 -1; do t "\"\${$p: $o:-1}\""; done; done
+t '"${*: -100:-1}"'; t 'begin "${a[@]:9:-1}" end'; t 'begin "${@:9:-1}" end'
+set --; for o in 2 1 0 -1 -2; do t "\"\${*: $o:-1}\""; done
+echo "[${a[*]:3:i++}]" "[${*:4:i++}]" "[${zz[*]:i++}]" $i; (set -u; echo "[${e[*]:0:-1}]" "[${zz[*]:0:-1}]")
+--- 0
+<> "${a[*]: 100:-1}"
+<> "${a[*]: 3:-1}"
+<> "${a[*]: 2:-1}"
+error "${a[*]: 1:-1}"
+error "${a[*]: 0:-1}"
+error "${a[*]: -1:-1}"
+error "${a[*]: -2:-1}"
+<> "${a[*]: -3:-1}"
+<> "${s[*]: 11:-1}"
+<> "${s[*]: 10:-1}"
+error "${s[*]: 9:-1}"
+error "${s[*]: 0:-1}"
+error "${s[*]: -1:-1}"
+error "${s[*]: -10:-1}"
+<> "${s[*]: -11:-1}"
+<> "${h[*]: 4:-1}"
+<> "${*: 4:-1}"
+<> "${h[*]: 3:-1}"
+<> "${*: 3:-1}"
+error "${h[*]: 2:-1}"
+error "${*: 2:-1}"
+error "${h[*]: 0:-1}"
+error "${*: 0:-1}"
+error "${h[*]: -2:-1}"
+error "${*: -2:-1}"
+error "${h[*]: -3:-1}"
+<> "${*: -3:-1}"
+<> "${h[*]: -4:-1}"
+<> "${*: -4:-1}"
+<> "${e[*]: 0:-1}"
+<> "${e[*]: 1:-1}"
+<> "${e[*]: -1:-1}"
+<> "${n[*]: 0:-1}"
+<> "${n[*]: 1:-1}"
+<> "${n[*]: -1:-1}"
+<> "${zz[*]: 0:-1}"
+<> "${zz[*]: 1:-1}"
+<> "${zz[*]: -1:-1}"
+<> "${*: -100:-1}"
+<begin><end> begin "${a[@]:9:-1}" end
+<begin><end> begin "${@:9:-1}" end
+error "${*: 2:-1}"
+error "${*: 1:-1}"
+error "${*: 0:-1}"
+error "${*: -1:-1}"
+error "${*: -2:-1}"
+[] [] [] 0
+[] []
+=== negative slice length of an unset parameter in PS4
+a=(1 2); v=ab; exec 2>&1; PS4='[${u:0:-1}${1:0:-1}${n[0]:0:-1}${n[*]:0:-1}${*:9:-1}${a[*]:9:-1}${v:0:-1}]+ '; set -x; echo ran
+--- 0
+[a]+ echo ran
+ran

@@ -427,6 +427,14 @@ static std::string shell_escape(const std::string& str) {
     return result;
 }
 
+// Zsh prints nothing for a %q directive without an operand. Other dialects quote an empty word.
+static std::string quoted_operand(const std::string* operand) {
+    if (!operand && config::dialect_policy().builtin.multibyte_printf) {
+        return {};
+    }
+    return shell_escape(operand ? *operand : std::string{});
+}
+
 constexpr size_t kNumericFlagVariantCount = 36;
 constexpr size_t kNumericConversionCount = 13;
 constexpr size_t kNumericIntegerConversionCount = 5;
@@ -737,9 +745,8 @@ static int print_formatted(const std::string& format, int argc, const std::strin
                     report_format_error(ac.error_msg);
                     return -1;
                 }
-                if (ac.curr_arg >= 0 && ac.curr_arg < argc) {
-                    printf_write(shell_escape(argv[ac.curr_arg]));
-                }
+                printf_write(quoted_operand(
+                    ac.curr_arg >= 0 && ac.curr_arg < argc ? &argv[ac.curr_arg] : nullptr));
                 continue;
             }
 
@@ -922,7 +929,7 @@ static int print_formatted(const std::string& format, int argc, const std::strin
                     break;
                 }
             } else if (conversion == 'q') {
-                const std::string escaped = argument ? shell_escape(*argument) : shell_escape("");
+                const std::string escaped = quoted_operand(argument);
                 print_text(escaped, 'q', flags, field_width.value_or(0), precision);
             } else {
                 // Zsh evaluates numeric arguments as arithmetic. Expressions can assign variables.

@@ -160,6 +160,80 @@ f() {
 f
 echo "out:${arr[0]}:${arr[1]}:${#arr[@]}"'
 
+for declaration in "local -a" "declare -a" "typeset -a" local declare typeset; do
+    expect_script_output "$declaration reads the outer array of the same name" \
+"inside=4
+<one>
+<two words>
+<>
+<extra>
+outside=3
+<one>
+<two words>
+<>" \
+"args=(one 'two words' '')
+show() {
+    $declaration args=(\"\${args[@]}\" extra)
+    printf 'inside=%s\n' \"\${#args[@]}\"
+    printf '<%s>\n' \"\${args[@]}\"
+}
+show
+printf 'outside=%s\n' \"\${#args[@]}\"
+printf '<%s>\n' \"\${args[@]}\""
+
+    expect_script_output "$declaration reads the array of the calling function" \
+"<x><y y><z>
+<x><y y>
+<global>" \
+"a=(global)
+inner() { $declaration a=(\"\${a[@]}\" z); printf '<%s>' \"\${a[@]}\"; echo; }
+outer() { local -a a=(x 'y y'); inner; printf '<%s>' \"\${a[@]}\"; echo; }
+outer
+printf '<%s>' \"\${a[@]}\"; echo"
+done
+
+expect_script_output "Local associative arrays read the outer array of the same name" \
+"copy=v w
+key=v w
+k=v w" \
+'declare -A m=([key]="v w")
+value() { local -A m=([copy]="${m[key]}"); echo "${!m[*]}=${m[*]}"; }
+pairs() { declare -A m=(k "${m[key]}"); echo "${!m[*]}=${m[*]}"; }
+value
+echo "${!m[*]}=${m[*]}"
+pairs'
+
+expect_script_output "Local associative array keys read the outer array" \
+"v w=q" \
+'declare -A m=([key]="v w")
+f() { typeset -A m=(["${m[key]}"]=q); echo "${!m[*]}=${m[*]}"; }
+f'
+
+expect_script_output "A plain local does not get the type of the outer array" \
+"0 1=k v" \
+'declare -A m=([key]=v)
+f() { local m=(k "${m[key]}"); echo "${!m[*]}=${m[*]}"; }
+f'
+
+expect_script_output "Local array append and attributes use the outer values" \
+"1 2 3
+X Y
+1 2" \
+'a=(1 2); b=(x)
+f() { local -a a+=("${a[@]}" 3); echo "${a[*]}"; local -au b=("${b[@]}" y); echo "${b[*]}"; }
+f
+echo "${a[*]}"'
+
+expect_script_output "A repeated local declaration reads the local array" \
+"1 2 3
+b=1" \
+'a=(9)
+f() {
+    local -a a=(1 2); local -a a=("${a[@]}" 3); echo "${a[*]}"
+    local -A m=([a]=1); local m=([b]="${m[a]}"); echo "${!m[*]}=${m[*]}"
+}
+f'
+
 expect_script_output "Local array append declarations preserve existing locals" \
 "a:b:c:d" \
 'f() {

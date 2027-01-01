@@ -182,8 +182,11 @@ jobs:
           cmake -S . -B build/dead-code -G Ninja \
             -DCMAKE_BUILD_TYPE=Release \
             -DCJSH_BUILD_TESTS=OFF \
-            -DCMAKE_C_FLAGS="-Wunused-function -Wunused-const-variable -Wunreachable-code" \
-            -DCMAKE_CXX_FLAGS="-Wunused-function -Wunused-const-variable -Wunreachable-code"
+            -DCJSH_DIALECTS=all \
+            -DCMAKE_C_COMPILER=clang \
+            -DCMAKE_CXX_COMPILER=clang++ \
+            -DCMAKE_C_FLAGS="-Wunused -Wunreachable-code" \
+            -DCMAKE_CXX_FLAGS="-Wunused -Wunreachable-code"
           cmake --build build/dead-code --target cjsh --parallel 4 2>&1 | tee build/dead-code/warnings.log
           {
             printf '\n### Compiler dead-code warning scan\n\n'
@@ -192,7 +195,7 @@ jobs:
               head -n 80 build/dead-code/matched.log
               printf '```\n'
             else
-              printf 'No unused-function, unused-const-variable, or unreachable-code warnings found.\n'
+              printf 'No unused or unreachable code warnings found.\n'
             fi
           } >> "$GITHUB_STEP_SUMMARY"
 

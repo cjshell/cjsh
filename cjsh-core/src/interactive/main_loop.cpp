@@ -274,7 +274,7 @@ CommandProcessResult process_command_line(const std::string& command, size_t& in
                         {"ms", "0"},
                         {"cwd", command_directory.c_str()},
                     };
-                    history_command_record_entry(expanded_command);
+                    history_command_record_entry(expanded_command, command_directory);
                     ic_history_add_with_metadata(expanded_command.c_str(), metadata,
                                                  sizeof(metadata) / sizeof(metadata[0]));
                 }
@@ -375,7 +375,7 @@ CommandProcessResult process_command_line(const std::string& command, size_t& in
             {"ms", elapsed_ms_str.c_str()},
             {"cwd", command_directory.c_str()},
         };
-        history_command_record_entry(expanded_command);
+        history_command_record_entry(expanded_command, command_directory);
         if (history_status == 2 || (history && history->writes_editor_file())) {
             (void)ic_history_add_session(expanded_command.c_str(), command_directory.c_str());
         } else {

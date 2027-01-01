@@ -47,6 +47,11 @@ class HistoryExpansion {
     static ExpansionResult expand(const std::string& command,
                                   const std::vector<std::string>& history_entries,
                                   bool history_includes_current_command = false);
+    // SESSION_ENTRIES supplies the events that count back from the current command. HISTORY_ENTRIES
+    // supplies the events that a number or a search selects.
+    static ExpansionResult expand(const std::string& command,
+                                  const std::vector<std::string>& history_entries,
+                                  const std::vector<std::string>& session_entries);
     static std::vector<std::string> read_history_entries();
     static bool contains_history_expansion(const std::string& command);
 

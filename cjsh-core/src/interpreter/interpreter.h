@@ -283,6 +283,10 @@ class ShellScriptInterpreter {
     // Assign the array literal that a declaration utility received as text.
     bool assign_array_text(const std::string& text, const std::string& name, bool append,
                            bool force_global);
+    // Expand the elements of TEXT, a list such as "(a b)". The text cannot run a command.
+    std::vector<VariableManager::ArrayElement> expand_array_text(const std::string& text,
+                                                                 const std::string& name,
+                                                                 bool associative);
     // Stop the commands of the input line after a fatal error.
     void abandon_line();
     void clear_input_stop() {

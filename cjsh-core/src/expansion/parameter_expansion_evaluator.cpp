@@ -103,14 +103,6 @@ enum class ParamOp : std::uint8_t {
     ToggleAll,
 };
 
-bool is_ascii_safe_for_byte_glob(std::string_view text) {
-    if (MB_CUR_MAX == 1) {
-        return true;
-    }
-    return std::all_of(text.begin(), text.end(),
-                       [](char ch) { return ch != '\0' && static_cast<unsigned char>(ch) < 128; });
-}
-
 std::string render_patsub_replacement(const std::string& replacement, std::string_view matched,
                                       bool patsub_enabled) {
     if (!patsub_enabled) {
@@ -676,8 +668,8 @@ std::string ParameterExpansionEvaluator::pattern_match_prefix(const std::string&
     // Fast path for *<literal> and *<lit1>*<lit2> prefix removal (e.g. ${p##*/} and ${p##*/*/}).
     if (pattern[0] == '*' && pattern.size() > 1) {
         const std::string_view tail(pattern.data() + 1, pattern.size() - 1);
-        if (is_literal_pattern(tail) && is_ascii_safe_for_byte_glob(tail) &&
-            is_ascii_safe_for_byte_glob(value)) {
+        if (is_literal_pattern(tail) && string_utils::is_byte_matchable(tail) &&
+            string_utils::is_byte_matchable(value)) {
             const size_t pos = longest ? value.rfind(tail) : value.find(tail);
             return pos == std::string::npos ? value : value.substr(pos + tail.size());
         }
@@ -686,8 +678,9 @@ std::string ParameterExpansionEvaluator::pattern_match_prefix(const std::string&
             const std::string_view first_lit = tail.substr(0, star);
             const std::string_view second_lit = tail.substr(star + 1);
             if (is_literal_pattern(first_lit) && is_literal_pattern(second_lit) &&
-                is_ascii_safe_for_byte_glob(first_lit) && is_ascii_safe_for_byte_glob(second_lit) &&
-                is_ascii_safe_for_byte_glob(value)) {
+                string_utils::is_byte_matchable(first_lit) &&
+                string_utils::is_byte_matchable(second_lit) &&
+                string_utils::is_byte_matchable(value)) {
                 const size_t p1 = value.find(first_lit);
                 if (p1 == std::string::npos) {
                     return value;
@@ -746,8 +739,8 @@ std::string ParameterExpansionEvaluator::pattern_match_suffix(const std::string&
     // Fast path for <literal>* suffix removal such as ${p%/*} and ${p%%/*}.
     if (pattern.back() == '*' && pattern.size() > 1) {
         const std::string_view head(pattern.data(), pattern.size() - 1);
-        if (is_literal_pattern(head) && is_ascii_safe_for_byte_glob(head) &&
-            is_ascii_safe_for_byte_glob(value)) {
+        if (is_literal_pattern(head) && string_utils::is_byte_matchable(head) &&
+            string_utils::is_byte_matchable(value)) {
             const size_t pos = longest ? value.find(head) : value.rfind(head);
             return pos == std::string::npos ? value : value.substr(0, pos);
         }
@@ -1234,10 +1227,14 @@ bool ParameterExpansionEvaluator::try_evaluate_substring(const std::string& para
     const bool array_join =
         var_name.size() >= 3 && (var_name.compare(var_name.size() - 3, 3, "[@]") == 0 ||
                                  var_name.compare(var_name.size() - 3, 3, "[*]") == 0);
-    if (shell && shell->get_shell_option(ShellOption::Nounset) && !nounset_exempt(var_name) &&
-        !array_join && !is_variable_set(var_name)) {
+    const bool unset = !nounset_exempt(var_name) && !is_variable_set(var_name);
+    if (unset && !array_join && shell && shell->get_shell_option(ShellOption::Nounset)) {
         throw InterpreterError("parameter expansion error: " + var_name + ": parameter not set",
                                InterpreterError::Kind::Nounset);
+    }
+    if (unset && !config::active_profile().expansion) {
+        result.clear();
+        return true;
     }
     std::string var_value = read_variable(var_name);
 
