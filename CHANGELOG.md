@@ -81,6 +81,8 @@ date where available and the tag date otherwise, in the tag's local time zone.
 
 ### Fixed
 
+- Expand a slice with a negative length to an empty value when the parameter is unset or the offset is outside the list.
+  `"${1:0:-1}"` without an argument no longer stops the line. Zsh mode still reports an error.
 - Keep Bash `extglob` separate from Zsh `extendedglob` when a scoped command or a sticky function switches dialects.
 - `Ctrl+C` stops an agent executor that ignores the interrupt. The executor has two seconds to exit, and a second `Ctrl+C` stops it immediately.
   cjsh does not wait for a detached process that keeps the output of the executor open.

@@ -11035,6 +11035,9 @@ def runtime(cjsh, check, configured):
 
     native("Zsh keeps P in the join separator", 'a=(one two); print -r -- "${(j:P:)a}"',
            "onePtwo\n", flags=("--dialect=zsh",))
+    for expression in ("v:0:-1", "a[*]:100:-1", "*:5:-1"):
+        native("Zsh rejects a negative slice length of " + expression,
+               f'a=(1 2); print "[${{{expression}}}]"', "", 1, flags=("--dialect=zsh",))
     # The target shell reports the name that the caller passed through argv[0].
     for command, output in (
         ("true; - \"$1\" --no-config -c 'printenv ARGV0 >/dev/null 2>&1 && echo leaked; echo \"$0\"'", "-@cjsh@\n"),
