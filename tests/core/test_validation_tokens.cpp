@@ -513,6 +513,13 @@ bool test_zsh_input_validation() {
     for (const char* source : {"for ((i = 0; i < 2; i++))", "if true", "done"}) {
         ok = expect(has_error(source), (std::string("Zsh rejects ") + source).c_str()) && ok;
     }
+    // The other checks still examine a line that the parser accepts.
+    for (const char* source : {"print $((1/0))", "print $((1+))", "cat <<E",
+                               "for ((i = 0; i < 2; i++)) print $((1/0))"}) {
+        ok = expect(!interpreter->validate_input(source).empty(),
+                    (std::string("Zsh mode keeps the diagnostic for ") + source).c_str()) &&
+             ok;
+    }
     config::set_shell_dialect(previous);
     return ok;
 }

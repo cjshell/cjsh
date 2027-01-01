@@ -138,7 +138,8 @@ class ShellScriptInterpreter {
     std::vector<SyntaxError> validate_input(const std::string& source);
     std::vector<SyntaxError> validate_script_syntax(const std::vector<std::string>& lines);
 
-    std::vector<SyntaxError> validate_comprehensive_syntax(const std::vector<std::string>& lines);
+    std::vector<SyntaxError> validate_comprehensive_syntax(const std::vector<std::string>& lines,
+                                                           bool check_structure = true);
 
     std::vector<SyntaxError> validate_variable_usage(const std::vector<std::string>& lines,
                                                      bool include_usage = true);
