@@ -329,3 +329,10 @@ case "$(kill -USR1 $$)${a[@]^}" in 'X Y') echo space;; *) echo other;; esac 2>&1
 X:Y
 space
 X:Y
+=== joined values in declare -g behind a prefix assignment
+a=(x y); IFS=:; f() { declare -gA k=("${a[@]^}" "${a[@]^}"); }; g() { declare -ga n=("${a[*]^}" z"${a[@]^}"); }
+k=p f; declare -p k; n=p g; declare -p n; f; declare -p k
+--- 0
+declare -A k=(["X Y"]="X Y" )
+declare -a n=([0]="X:Y" [1]="zX" [2]="Y")
+declare -A k=(["X Y"]="X Y" )

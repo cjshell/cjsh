@@ -442,9 +442,6 @@ bool VariableManager::has_global_value(const std::string& name) const {
     return is_dynamic_scalar(name) || lookup_global_scalar(name, false).is_set;
 }
 
-// The frame of a global binding. More functions can be active when it returns.
-static constexpr size_t kGlobalFrame = static_cast<size_t>(-1);
-
 std::vector<VariableManager::HidingBinding> VariableManager::take_hiding_bindings(
     const std::string& name) {
     std::vector<HidingBinding> bindings;
@@ -457,7 +454,7 @@ std::vector<VariableManager::HidingBinding> VariableManager::take_hiding_binding
     const size_t scopes = local_variable_stack.size();
     for (size_t frame = 0; frame <= scopes; ++frame) {
         HidingBinding binding;
-        binding.frame = frame < scopes ? frame : kGlobalFrame;
+        binding.frame = frame < scopes ? frame : HidingBinding::kGlobalFrame;
         if (frame < scopes) {
             take(local_variable_stack[frame], binding.scalar);
         }
@@ -480,12 +477,12 @@ void VariableManager::restore_hiding_bindings(const std::string& name,
             local_variable_stack[frame].insert_or_assign(name, std::move(*binding.scalar));
         }
         if (binding.indexed) {
-            (frame != kGlobalFrame ? local_array_stack[frame] : global_array_variables)
+            (!binding.is_global() ? local_array_stack[frame] : global_array_variables)
                 .insert_or_assign(name, std::move(*binding.indexed));
         }
         if (binding.associative) {
-            (frame != kGlobalFrame ? local_associative_array_stack[frame]
-                                   : global_associative_array_variables)
+            (!binding.is_global() ? local_associative_array_stack[frame]
+                                  : global_associative_array_variables)
                 .insert_or_assign(name, std::move(*binding.associative));
         }
     }
