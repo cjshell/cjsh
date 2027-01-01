@@ -83,6 +83,7 @@ quotes, or in comments does not complete an unfinished block.
 
 A scalar parameter such as `${name:-word}` expands its operand only when the operator selects it.
 Native and POSIX modes allow a line continuation in a scalar assignment name or before its equals sign.
+Native and Bash modes also allow it in an array assignment, and between the equals sign and the opening parenthesis.
 Quoted parts of a default word stay together during field splitting.
 In UTF-8 locales, native and POSIX modes split fields on whole `IFS` characters.
 Quoted `"$*"` joins positional parameters with the first `IFS` character.
@@ -333,6 +334,8 @@ During interactive startup, Ctrl-C in a command substitution also cancels the en
 When SIGINT interrupts a command under `cjsh -i` with redirected standard input,
 the shell resumes at the next complete command.
 An interactive native shell exits on untrapped TERM.
+The command of a `<(command)` substitution can continue after its reader ends, as in Bash. The shell does not wait for it.
+If the command then writes to the substitution, `SIGPIPE` ends it.
 When untrapped TERM or HUP terminates the shell, it also cancels active command and process substitutions.
 Without a controlling terminal, the shell also signals the substitution's process group, including background jobs and external grandchildren.
 With a controlling terminal, foreground commands share terminal input and Ctrl-C with the surrounding pipeline.
@@ -416,6 +419,9 @@ The initializer of a new local reads the outer variable, as in `local -a args=("
 In the native and Bash dialects, `declare -gx NAME=value` sets and exports a global
 scalar. Use `declare -gx NAME` to export the global without changing its value or
 `declare -g +x NAME` to remove its export. Both leave local variables unchanged.
+A prefix assignment such as `NAME=value function` is also local to the function.
+`declare -g` changes the global behind it, and the function keeps the prefix value.
+An element such as `declare -g 'NAME[1]=value'` follows the same rule. Bash 5.2 changes the visible variable instead.
 A bare `local NAME` hides the global from the function, but child processes still
 see the nearest exported value. An exported local with an assigned value, even
 an empty string, takes precedence over the global in child processes. When the
@@ -428,6 +434,10 @@ that declared the variable. Without a local variable, `readonly` marks the globa
 
 - Only one coprocess connection is retained by the parent shell at a time. Starting another
   coprocess closes the parent's previous coprocess descriptors.
+- After a coprocess ends, the shell closes its descriptors and unsets `NAME` and `NAME_PID`. Native mode first lets the
+  script read the output to its end. A child of the coprocess that keeps the output open also keeps the variables set.
+  Bash mode discards the output, as Bash does. Save the process ID in another variable if the script waits for the
+  coprocess later.
 - Associative-array enumeration is deterministic and key-sorted in CJSH. Scripts should not depend
   on Bash or Zsh producing the same enumeration order.
 - Assigning `"${map[*]}"` to a variable preserves separators for empty associative-array values.

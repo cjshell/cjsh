@@ -617,6 +617,222 @@ else
     fail_test "mutual in-process function recursion failed (got '$OUT')"
 fi
 
+# A prefix assignment to a function is a variable of that function. declare -g changes the
+# global behind it. Each block prints one line for each observation.
+for mode in cjsh bash; do
+    OUT=$("$CJSH_PATH" --no-config --dialect "$mode" -c '
+child() { /bin/sh -c "echo \"$1=\${V-unset}\""; }
+V=original
+f() { declare -g V=global; echo "inside=$V"; child inside-child; }
+V=prefix f
+echo "outside=$V"; child outside-child
+
+unset V; V=original
+f() { declare -gx V=global; echo "x-inside=$V"; child x-inside-child; }
+V=prefix f
+echo "x-outside=$V"; child x-outside-child
+
+unset V; V=original
+f() { local V=local; declare -g V=global; echo "local-inside=$V"; child local-child; }
+V=prefix f
+echo "local-outside=$V"; child local-outside-child
+
+unset V
+f() { declare -g V=global; echo "unset-inside=$V"; }
+V=prefix f
+echo "unset-outside=$V"; child unset-outside-child
+
+unset V; V=original
+g() { declare -g V=global; echo "nested-g=$V"; child nested-child; }
+f() { g; echo "nested-f=$V"; V=inner g; echo "nested-f=$V"; }
+V=prefix f
+echo "nested-outside=$V"; child nested-outside-child
+
+unset V; V=original
+f() { echo "plain-inside=$V"; V=changed; }
+V=prefix f
+echo "plain-outside=$V"
+' 2>&1)
+    EXPECTED="inside=prefix
+inside-child=prefix
+outside=global
+outside-child=unset
+x-inside=prefix
+x-inside-child=prefix
+x-outside=global
+x-outside-child=global
+local-inside=local
+local-child=local
+local-outside=global
+local-outside-child=unset
+unset-inside=prefix
+unset-outside=global
+unset-outside-child=unset
+nested-g=prefix
+nested-child=prefix
+nested-f=prefix
+nested-g=inner
+nested-child=inner
+nested-f=prefix
+nested-outside=global
+nested-outside-child=unset
+plain-inside=prefix
+plain-outside=original"
+    if [ "$OUT" = "$EXPECTED" ]; then
+        pass_test "declare -g changes the global behind a prefix assignment ($mode)"
+    else
+        fail_test "declare -g behind a prefix assignment ($mode, got '$OUT')"
+    fi
+
+    OUT=$("$CJSH_PATH" --no-config --dialect "$mode" -c '
+V=base
+f() { declare -g V+=A; declare -g V+=B; echo "$V"; }
+V=p f; declare -p V
+unset V; V=7
+f() { declare -gi V=V+1; declare -g V+=V+1; echo "$V"; }
+V=1 f; V+=1; declare -p V
+unset V; V=(a b)
+f() { declare -ga V+=(c "$V"); echo "$V"; }
+V=p f; declare -p V
+unset V
+f() { declare -gai V=([V]=V+1 V+2); echo "$V"; }
+V=1 f; declare -p V
+unset V
+f() { declare -gA V=([k]=v); declare -ga "W=(\$W x)"; echo "$V$W"; }
+V=p W=q f; declare -p V W
+unset V; V=base; R=base
+f() { declare -gr R=new; R=changed; echo "$R"; declare -g R=again || echo "rc=$?"; } 2>/dev/null
+R=p f; declare -p R
+export V=base
+f() { declare -g +x V; printenv V; }
+V=p f; declare -p V
+unset V
+f() { declare -g V; echo "$V"; }
+V=p f; declare -p V
+unset V; W=w
+f() { declare -gn V=W; echo "$V"; }
+V=p f; echo "$V"; unset -n V
+unset V; V=base; declare -n ref=V
+f() { declare -g ref=new; echo "$V"; }
+V=p f; echo "$V"
+V=p declare -g V=builtin; echo "$V"
+unset -n ref; export V=base
+f() { local V; V=p g; printenv V; }
+g() { declare -g V=new; printenv V; }
+f
+f() { declare -g V=new; unset V; echo "$V"; }
+V=p f
+' 2>&1)
+    EXPECTED='p
+declare -- V="baseAB"
+1
+declare -i V="5"
+p
+declare -a V=([0]="a" [1]="b" [2]="c" [3]="p")
+1
+declare -ai V=([1]="2" [2]="3")
+pq
+declare -A V=([k]="v" )
+declare -a W=([0]="q" [1]="x")
+changed
+rc=1
+declare -r R="new"
+p
+declare -- V="base"
+p
+declare -- V
+p
+w
+p
+new
+builtin
+p
+new
+new'
+    if [ "$OUT" = "$EXPECTED" ]; then
+        pass_test "declare -g keeps types and attributes behind a prefix assignment ($mode)"
+    else
+        fail_test "declare -g types behind a prefix assignment ($mode, got '$OUT')"
+    fi
+
+    OUT=$("$CJSH_PATH" --no-config --dialect "$mode" -c '
+V=o; f() { declare -g "V[1]=x"; echo "$V"; }
+V=p f; declare -p V
+unset V; V=(a b c); f() { declare -g "V[V]=x"; declare -g "V[0]+=y"; echo "${V[@]}"; }
+V=2 f; declare -p V
+unset V; declare -A V=([k]=a); f() { declare -g "V[k]=x" "V[\$V]=z"; echo "$V"; }
+V=p f; echo "${#V[@]} ${V[k]} ${V[p]}"
+unset V; declare -ai V=(1 2); f() { declare -g "V[1]+=V+1"; echo "$V"; }
+V=5 f; declare -p V
+unset V; V=o; V=p eval "declare -g V=n; export V"; declare -p V; printenv V
+unset V; V=o; V=p eval "declare -g V=n; export V=z"; declare -p V
+unset V; V=o; V=p eval "export V; declare -g V=n"; declare -p V; printenv V
+unset V; V=o; V=p eval "export V=z; declare -g V+=n"; declare -p V
+unset V; f() { declare -gA "V[a b]=x"; }; V=2 f; echo "${#V[@]} ${V[a b]}"
+unset V; V=(a); f() { declare -ga "V[V]=x"; }; V=2 f; declare -p V
+g() { local V=local; declare -g V=n; echo "$V"; }
+unset V; V=o; V=p eval "export V; g"; declare -p V
+unset V; V=o; V=p eval "export V=z; g"; printenv V
+g() { local V=local; declare -g V+=n; echo "$V"; }
+unset V; V=o; V=p eval "export V=z; g"; declare -p V
+V=o; V=p eval "declare -g V=n; readonly V"; declare -p V
+' 2>&1)
+    EXPECTED='p
+declare -a V=([0]="o" [1]="x")
+2
+declare -a V=([0]="ay" [1]="b" [2]="x")
+p
+2 x z
+5
+declare -ai V=([0]="1" [1]="8")
+declare -x V="n"
+n
+declare -x V="z"
+declare -x V="n"
+n
+declare -x V="zn"
+1 x
+declare -a V=([0]="a" [2]="x")
+local
+declare -x V="n"
+local
+n
+local
+declare -x V="zn"
+declare -rx V="n"'
+    if [ "$OUT" = "$EXPECTED" ]; then
+        pass_test "declare -g reaches elements and combines with export behind a prefix ($mode)"
+    else
+        fail_test "declare -g elements or export behind a prefix ($mode, got '$OUT')"
+    fi
+done
+
+# An error, readonly, and the command path also apply to the global behind a prefix.
+for mode in cjsh bash; do
+    OUT=$("$CJSH_PATH" --no-config --dialect "$mode" -c '
+(f() { declare -gi V=1+; }; V=1 f; echo bad)
+(f() { declare -gai V=("1+"); }; V=1 f; echo bad)
+(f() { declare -gr V=5; }; V=1 f; V=2 && echo bad)
+(f() { declare -gr V; }; V=o; V=1 f; V=2 && echo bad)
+V=o; f() { declare -g V+=x; echo "$V"; }; V=p f; echo "$V"
+unset V; declare -A V=([k]=a); f() { declare -g V=([k]=b [$V]=c); echo "$V"; }; V=p f; echo "${V[k]}${V[p]}"
+PATH=/bin:/usr/bin; f() { declare -g PATH=/usr/bin; echo "$PATH"; type sh >/dev/null; echo $?; }
+PATH=/bin f; echo "$PATH"
+' 2>/dev/null)
+    EXPECTED='p
+ox
+p
+bc
+/bin
+0
+/usr/bin'
+    if [ "$OUT" = "$EXPECTED" ]; then
+        pass_test "declare -g reports errors and keeps readonly behind a prefix ($mode)"
+    else
+        fail_test "declare -g errors or readonly behind a prefix ($mode, got '$OUT')"
+    fi
+done
+
 echo ""
 echo "Local Variable Scoping Tests Summary:"
 echo "Passed: $TESTS_PASSED"

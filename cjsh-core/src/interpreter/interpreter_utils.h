@@ -33,6 +33,7 @@
 #include <optional>
 #include <string>
 
+#include "coproc_command.h"
 #include "exec.h"
 #include "shell_env.h"
 #include "signal_handler.h"
@@ -43,9 +44,7 @@ std::string trim(const std::string& s);
 
 int pending_signal_exit_code(const SignalProcessingResult& result);
 std::optional<int> collect_pending_signal_exit_code_slow();
-// Dispatch pending signals at an evaluation boundary. A value means that evaluation
-// stops with that status.
-inline std::optional<int> collect_pending_signal_exit_code() {
+inline std::optional<int> collect_signal_exit_code() {
     if (!SignalHandler::has_pending_signals() && !SignalHandler::has_startup_interrupt_flag() &&
         !SignalHandler::in_substitution() && !exec_utils::has_capture_child() &&
         !cjsh_env::exit_requested()) {
@@ -53,10 +52,19 @@ inline std::optional<int> collect_pending_signal_exit_code() {
     }
     return collect_pending_signal_exit_code_slow();
 }
+// Dispatch pending signals at an evaluation boundary. A value means that evaluation
+// stops with that status.
+inline std::optional<int> collect_pending_signal_exit_code() {
+    const auto exit_code = collect_signal_exit_code();
+    if (coprocess_variables_active) {
+        remove_ended_coprocesses();
+    }
+    return exit_code;
+}
 // The check for the middle of a command. Trap actions wait for the end of the command.
 inline std::optional<int> collect_expansion_signal_exit_code() {
     const TrapHold hold;
-    return collect_pending_signal_exit_code();
+    return collect_signal_exit_code();
 }
 bool is_terminating_signal_exit_code(int exit_code);
 void clear_shell_interrupt();

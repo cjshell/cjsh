@@ -36,6 +36,7 @@
 #include <vector>
 
 #include "builtin_help.h"
+#include "error_out.h"
 #include "extension_commands.h"
 #include "shell.h"
 #include "shell_dialect.h"
@@ -75,14 +76,19 @@ int shopt_command(const std::vector<std::string>& args, Shell* shell) {
                 case 's':
                 case 'u':
                     if (change && *change != (arg[i] == 's')) {
-                        std::cerr
-                            << "cjsh: shopt: cannot set and unset shell options simultaneously\n";
+                        print_error({ErrorType::UNKNOWN_ERROR,
+                                     "shopt",
+                                     "cannot set and unset shell options simultaneously",
+                                     {}});
                         return 1;
                     }
                     change = arg[i] == 's';
                     break;
                 default:
-                    std::cerr << "cjsh: shopt: -" << arg[i] << ": invalid option\n";
+                    print_error({ErrorType::UNKNOWN_ERROR,
+                                 "shopt",
+                                 std::string("-") + arg[i] + ": invalid option",
+                                 {}});
                     return 2;
             }
         }
@@ -138,7 +144,10 @@ int shopt_command(const std::vector<std::string>& args, Shell* shell) {
                 std::find_if(descriptors.begin(), descriptors.end(),
                              [&](const auto& d) { return available(d) && args[i] == d.name; });
             if (found == descriptors.end()) {
-                std::cerr << "cjsh: shopt: " << args[i] << ": invalid shell option name\n";
+                print_error({ErrorType::UNKNOWN_ERROR,
+                             "shopt",
+                             args[i] + ": invalid shell option name",
+                             {}});
                 status = 1;
             } else {
                 selected.push_back({found->name, found->option, false});
