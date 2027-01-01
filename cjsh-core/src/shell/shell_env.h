@@ -188,6 +188,8 @@ void set_underscore_variable(std::string_view value);
 
 // Record the main thread's stack position. Call it once, at the start of main.
 void record_stack_base(const void* base);
+// Refresh the budget after ulimit changes the stack limit. Keep the original stack position.
+void refresh_stack_budget();
 // True when nested functions, eval, or source have used most of the main stack.
 // Other shells crash with a stack overflow here. cjsh stops the command instead.
 bool stack_nearly_exhausted();

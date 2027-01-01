@@ -1119,6 +1119,11 @@ long long ShellScriptInterpreter::evaluate_subscript(std::string_view expr) {
 // The executor expands the subscripts of a command. A subscript that a value holds, as in
 // printf -v 'a[$((i))]' or let 'x=a[$i]', still needs its expansions.
 long long ShellScriptInterpreter::evaluate_value_subscript(std::string_view expr) {
+    // A subscript such as $x can expand to a[$x] without another arithmetic variable read.
+    if (cjsh_env::stack_nearly_exhausted()) {
+        throw InterpreterError(std::string(expr) + ": expression recursion level exceeded",
+                               InterpreterError::Kind::ListAbort);
+    }
     return evaluate_subscript(expr.find_first_of("$`") == std::string_view::npos
                                   ? std::string(expr)
                                   : expand_subscript(expr, true));
