@@ -82,7 +82,6 @@ date where available and the tag date otherwise, in the tag's local time zone.
 ### Fixed
 
 - Keep the exit status of a process after `wait` reports it. In native and Bash modes, a second `wait "$pid"` returns the same status, not 127.
-- `NAME+=VALUE` appends in POSIX mode, as in Bash. It no longer ends the script, so libtool scripts that use `set -o posix` can run.
 - Keep Bash `extglob` separate from Zsh `extendedglob` when a scoped command or a sticky function switches dialects.
 - `Ctrl+C` stops an agent executor that ignores the interrupt. The executor has two seconds to exit, and a second `Ctrl+C` stops it immediately.
   cjsh does not wait for a detached process that keeps the output of the executor open.
@@ -92,6 +91,7 @@ date where available and the tag date otherwise, in the tag's local time zone.
 - Accept an agent response that wraps the suggestion list in a `commands` field.
 - Keep empty arguments in the agent executor command and in `BROWSER`.
 - Keep an escaped space at the end of a suggested command.
+- `NAME+=VALUE` appends in POSIX mode, as in Bash. It no longer ends the script, so libtool scripts that use `set -o posix` can run.
 - `cjshopt agent-mode set` reports an option without a value. It no longer ignores the option.
 - Count whole characters for `read -n` and `read -N` in native and Bash modes when the locale supports them.
 - Keep the elements of an associative array when `read -a` or `compgen -V` rejects it.
