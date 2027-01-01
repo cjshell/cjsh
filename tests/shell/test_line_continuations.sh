@@ -121,7 +121,10 @@ for mode in --no-config '--no-config --posix'; do
 done
 
 # A backslash-newline inside a parameter name joins the name, as in Bash and Dash.
-SCRIPT=$(cat <<'SCRIPT_END'
+# Bash 3.2 is /bin/sh on macOS. It joins the lines of a here-document inside $( ), so functions
+# print the texts.
+script_text() {
+    cat <<'SCRIPT_END'
 x=old
 xc=new
 xcd=newer
@@ -157,8 +160,10 @@ E
 echo '$x\
 c'
 SCRIPT_END
-)
-EXPECTED=$(cat <<'EXPECTED_END'
+}
+SCRIPT=$(script_text)
+expected_text() {
+    cat <<'EXPECTED_END'
 new new new
 new
 newer new new
@@ -170,7 +175,8 @@ c
 $x\
 c
 EXPECTED_END
-)
+}
+EXPECTED=$(expected_text)
 for mode in --no-config '--no-config --posix' '--no-config --dialect bash' '--no-config --dialect sh'; do
     if OUT=$("$CJSH_PATH" $mode -c "$SCRIPT" 2>&1) && [ "$OUT" = "$EXPECTED" ]; then
         pass_test "parameter names with line continuations ($mode)"
@@ -208,7 +214,8 @@ fi
 
 # Bash and native modes accept a line continuation before an array literal. Each
 # expected line comes from GNU Bash 5.2.
-SCRIPT=$(cat <<'SCRIPT_END'
+array_script_text() {
+    cat <<'SCRIPT_END'
 themes=\
 (
   'circles'
@@ -254,8 +261,10 @@ x=\
 eval 'z=\
 (1 2)'; echo ${z[1]}
 SCRIPT_END
-)
-EXPECTED=$(cat <<'EXPECTED_END'
+}
+SCRIPT=$(array_script_text)
+array_expected_text() {
+    cat <<'EXPECTED_END'
 squares
 circles squares x y
 1 2
@@ -274,7 +283,8 @@ c d
 0
 2
 EXPECTED_END
-)
+}
+EXPECTED=$(array_expected_text)
 TMP_SCRIPT=$(mktemp)
 printf '%s\n' "$SCRIPT" >"$TMP_SCRIPT"
 for dialect in cjsh bash; do
