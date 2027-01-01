@@ -703,6 +703,8 @@ for mode in cjsh bash; do
     check_exit_prefix "$mode" '1 0 unset' 'A=0; f() { A=8; set -e; false; }; A=5 f'
     check_exit_prefix "$mode" '1 0 unset' 'A=0; f() { A=(1 2); set -e; false; }; A=5 f'
     check_exit_prefix "$mode" '3 8 8' 'A=0; f() { A=8; set -e; exit 3; }; A=5 f'
+    check_exit_prefix "$mode" '2 0 unset' 'A=0; f() { A=8; exit abc; }; A=5 f'
+    check_exit_prefix "$mode" '2 0 unset' 'A=0; f() { A=(1 2); exit abc; }; A=5 f'
     check_exit_prefix "$mode" '127 0 unset' 'A=0; f() { A=8; : "${Z?}"; }; A=5 f'
 done
 check_exit_prefix bash '0 0 unset' 'A=0; A=5 eval "A=8; exit"'

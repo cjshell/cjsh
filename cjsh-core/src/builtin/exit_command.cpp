@@ -135,7 +135,8 @@ int exit_command(const std::vector<std::string>& args) {
                          command_name,
                          "invalid numeric argument: " + value,
                          {"Use a signed integer exit status."}});
-            cjsh_env::request_command_exit();
+            // As in Bash, this is an error, so the EXIT trap does not see prefix variables.
+            cjsh_env::request_exit();
             cjsh_env::set_exit_code(2);
             return 2;
         }
