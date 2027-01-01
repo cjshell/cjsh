@@ -12228,3 +12228,20 @@ alias hi='echo alias'; x='$(hi)'; echo "${x@P}"
 [$x $(echo no) `echo no`]
 arg
 alias
+=== read the text of a prompt escape in arithmetic and patterns
+i=3; p='$((i\053\053)) $i'; echo "${p@P} $i"; x=abc; p='${x##\052}|${x/b/\052}|${x#\141}'; echo "${p@P}"
+mkdir i++; cd i++; p='$((\W))'; echo "${p@P} $i"; p='\l'; echo "${p@P}"
+x=set; for p in '\\${x:-$(echo fallback)}' '${x:-$(echo fallback)}' '\\${x}'; do echo "${p@P}"; done
+__CJSH_PROMPT_TEXT_0=custom; p='${n:-\101} $__CJSH_PROMPT_TEXT_0'; echo "${p@P}"; unset __CJSH_PROMPT_TEXT_0; p='\101:$__CJSH_PROMPT_TEXT_0'; echo "${p@P}"
+p='\d'; [[ ${p@P} == *' '[0-3][0-9] ]]; echo $?
+--- 0
+3 4 4
+|a*c|bc
+4 5
+tty
+${x:-fallback}
+set
+${x}
+A custom
+A:
+0

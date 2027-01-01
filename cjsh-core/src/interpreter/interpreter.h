@@ -106,9 +106,10 @@ class ShellScriptInterpreter {
         std::string shell_text;
         std::vector<Escape> escapes;
     };
-    // Expand the value as double-quoted text. The text of an escape is data: it cannot start,
-    // complete, or change an expansion. Only a command substitution of the value reads it as
-    // command text, as in Bash. Report an error and keep the decoded text when it is invalid.
+    // Expand the value as double-quoted text. The text of an escape cannot start or
+    // complete an expansion, but arithmetic and patterns read it. Only a command substitution of
+    // the value reads it as command text, as in Bash. Report an error and keep the decoded text
+    // when it is invalid.
     std::string expand_prompt_template(const PromptTemplate& prompt);
     std::string expand_subscript(std::string_view text, bool quoted);
     // Text from a value, such as a subscript or PS4, cannot run a command. In this scope,

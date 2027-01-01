@@ -1418,6 +1418,20 @@ bool VariableManager::assign_numeric_variable(const std::string& name, long long
     return assign_variable(name, value_str, false);
 }
 
+const std::string* VariableManager::prompt_text(std::string_view expansion) const {
+    long index = 0;
+    if (prompt_texts_.empty() ||
+        expansion.substr(0, prompt_text_prefix.size()) != prompt_text_prefix ||
+        !numeric_utils::parse_long_strict(
+            std::string(expansion.substr(prompt_text_prefix.size(),
+                                         expansion.size() - prompt_text_prefix.size() - 1)),
+            index) ||
+        index < 0 || static_cast<size_t>(index) >= prompt_texts_.size()) {
+        return nullptr;
+    }
+    return &prompt_texts_[static_cast<size_t>(index)];
+}
+
 VariableManager::VariableLookup VariableManager::lookup_variable(const std::string& name,
                                                                  bool include_value,
                                                                  bool format) const {
@@ -1434,14 +1448,6 @@ VariableManager::VariableLookup VariableManager::lookup_variable(const std::stri
     } guard(lookup_depth_);
     if (lookup_depth_ > 64) {
         return {};
-    }
-    if (!prompt_texts_.empty() &&
-        name.compare(0, prompt_text_prefix.size(), prompt_text_prefix) == 0) {
-        long index = 0;
-        if (numeric_utils::parse_long_strict(name.substr(prompt_text_prefix.size()), index) &&
-            index >= 0 && static_cast<size_t>(index) < prompt_texts_.size()) {
-            return {prompt_texts_[static_cast<size_t>(index)], true};
-        }
     }
     const bool zsh_scalar_arrays = config::uses_one_based_arrays();
     // LINENO is the line of the command that runs now, as POSIX requires.

@@ -11074,8 +11074,9 @@ def check_prompt_escape_data(cjsh, check, dialects):
     # In each output, NAME stands for the directory name.
     outputs = {r"${nn:-$\W}": "$NAME", r"\\\W": r"\NAME", r"$\W": "$NAME", r"${nn:-'\W'}": "'NAME'",
                r"${nn:-\W$}": "NAME$", r'${q/Z/"$\W"}': "$NAME", r"${q#Z\W}": "Z",
-               r"$\D{}(x)": None, r"\\$(echo no)": "$(echo no)", r"\044(echo no)": "$(echo no)"}
-    texts = "q=Z\n" + "".join(f"p={shlex.quote(value)}; echo \"${{p@P}}\"\n" for value in outputs)
+               r"$\D{}(x)": None, r"\\$(echo no)": "$(echo no)", r"\044(echo no)": "$(echo no)",
+               "\\134\n${q}": "\\\nZ", r"${nn:-\101}$__CJSH_PROMPT_TEXT_0": "A"}
+    texts = "q=Z\n" + "".join(f"p={shlex.quote(value)}; printf '%s\\0' \"${{p@P}}\"\n" for value in outputs)
 
     def start(dialect, name, script):
         with tempfile.TemporaryDirectory(prefix="cjsh-dialect-test-") as tmp:
@@ -11096,13 +11097,12 @@ def check_prompt_escape_data(cjsh, check, dialects):
                 if re.fullmatch(r"<\d+>", line):
                     value = values[int(line[1:-1])]
                     count += 1
-                # The value ${q@P} expands the command substitution in q.
-                elif line == "RAN" and not value.startswith("${q@P"):
+                elif line == "RAN":
                     ran.append(value)
             check(f"{dialect} prompt escapes run no command {name!r}",
-                  (result.returncode, count, ran[:5], "__CJSH" in result.stderr),
+                  (result.returncode, count, ran[:5], "\x01" in result.stderr),
                   (0, len(values), [], False))
-            actual = start(dialect, name, texts).stdout.splitlines()
+            actual = start(dialect, name, texts).stdout.split("\0")[:-1]
             expected = [None if text is None else text.replace("NAME", name)
                         for text in outputs.values()]
             if len(actual) == len(expected):

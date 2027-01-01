@@ -1140,7 +1140,7 @@ std::string expand_prompt_string(
                 result.push_back('\a');
                 break;
             case 'd':
-                result += format_time("%a %b %e");
+                result += format_time(transform ? "%a %b %d" : "%a %b %e");
                 break;
             case 'D': {
                 if (i + 1 < templ.size() && templ[i + 1] == '{') {

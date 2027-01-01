@@ -140,7 +140,8 @@ Non-POSIX modes also provide `let`, `mapfile`, `readarray`, `caller`, `logout`, 
 For a command name with a slash, `command -v` prints an absolute path.
 `${var@P}` decodes the prompt escapes of the value. Then it expands parameters, commands, and arithmetic, as in Bash.
 Use it only with values that you trust, because a command substitution in the value runs.
-Outside a command substitution, the text of an escape such as `\w` is data. It cannot start, complete, or change an expansion. Bash is less strict.
+Outside a command substitution, the text of an escape such as `\W` never starts or completes an expansion or a command. Bash is less strict.
+As in Bash, that text can be part of an arithmetic expression or a pattern, and `\\` becomes a backslash that can quote the next character.
 Do not put such an escape inside a command substitution, because the directory name becomes part of the command.
 With `--secure`, it decodes only the escapes.
 In non-POSIX modes, `declare -p`, `set`, the `@Q`, `@A`, and `@K` transforms, and the `set -x` trace print values in the Bash 5.3 formats.

@@ -736,6 +736,15 @@ std::string ShellScriptInterpreter::expand_prompt_parts(
     const std::string& source = prompt.shell_text;
     syntax::Parser reader(source, syntax::with_runtime_extensions(syntax::current_grammar_rules()));
     const auto word = reader.here_document_word(true);
+    // The value itself must not hold text that looks like a reference to an escape.
+    for (size_t at = 0;
+         (at = source.find(VariableManager::prompt_text_prefix, at)) != std::string::npos; ++at) {
+        const size_t mark = at + VariableManager::prompt_text_prefix.size() - 1;
+        if (std::none_of(prompt.escapes.begin(), prompt.escapes.end(),
+                         [&](const auto& item) { return item.offset == mark; })) {
+            throw InterpreterError("bad substitution");
+        }
+    }
     std::string expanded;
     auto escape = prompt.escapes.begin();
     for (const auto& part : word.parts) {
@@ -1047,6 +1056,10 @@ bool ShellScriptInterpreter::expand_parameter_value(
         return !parameter_expansion_failed();
     }
     const std::string_view text = source.substr(part.span.begin, part.span.end - part.span.begin);
+    if (const auto* prompt_text = variable_manager.prompt_text(text)) {
+        out += *prompt_text;
+        return true;
+    }
     const auto joined = joined_parameter_source(text);
     const std::string_view logical_text = joined ? std::string_view(joined->text) : text;
     const std::string_view name = parameter_name(logical_text);

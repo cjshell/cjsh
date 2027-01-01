@@ -50,7 +50,8 @@ struct DialectArrayWriter;
 
 class VariableManager {
    public:
-    static constexpr std::string_view prompt_text_prefix = "__CJSH_PROMPT_TEXT_";
+    // No variable name has this character.
+    static constexpr std::string_view prompt_text_prefix = "${\x01";
 
     using VariableMap = std::unordered_map<std::string, std::optional<std::string>>;
     using VariableStack = std::vector<VariableMap>;
@@ -402,6 +403,9 @@ class VariableManager {
         command_text_ = std::move(text);
     }
 
+    // Return the text of a reference from PromptTextScope, or null for another expansion.
+    const std::string* prompt_text(std::string_view expansion) const;
+
     // In this scope, each of TEXTS is the value of an internal parameter. The expansion of
     // ${name@P} uses them for the text of prompt escapes, which the shell must not parse.
     class PromptTextScope {
@@ -416,7 +420,7 @@ class VariableManager {
         PromptTextScope(const PromptTextScope&) = delete;
         PromptTextScope& operator=(const PromptTextScope&) = delete;
         std::string reference(size_t index) const {
-            return "${" + std::string(prompt_text_prefix) + std::to_string(base_ + index) + "}";
+            return std::string(prompt_text_prefix) + std::to_string(base_ + index) + "}";
         }
 
        private:
