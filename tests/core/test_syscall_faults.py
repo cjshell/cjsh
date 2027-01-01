@@ -75,6 +75,10 @@ FAULTS = [
      "true <(echo hi > saved); i=0; until [ -s saved ] || [ $((i += 1)) -gt 500 ]; do sleep 0.01; done; cat saved",
      0, "hi\n", None),
     ("access", 0, "ENOENT", "shell", "read x < <(echo hi); echo $x", 0, "hi\n", None),
+    ("access", 0, "ENOENT", "shell",
+     'f() { cat "$1"; exec 3>log 4>&3 5>&3; }; f <(echo hi); echo data >&3; cat log', 0, "hi\ndata\n", None),
+    ("access", 0, "ENOENT", "shell",
+     'f() { cat "$1"; exec 3<&- 4<&- 5<&-; }; f <(echo hi); echo $?', 0, "hi\n0\n", None),
     # A process does not start.
     ("fork", 0, "EAGAIN", "shell", "no-such-command", 71, "", "failed to fork process"),
     ("fork", 0, "EAGAIN", "shell", SUBSTITUTION, 1, "<>\n",

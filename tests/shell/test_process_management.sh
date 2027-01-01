@@ -122,6 +122,10 @@ expect_released "a loop of input substitutions leaves no zombies" \
      zombies() { ps -A -o ppid= -o stat= | awk -v shell=$$ "\$1 == shell && \$2 ~ /^Z/" | wc -l | tr -d " "; }
      until_true "[ \$(zombies) = 0 ]"; zombies' '0'
 
+expect_substitution "an output substitution keeps the descriptors that its function opens" \
+    'f() { for i in 3 4 5 6 7 8 9; do eval "exec $i>\"\$PROCESS_OUTPUT\""; done; }; f >(cat)
+     for i in 3 4 5 6 7 8 9; do echo $i >&$i; done; cat "$PROCESS_OUTPUT" | wc -l | tr -d " "' '1'
+
 for signal in TERM HUP; do
     rm -f "$PROCESS_TMP/pid"
     PROCESS_OUTPUT="$PROCESS_TMP/pid" "$CJSH_PATH" --no-config -c \

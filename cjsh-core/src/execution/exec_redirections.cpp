@@ -301,9 +301,19 @@ void release_input_substitution(RunningSubstitution& child) {
         // The reader may never have opened the FIFO. Open it until the command has done so too.
         const cjsh_filesystem::ScopedFd reader(
             open(child.fifo_path.c_str(), O_RDONLY | O_NONBLOCK | O_CLOEXEC));
+        if (reader.get() < 0) {
+            stop_substitution_child(child.pid);
+        }
         struct pollfd opened{child.readiness_read_fd, POLLHUP, 0};
         while (reader.get() >= 0 && SignalHandler::pending_exit_signal() == 0 &&
                poll(&opened, 1, 5) <= 0) {
+            // The script can replace any descriptor, so also check the command itself.
+            siginfo_t ended{};
+            if (waitid(P_PID, static_cast<id_t>(child.pid), &ended, WEXITED | WNOHANG | WNOWAIT) !=
+                    0 ||
+                ended.si_pid != 0) {
+                break;
+            }
         }
     }
     const pid_t pid = std::exchange(child.pid, -1);
@@ -616,6 +626,15 @@ ProcessSubstitutionResources setup_process_substitutions(
                     throw std::runtime_error(
                         "cjsh: failed to create process-substitution readiness pipe: " +
                         pipe_result.error());
+                }
+                readiness_pipe[0] = move_to_high_descriptor(readiness_pipe[0]);
+                if (readiness_pipe[0] < 0) {
+                    const int move_error = errno;
+                    cjsh_filesystem::safe_close(readiness_pipe[1]);
+                    (void)unlink(running.fifo_path.c_str());
+                    throw std::runtime_error(
+                        "cjsh: failed to create process-substitution readiness pipe: " +
+                        std::string(strerror(move_error)));
                 }
                 paths.push_back(running.fifo_path);
             }
