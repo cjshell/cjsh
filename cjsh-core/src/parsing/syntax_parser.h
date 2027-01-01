@@ -286,6 +286,7 @@ class Parser {
     Word scan_word();
     size_t compact_literal_end(size_t begin, size_t& braces) const;
     void scan_word_discard_ast(Token& token);
+    bool after_assignment_operator(size_t begin, size_t literal_end) const;
     bool at_zsh_glob_group() const;
     bool at_zsh_qualifier(size_t begin) const;
     size_t skip_expansion_group(size_t begin) const;

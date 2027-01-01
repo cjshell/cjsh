@@ -178,17 +178,19 @@ std::optional<int> ShellScriptInterpreter::try_tree_assignments(
     const bool xtrace_enabled = shell && shell->get_shell_option(ShellOption::Xtrace);
     for (const auto& word : command.assignments) {
         const auto& parts = word.parts;
-        if (config::dialect_policy().variables.extended_assignments && parts.size() == 2 &&
-            parts.front().kind == syntax::WordPartKind::Literal &&
-            parts.back().kind == syntax::WordPartKind::ArrayLiteral) {
-            const auto prefix = parts.front().span;
-            const auto target = source.substr(prefix.begin, prefix.end - prefix.begin);
+        // A line continuation can split the text before the array into several literals.
+        if (config::dialect_policy().variables.extended_assignments && parts.size() > 1 &&
+            parts.back().kind == syntax::WordPartKind::ArrayLiteral &&
+            std::all_of(parts.begin(), parts.end() - 1, [](const auto& part) {
+                return part.kind == syntax::WordPartKind::Literal;
+            })) {
+            const auto target = syntax::join_word_prefix(word, source, parts.back().span.begin);
             if (target.empty() || target.back() != '=') {
                 return std::nullopt;
             }
             bool append = false;
-            const auto name = normalize_assignment_target(
-                std::string(target.substr(0, target.size() - 1)), append);
+            const auto name =
+                normalize_assignment_target(target.substr(0, target.size() - 1), append);
             if (!prefix_scope && command.assignments.size() == 1 && !xtrace_enabled &&
                 default_status == 0) {
                 pending_assignment_exit_status.reset();
