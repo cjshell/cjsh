@@ -4,7 +4,7 @@
 #
 # MIT License
 #
-# Copyright (c) 2026 Caden Finley
+# Copyright (c) 2027 Caden Finley
 #
 # Permission is hereby granted, free of charge, to any person obtaining a copy
 # of this software and associated documentation files (the "Software"), to deal
@@ -51,7 +51,7 @@ repo_name: 'cjshell/cjsh'
 repo_url: 'https://github.com/cjshell/cjsh'
 edit_uri: 'edit/master/docs/src/'
 
-copyright: '© 2026 Caden Finley. Licensed under MIT License.'
+copyright: '© 2027 Caden Finley. Licensed under MIT License.'
 
 theme:
   name: material
