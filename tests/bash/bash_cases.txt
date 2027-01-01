@@ -11665,3 +11665,39 @@ x:y other @#q
 w:y other @/x/w
 X:Y same *@U
 x:y same *
+=== use the same key for transformed array values in each subscript
+a=(x y)
+for IFS in : ''; do
+declare -A m=() k; k=("${a[@]@U}" "${a[@]@U}" w "${a[@]@U}"); m["${a[@]@U}"]=5; echo "$((m["${a[@]@U}"]))" "${m["${a[@]@U}"]}"; ((m["${a[@]@U}"]++)); for ((i = m["${a[@]@U}"]; i < 7; i++)); do echo "$i"; done
+[[ m["${a[@]@U}"] -eq 6 ]]; echo "$? ${#m[@]} ${k["${a[@]@U}"]} ${k[w]}"; k=(["${a[@]@U}"]="${a[@]@U}"); k+=("${a[@]@U}" 2); echo "${!k[@]} ${k[@]}"
+done
+IFS=:; declare -A d=("${a[@]@U}" "${a[@]@U}") e=([v]="${a[@]@U}"); echo "${!d[@]} ${d[@]} ${e[v]}"; d=(v "${a[@]@U}"); echo "${d[v]}"; f() { local -A l=(v "${a[@]@U}"); echo "${l[v]}"; }; f
+--- 0
+5 5
+6
+0 1 X:Y X:Y
+X Y 2
+5 5
+6
+0 1 X Y X Y
+X Y 2
+X Y X Y X:Y
+X:Y
+X Y
+=== separate transformed array values in arithmetic
+a=(1 2); s=abcdef; IFS=
+echo "$((${a[@]/2/+2})) ${s:${a[@]/2/+2}} ${s:0:${a[@]/2/+2}}"; b=(p q r s); echo "${b[@]:${a[@]/2/+2}:1}"; b[${a[@]/2/+2}]=z; echo "${b[3]}"
+IFS=:; echo "$((${a[@]/2/+2})) ${s:${a[@]/2/+2}} ${b[@]:${a[@]/2/+2}:1}"; z="$((${a[@]/2/+2}))${a[@]/2/+2}"; echo "$z"
+--- 0
+3 def abc
+s
+z
+3 def z
+31:+2
+=== keep the separator of a trap that runs during an expansion
+a=(x y); IFS=:; trap 'z="${a[@]^}"; echo "$z" >&2' USR1
+case "$(kill -USR1 $$)${a[@]^}" in 'X Y') echo space;; *) echo other;; esac 2>&1; echo "$z"
+--- 0
+X:Y
+space
+X:Y

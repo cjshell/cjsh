@@ -931,6 +931,7 @@ std::string ShellScriptInterpreter::expand_tree_parameter(
                         std::string_view("-+=?").find(expr[symbol]) == std::string_view::npos);
     const auto slice_modifiers = slice ? zsh_slice_modifiers(expr.substr(op)) : std::string_view{};
     const auto slice_suffix = [&] {
+        const ValueJoinScope join(*this, true);
         const auto numbers = expand_parameter_operand(
             part, source, true, slice_span(part, source, expr.substr(op)), {});
         return parameter_slice_suffix(*this, numbers);
@@ -1053,6 +1054,7 @@ std::string ShellScriptInterpreter::expand_subscript(std::string_view text, bool
             std::string(text) + ": a subscript from a value cannot run a command",
             InterpreterError::Kind::ListAbort);
     }
+    const ValueJoinScope join(*this, true);
     return expand_parameter_operand(reference->part(), reference->source, quoted,
                                     reference->subscript, {});
 }
@@ -1828,6 +1830,7 @@ void ShellScriptInterpreter::transform_array_fields(const syntax::WordPart& part
         return;
     }
     const bool positional_values = name == "@" || name == "*";
+    const ValueJoinScope join(*this, true);
     const std::string range =
         expand_parameter_operand(part, source, true, slice_span(part, source, operation), {});
     const size_t separator = arithmetic_slice_separator(range);

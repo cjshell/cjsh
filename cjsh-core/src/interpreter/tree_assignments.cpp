@@ -611,7 +611,7 @@ bool ShellScriptInterpreter::expand_assignment_target(const syntax::Word& target
 }
 
 std::vector<VariableManager::ArrayElement> ShellScriptInterpreter::expand_array_assignment(
-    const syntax::WordPart& array, std::string_view source, bool associative) {
+    const syntax::WordPart& array, std::string_view source, bool associative, bool declaration) {
     const auto& words = std::get<syntax::WordPart::Elements>(array.payload);
 
     const bool keyed = !words.empty() && syntax::array_element_key(words.front(), source);
@@ -646,6 +646,8 @@ std::vector<VariableManager::ArrayElement> ShellScriptInterpreter::expand_array_
             value_begin = key->equals + 1;
         }
         if (value_begin < word.span.end) {
+            // In k=(key value), only the key uses a space. In a declaration, both words do.
+            const ValueJoinScope join(*this, pairs && (declaration || out.size() % 2 == 0));
             (void)expand_word_value(word, source, value_begin, element.value);
         }
 
@@ -803,8 +805,8 @@ void ShellScriptInterpreter::assign_declaration_array(const std::string& utility
                     InterpreterError::Kind::ListAbort);
             }
         }
-        auto expansion =
-            expand_array_assignment(array, source, variable_manager.is_associative_array(name));
+        auto expansion = expand_array_assignment(array, source,
+                                                 variable_manager.is_associative_array(name), true);
         trace_array_assignment(text, array, source, expansion, true);
         const bool ok =
             variable_manager.assign_array_literal(name, expansion, append, makes_local && global);
