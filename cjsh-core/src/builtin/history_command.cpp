@@ -37,6 +37,7 @@
 #include <filesystem>
 #include <iomanip>
 #include <iostream>
+#include <iterator>
 #include <optional>
 #include <sstream>
 #include <string>
@@ -60,6 +61,10 @@ namespace {
 // The history list of a Bash script. It starts empty, and only HISTFILE or an operand names a
 // file for it. An interactive shell uses the history file that the line editor keeps.
 struct SessionHistoryState {
+    struct Entry {
+        std::string text;
+        std::string directory;
+    };
     std::vector<std::string> entries;
     size_t appended_count = 0;
     size_t read_file_lines = 0;
@@ -67,6 +72,8 @@ struct SessionHistoryState {
     std::vector<std::string> native_added;
     size_t native_appended_count = 0;
     size_t native_read_file_lines = 0;
+    // History events such as !! and !-2 count back in this list. Other sessions share the file.
+    std::vector<Entry> session_added;
 };
 
 SessionHistoryState& session_history() {
@@ -195,6 +202,60 @@ std::vector<std::string> load_entries_from_path(const std::string& path) {
                                   : parse_plain_entries(read_result.value());
 }
 
+// Remove the blank lines around ENTRY, as the editor history does.
+std::string without_outer_blank_lines(const std::string& entry) {
+    constexpr const char* kBlank = " \t\r\n";
+    const size_t first = entry.find_first_not_of(kBlank);
+    if (first == std::string::npos) {
+        return {};
+    }
+    const size_t line_break = entry.find_last_of("\r\n", first);
+    const size_t begin = line_break == std::string::npos ? 0 : line_break + 1;
+    const size_t end = entry.find_first_of("\r\n", entry.find_last_not_of(kBlank));
+    return entry.substr(begin, end == std::string::npos ? end : end - begin);
+}
+
+void record_session_entry(const std::string& entry, const std::string& directory) {
+    const std::string text = without_outer_blank_lines(entry);
+    if (text.empty()) {
+        return;
+    }
+    auto& added = session_history().session_added;
+    // The editor reports its duplicate rule only as the previous value of the option.
+    const bool keep_duplicates = ic_enable_history_duplicates(true);
+    (void)ic_enable_history_duplicates(keep_duplicates);
+    if (!keep_duplicates) {
+        // The editor keeps equal commands from different directories.
+        added.erase(std::remove_if(added.begin(), added.end(),
+                                   [&](const auto& earlier) {
+                                       return earlier.text == text &&
+                                              earlier.directory == directory;
+                                   }),
+                    added.end());
+    }
+    added.push_back({text, directory});
+    const auto limit =
+        static_cast<size_t>(std::max(0L, completion_history::get_history_max_entries()));
+    if (added.size() > limit) {
+        added.erase(added.begin(), added.end() - static_cast<std::ptrdiff_t>(limit));
+    }
+}
+
+// Remove the session copy of ENTRIES[INDEX], which history -d deleted from the shared history.
+// If the session added the text more than once, count the equal entries from the newest one.
+void forget_session_entry(const std::vector<std::string>& entries, size_t index) {
+    auto& added = session_history().session_added;
+    const std::string& text = entries[index];
+    auto newer =
+        std::count(entries.begin() + static_cast<std::ptrdiff_t>(index) + 1, entries.end(), text);
+    for (auto entry = added.rbegin(); entry != added.rend(); ++entry) {
+        if (entry->text == text && newer-- == 0) {
+            added.erase(std::next(entry).base());
+            return;
+        }
+    }
+}
+
 // Read the operand of history -d in Bash mode: N, -N, or a range of them. An operand below zero
 // counts from the end of the list. The results are indexes from zero.
 std::optional<std::pair<size_t, size_t>> parse_delete_range(const std::string& text, size_t count) {
@@ -221,10 +282,23 @@ std::optional<std::pair<size_t, size_t>> parse_delete_range(const std::string& t
 
 }  // namespace
 
-void history_command_record_entry(const std::string& entry) {
+void history_command_record_entry(const std::string& entry, const std::string& directory) {
+    record_session_entry(entry, directory);
     if (!config::active_profile().history) {
         session_history().native_added.push_back(entry);
     }
+}
+
+std::vector<std::string> history_command_session_entries() {
+    if (!config::history_enabled || completion_history::get_history_max_entries() == 0) {
+        return {};
+    }
+    std::vector<std::string> entries;
+    entries.reserve(session_history().session_added.size());
+    for (const auto& entry : session_history().session_added) {
+        entries.push_back(entry.text);
+    }
+    return entries;
 }
 
 std::vector<std::string> history_command_get_entries() {
@@ -277,6 +351,7 @@ int history_command(const std::vector<std::string>& args) {
                     } else {
                         ic_history_clear();
                     }
+                    session_history().session_added.clear();
                     return 0;
                 }
                 if (opt == "-p") {
@@ -336,8 +411,9 @@ int history_command(const std::vector<std::string>& args) {
                     if (config::history_enabled && !cjsh_filesystem::g_user_home_path().empty()) {
                         cjsh_filesystem::initialize_history_storage();
                         const auto& path = cjsh_filesystem::g_cjsh_history_path();
-                        const size_t count =
-                            history_file_utils::read_history_entries(path.string()).size();
+                        const auto entries =
+                            history_file_utils::read_history_entries(path.string());
+                        const size_t count = entries.size();
                         std::optional<std::pair<size_t, size_t>> range;
                         if (config::dialect_policy().builtin.numbered_history) {
                             range = parse_delete_range(args[2], count);
@@ -361,6 +437,9 @@ int history_command(const std::vector<std::string>& args) {
                                          "unable to remove the entry from " + path.string(),
                                          {}});
                             return 1;
+                        }
+                        for (size_t i = range->first; i <= range->second; ++i) {
+                            forget_session_entry(entries, i);
                         }
                     }
                     return 0;
