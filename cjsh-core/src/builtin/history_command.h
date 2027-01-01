@@ -36,5 +36,8 @@ int history_command(const std::vector<std::string>& args);
 std::vector<std::string> history_command_get_entries();
 // Record an entry that the interactive loop adds to the editor history.
 void history_command_record_entry(const std::string& entry);
+// Return the entries that this session added. They follow the limit and the duplicate rule of
+// the editor history, but commands of other sessions do not change them.
+std::vector<std::string> history_command_session_entries();
 
 #endif  // CJSH_CORE_SRC_BUILTIN_HISTORY_COMMAND_H

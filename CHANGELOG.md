@@ -90,6 +90,7 @@ date where available and the tag date otherwise, in the tag's local time zone.
 - Accept an agent response that wraps the suggestion list in a `commands` field.
 - Keep empty arguments in the agent executor command and in `BROWSER`.
 - Keep an escaped space at the end of a suggested command.
+- Use only commands of the current session for `!!`, `!$`, `!-N`, and `^old^new`. Previously, a command from another terminal could replace the previous command.
 - `cjshopt agent-mode set` reports an option without a value. It no longer ignores the option.
 - Count whole characters for `read -n` and `read -N` in native and Bash modes when the locale supports them.
 - Keep the elements of an associative array when `read -a` or `compgen -V` rejects it.
