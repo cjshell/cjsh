@@ -149,7 +149,6 @@ typedef struct editor_s {
     bool modified;               // has a modification happened? (used for history navigation
                                  // for example)
     bool disable_undo;           // temporarily disable auto undo (for history search)
-    bool defer_buffer_refresh;   // a callback edits the buffer before the next redraw
     bool refresh_suppressed;     // batch screen updates during high-volume input
     bool refresh_pending;        // remember to refresh when suppression lifts
     ssize_t paste_known_prefix;  // during a paste, input bytes unchanged since the last undo state

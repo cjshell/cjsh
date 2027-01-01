@@ -940,7 +940,7 @@ static bool test_editline_buffer_api_without_editor(void) {
     }
 
     env->current_editor = NULL;
-    EXPECT_FALSE(ic_enable_buffer_refresh(false), "buffer refresh needs an active editor");
+    EXPECT_FALSE(ic_set_readline_widget_mode(true), "widget mode needs an active editor");
     EXPECT_FALSE(ic_set_buffer("demo"), "setting buffer without editor should fail");
     EXPECT_TRUE(ic_get_buffer() == NULL, "get buffer should return NULL without editor");
 

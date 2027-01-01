@@ -110,6 +110,7 @@ struct tty_s {
     struct pollfd* watch;
     nfds_t watch_count;
     struct pollfd ready;
+    bool widget_mode;
 };
 
 static bool tty_setup_wakeup_channel(tty_t* tty) {
@@ -1262,22 +1263,38 @@ static void tty_block_mode_signals(sigset_t* previous) {
     (void)pthread_sigmask(SIG_BLOCK, &blocked, previous);
 }
 
-ic_private bool tty_start_raw(tty_t* tty) {
-    if (tty == NULL) {
-        return false;
-    }
-    if (tty->raw_enabled) {
-        return true;
+static bool tty_apply_raw(tty_t* tty, bool widget) {
+    struct termios modes = tty->raw_ios;
+    if (widget) {
+        // The terminal must still signal foreground commands that the widget runs.
+        modes.c_lflag |= tty->orig_ios.c_lflag & ISIG;
+        modes.c_cc[VINTR] = tty->orig_ios.c_cc[VINTR];
+        modes.c_cc[VQUIT] = tty->orig_ios.c_cc[VQUIT];
+        modes.c_cc[VSUSP] = tty->orig_ios.c_cc[VSUSP];
     }
     sigset_t previous;
     tty_block_mode_signals(&previous);
-    const bool changed = tcsetattr(tty->fd_in, TCSANOW, &tty->raw_ios) == 0;
+    const bool changed = tcsetattr(tty->fd_in, TCSANOW, &modes) == 0;
     if (changed) {
+        tty->widget_mode = widget;
         tty->raw_enabled = true;
         tty->typeahead_crlf_swapped = false;
     }
     (void)pthread_sigmask(SIG_SETMASK, &previous, NULL);
     return changed;
+}
+
+ic_private bool tty_start_raw(tty_t* tty) {
+    return tty != NULL && (tty->raw_enabled || tty_apply_raw(tty, tty->widget_mode));
+}
+
+ic_private bool tty_in_widget_mode(const tty_t* tty) {
+    return tty != NULL && tty->widget_mode;
+}
+
+ic_private bool tty_set_widget_mode(tty_t* tty, bool enable) {
+    return tty != NULL && tty->raw_enabled && tty->widget_mode != enable &&
+           tty_apply_raw(tty, enable);
 }
 
 ic_private void tty_end_raw(tty_t* tty) {

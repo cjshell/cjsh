@@ -367,6 +367,22 @@ show:inspect:update:abc-new:7
 """
 
 
+# cjsh restores the prompt and editor modes even if a callback changes the terminal.
+# Zsh 5.9 leaves the new modes in effect.
+RESTORE_INPUT = SHOW + r"""integer step=0
+precmd() { (( ++step )); (( step > 1 )) && print -r -- "READY-$step"; }
+reset_input() {
+ zle -F "$1"
+ exec 7<&-
+ stty sane </dev/tty || return 1
+ print -r -- READY-1
+}
+bindkey '^R' show
+exec 7<<<ready
+zle -F 7 reset_input
+"""
+
+
 READY_PAIR = r"""bindkey -e
 PS1='WATCH> '
 finish() {
@@ -453,7 +469,7 @@ bindkey '^B' arm
 WIDGET_CASES = (
     (START + SHOW + r"""pause_input() {
  print -r -- WAITING
- read -r <gate
+ /bin/sh -c 'read line <gate'
 }
 zle -N pause_input
 bindkey '^B' pause_input '^R' show
@@ -1555,7 +1571,8 @@ show:abcX:4:replay:main
 
 def exercise(binary, home, config, keys_to_send, expected, locale='C', reference=False):
     recursive = config.startswith(RECURSIVE_INPUT)
-    if any(isinstance(keys, DuringCallback) for keys in keys_to_send):
+    gated = any(isinstance(keys, DuringCallback) for keys in keys_to_send)
+    if gated:
         os.mkfifo(home / "gate")
     (home / "config").write_text(config)
     env = {"PATH": "/usr/bin:/bin", "HOME": str(home), "LC_ALL": locale, "PS1": "INIT> "}
@@ -1563,7 +1580,7 @@ def exercise(binary, home, config, keys_to_send, expected, locale='C', reference
         env["LOCPATH"] = os.environ["LOCPATH"]
     with patch.dict(os.environ, env, clear=True):
         session = Session(binary, str(home), cwd=str(home), shell_args=("--dialect=zsh",),
-                          controlling_terminal=recursive,
+                          controlling_terminal=recursive or gated or config == RESTORE_INPUT,
                           prompt_vars=True, reference_args=("-f", "-i") if reference else None)
     log = home / "log"
 
@@ -1597,6 +1614,8 @@ def exercise(binary, home, config, keys_to_send, expected, locale='C', reference
                     gate.write(b"\n")
                 if flags & (termios.ECHO | termios.ICANON):
                     raise AssertionError("The callback enabled echo or canonical input.")
+                if not flags & termios.ISIG:
+                    raise AssertionError("The callback disabled terminal signals.")
             else:
                 session.write(keys)
             if keys == b"b\x1b":
@@ -1627,6 +1646,9 @@ def exercise(binary, home, config, keys_to_send, expected, locale='C', reference
 
 def main(binary):
     checks = 0
+    with tempfile.TemporaryDirectory(prefix="cjsh-widgets-") as tmp:
+        checks += exercise(binary, Path(tmp).resolve(), RESTORE_INPUT, (b"j\x12",),
+                           "show:j:1:self-insert:main\n")
     for case in WIDGET_CASES:
         if reference := os.environ.get("CJSH_ZSH_REFERENCE"):
             with tempfile.TemporaryDirectory(prefix="cjsh-widgets-ref-") as tmp:

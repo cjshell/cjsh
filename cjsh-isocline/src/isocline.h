@@ -243,6 +243,11 @@ bool ic_suspend_readline_terminal(void);
 /// @returns true when a suspended editor was resumed, false otherwise.
 bool ic_resume_readline_terminal(void);
 
+/// Enable widget mode to defer buffer redraws and preserve typed input and terminal signals.
+/// Disable it to restore editor modes and redraw the prompt.
+/// Return true if the mode changed.
+bool ic_set_readline_widget_mode(bool enable);
+
 /// Leave input capture modes before executing commands, preserving queued input.
 void ic_prepare_terminal_for_command(void);
 
@@ -463,11 +468,6 @@ ic_vi_mode_t ic_get_vi_mode(void);
 
 /// Change the active Vi keymap without moving the cursor.
 bool ic_set_vi_mode(ic_vi_mode_t mode);
-
-/// Control automatic redraws after ic_set_buffer() and ic_set_cursor_pos().
-/// Enable redraws again to display the changes. Explicit redraws still work.
-/// Return the previous setting or false if no editor is active.
-bool ic_enable_buffer_refresh(bool enable);
 
 /// Set the current input buffer to the specified string.
 /// This function can only be called while a readline operation is active.

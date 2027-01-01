@@ -500,12 +500,16 @@ bool ZshEditor::handle_descriptor(Shell& owner) {
 
     const pipeline_status_utils::ScopedStatus saved_status;
     arguments.insert(arguments.begin(), it->name);
+    const bool restore = ic_set_readline_widget_mode(true);
     try {
         (void)owner.get_interpreter()->invoke_function(arguments);
         std::cout.flush();
         std::cerr.flush();
     } catch (const std::exception& error) {
         print_error({ErrorType::INVALID_ARGUMENT, "zle", error.what(), {}});
+    }
+    if (restore) {
+        (void)ic_set_readline_widget_mode(false);
     }
     refresh();
     return true;
@@ -703,8 +707,7 @@ int ZshEditor::invoke(const std::string& name, Shell& owner,
                 nested ? previous->keys : last_keys, count};
     active = &frame;
     ++depth;
-    // Defer intermediate redraws while the editor keeps its input modes.
-    const bool redraw = !previous && !widget.builtin && ic_enable_buffer_refresh(false);
+    const bool restore = !previous && !widget.builtin && ic_set_readline_widget_mode(true);
     int result = 1;
     try {
         if (widget.builtin) {
@@ -737,8 +740,8 @@ int ZshEditor::invoke(const std::string& name, Shell& owner,
     if (!no_last && widget.function != "reset-prompt") {
         last_widget = name;
     }
-    if (redraw) {
-        (void)ic_enable_buffer_refresh(true);
+    if (restore) {
+        (void)ic_set_readline_widget_mode(false);
     }
     if (!previous) {
         refresh();
