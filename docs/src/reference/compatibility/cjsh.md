@@ -360,7 +360,7 @@ Without operands, `wait` in a subshell ignores the jobs of the parent shell and 
 In native, POSIX, and Bash modes, `(wait "$pid")` returns 127 for a job of the parent.
 The same rule applies to a job ID.
 The parent keeps the exit status, even if the child finished before the subshell started.
-In native and Bash modes, each `wait "$pid"` for the same process returns its saved status. The shell saves the 256 most recent statuses.
+In native and Bash modes, each `wait "$pid"` for the same process returns its saved status. The shell saves at most 256 statuses. It first discards the oldest status that a `wait` reported.
 `wait -n` reports each process one time.
 `wait` without operands discards the saved statuses. It keeps the status of `$!` if that job ended before this `wait` and no earlier `wait` reported it.
 `fg` and `bg` in a subshell fail for a job of the parent shell.

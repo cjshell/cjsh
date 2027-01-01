@@ -1201,7 +1201,7 @@ void JobManager::notify_job_finished(const std::shared_ptr<JobControlJob>& job) 
 }
 
 // apply a waitpid report, not a signal-handler callback. retain a bounded cache of
-// terminal statuses even for pids no longer visible, for later wait calls to consume.
+// terminal statuses even for pids no longer visible, for later wait calls to read.
 void JobManager::handle_child_status(pid_t pid, int status, Exec* executor) {
     if (is_disowned(pid)) {
         if (WIFEXITED(status) || WIFSIGNALED(status)) {
@@ -1343,7 +1343,7 @@ void JobManager::clear_all_jobs() {
     last_background_pid = -1;
 }
 
-// explicit wait consumes a retained result once, unlike the non-consuming query.
+// remove a saved status. wait uses read_pid_status, which can keep the status.
 // these entries can outlive the notification and removal of the visible job.
 std::optional<int> JobManager::consume_completed_pid_status(pid_t pid) {
     if (config::uses_job_slots() && shell) {
@@ -1380,7 +1380,13 @@ void JobManager::save_pid_status(pid_t pid, int status, bool waited) {
     }
     constexpr size_t max_saved_statuses = 256;
     if (completed_pid_statuses.size() >= max_saved_statuses) {
-        (void)completed_pid_statuses.erase(completed_pid_statuses.begin());
+        // Keep a status that no wait reported longer than the others.
+        const auto reported =
+            std::find_if(completed_pid_statuses.begin(), completed_pid_statuses.end(),
+                         [](const PidStatus& entry) { return entry.waited; });
+        (void)completed_pid_statuses.erase(reported != completed_pid_statuses.end()
+                                               ? reported
+                                               : completed_pid_statuses.begin());
     }
     completed_pid_statuses.push_back({pid, status, waited});
 }

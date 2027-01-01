@@ -1418,6 +1418,9 @@ check_saved_status "the number of saved statuses has a limit" \
     '(exit 7) & first=$!; wait "$first"; (exit 8) & second=$!; wait "$second"
      i=0; while [ "$i" -lt 255 ]; do (exit 9) & wait "$!"; i=$((i + 1)); done
      pid=$first; again; pid=$second; again; pid=$!; again' "127 8 9" "127 127 127"
+check_saved_status "reported statuses do not replace an unreported one" \
+    '(exit 7) & pid=$!; ended "$pid"; jobs >/dev/null
+     i=0; while [ "$i" -lt 260 ]; do (exit 9) & wait "$!"; i=$((i + 1)); done; again' "7" "7"
 
 wait_status=$("$CJSH_PATH" --no-config -c 'false & wait %+; echo "$? [$PIPESTATUS]"
 (exit 3) & wait $!; echo "$? [$PIPESTATUS]"')
