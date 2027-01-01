@@ -284,6 +284,13 @@ class TemporaryEnvAssignmentScope {
     // value of its prefix. The locals that eval and source declare behind a prefix of the same name
     // end with the command.
     void runs_builtin(const std::vector<std::string>& command);
+    // End the prefix of the active declaration builtin or of set, or only its variable NAME. The
+    // variable from before the prefix is visible again.
+    static void end_own(const std::string& name = {});
+    // True if that prefix hides a global variable NAME that has a value.
+    static bool own_hides(const std::string& name);
+    // True if that prefix hides an array NAME of the current function.
+    static bool own_hides_local_array(const std::string& name);
     // The prefix belongs to a function call, so a local of the function can take its place.
     void calls_function() {
         calls_function_ = true;
@@ -347,6 +354,8 @@ class TemporaryEnvAssignmentScope {
         bool owns_attributes = false;
         // The function already had a name reference of this name, which the prefix does not hide.
         bool has_reference = false;
+        // The prefix gave a plain value to a computed variable such as RANDOM.
+        bool hides_dynamic = false;
         // The attributes that the declaration builtin gave to the prefix variable.
         std::uint16_t kept_attributes = 0;
         // The global variable after declare -g changed it behind this prefix.
@@ -425,6 +434,8 @@ class TemporaryEnvAssignmentScope {
     bool restores_exports_ = false;
     bool keeps_results_ = false;
     bool declares_ = false;
+    // The prefix belongs directly to a declaration builtin or to set.
+    bool can_end_early_ = false;
     bool calls_function_ = false;
     std::vector<Backup> backups_;
     std::vector<VariableManager::TiedPrefix> tied_backups_;

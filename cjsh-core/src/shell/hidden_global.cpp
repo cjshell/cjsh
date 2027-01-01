@@ -118,6 +118,14 @@ void TemporaryEnvAssignmentScope::HiddenGlobal::exchange() {
     auto& binding = *backup_->global;
     shown_ = !shown_;
     shown_global_ = backup_;
+    if (backup_->hides_dynamic) {
+        // The global is the computed variable, so a value sets its clock or its generator.
+        if (shown_) {
+            variables.show_dynamic_parameter(name);
+        } else {
+            (void)variables.hide_dynamic_parameter(name);
+        }
+    }
     if (shown_) {
         saved_exports_ = variables.take_saved_exports(name, scope_->depth_, scope_->saved_exports_);
         variables.restore_saved_exports(name, std::move(backup_->outer_exports));

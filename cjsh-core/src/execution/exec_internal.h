@@ -65,6 +65,12 @@ inline void close_output_pty(const std::optional<PtyPair>& output_pty) {
     }
 }
 
+// The redirections of the command stay in effect for the EXIT trap of the child, as in Bash.
+// A copy of the replaced descriptors would keep a pipe of the parent open while the child runs.
+[[noreturn]] void finish_shell_child(int status);
+// Call this in a handler. Print the message of an error that the child did not report.
+[[noreturn]] void finish_failed_child();
+
 struct PipelineDescriptors {
     std::vector<std::array<int, 2>>& pipes;
     const std::array<int, 2>& launch_barrier;

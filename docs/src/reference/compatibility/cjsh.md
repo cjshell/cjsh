@@ -440,7 +440,10 @@ The prefix variable does not have the attributes of the variable that it hides, 
 In native and `bash` modes, a local can hide a readonly local of a caller, but not a readonly global. `local -I` also inherits the readonly attribute.
 `export` and `readonly` keep the value of their own prefix. In `NAME=value command eval "export NAME"`, the variable ends with `eval`. A local that `eval` declares behind such a prefix also ends.
 `declare -x` or `declare -r` outside a function keeps the variable after `eval`, as in Bash 5.3.
-If an array is local, `NAME=value declare NAME` does not change it. Bash replaces the array with the prefix value.
+`A=value declare -a A=(...)` and `A=value declare 'A[1]=x'` change the variable behind the prefix. A listing such as `A=value declare -x` does not show the prefix variable.
+A prefix gives a computed variable such as `SECONDS` or `EPOCHSECONDS` a plain value for the command.
+In native mode, a prefix that stays after the command, such as `V=2+3 export V`, uses the attributes of `V`.
+If an array is local, `NAME=value declare NAME` does not change it, and `NAME=value declare NAME=new` changes its first element. Bash replaces the array with the value.
 If `printf -v`, `let`, `getopts` or `wait -p` writes to a variable of its own prefix, the old variable also gets the result.
 An element such as `declare -g 'NAME[1]=value'` follows the same rule. Bash 5.2 changes the visible variable instead.
 A bare `local NAME` hides the global from the function, but child processes still

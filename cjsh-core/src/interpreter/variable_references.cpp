@@ -236,17 +236,44 @@ void VariableManager::swap_dialect_binding(const std::string& name, DialectBindi
     }
 }
 
-bool VariableManager::set_nameref(const std::string& name, const std::string& target,
-                                  bool force_global) {
-    if (!is_valid_identifier(name) || name == target || !writable(name)) {
-        return false;
-    }
+namespace {
+std::string normalize_nameref_target(const std::string& target) {
     std::string normalized_target = trim_whitespace(target);
     if (normalized_target.size() >= 2 &&
         ((normalized_target.front() == '\'' && normalized_target.back() == '\'') ||
          (normalized_target.front() == '"' && normalized_target.back() == '"'))) {
         normalized_target = normalized_target.substr(1, normalized_target.size() - 2);
     }
+    return normalized_target;
+}
+}  // namespace
+
+bool VariableManager::accepts_first_target(const std::string& name, const std::string& value,
+                                           bool global, bool evaluates) {
+    const bool is_global = global || local_nameref_stack.empty();
+    auto& references = is_global ? global_nameref_variables : local_nameref_stack.back();
+    const auto reference = references.find(name);
+    if (reference == references.end() || !reference->second.empty()) {
+        return true;
+    }
+    const std::string target = normalize_nameref_target(value);
+    ParsedArrayReference parsed;
+    if (!evaluates &&
+        (target.empty() || (name != value && parse_array_reference(target, parsed)))) {
+        return true;
+    }
+    if (is_global && writable(name)) {
+        (void)unset_global_binding(name);
+    }
+    return false;
+}
+
+bool VariableManager::set_nameref(const std::string& name, const std::string& target,
+                                  bool force_global) {
+    if (!is_valid_identifier(name) || name == target || !writable(name)) {
+        return false;
+    }
+    const std::string normalized_target = normalize_nameref_target(target);
     ParsedArrayReference parsed;
     if (!normalized_target.empty() && !parse_array_reference(normalized_target, parsed)) {
         return false;

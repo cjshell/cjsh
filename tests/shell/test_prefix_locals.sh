@@ -325,6 +325,260 @@ check 'export with the builtin command and eval' 'A=0; A=5 builtin eval "export 
 check 'export with the builtin command' 'A=0; A=5 builtin command export A; declare -p A' \
     'declare -x A="5"'
 
+# A failed first assignment in a declaration does not leave a name reference with attributes.
+check 'declare -gi with a reference without a target' 'declare -n V; declare -gi V=2+3; echo $?; declare -p V' \
+    '1'
+check 'declare -i with a reference without a target' 'declare -n V; declare -i V=W; echo $?; V=4+4; declare -p V' \
+    '1
+declare -- V="4+4"'
+check 'declare -x with a reference without a target' 'declare -n V; declare -x V=2+3; echo $?; V=5; declare -p V' \
+    '1
+declare -- V="5"'
+check 'declare with a valid first target' 'declare -n V; declare V=W; echo $?; W=3; echo $V; declare -p V' \
+    '0
+3
+declare -n V="W"'
+check 'declare with a valid target and a local reference' 'f() { local -n V; local V=W; W=3; echo $V; }; f; echo $W' \
+    '3
+3'
+check 'local -i with a local reference without a target' 'f() { local -n V; local -i V=2+3; echo $?; declare -p V; }; f; echo "[${V-unset}]"' \
+    '1
+declare -n V
+[unset]'
+check 'declare continues with the next operand' 'declare -n V; declare -i V=2+3 U=4; echo $?; declare -p U' \
+    '1
+declare -i U="4"'
+check 'readonly with a reference without a target' 'declare -n V; readonly V=2+3; echo $?; declare -p V' \
+    '1
+declare -n V'
+
+# declare -a changes the variable behind its own prefix.
+check 'declare -a with a value' 'A=1; A=x declare -a A=1+1; declare -p A' \
+    'declare -a A=([0]="1+1")'
+check 'command declare -a with a value' 'A=1; A=x command declare -a A=3; declare -p A' \
+    'declare -a A=([0]="3")'
+check 'declare with an element' 'A=1; A=x declare '\''A[2]=3'\''; declare -p A' \
+    'declare -a A=([0]="1" [2]="3")'
+check 'declare -a with an element' 'A=1; A=x declare -a '\''A[2]=3'\''; declare -p A' \
+    'declare -a A=([0]="1" [2]="3")'
+check 'declare -a with +=' 'A=1; A=x declare -a A+=3; declare -p A' \
+    'declare -a A=([0]="13")'
+check 'declare -a of an exported variable' 'export A=1; A=x declare -a A=3; declare -p A; echo "$(printenv A)"' \
+    'declare -ax A=([0]="3")'
+check 'declare -a of an old array' 'A=(1 2); A=x declare -a A=3; declare -p A' \
+    'declare -a A=([0]="3" [1]="2")'
+check 'declare -a without a value' 'A=1; A=x declare -a A; declare -p A' \
+    'declare -- A="1"'
+check 'declare -A with a value' 'A=1; A=x declare -A A=3; declare -p A' \
+    'declare -- A="1"'
+check 'declare -a without an old variable' 'A=x declare -a A=3; echo "[${A-unset}]"' \
+    '[unset]'
+check 'declare -a in a function with its own prefix' 'f() { A=x declare -a A=3; declare -p A; }; A=1; f; declare -p A' \
+    'declare -ax A=([0]="3")
+declare -- A="1"'
+check 'another prefix of the same command stays' 'A=1 B=2; A=x B=y declare -a A=3; declare -p A B' \
+    'declare -a A=([0]="3")
+declare -- B="2"'
+
+# A failed assignment does not stop the export of a readonly variable.
+check 'export of a readonly variable' 'declare -r A=1; export A=2; echo $?; declare -p A; printenv A' \
+    '1
+declare -rx A="1"
+1'
+check 'export += of a readonly variable' 'declare -r A=1; export A+=2; echo $?; declare -p A' \
+    '1
+declare -rx A="1"'
+check 'export of a readonly variable and another one' 'declare -r A=1; export A=2 B=3; echo $?; printenv A; printenv B' \
+    '1
+1
+3'
+check 'export -n of a readonly variable' 'declare -rx A=1; export -n A=2; echo $?; declare -p A' \
+    '1
+declare -r A="1"'
+check 'export of a readonly local' 'f() { local -r A=1; export A=2; printenv A; }; f; echo "$(printenv A)"' \
+    '1'
+check 'export of a readonly array' 'declare -ar A=(1); export A=2; echo $?; declare -p A' \
+    '1
+declare -arx A=([0]="1")'
+check 'export of a readonly variable without a value' 'declare -r A; export A=2; echo $?; declare -p A' \
+    '1
+declare -rx A'
+check 'declare -x of a readonly variable' 'declare -r A=1; declare -x A=2; echo $?; declare -p A' \
+    '1
+declare -r A="1"'
+check 'export through a reference to a readonly variable' 'declare -n V=A; declare -r A=1; export V=2; echo $?; declare -p A' \
+    '1
+declare -rx A="1"'
+
+# A prefix gives a computed variable a plain value for the command.
+check 'RANDOM in eval' 'RANDOM=5 eval '\''echo $RANDOM $RANDOM $((RANDOM+1)) "${RANDOM:0:1}"'\''' \
+    '5 5 6 5'
+check 'RANDOM in a function' 'g() { echo $RANDOM; }; f() { g; echo $RANDOM; RANDOM=7; echo $RANDOM; }; RANDOM=5 f' \
+    '5
+5
+7'
+check 'SECONDS in a function' 'f() { echo $SECONDS; SECONDS=90; echo $SECONDS; }; SECONDS=abc f; [ $SECONDS -lt 50 ]; echo $?' \
+    'abc
+90
+0'
+check 'SECONDS in eval' 'SECONDS=50 eval '\''echo $SECONDS'\''' \
+    '50'
+check 'LINENO and BASHPID in a function' 'f() { echo $LINENO $BASHPID; }; LINENO=77 BASHPID=5 f; [ $BASHPID = 5 ]; echo $? $LINENO' \
+    '77 5
+1 1'
+check 'the clocks in a function' 'f() { echo $EPOCHSECONDS $EPOCHREALTIME $SRANDOM; }; EPOCHSECONDS=5 EPOCHREALTIME=6 SRANDOM=7 f; [ $EPOCHSECONDS = 5 ]; echo $?' \
+    '5 6 7
+1'
+check 'the state of the shell in a function' 'f() { echo $BASH_SUBSHELL $HISTCMD $BASH_COMMAND "$DIRSTACK"; }; BASH_SUBSHELL=5 HISTCMD=3 BASH_COMMAND=c DIRSTACK=d f; echo $BASH_SUBSHELL' \
+    '5 3 c d
+0'
+check 'unset shows the computed variable again' 'f() { unset EPOCHSECONDS; [ "$EPOCHSECONDS" -gt 5 ]; echo $?; }; EPOCHSECONDS=5 f' \
+    '0'
+check 'a local of a computed variable with a prefix' 'f() { local SECONDS; echo "[$SECONDS]"; }; SECONDS=70 f; [ $SECONDS -lt 50 ]; echo $?' \
+    '[70]
+0'
+check 'two levels of prefixes' 'f() { SECONDS=60 g; echo $SECONDS; }; g() { echo $SECONDS; }; SECONDS=70 f; [ $SECONDS -lt 50 ]; echo $?' \
+    '60
+70
+0'
+check 'set lists the plain value' 'f() { set | grep "^SECONDS="; }; SECONDS=70 f' \
+    'SECONDS=70'
+
+# A listing does not show the prefix of its own command.
+check_bash 'export -p with a prefix' 'export A=1; A=5 export -p | grep " A="' \
+    'declare -x A="1"'
+check_bash 'export -p with a new name' 'A=5 export -p | grep -c " A="' \
+    '0'
+check_bash 'command export -p with a prefix' 'A=5 command export -p | grep -c " A="' \
+    '0'
+check_bash 'export without operands' 'A=5 export | grep -c " A="' \
+    '0'
+check 'declare -x with a prefix' 'export A=1; A=5 declare -x | grep " A="' \
+    'declare -x A="1"'
+check 'declare -xp with a prefix' 'A=5 declare -xp | grep -c " A="' \
+    '0'
+check 'declare with a prefix' 'A=5 declare | grep -c "^A="' \
+    '0'
+check_bash 'set with a prefix' 'A=1; A=5 set | grep "^A="' \
+    'A=1'
+check 'readonly -p with a prefix' 'readonly B=1; A=5 readonly -p | grep -c " A="' \
+    '0'
+check 'declare -p NAME with a prefix' 'A=5 declare -p A' \
+    'declare -x A="5"'
+check_bash 'export -p in eval' 'A=5 eval "export -p" | grep " A="' \
+    'declare -x A="5"'
+check_bash 'export -p in a function' 'f() { export -p | grep " A="; }; A=5 f' \
+    'declare -x A="5"'
+check_bash 'the variable after a listing' 'A=1; A=5 declare -x >/dev/null; declare -p A; A=5 set >/dev/null; echo $A' \
+    'declare -- A="1"
+1'
+
+# A persistent prefix uses the attributes of the variable.
+check 'an integer with a prefix of export' 'declare -i V=1; V=2+3 export V; declare -p V; printenv V' \
+    'declare -ix V="5"
+5'
+check 'an integer with a prefix of readonly' 'declare -i V=1; V=2+3 readonly V; echo $V' \
+    '5'
+check 'an integer with a prefix and a redirection' 'declare -i V=1; V=2+3 export V >/dev/null; echo $V' \
+    '5'
+check 'an integer local with a prefix of export' 'f() { local -i V=1; V=2+3 export V; declare -p V; }; f' \
+    'declare -ix V="5"'
+check 'an uppercase variable with a prefix of export' 'declare -u V=a; V=bc export V; declare -p V' \
+    'declare -xu V="BC"'
+check 'a bad integer with a prefix of export' 'declare -i V=1; V=1/0 export V; echo next' \
+    ''
+
+# Bash loses the written value in these cases. cjsh keeps it on purpose.
+check 'export keeps the value of a reference with its own prefix' 'declare -n V=W; W=1; V=2 command export V=3; declare -p W' \
+    'declare -x W="3"'
+check 'declare -g changes the array behind a prefix' 'A=(5 6); f() { declare -g A=7; echo $A; }; A=5 f; declare -p A' \
+    '5
+declare -a A=([0]="7" [1]="6")'
+check 'declare -ax keeps its value behind its own prefix' 'A=1; A=x declare -ax A=3; declare -p A' \
+    'declare -ax A=([0]="3")'
+check 'a value for a local array keeps the other elements' 'f() { local -a A=(7 8); A=1 local A=3; declare -p A; }; f' \
+    'declare -a A=([0]="3" [1]="8")'
+check 'a readonly value for a local array' 'f() { local -a A=(7 8); A=1 local -r A=3; declare -p A; }; f' \
+    'declare -ar A=([0]="3" [1]="8")'
+check 'a value for a local associative array' 'f() { local -A A=([k]=v); A=1 local A=3; echo "${A[k]}${A[0]}"; }; f' \
+    'v3'
+check 'a value over the array of a caller' 'g() { local -a A=(7 8); f; declare -p A; }; f() { A=1 local A=3; echo "$A"; }; g' \
+    '3
+declare -a A=([0]="7" [1]="8")'
+check 'declare of an element keeps an associative array' 'declare -A A=([k]=v); A=x declare "A[j]=3"; echo "${A[k]}${A[j]}"' \
+    'v3'
+
+# declare -g sets the clock or the generator, not a plain global.
+check 'declare -g of a clock behind a prefix of a function' 'f() { declare -g SECONDS=90; echo $SECONDS; }; SECONDS=70 f; echo $((SECONDS>=90))' \
+    '70
+1'
+check 'a value with += for a local array' 'f() { local -a A=(7 8); A=1 local A+=3; declare -p A; }; f' \
+    'declare -a A=([0]="73" [1]="8")'
+check 'an array value through a reference with its own prefix' 'declare -n V=W; W=1; V=x declare -a V=3; declare -p W' \
+    'declare -a W=([0]="3")'
+check 'declare -g of a clock with its own prefix' 'f() { SECONDS=70 declare -g SECONDS=90; echo $((SECONDS>=90)); }; f; echo $((SECONDS>=90))' \
+    '1
+1'
+check 'declare -g of a clock in eval' 'SECONDS=70 command eval '\''declare -g SECONDS=90; echo $SECONDS'\''; echo $((SECONDS>=90))' \
+    '70
+1'
+check 'declare -g of a clock with a local' 'f() { local SECONDS=3; declare -g SECONDS=90; echo $((SECONDS>=3)); }; SECONDS=70 f; echo $((SECONDS>=90))' \
+    '1
+1'
+check 'declare -g of a clock with two prefixes' 'g() { declare -g SECONDS=90; echo $SECONDS; }; f() { SECONDS=60 g; echo $SECONDS; }; SECONDS=70 f; echo $((SECONDS>=90))' \
+    '60
+70
+1'
+check 'declare -g keeps a clock that the function does not change' 'f() { declare -g SECONDS; echo $SECONDS; }; SECONDS=50; SECONDS=70 f; echo $((SECONDS>=50 && SECONDS<70))' \
+    '70
+1'
+check 'declare -gi of a clock' 'f() { declare -gi SECONDS=80+10; echo $SECONDS; }; SECONDS=70 f; echo $((SECONDS>=90))' \
+    '70
+1'
+check 'export of a clock with its own prefix' 'SECONDS=70 export SECONDS=90; echo $((SECONDS>=90))' \
+    '1'
+check 'declare -g of the generator behind a prefix' 'f() { declare -g RANDOM=42; }; RANDOM=7 f; a=$RANDOM; RANDOM=42; [ $a = $RANDOM ]; echo $?' \
+    '0'
+check 'declare += gives a reference its first target' 'declare -n V; declare V+=W; echo $?; declare -p V' \
+    '0
+declare -n V="W"'
+check 'declare += with an invalid first target' 'declare -n V; declare V+=1x; echo $?; declare -p V' \
+    '1'
+check 'declare -i += with a reference without a target' 'declare -n V; declare -i V+=W; echo $?; declare -p V' \
+    '1'
+check 'declare += without a value for a reference' 'declare -n V; declare V+=; echo $?; declare -p V' \
+    '1'
+check 'local += gives a reference its first target' 'f() { local -n V; local V+=W; echo $?; declare -p V; }; f' \
+    '0
+declare -n V="W"'
+check 'export += gives a reference its first target' 'declare -n V; export V+=W; echo $?; declare -p V' \
+    '0
+declare -n V="W"'
+check 'an assignment with += gives a reference its first target' 'declare -n V; V+=W; echo $?; declare -p V' \
+    '0
+declare -n V="W"'
+
+# A child process prints the message of a failed declaration.
+for mode in cjsh bash zsh; do
+    for command in 'export V=1/0 | cat' 'V=1 declare -x V=1/0 | cat' 'V=1 readonly V=1/0 | cat' \
+        'export V=1/0 >/dev/null & wait $!'; do
+        OUT=$("$CJSH_PATH" --no-config --dialect "$mode" -c "declare -i V=1; $command; echo end" \
+            2>&1 </dev/null)
+        case "$(printf '%s' "$OUT" | tr 'A-Z\n' 'a-z ')" in
+            *"division by zero"*"division by zero"*) RESULT="two messages" ;;
+            *"division by zero"*end) RESULT=ok ;;
+            *) RESULT="no message" ;;
+        esac
+        if [ "$RESULT" = ok ]; then
+            echo "PASS: message of $command ($mode)"
+            TESTS_PASSED=$((TESTS_PASSED + 1))
+        else
+            echo "FAIL: message of $command ($mode, $RESULT, got '$OUT')"
+            TESTS_FAILED=$((TESTS_FAILED + 1))
+        fi
+    done
+done
+
 echo ""
 echo "Prefix Locals Tests Summary:"
 echo "Passed: $TESTS_PASSED"

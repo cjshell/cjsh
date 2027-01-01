@@ -49,10 +49,48 @@ void TemporaryEnvAssignmentScope::runs_builtin(const std::vector<std::string>& c
     keeps_results_ = restores_exports_ && name != command.end() &&
                      (*name == "printf" || *name == "let" || *name == "getopts" || *name == "wait");
     // As in Bash, a prefix of the builtin command also belongs to a declaration that eval runs.
-    declares_ =
-        name != command.end() &&
-        (*name == "export" || *name == "readonly" || *name == "declare" || *name == "typeset" ||
-         *name == "local" || std::find(command.begin(), name, "builtin") != name);
+    const bool declaration =
+        name != command.end() && (*name == "export" || *name == "readonly" || *name == "declare" ||
+                                  *name == "typeset" || *name == "local");
+    declares_ = declaration ||
+                (name != command.end() && std::find(command.begin(), name, "builtin") != name);
+    can_end_early_ =
+        restores_exports_ && (declaration || (name != command.end() && *name == "set"));
+}
+
+bool TemporaryEnvAssignmentScope::own_hides(const std::string& name) {
+    const Backup* backup =
+        active_ == nullptr || !active_->can_end_early_ ? nullptr : active_->find(name);
+    return backup != nullptr &&
+           (backup->shell_value ||
+            std::any_of(backup->hiding.begin(), backup->hiding.end(), [](const auto& binding) {
+                return binding.is_global() && (binding.indexed || binding.associative);
+            }));
+}
+
+bool TemporaryEnvAssignmentScope::own_hides_local_array(const std::string& name) {
+    const Backup* backup =
+        active_ == nullptr || !active_->can_end_early_ ? nullptr : active_->find(name);
+    return backup != nullptr &&
+           std::any_of(backup->hiding.begin(), backup->hiding.end(), [](const auto& binding) {
+               return binding.frame + 1 == active_->depth_ &&
+                      (binding.indexed || binding.associative);
+           });
+}
+
+void TemporaryEnvAssignmentScope::end_own(const std::string& name) {
+    if (active_ == nullptr || !active_->can_end_early_ || active_->depth_ != function_depth()) {
+        return;
+    }
+    auto& scope = *active_;
+    while (!scope.backups_.empty()) {
+        Backup* backup = name.empty() ? &scope.backups_.back() : scope.find(name);
+        if (backup == nullptr) {
+            return;
+        }
+        scope.restore(*backup);
+        scope.erase(backup);
+    }
 }
 
 TemporaryEnvAssignmentScope::Backup* TemporaryEnvAssignmentScope::find_result(
