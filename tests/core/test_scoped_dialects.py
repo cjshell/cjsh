@@ -566,6 +566,27 @@ def check_zsh_blocks(check):
               f"cjshopt dialect eval zsh {quote(recovery)}; {RESULT}; {flags}",
               "flags=1:0\nhandled=1\n" + normal + f"rc=0\n{session}\n" + outer, session)
 
+        # Zsh clears an error at the end of eval and of a sourced file.
+        divide = "echo $((1/0)); echo unreachable"
+        for label, setup, command, status in (
+                ("eval", "", f"eval {quote(divide)}", 1),
+                ("a function in eval", f"divide() {{ {divide}; }}; ", "eval divide", 1),
+                ("a glob in eval", "", "eval 'echo *.not-here; echo unreachable'", 1),
+                ("a nested eval", "", f"eval {quote('eval ' + quote(divide) + '; (exit 4)')}", 4),
+                ("an unhandled cleanup in eval", "",
+                 f"eval {quote('{ ' + divide + '; } always { :; }; echo unreachable')}", 1),
+                ("a sourced file", f"print -r -- {quote(divide)} >failing; ", "source ./failing", 126)):
+            handled = (f'{setup}{{ {{ {command}; echo "next=$?"; }} always {{ {flags}; }}; '
+                       'echo "after=$?"; } 2>/dev/null')
+            check(f"a Zsh cleanup ignores an error that ended in {label}",
+                  f"cjshopt dialect eval zsh {quote(handled)}; {RESULT}; {flags}",
+                  f"next={status}\n{cleanup}after=0\nrc=0\n{session}\n" + outer, session)
+        reported = (f"{{ {{ eval {quote(divide)}; {divide}; }} always {{ {flags}; TRY_BLOCK_ERROR=0; }}; "
+                    "echo handled; } 2>/dev/null")
+        check("a Zsh cleanup reports an error after an eval handled one",
+              f"cjshopt dialect eval zsh {quote(reported)}; {RESULT}; {flags}",
+              f"flags=1:0\nhandled\nrc=0\n{session}\n" + outer, session)
+
         group = f"{{ false; }} always {{ {flags}; }}; {flags}"
         check("a Zsh cleanup restores readonly flags",
               "TRY_BLOCK_ERROR=4; TRY_BLOCK_INTERRUPT=9; readonly TRY_BLOCK_ERROR TRY_BLOCK_INTERRUPT; "
