@@ -55,7 +55,6 @@
 #include "read_command.h"
 #include "shell.h"
 #include "shell_env.h"
-#include "type_which_command.h"
 #include "zsh_options.h"
 
 namespace {
@@ -371,7 +370,7 @@ int zsh_print(Built_ins& state, const std::vector<std::string>& args) {
     return output(out);
 }
 
-constexpr std::array<BuiltinEntry, 20> kBuiltins = {{
+constexpr std::array<BuiltinEntry, 23> kBuiltins = {{
     {"alias", &zsh_alias, kFlagAlias | kFlagTextAssignment},
     {"autoload", &zsh_functions, kFlagNone},
     {"bindkey",
@@ -387,6 +386,7 @@ constexpr std::array<BuiltinEntry, 20> kBuiltins = {{
      },
      kFlagNone},
     {"break", &zsh_loop_command, kFlagPosixSpecial | kFlagNoSpecialAbort | kFlagFastStandalone},
+    {"command", &zsh_command, kFlagCommandPrefix},
     {"compadd",
      [](Built_ins& s, const std::vector<std::string>& a) {
          auto& owner = *s.owner_shell();
@@ -437,6 +437,7 @@ constexpr std::array<BuiltinEntry, 20> kBuiltins = {{
      },
      kFlagNone, config::DialectFeature::Shared,
      [] { return shell && zsh_modules(*shell).enabled("zsh/datetime", "b:strftime"); }},
+    {"type", &zsh_whence, kFlagNone},
     {"unalias", &zsh_alias, kFlagNone},
     {"unfunction", &zsh_functions, kFlagNone},
     {"unsetopt",
@@ -444,11 +445,8 @@ constexpr std::array<BuiltinEntry, 20> kBuiltins = {{
          return ::setopt_command(a, s.owner_shell());
      },
      kFlagNone},
-    {"whence",
-     [](Built_ins& s, const std::vector<std::string>& a) {
-         return ::type_command(a, s.owner_shell());
-     },
-     kFlagNone},
+    {"whence", &zsh_whence, kFlagNone},
+    {"which", &zsh_whence, kFlagPosixRestricted},
     {"zle",
      [](Built_ins& s, const std::vector<std::string>& a) {
          auto& owner = *s.owner_shell();

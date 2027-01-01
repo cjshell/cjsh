@@ -46,7 +46,9 @@ int zsh_functions_command(ShellScriptInterpreter& interpreter,
                           const std::vector<std::string>& args);
 
 class Built_ins;
+int zsh_command(Built_ins& builtins, const std::vector<std::string>& args);
 int zsh_loop_command(Built_ins& builtins, const std::vector<std::string>& args);
+int zsh_whence(Built_ins& builtins, const std::vector<std::string>& args);
 
 namespace prompt {
 std::string decode_zsh_prompt(std::string text, bool use_options);
@@ -130,7 +132,6 @@ constexpr DialectProfile zsh_profile(DialectProfile profile) {
     policy.builtin.strict_test_operands = true;
     policy.builtin.top_level_local = true;
     policy.builtin.unset_status_zero = true;
-    policy.builtin.whence_options = true;
     policy.errors.source_error_context = true;
     policy.errors.sourced_syntax_error_status = 126;
     policy.errors.syntax_error_status = 1;

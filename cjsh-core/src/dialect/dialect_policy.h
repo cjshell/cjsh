@@ -119,7 +119,6 @@ struct DialectPolicy {
         bool unset_functions_by_default = false;
         bool unset_status_zero = false;
         bool verbose_eval = false;
-        bool whence_options = false;
     } builtin;
 
     struct Variables {

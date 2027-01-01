@@ -73,7 +73,6 @@ DIALECT_NAME_EXCEPTIONS = {
     "cjsh-core/src/builtin/read_command.cpp": 36,
     "cjsh-core/src/builtin/set_command.cpp": 18,
     "cjsh-core/src/builtin/trap_command.cpp": 24,
-    "cjsh-core/src/builtin/type_which_command.cpp": 26,
     "cjsh-core/src/dialect/shell_dialect.cpp": 4,
     "cjsh-core/src/expansion/expansion_engine.cpp": 11,
     "cjsh-core/src/expansion/parameter_expansion_evaluator.cpp": 15,
@@ -152,7 +151,8 @@ NON_CODE = re.compile(
     r'R"([^\s()\\]{0,16})\(.*?\)\1"'
     r"|//(?:\\\r?\n|[^\n])*|/\*.*?\*/"
     r'|"(?:\\.|[^"\\\n])*"'
-    r"|'(?:\\.|[^'\\\n])*'",
+    # A digit separator is not the start of a character literal.
+    r"|(?:(?<![0-9A-Fa-f])|(?<=\bu8))'(?:\\.|[^'\\\n])*'",
     re.DOTALL,
 )
 # A file-name header is a comment line near the start that contains only a file name.
