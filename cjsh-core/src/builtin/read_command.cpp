@@ -330,6 +330,10 @@ int parse_read_options(const std::vector<std::string>& args, size_t& start_index
                 try {
                     if (valid_syntax && has_digits) {
                         seconds = std::stod(std::string(number));
+                        if (!zsh) {
+                            // Bash rounds to microseconds. A zero result checks readiness.
+                            seconds = std::round(seconds * 1e6) / 1e6;
+                        }
                     }
                 } catch (const std::exception&) {
                     seconds = -1.0;

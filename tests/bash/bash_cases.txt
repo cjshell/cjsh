@@ -11988,7 +11988,7 @@ r() { read "$@"; echo "$? $x"; }; echo 'a b' | { read -rE x y; echo "$? $x,$y"; 
 0 old
 1 old
 === read timeouts with a plus sign or without digits
-for t in +1 +0.5 +.5 +1. +0 + . +. '' +99999999999999999999 ++1 +-1 -+1 ' +1' '+1 ' '+ 1' +1x +1e1 +0x1 1.5.5 +1.5.5; do x=old; read -t "$t" x 2>/dev/null <<< hi; echo "[$t] $? $x"; done; read -t+2 x <<< a; echo "$? $x"; read -rt+2 x <<< b; echo "$? $x"
+for t in +1 +0.5 +.5 +1. +0 + . +. '' 0.0000004 +0.0000004 +999999999 ++1 +-1 -+1 ' +1' '+1 ' '+ 1' +1x +1e1 +0x1 1.5.5 +1.5.5; do x=old; read -t "$t" x 2>/dev/null <<< hi; echo "[$t] $? $x"; done; read -t+2 x <<< a; echo "$? $x"; read -rt+2 x <<< b; echo "$? $x"
 --- 0
 [+1] 0 hi
 [+0.5] 0 hi
@@ -11999,7 +11999,9 @@ for t in +1 +0.5 +.5 +1. +0 + . +. '' +99999999999999999999 ++1 +-1 -+1 ' +1' '+
 [.] 0 old
 [+.] 0 old
 [] 0 old
-[+99999999999999999999] 0 hi
+[0.0000004] 0 old
+[+0.0000004] 0 old
+[+999999999] 0 hi
 [++1] 1 old
 [+-1] 1 old
 [-+1] 1 old
