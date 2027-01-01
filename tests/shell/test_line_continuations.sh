@@ -316,6 +316,29 @@ else
     pass_test "POSIX mode rejects an array after a line continuation"
 fi
 
+# Zsh mode keeps its results until a reference result is available.
+if OUT=$("$CJSH_PATH" --no-config --dialect zsh -c 'a=\
+(1)' 2>&1); then
+    fail_test "Zsh mode accepted an array after a line continuation"
+else
+    pass_test "Zsh mode rejects an array after a line continuation"
+fi
+OUT=$("$CJSH_PATH" --no-config --dialect zsh -c 'typeset a\
+b={1,2}; echo "$ab"' 2>&1)
+if [ "$OUT" = "2" ]; then
+    pass_test "Zsh declaration operand with a continued name"
+else
+    fail_test "Zsh declaration operand with a continued name produced '$OUT'"
+fi
+# A continued name does not split the value of a declaration operand in Bash mode.
+OUT=$("$CJSH_PATH" --no-config --dialect bash -c "v='c d'; declare a\\
+b=\$v; echo \"\$ab\"" 2>&1)
+if [ "$OUT" = "c d" ]; then
+    pass_test "Bash declaration operand with a continued name"
+else
+    fail_test "Bash declaration operand with a continued name produced '$OUT'"
+fi
+
 echo ""
 echo "Line Continuation Tests Summary:"
 echo "Passed: $TESTS_PASSED"

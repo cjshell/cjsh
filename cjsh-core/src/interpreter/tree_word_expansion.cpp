@@ -434,7 +434,9 @@ size_t operand_prefix(const syntax::Word& word, std::string_view source) {
         return assignment_prefix(word, source);
     }
     const auto text = source.substr(word.span.begin, word.span.end - word.span.begin);
-    if (text.find("\\\n") == std::string_view::npos) {
+    // Zsh mode reads the source text. No reference result shows what Zsh does with a continuation.
+    if (config::dialect_policy().variables.typeset_attributes ||
+        text.find("\\\n") == std::string_view::npos) {
         return declaration_operand_prefix(text);
     }
     // Find the prefix without line continuations, and return its length in the source.
