@@ -404,6 +404,7 @@ inherit the ERR trap only when `set -E` (`set -o errtrace`) is on.
 In the native dialect, `local` uses dynamic scope, as in Bash. A function can read
 and change a caller's local variables. A new local declaration hides a variable of
 the same name until the declaring function returns.
+The initializer of a new local reads the outer variable, as in `local -a args=("${args[@]}" extra)`.
 
 In the native and Bash dialects, `declare -gx NAME=value` sets and exports a global
 scalar. Use `declare -gx NAME` to export the global without changing its value or

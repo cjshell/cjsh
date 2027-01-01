@@ -103,6 +103,7 @@ date where available and the tag date otherwise, in the tag's local time zone.
 - Show the word movement keys that work on macOS in the `F1` help.
 - Describe the `-C` and `-c` options in the help for `mapfile` and `readarray`.
 - Expand a word that mixes quoted text and many brace ranges such as `{1..1}` in one pass. Each range no longer causes a new scan of the word.
+- Read the outer variable in the initializer of a local array with the same name. For example, `local -a args=("${args[@]}" extra)` now keeps the arguments of the caller.
 
 ### Security
 
