@@ -33,6 +33,7 @@
 #include <string>
 #include <string_view>
 #include <system_error>
+#include <utility>
 
 #include "dialect/modules/zsh/zsh_dialect.h"
 #include "dialect_syntax.h"
@@ -186,11 +187,13 @@ syntax::SplitPattern zsh_split_pattern(const syntax::WordPart& part, std::string
             case Kind::CommandSubstitution:
             case Kind::ProcessSubstitution:
             case Kind::Arithmetic: {
-                auto text = source.substr(pattern.begin, end - pattern.begin);
-                if (text.front() == '#' || text.front() == '%') {
-                    text.remove_prefix(1);
+                const bool anchor = source[pattern.begin] == '#' || source[pattern.begin] == '%';
+                std::string error = "bad pattern: ";
+                for (size_t i = pattern.begin + (anchor ? 1 : 0); i < end; ++i) {
+                    i += source[i] == '\\' && source[i + 1] == '/' ? 1 : 0;
+                    error += source[i];
                 }
-                return {"bad pattern: " + std::string(text), false, {}, false};
+                return {std::move(error), false, {}, false};
             }
             case Kind::SingleQuoted:
             case Kind::DoubleQuoted:
@@ -233,8 +236,10 @@ syntax::SplitPattern zsh_split_pattern(const syntax::WordPart& part, std::string
             rest.remove_prefix(1);
         }
         const auto& parts = parameter->parts();
+        // Only ${...}, $(...), and their quoted forms can stand in place of a name.
+        const auto nested = rest.substr(!rest.empty() && rest.front() == '"' ? 1 : 0, 2);
         const auto target = std::find_if(parts.begin(), parts.end(), [&](const auto& item) {
-            return item.span.begin == end - rest.size();
+            return (nested == "${" || nested == "$(") && item.span.begin == end - rest.size();
         });
         if (target != parts.end() && target->span.end > end) {
             parameter = &*target;

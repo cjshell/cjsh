@@ -748,13 +748,31 @@ std::string ShellScriptInterpreter::expand_split_quote(const syntax::WordPart& p
                        ? std::string(text)
                        : decode_ansi_c_escapes(text, true);
         }
-        // Inside double quotes, a single quote is an ordinary character.
-        const std::string nested = '"' + std::string(text) + '"';
-        syntax::Parser reader(nested,
+        // Inside double quotes, a single quote is an ordinary character. A double quote in the
+        // text closes or opens the outer quotes, so Zsh removes it.
+        bool closed = true;
+        for (size_t i = part.span.begin; i < part.span.end; ++i) {
+            closed = source[i] == '"' ? !closed : closed;
+            i += source[i] == '\\' ? 1 : 0;
+        }
+        if (!closed) {
+            throw InterpreterError("unmatched \"", InterpreterError::Kind::InputAbort);
+        }
+        syntax::Parser reader(text,
                               syntax::with_runtime_extensions(syntax::current_grammar_rules()));
         std::string value;
-        for (const auto& word : reader.word_list({})) {
-            value += expand_match_word(word, nested, false);
+        for (const auto& item : reader.here_document_word().parts) {
+            if (item.kind != syntax::WordPartKind::Literal) {
+                (void)expand_value_part(item, text, true, value);
+                continue;
+            }
+            for (size_t i = item.span.begin; i < item.span.end; ++i) {
+                const bool escaped = text[i] == '\\' && i + 1 < item.span.end && text[i + 1] == '"';
+                i += escaped ? 1 : 0;
+                if (escaped || text[i] != '"') {
+                    value += text[i];
+                }
+            }
         }
         return value + '\'';
     }

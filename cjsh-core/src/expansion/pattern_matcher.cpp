@@ -425,7 +425,7 @@ class GlobPatternParser {
                     ++position_;
                 } else {
                     unclosed_groups_[group_start] = true;
-                    unclosed_ = true;
+                    unclosed_ = unclosed_ || zsh_groups_enabled();
                     node.kind = PatternNodeKind::Literal;
                     node.value = ch;
                     node.alternatives.clear();
@@ -440,10 +440,12 @@ class GlobPatternParser {
             } else if (ch == '[') {
                 const size_t bracket_start = position_;
                 if (!read_bracket(node)) {
-                    unclosed_ = true;
                     position_ = bracket_start;
                     node = {};
-                    read_literal(node);
+                    if (!read_empty_bracket(node)) {
+                        unclosed_ = true;
+                        read_literal(node);
+                    }
                 }
             } else {
                 read_literal(node);
@@ -572,6 +574,22 @@ class GlobPatternParser {
             set_ascii_match(node, ch);
         }
         set_ascii_match(node, 127);
+        return true;
+    }
+
+    // In Zsh, [] matches nothing and [^] matches each character when no later ] can end them.
+    bool read_empty_bracket(PatternNode& node) {
+        size_t close = position_ + 1;
+        const bool negated =
+            close < pattern_.size() && PatternMatcher::negates_bracket(pattern_[close]);
+        close += negated ? 1 : 0;
+        if (!config::active_profile().expansion || close >= pattern_.size() ||
+            pattern_[close] != ']' || pattern_.find(']', close + 1) != std::string::npos) {
+            return false;
+        }
+        node.kind = negated ? PatternNodeKind::AnyCharacter : PatternNodeKind::CharacterClass;
+        node.bracket = pattern_.substr(position_, close + 1 - position_);
+        position_ = close + 1;
         return true;
     }
 
@@ -1080,7 +1098,8 @@ PatternMatcher::Captures PatternMatcher::match_captures(const std::string& text,
 }
 
 bool PatternMatcher::can_match_substitution(const std::string& pattern) {
-    if (pattern.find("[!]") == std::string::npos && pattern.find("[^]") == std::string::npos) {
+    if (config::active_profile().expansion ||
+        (pattern.find("[!]") == std::string::npos && pattern.find("[^]") == std::string::npos)) {
         return true;
     }
     // Bash counts the first ] after negation as the class end when it computes a fixed width.

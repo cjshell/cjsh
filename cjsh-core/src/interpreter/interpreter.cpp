@@ -1341,6 +1341,14 @@ std::string ShellScriptInterpreter::expand_parameter_expression(
             elements->front() = evaluator.expand(param_expr, name_end, options);
             return {};
         }
+        if (elements->empty() && config::active_profile().expansion && !operation.empty() &&
+            std::string_view("#%/").find(operation.front()) != std::string_view::npos) {
+            // Zsh expands the operands of an empty array once, and it reports their errors.
+            std::string empty;
+            context.element = &empty;
+            (void)evaluator.expand(param_expr, name_end, options);
+            return {};
+        }
         for (auto& value : *elements) {
             context.element = &value;
             value = evaluator.expand(param_expr, name_end, options);
