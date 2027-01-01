@@ -47,6 +47,7 @@ class PatternMatcher {
 
     static bool negates_bracket(char first);
     static bool can_match_substitution(const std::string& pattern);
+    static bool has_unclosed_group_or_bracket(const std::string& pattern);
     // True when a match of PATTERN gives captures, as with (#m) and (#b) in Zsh.
     static bool records_match(const std::string& pattern);
     struct Captures {

@@ -280,6 +280,10 @@ class GlobPatternParser {
         return whole_;
     }
 
+    bool has_unclosed_group_or_bracket() const {
+        return unclosed_;
+    }
+
    private:
     const std::string& pattern_;
     bool top_level_alternatives_ = false;
@@ -287,6 +291,7 @@ class GlobPatternParser {
     bool capturing_ = false;
     char case_mode_ = 0;
     bool whole_ = false;
+    bool unclosed_ = false;
     size_t captures_ = 0;
     const bool extended_ = zsh_extended_glob();
     // A group that has no closing ')' stays unclosed, so the parser does not parse it again.
@@ -420,6 +425,7 @@ class GlobPatternParser {
                     ++position_;
                 } else {
                     unclosed_groups_[group_start] = true;
+                    unclosed_ = true;
                     node.kind = PatternNodeKind::Literal;
                     node.value = ch;
                     node.alternatives.clear();
@@ -434,6 +440,7 @@ class GlobPatternParser {
             } else if (ch == '[') {
                 const size_t bracket_start = position_;
                 if (!read_bracket(node)) {
+                    unclosed_ = true;
                     position_ = bracket_start;
                     node = {};
                     read_literal(node);
@@ -920,6 +927,7 @@ struct CompiledPattern {
     bool zsh_extended = false;
     size_t captures = 0;
     bool capture_whole = false;
+    bool unclosed = false;
     bool top_level_alternatives = false;
     bool ascii_ranges = false;
     bool caret_negates = true;
@@ -1017,6 +1025,7 @@ const CompiledPattern& compiled_pattern_for(const std::string& pattern,
         compiled.zsh_extended = zsh_extended_glob();
         compiled.captures = parser.capture_count();
         compiled.capture_whole = parser.capture_whole();
+        compiled.unclosed = parser.has_unclosed_group_or_bracket();
         compiled.top_level_alternatives = top_level_alternatives;
         compiled.ascii_ranges = ascii_ranges;
         compiled.caret_negates = expansion.caret_negates;
@@ -1038,6 +1047,11 @@ const CompiledPattern& compiled_pattern_for(const std::string& pattern,
 
 bool PatternMatcher::negates_bracket(char first) {
     return first == '!' || (first == '^' && config::dialect_policy().expansion.caret_negates);
+}
+
+bool PatternMatcher::has_unclosed_group_or_bracket(const std::string& pattern) {
+    return pattern.find_first_of("([") != std::string::npos &&
+           compiled_pattern_for(pattern, false).unclosed;
 }
 
 bool PatternMatcher::records_match(const std::string& pattern) {

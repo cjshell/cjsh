@@ -482,6 +482,8 @@ class ShellScriptInterpreter {
     void transform_array_fields(const syntax::WordPart& part, std::string_view source, bool quoted,
                                 const ArrayFields& array, const IndirectParameter* parameter,
                                 std::vector<std::string>& values);
+    std::string expand_split_quote(const syntax::WordPart& part, std::string_view source,
+                                   bool quoted, size_t begin);
     std::string expand_parameter_operand(
         const syntax::WordPart& part, std::string_view source, bool quoted, syntax::Span span,
         const std::function<void(const syntax::Word&, const std::optional<std::string>&)>&
