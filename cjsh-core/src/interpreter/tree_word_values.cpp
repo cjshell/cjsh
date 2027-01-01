@@ -744,7 +744,8 @@ void ShellScriptInterpreter::run_split_commands(const std::vector<std::string>& 
             word = syntax::Parser(command,
                                   syntax::with_runtime_extensions(syntax::current_grammar_rules()))
                        .here_document_word();
-        } catch (const syntax::SyntaxError&) {
+        } catch (const syntax::SyntaxError& error) {
+            print_error({ErrorType::SYNTAX_ERROR, "", error.what(), {}});
             throw InterpreterError("parse error in command substitution",
                                    InterpreterError::Kind::InputAbort);
         }

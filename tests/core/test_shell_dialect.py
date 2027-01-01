@@ -11883,7 +11883,8 @@ g'''
         script = 'x=ab; print "${x/"`print a/b`"/`print c`}"; print unreachable'
         status, out, err = run(program, flags, script)
         check(f"Zsh rejects an invalid command between divided backquotes {program}",
-              (status, out, err.endswith("parse error in command substitution\n")), (1, "", True))
+              (status, out, err.count("\n"),
+               err.endswith("parse error in command substitution\n")), (1, "", 2, True))
 
         for pattern in ('$(print before >&2)${z/a/b}', '${$(print before >&2)/a/b}',
                         '${${:-$(print before >&2)}/a/b}', '${=$(print before >&2)/a/b}',
