@@ -1275,6 +1275,74 @@ unset'
     fi
 done
 
+# A stage of a pipeline and a background job keep the variable behind the prefix.
+for mode in cjsh bash; do
+    OUT=$("$CJSH_PATH" --no-config --dialect "$mode" -c '
+k() { /bin/sh -c "echo \${A-unset}"; }
+export A=0
+f() { export -n A; k; }; A=5 f | cat; true | A=5 f; A=5 f & wait
+f() { declare +x A; k; }; A=5 f | cat
+g() { export -n A; k; }; f() { local A=1; A=5 g | cat; }; f
+f() { declare -p A; declare -g A=8; echo $A; unset A; echo $A; }; A=5 f | cat
+' 2>&1)
+    EXPECTED='0
+0
+0
+0
+1
+declare -x A="5"
+5
+8'
+    if [ "$OUT" = "$EXPECTED" ]; then
+        pass_test "a prefix in a forked stage ($mode)"
+    else
+        fail_test "a prefix in a forked stage ($mode, got '$OUT')"
+    fi
+done
+
+# The shell variables of a forked stage contain the prefix.
+for mode in cjsh bash posix sh; do
+    OUT=$("$CJSH_PATH" --no-config --dialect "$mode" -c '
+k() { /bin/sh -c "echo \${A-unset}"; }
+A=1; x=a:b
+f() { echo $A; k; }; A=5 f | cat; A=5 f & wait; echo $A
+A=5 eval "echo \$A; export A=3; k" | cat
+g() { set -- $x; echo $#; }; IFS=: g | cat
+' 2>&1)
+    EXPECTED='5
+5
+5
+5
+1
+5
+3
+2'
+    if [ "$OUT" = "$EXPECTED" ]; then
+        pass_test "the value of a prefix in a forked stage ($mode)"
+    else
+        fail_test "the value of a prefix in a forked stage ($mode, got '$OUT')"
+    fi
+done
+
+# POSIX mode does not set a variable that has no value.
+for mode in posix sh; do
+    OUT=$("$CJSH_PATH" --no-config --dialect "$mode" -c '
+k() { /bin/sh -c "echo \${A-unset}"; }
+A=7 command eval "unset A; export A; k"; k; echo ${A-unset}
+A=7 command eval "unset A; readonly A; k"; k
+' 2>&1)
+    EXPECTED='unset
+unset
+unset
+unset
+unset'
+    if [ "$OUT" = "$EXPECTED" ]; then
+        pass_test "export after unset behind a prefix ($mode)"
+    else
+        fail_test "export after unset behind a prefix ($mode, got '$OUT')"
+    fi
+done
+
 echo ""
 echo "Local Variable Scoping Tests Summary:"
 echo "Passed: $TESTS_PASSED"

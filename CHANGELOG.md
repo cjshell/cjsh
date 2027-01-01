@@ -129,6 +129,8 @@ date where available and the tag date otherwise, in the tag's local time zone.
 - Use only the readonly attribute of the global variable in `declare -g` when a local variable has the same name.
 - Let a local variable inherit the export attribute of a variable that has no scalar value.
 - Apply `export` and `readonly` to a local variable that `eval` declares behind its own command prefix.
+- Use the value of a command prefix in a function or builtin that runs in a pipeline or in the background. In Bash, POSIX, and native modes, `A=1; A=5 f | cat` used the old value in `f`.
+- Keep a variable unset in POSIX mode if `export` or `readonly` follows `unset` behind a command prefix.
 - Keep the input editable when the prompt is wider than the terminal.
 - In native and Bash modes, an `EXIT` trap sees the parameters and local variables of the function that runs `exit` or fails with `set -e`, as in Bash.
 - Scan Windows drives in the WSL `PATH` in the background. The scan no longer delays the first key at a prompt, even with `completion-auto-menu` on.

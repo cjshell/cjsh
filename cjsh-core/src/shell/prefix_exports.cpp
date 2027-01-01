@@ -139,6 +139,8 @@ bool TemporaryEnvAssignmentScope::keep(const std::string& name,
     }
     if (value) {
         env_vars()[name] = *value;
+    } else if (env_vars().count(name) == 0) {
+        return false;  // POSIX mode keeps the prefix after unset, but it has no value.
     }
     if (!make_readonly) {
         backup->unexported = false;
