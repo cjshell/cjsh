@@ -81,10 +81,13 @@ date where available and the tag date otherwise, in the tag's local time zone.
 
 ### Fixed
 
+- Expand a slice with a negative length to an empty value when the parameter is unset or the offset is outside the list.
+  `"${1:0:-1}"` without an argument no longer stops the line. Zsh mode still reports an error.
 - Keep the exit status of a process after `wait` reports it. In native and Bash modes, a second `wait "$pid"` returns the same status, not 127.
 - Keep Bash `extglob` separate from Zsh `extendedglob` when a scoped command or a sticky function switches dialects.
 - `Ctrl+C` stops an agent executor that ignores the interrupt. The executor has two seconds to exit, and a second `Ctrl+C` stops it immediately.
   cjsh does not wait for a detached process that keeps the output of the executor open.
+- Let the command of `<(command)` finish after its reader ends. Before, the shell stopped it, and its later work was lost.
 - An agent executor gets one interrupt for each `Ctrl+C`, not a continuous series.
 - Limit the output that cjsh keeps from an agent executor to 4 MiB for each stream. cjsh stops an executor that writes more to standard output.
 - Accept an agent response after log lines such as `[INFO] loading model` or JSON log records.

@@ -96,8 +96,7 @@ void VariableManager::sync_computed_export(const std::string& name) {
     }
 }
 
-void VariableManager::swap_dialect_binding(const std::string& name, DialectBinding& binding,
-                                           bool restore_caller) {
+void VariableManager::swap_global_variable(const std::string& name, DialectBinding& binding) {
     // Only move the global binding. A lookup could read a local or evaluate a name reference.
     const auto swap_slot = [&](auto& map, auto& slot) {
         auto node = map.extract(name);
@@ -109,6 +108,77 @@ void VariableManager::swap_dialect_binding(const std::string& name, DialectBindi
             slot.emplace(std::move(node.mapped()));
         }
     };
+    swap_slot(cjsh_env::env_vars(), binding.scalar);
+    swap_slot(global_array_variables, binding.indexed);
+    swap_slot(global_associative_array_variables, binding.associative);
+    swap_slot(global_nameref_variables, binding.nameref);
+    swap_slot(global_variable_attributes, binding.attributes);
+    swap_slot(global_display, binding.display);
+    const bool declared_unset = global_declared_unset.erase(name) != 0;
+    if (std::exchange(binding.declared_unset, declared_unset)) {
+        global_declared_unset.insert(name);
+    }
+}
+
+VariableManager::DialectBinding VariableManager::copy_global_declaration(
+    const std::string& name) const {
+    DialectBinding binding;
+    const auto copy = [&](const auto& map, auto& slot) {
+        if (const auto it = map.find(name); it != map.end()) {
+            slot = it->second;
+        }
+    };
+    copy(global_nameref_variables, binding.nameref);
+    copy(global_variable_attributes, binding.attributes);
+    copy(global_display, binding.display);
+    binding.declared_unset = global_declared_unset.count(name) != 0;
+    return binding;
+}
+
+std::vector<VariableManager::SavedExport> VariableManager::take_saved_exports(
+    const std::string& name, size_t depth, size_t first) {
+    std::vector<SavedExport> taken;
+    for (size_t frame = saved_env_stack.size(); frame > 0 && frame >= depth; --frame) {
+        auto& saved = saved_env_stack[frame - 1];
+        for (size_t i = saved.size(); i > (frame == depth ? first : 0); --i) {
+            if (saved[i - 1].first == name) {
+                taken.push_back({frame - 1, i - 1, std::move(saved[i - 1].second)});
+                saved.erase(saved.begin() + static_cast<std::ptrdiff_t>(i - 1));
+            }
+        }
+    }
+    return taken;
+}
+
+void VariableManager::restore_saved_exports(const std::string& name,
+                                            std::vector<SavedExport> exports) {
+    for (auto it = exports.rbegin(); it != exports.rend(); ++it) {
+        auto& saved = saved_env_stack[it->frame];
+        (void)saved.emplace(saved.begin() + static_cast<std::ptrdiff_t>(it->index), name,
+                            std::move(it->value));
+    }
+}
+
+std::vector<size_t> VariableManager::show_bare_locals(const std::string& name,
+                                                      const std::vector<HidingBinding>& bindings) {
+    std::vector<size_t> frames;
+    for (const auto& binding : bindings) {
+        if (binding.scalar && !*binding.scalar &&
+            local_variable_stack[binding.frame].try_emplace(name).second) {
+            frames.push_back(binding.frame);
+        }
+    }
+    return frames;
+}
+
+void VariableManager::hide_bare_locals(const std::string& name, const std::vector<size_t>& frames) {
+    for (const size_t frame : frames) {
+        (void)local_variable_stack[frame].erase(name);
+    }
+}
+
+void VariableManager::swap_dialect_binding(const std::string& name, DialectBinding& binding,
+                                           bool restore_caller) {
     std::optional<std::string> previous_value;
     std::optional<std::string>* hidden = nullptr;
     if (const char* value = std::getenv(name.c_str())) {
@@ -128,16 +198,7 @@ void VariableManager::swap_dialect_binding(const std::string& name, DialectBindi
                 }
             }
         }
-        swap_slot(cjsh_env::env_vars(), binding.scalar);
-        swap_slot(vm.global_array_variables, binding.indexed);
-        swap_slot(vm.global_associative_array_variables, binding.associative);
-        swap_slot(vm.global_nameref_variables, binding.nameref);
-        swap_slot(vm.global_variable_attributes, binding.attributes);
-        swap_slot(vm.global_display, binding.display);
-        const bool declared_unset = vm.global_declared_unset.erase(name) != 0;
-        if (std::exchange(binding.declared_unset, declared_unset)) {
-            vm.global_declared_unset.insert(name);
-        }
+        vm.swap_global_variable(name, binding);
         // Only a scope can restore the caller's readonly declaration.
         const bool readonly = readonly_manager_is_declared(name);
         if (restore_caller && binding.declared_readonly != readonly &&
