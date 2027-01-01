@@ -469,6 +469,11 @@ std::vector<VariableManager::HidingBinding> VariableManager::take_hiding_binding
     return bindings;
 }
 
+void VariableManager::discard_global_arrays(const std::string& name) {
+    (void)global_array_variables.erase(name);
+    (void)global_associative_array_variables.erase(name);
+}
+
 void VariableManager::restore_hiding_bindings(const std::string& name,
                                               std::vector<HidingBinding> bindings) {
     for (auto& binding : bindings) {

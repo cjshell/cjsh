@@ -198,6 +198,8 @@ class VariableManager {
     // Take the hiding bindings out, so that a command can see its prefix assignment.
     std::vector<HidingBinding> take_hiding_bindings(const std::string& name);
     void restore_hiding_bindings(const std::string& name, std::vector<HidingBinding> bindings);
+    // Remove the global array that a command gave to a temporary scalar.
+    void discard_global_arrays(const std::string& name);
     TempScalarSnapshot bind_temporary_scalar(const std::string& name, const std::string& value,
                                              bool mirror_export = true);
     void restore_temporary_scalar(const TempScalarSnapshot& snapshot);

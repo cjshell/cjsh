@@ -154,6 +154,7 @@ namespace detail {
 enum class ExitReason : std::uint8_t {
     None,
     Requested,
+    Command,
     Errexit,
     ScriptError
 };
@@ -191,6 +192,8 @@ void record_stack_base(const void* base);
 // Other shells crash with a stack overflow here. cjsh stops the command instead.
 bool stack_nearly_exhausted();
 void request_exit();
+// The exit or exec builtin ends the shell. A function that runs it keeps its prefix variables.
+void request_command_exit();
 void clear_exit_request();
 void set_exit_code(int status);
 std::optional<int> get_exit_code();

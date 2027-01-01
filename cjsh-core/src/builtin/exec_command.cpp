@@ -167,7 +167,7 @@ int exec_replacing_shell(const std::vector<std::string>& launch_args, const Exec
     }
     if (!config::interactive_mode && !config::dialect_policy().builtin.recover_failed_exec &&
         !shell->get_shell_option(ShellOption::Execfail)) {
-        cjsh_env::request_exit();
+        cjsh_env::request_command_exit();
         cjsh_env::set_exit_code(status);
     }
     return status;

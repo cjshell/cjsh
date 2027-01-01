@@ -1578,6 +1578,12 @@ TemporaryEnvAssignmentScope::TemporaryEnvAssignmentScope(
 // shell map. a persistent scope has no backups and leaves its assignments in place.
 TemporaryEnvAssignmentScope::~TemporaryEnvAssignmentScope() {
     active_ = outer_;
+    // As in Bash, the EXIT trap sees the prefix variables if a function runs exit.
+    // After a signal or a failure with set -e, it sees the old variables.
+    if (detail::g_exit_reason == detail::ExitReason::Command && exit_keeps_function_context() &&
+        function_depth() != 0) {
+        return;
+    }
     for (auto& backup : tied_backups_) {
         shell_->get_interpreter()->get_variable_manager().restore_tied_prefix(backup);
     }
@@ -1636,6 +1642,9 @@ void TemporaryEnvAssignmentScope::restore_visible(Backup& backup) {
             if (backup.global->declared_readonly) {
                 readonly_manager_set(backup.name);
             }
+        } else {
+            // An array assignment changed the type of the prefix variable, not of the old one.
+            variables.discard_global_arrays(backup.name);
         }
         variables.restore_hiding_bindings(backup.name, std::move(backup.hiding));
         variables.correct_saved_export(backup.name, saved_exports_, backup.process_value);
@@ -1805,11 +1814,19 @@ std::optional<int> g_exit_code;
 }  // namespace
 
 void request_exit() {
-    detail::g_exit_reason = detail::ExitReason::Requested;
+    // With set -e, the status of the exit command is not a second reason.
+    if (detail::g_exit_reason != detail::ExitReason::Command) {
+        detail::g_exit_reason = detail::ExitReason::Requested;
+    }
+}
+
+void request_command_exit() {
+    detail::g_exit_reason = detail::ExitReason::Command;
 }
 
 bool exit_keeps_function_context() {
     return (detail::g_exit_reason == detail::ExitReason::Requested ||
+            detail::g_exit_reason == detail::ExitReason::Command ||
             detail::g_exit_reason == detail::ExitReason::Errexit) &&
            config::dialect_policy().execution.exit_trap_in_function &&
            !(shell && shell->running_exit_handlers());
