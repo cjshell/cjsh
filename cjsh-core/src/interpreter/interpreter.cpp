@@ -1091,10 +1091,9 @@ void ShellScriptInterpreter::store_pattern_match(const PatternMatcher::Captures&
         std::vector<std::string> ends;
         for (const auto& [group_begin, group_end] : captures.groups) {
             const bool missing = group_begin == std::string::npos;
-            values.emplace_back(
-                missing ? "" : text.substr(begin + group_begin, group_end - group_begin));
-            starts.push_back(missing ? "-1" : offset(begin + group_begin, 1));
-            ends.push_back(missing ? "-1" : offset(begin + group_end, 0));
+            values.emplace_back(missing ? "" : text.substr(group_begin, group_end - group_begin));
+            starts.push_back(missing ? "-1" : offset(group_begin, 1));
+            ends.push_back(missing ? "-1" : offset(group_end, 0));
         }
         variable_manager.set_indexed_array_elements("match", values);
         variable_manager.set_indexed_array_elements("mbegin", starts);
@@ -1204,11 +1203,8 @@ ParameterExpansionEvaluator& ShellScriptInterpreter::parameter_evaluator() {
             },
             std::move(pattern_word_expander),
             [this](const std::string& text, size_t begin, size_t end, const std::string& pattern) {
-                PatternMatcher::Captures captures;
-                if (pattern_matcher.matches_pattern(text.substr(begin, end - begin), pattern, false,
-                                                    &captures)) {
-                    store_pattern_match(captures, text, begin, end);
-                }
+                store_pattern_match(PatternMatcher::match_captures(text, begin, end, pattern), text,
+                                    begin, end);
                 // The next replacement reads this match, so its text is not reusable.
                 if (auto* ctx = active_param_context_; ctx != nullptr && ctx->operand_cache) {
                     ctx->operand_cache->reset();

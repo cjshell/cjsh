@@ -53,6 +53,9 @@ class PatternMatcher {
         bool whole = false;
         std::vector<std::pair<size_t, size_t>> groups;
     };
+    // The captures of a match from BEGIN to END. Anchors such as (#s) refer to the complete TEXT.
+    static Captures match_captures(const std::string& text, size_t begin, size_t end,
+                                   const std::string& pattern);
     bool matches_pattern(const std::string& text, const std::string& pattern,
                          bool top_level_alternatives = false, Captures* captures = nullptr) const;
 
