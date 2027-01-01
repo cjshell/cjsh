@@ -249,7 +249,7 @@ void ShellScriptInterpreter::clear_line_error() {
 int ShellScriptInterpreter::stop_failed_expansion(int status) {
     // An eval or a sourced file inside the try list handles its own error.
     if (zsh_try_error_.has_value() &&
-        zsh_try_input_depth_ == eval_execution_depth + sourced_file_depth) {
+        try_input_depth_ == eval_execution_depth + sourced_file_depth) {
         zsh_try_error_ = true;
         list_abort_ = true;
         return 1;

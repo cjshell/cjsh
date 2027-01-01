@@ -619,7 +619,7 @@ class ShellScriptInterpreter {
     bool tree_status_exempt = false;
     bool zsh_err_handled_ = false;
     std::optional<bool> zsh_try_error_;
-    size_t zsh_try_input_depth_ = 0;  // the eval and source levels that enclose the try list
+    size_t try_input_depth_ = 0;           // the eval and source levels that enclose the try list
     std::optional<int> interrupt_status_;  // the status of interrupt_evaluation
     bool compound_header_failed_ = false;
     bool list_abort_ = false;
