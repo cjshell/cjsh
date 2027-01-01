@@ -374,7 +374,9 @@ int history_command(const std::vector<std::string>& args) {
                     if (!entry.empty()) {
                         const auto id = history_command_record_entry(entry);
                         const ic_history_metadata_t metadata[] = {
-                            {"timestamp", "0"}, {"frequency", "0"}, {"event", id.c_str()}};
+                            {"timestamp", "0"},
+                            {"frequency", "0"},
+                            {IC_HISTORY_EVENT_ID_KEY, id.c_str()}};
                         ic_history_add_with_metadata(entry.c_str(), metadata, std::size(metadata));
                     }
                     return 0;
@@ -435,8 +437,8 @@ int history_command(const std::vector<std::string>& args) {
                         if (!ic_history_remove_at_with_metadata(
                                 loaded ? nullptr : path.c_str(),
                                 static_cast<long>(count - 1 - range->second),
-                                static_cast<long>(range->second - range->first + 1), "event",
-                                forget_session_entry, nullptr)) {
+                                static_cast<long>(range->second - range->first + 1),
+                                IC_HISTORY_EVENT_ID_KEY, forget_session_entry, nullptr)) {
                             print_error({ErrorType::RUNTIME_ERROR,
                                          "history",
                                          "unable to remove the entry from " + path.string(),

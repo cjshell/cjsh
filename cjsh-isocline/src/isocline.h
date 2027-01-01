@@ -606,6 +606,10 @@ void ic_style_close(void);
 
 #define IC_HISTORY_MAX_ENTRIES 5000
 
+/// Use this optional metadata key to identify records. History search omits it from details and
+/// sort choices.
+#define IC_HISTORY_EVENT_ID_KEY "ic_event_id"
+
 /// Enable history.
 /// Use a \a NULL filename to not persist the history. Use -1 for max_entries to
 /// select the default (200). Values above IC_HISTORY_MAX_ENTRIES use that limit.

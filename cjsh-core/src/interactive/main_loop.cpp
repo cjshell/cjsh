@@ -275,7 +275,7 @@ CommandProcessResult process_command_line(const std::string& command, size_t& in
                         {"code", "0"},
                         {"ms", "0"},
                         {"cwd", command_directory.c_str()},
-                        {"event", id.c_str()},
+                        {IC_HISTORY_EVENT_ID_KEY, id.c_str()},
                     };
                     ic_history_add_with_metadata(expanded_command.c_str(), metadata,
                                                  sizeof(metadata) / sizeof(metadata[0]));
@@ -377,7 +377,7 @@ CommandProcessResult process_command_line(const std::string& command, size_t& in
             {"code", exit_code_str.c_str()},
             {"ms", elapsed_ms_str.c_str()},
             {"cwd", command_directory.c_str()},
-            {"event", id.c_str()},
+            {IC_HISTORY_EVENT_ID_KEY, id.c_str()},
         };
         if (history_status == 2 || (history && history->writes_editor_file())) {
             (void)ic_history_add_session(expanded_command.c_str(), command_directory.c_str());

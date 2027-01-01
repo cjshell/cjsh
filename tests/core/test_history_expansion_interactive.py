@@ -308,13 +308,15 @@ class HistoryExpansionTests(unittest.TestCase):
             "echo META ALPHA\n"
             "# rank=-2\n"
             "echo META ZULU\n"
-            "# rank=2\n"
+            "# ic_event_id=internal-id rank=2\n"
             "echo META BRAVO\n"
         )
         session = self.session()
         start = len(session.output)
         session.write(b"\x12META")
         session.wait_for_normalized(b"3 matches found", start)
+        session.wait_for_normalized(b"Rank: 2", start)
+        self.assertNotIn(b"internal-id", session.output[start:])
 
         for order in (b"command A-Z", b"command Z-A", b"rank asc", b"rank desc", b"recent"):
             start = len(session.output)
