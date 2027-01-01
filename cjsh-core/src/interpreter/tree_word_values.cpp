@@ -910,7 +910,10 @@ bool ShellScriptInterpreter::expand_value_part(const syntax::WordPart& part,
             out.append(text.substr(1, text.size() - 2));
             return true;
         case syntax::WordPartKind::DollarSingleQuoted:
-            out.append(decode_ansi_c_escapes(text.substr(2, text.size() - 3), true));
+            if (quoted && !syntax::current_grammar_rules().dollar_quotes_in_quoted_operand) {
+                return false;
+            }
+            out.append(decode_dollar_quotes(text));
             return true;
         case syntax::WordPartKind::DoubleQuoted: {
             // The text between the expansions keeps each backslash that does not

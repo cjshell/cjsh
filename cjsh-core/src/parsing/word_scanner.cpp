@@ -100,11 +100,14 @@ void QuoteMap::paint(std::string_view text) {
                                         ? Quote::DollarSingle
                                     : region.kind == RegionKind::DoubleQuoted ? Quote::Double
                                                                               : Quote::None;
-                const size_t opener = region.kind == RegionKind::DollarSingleQuoted ? 2 : 1;
-                for (size_t i = begin; i < begin + opener; ++i) {
+                // Line continuations can separate $ and the quote.
+                const size_t body = region.kind == RegionKind::DollarSingleQuoted
+                                        ? text.find('\'', begin) + 1
+                                        : begin + 1;
+                for (size_t i = begin; i < body; ++i) {
                     set_mark(i);
                 }
-                fill(begin + opener, region.closed ? end - 1 : end, quote);
+                fill(body, region.closed ? end - 1 : end, quote);
                 if (region.closed) {
                     set_mark(end - 1);
                 }

@@ -94,6 +94,21 @@ for dialect in cjsh bash; do
     check "$dialect: literal text in quotes and here-documents" "$kept" "$literal" --dialect "$dialect"
 done
 check "bash: a word list keeps the quoted operand" "\$'x'" "compgen -W '\"\${u:-\$'\\''x'\\''}\"'" --dialect bash
+for dialect in cjsh bash; do
+    check "$dialect: a continuation between the dollar sign and the quote" "[A][aAb][A][A][A]" \
+        "printf '[%s]' \$\\
+'\\x41' \"\${u:-a\$\\
+'\\x41'b}\" \"\${u:-\$\\
+'\\x41'}\" \${u:-\$\\
+'\\x41'}; f() { printf '[%s]' \$\\
+'\\x41'; }; eval \"\$(declare -f f)\"; f" --dialect "$dialect"
+    check "$dialect: quoted operands with a brace, a backquote, or a quote" 'a}b a`b a'"'b" \
+        "echo \"\${u:-\$'a\\x7db'} \${u:-\$'a\`b'} \${u:-\$'a\\'b'}\"" --dialect "$dialect"
+    check "$dialect: error text in a quoted operand" "A" \
+        "(: \"\${u:?\$'\\x41'}\") 2>&1 | sed 's/^.*u: \\(.\\).*/\\1/'" --dialect "$dialect"
+done
+check "zsh: other quoted contexts keep their result" "//n" \
+    "a=(p q r); x=(\"\${a[\$'1']}\"); printf '%s/%s/' \"\$x\" \"\${a[\${u:-\$'1'}]}\"; (( \${u:-\$'1'} == 1 )) 2>/dev/null && echo y || echo n" --dialect zsh
 for dialect in posix zsh; do
     check "$dialect: quoted parameter operands stay literal" "\$'x'/\$'y'" \
         "printf '%s/%s' \"\${u:-\$'x'}\" \"\${v=\$'y'}\"" --dialect "$dialect"

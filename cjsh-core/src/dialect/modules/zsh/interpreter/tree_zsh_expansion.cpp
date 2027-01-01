@@ -378,8 +378,7 @@ std::string unquote_zsh_parameter(const std::string& value) {
         result.append(value, pos, begin - pos);
         switch (region.kind) {
             case syntax::RegionKind::DollarSingleQuoted:
-                result += decode_ansi_c_escapes(
-                    std::string_view(value).substr(begin + 2, end - begin - 3), true);
+                result += decode_dollar_quotes(std::string_view(value).substr(begin, end - begin));
                 break;
             case syntax::RegionKind::Escape:
             case syntax::RegionKind::SingleQuoted:
