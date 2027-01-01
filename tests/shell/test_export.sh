@@ -264,6 +264,152 @@ else
     fail_test "nameref temporary prefix assignments returned '$OUTPUT'"
 fi
 
+# export assigns by the normal rules of the destination, and the child gets the stored value.
+for mode in cjsh bash; do
+    OUTPUT=$("$CJSH_PATH" --no-config --dialect "$mode" -c '
+child() { /bin/sh -c "eval echo \"$1=\\\${$1-unset}\""; }
+declare -i JOBS=3; export JOBS+=4; echo "$JOBS"; child JOBS
+export JOBS=2+4; echo "$JOBS"; child JOBS
+f() { local -i n=3; export n=2+4; echo "$n"; child n; export n+=1+1; echo "$n"; child n; }
+f; child n
+f() { local n=a; export n+=b; echo "$n"; child n; }
+f; child n
+declare -u u=one; export u=two; echo "$u"; child u; export u+=x; echo "$u"; child u
+f() { local -l l; export l=ABC; echo "$l"; child l; }
+f; child l
+export -n JOBS+=4; echo "$JOBS"; child JOBS
+' 2>&1)
+    EXPECTED='7
+JOBS=7
+6
+JOBS=6
+6
+n=6
+8
+n=8
+n=unset
+ab
+n=ab
+n=unset
+TWO
+u=TWO
+TWOX
+u=TWOX
+abc
+l=abc
+l=unset
+10
+JOBS=unset'
+    if [ "$OUTPUT" = "$EXPECTED" ]; then
+        pass_test "export applies variable attributes ($mode)"
+    else
+        fail_test "export with variable attributes ($mode, got '$OUTPUT')"
+    fi
+
+    OUTPUT=$("$CJSH_PATH" --no-config --dialect "$mode" -c '
+names() { /bin/sh -c "echo \"MODE=\${MODE-unset} ref=\${ref-unset}\""; }
+MODE=old; declare -n ref=MODE; export ref=new; echo "$MODE"; names
+export ref+=er; echo "$MODE"; names
+export -n ref; names
+export ref; names
+export -n ref=private; echo "$MODE"; names
+unset -n ref; unset MODE
+f() { local -n ref=MODE; export ref=global; names; }
+MODE=old; f; echo "$MODE"; names
+unset MODE
+f() { local MODE=old; local -n ref=MODE; export ref=local; echo "$MODE"; names; }
+f; names
+declare -i MODE=1; declare -n ref=MODE; export ref+=2; echo "$MODE"; names
+unset -n ref; unset MODE
+declare -n ref=MODE; export ref; declare -p MODE ref; MODE=later; names
+unset -n ref; unset MODE
+declare -n ref; export ref=MODE; declare -p ref; names
+unset -n ref
+a=(1 2); declare -n ref="a[1]"; export ref=x 2>/dev/null; declare -p a; names
+unset -n ref; readonly RO=1; declare -n ref=RO
+export ref=2 2>/dev/null; echo "$? $RO"
+declare -n x=y y=x; export x=5 2>/dev/null; echo "$?"
+export x ok=1 2>/dev/null; echo "$? $ok"; export -n x 2>/dev/null; echo "$?"
+for target in "a[-5]" "a[@]"; do
+    unset -n ref; declare -n ref="$target"
+    export ref=5 after=ok 2>/dev/null; echo "$? $after"; unset after
+done
+declare -i bad=1; eval "export bad=1/0" 2>/dev/null
+declare -p bad
+' 2>&1)
+    EXPECTED='new
+MODE=new ref=unset
+newer
+MODE=newer ref=unset
+MODE=unset ref=unset
+MODE=newer ref=unset
+private
+MODE=unset ref=unset
+MODE=global ref=unset
+global
+MODE=global ref=unset
+local
+MODE=local ref=unset
+MODE=unset ref=unset
+3
+MODE=3 ref=unset
+declare -x MODE
+declare -n ref="MODE"
+MODE=later ref=unset
+declare -n ref="MODE"
+MODE=unset ref=unset
+declare -a a=([0]="1" [1]="x")
+MODE=unset ref=unset
+1 1
+1
+0 1
+0
+1 ok
+1 ok
+declare -i bad="1"'
+    if [ "$OUTPUT" = "$EXPECTED" ]; then
+        pass_test "export resolves namerefs ($mode)"
+    else
+        fail_test "export through a nameref ($mode, got '$OUTPUT')"
+    fi
+done
+
+# Only the failed operand of export loses its value.
+for mode in cjsh bash; do
+    OUTPUT=$("$CJSH_PATH" --no-config --dialect "$mode" -c '
+child() { /bin/sh -c "echo \"child=\${$1-unset}\""; }
+readonly ra=(1 2); declare -n ref="ra[0]"; export ref=5 after=ok; echo "$? ${ra[0]} $after"
+unset -n ref; readonly RO=1; declare -n ref=RO; export -n ref=2 after=ok2; echo "$? $RO $after"
+export -n RO+=2 after=ok3; echo "$? $RO $after"
+unset -n ref; a=(1); declare -n ref="a[1/0]"; (export ref=5; echo bad); echo "$? ${#a[@]}"
+unset -n ref; declare -n ref="a[0]"; export ref; echo $?; export -n ref; echo $?
+b=1; export b; export -n b=5; echo "$b"; child b; export -n b+=6; echo "$b"
+f() { local L=1; export L+=2; echo "$L"; child L; export -n L=9; echo "$L"; child L; }; f
+export -n Q+=7; echo "$Q"; child Q; export 1x; echo $?
+' 2>/dev/null)
+    EXPECTED="1 1 ok
+1 1 ok2
+1 1 ok3
+1 1
+0
+0
+5
+child=unset
+56
+12
+child=12
+9
+child=unset
+7
+child=unset
+1"
+    if [ "$OUTPUT" = "$EXPECTED" ]; then
+        pass_test "a failed export assignment keeps the other operands ($mode)"
+    else
+        fail_test "failed export assignments ($mode, got '$OUTPUT')"
+    fi
+done
+
 # The attributes that a function gives to the prefix variable of its call end with the call.
 # The expected output comes from Bash 5.3.20.
 for mode in cjsh bash; do

@@ -283,6 +283,7 @@ A tilde that follows an expansion stays a tilde, also when the expansion gives n
 The native dialect ends a tilde prefix at an escaped slash, so `~\/x` is a path below the home directory.
 
 `export`, `readonly`, `local`, `declare`, and `typeset` expand each `NAME=value` operand as an assignment.
+In non-POSIX modes, `export NAME=value` applies the attributes of the variable. If `NAME` is a nameref, `export` assigns and exports its target.
 The value gets no field splitting and no pathname expansion, and a tilde expands after the `=` and after each colon.
 `alias` expands its `NAME=value` operands in the same way.
 `command` keeps these rules for the utility that it runs.
