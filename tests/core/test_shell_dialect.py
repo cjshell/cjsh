@@ -10247,6 +10247,16 @@ SCRIPT_CASES = {
         ('''x='"a|b'; print -r -- "${x/"a|b/c"/Y}"; x=ab; print -r -- "${x//"a|b/c"/Y}"; setopt shglob; x=b; print -r -- "${x/"a|b/c"/Y}"''',
          'c/Y|b\nac/Y\nb\n'),
         ('''setopt extendedglob; x=b; print -r -- "${x/"(#b)(a)|b/c"/Y}" "$#match"''', 'c/Y 1\n'),
+        # The operator after a nested expansion reads its quotes as the operator after a name does.
+        (r'''x=b; print -r -- "${${x}/${v:-'a/b'}/Y}" "${${x}/$'a/b'/Y}" "${${x}/'a|b/c'/Y}" "${${x}/'b'/Y}" "${${x}#'b'}" "${$(print b)/$'b'/Y}"; x="k'a"; print -r -- "${${x}/'${v:-a/b}'/Y}"''',
+         "b b c'/Y Y  Y\nk'a\n"),
+        # A double-quoted replacement or default is double-quoted text.
+        (r'''HOME=/h; x=b; y=q; print -r -- "${x/b/$'\n'}" "${x/b/'$y'}" "${x/b/~}" "${x/b/\*\(\/\ }" "${x/b/\}\$\"}" "${${x}/b/$'\n'}"''',
+         "$'\\n' 'q' ~ \\*\\(\\/\\  }$\" $'\\n'\n"),
+        ('''x=b; print -r -- "${x/b/it's}" "${v:-it's}" "${x/b/'Y}'}" "${v:-'a}'}"; x="b}c'd"; print -r -- "${x/'}'/Y}" "${x/'/Y}"''',
+         "it's it's 'Y'} 'a'}\nb}cd'/Y} b}cYd\n"),
+        (r'''x=b; y=q; print -r -- "${x/'b|/c'$'\t'"$y"'$y'/Y}"; x='/b'; print -r -- "${x/'\/b'/Y}" "${x/\/'b'/'Y'}"''',
+         "c'$'\\t'q'q'/Yb\nY 'Y'\n"),
         # The replacement reports an open backquote, so a pattern with (#m) must match first.
         ('setopt extendedglob; x=ab; print "${x/(#m)`print a/b`print hi >&2;`print c`/Y}"', 'ab\n'),
         (r'''x='k$p"abc'; p=1; print -r -- "${x/$p"a/Q"/Y}" ${x/?"a?/Q"/Y}; HOME=/h; x='k"a'; print -r -- ${x/"a/"~/Y}; x='a"b""c'; print -r -- "${x/"b""c/Q"/Y}"''',
@@ -11885,6 +11895,29 @@ g'''
         check(f"Zsh rejects an invalid command between divided backquotes {program}",
               (status, out, err.count("\n"),
                err.endswith("parse error in command substitution\n")), (1, "", 2, True))
+
+        # An error in a command word keeps the status of the last failed command.
+        for script, expected in [
+            ('(exit 9); print "${x/[a/Y}"', 9), ('(exit 9); print "${x/$((4/2))/Y}"', 9),
+            ('print "${x/$(exit 5)${v:-a/b}/Y}"', 5), ('(exit 9); print ${u/${z/a/b}/Y}', 9),
+            ('print "$(exit 5)${x/(a/Y}"', 5), ('(exit 9); typeset y=${x/[a/Y}', 9),
+            ('(exit 9); { print ${x/[a/Y} } always { : }', 9),
+            ('(exit 9); print $(:) ${x/[a/Y}', 1), ('(exit 9); y=${x/[a/Y}', 1),
+            ('(exit 9); a=(${x/[a/Y})', 1), ('(exit 9); y=${x/[a/Y} print a', 1),
+            ('(exit 9); print a > ${x/[a/Y}', 1),
+        ]:
+            status, out, err = run(program, flags, f"x=abc; {script}; print unreachable")
+            check(f"Zsh status after a replacement error {program} {script}",
+                  (status, out, err.count("\n")), (expected, "", 1))
+        status, out, err = run(program, flags, "x=b; (exit 9); eval 'print ${x/[a/Y}'; print $?")
+        check(f"Zsh eval keeps the status after a replacement error {program}",
+              (status, out, err.count("\n")), (0, "9\n", 1))
+        # A bracket with a slash is a pattern, also after the operand loses an escape.
+        for script, expected in [("print -r -- [/]q", ""),
+                                 ("x='[/]q'; print -r -- ${x/$(printf %s [\\/]q)/Y}", "Y[/]q\n")]:
+            status, out, err = run(program, flags, script)
+            check(f"Zsh reports a bracket with a slash {program} {script}",
+                  (out, err.count("\n"), err.endswith(": [/]q\n")), (expected, 1, True))
 
         for pattern in ('$(print before >&2)${z/a/b}', '${$(print before >&2)/a/b}',
                         '${${:-$(print before >&2)}/a/b}', '${=$(print before >&2)/a/b}',

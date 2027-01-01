@@ -250,7 +250,7 @@ int ShellScriptInterpreter::stop_failed_expansion(int status) {
     if (zsh_try_error_.has_value()) {
         zsh_try_error_ = true;
         list_abort_ = true;
-        return 1;
+        return std::max(status, 1);
     }
     if (eval_execution_depth || sourced_file_depth) {
         // An assignment alone can bypass with_tree_command. Use the input's own depth.
@@ -258,7 +258,7 @@ int ShellScriptInterpreter::stop_failed_expansion(int status) {
         input_stop_depth = active_input_depth_;
         // In Zsh, eval and source report their own status only in the process that read the input.
         if (config::dialect_policy().errors.source_error_context && input_pid_ == getpid()) {
-            return input_from_file_ ? 126 : 1;
+            return input_from_file_ ? 126 : std::max(status, 1);
         }
         return status;
     }

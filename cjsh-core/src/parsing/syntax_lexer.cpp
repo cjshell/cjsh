@@ -1283,6 +1283,40 @@ void Parser::scan_nested_construct(std::vector<WordPart>& parts, bool in_double_
     }
 }
 
+namespace {
+// True if the quote at the start of TEXT closes before the } that ends the parameter expansion.
+bool closes_before_brace(std::string_view text) {
+    std::string open;
+    for (size_t i = 1; i < text.size(); ++i) {
+        const char ch = text[i];
+        if (ch == '\\') {
+            ++i;
+        } else if (open.empty() ? ch == '\'' || ch == '}' : ch == open.back()) {
+            if (open.empty()) {
+                return ch == '\'';
+            }
+            open.pop_back();
+        } else if (ch == '$' && i + 1 < text.size() && (text[i + 1] == '{' || text[i + 1] == '(')) {
+            open += text[++i] == '{' ? '}' : ')';
+        } else if (ch == '(' && !open.empty() && open.back() == ')') {
+            open += ')';
+        } else if (ch == '`') {
+            open += '`';
+        }
+    }
+    return false;
+}
+bool has_unescaped_slash(std::string_view text) {
+    for (size_t i = 0; i < text.size(); ++i) {
+        if (text[i] == '/') {
+            return true;
+        }
+        i += text[i] == '\\' ? 1 : 0;
+    }
+    return false;
+}
+}  // namespace
+
 WordPart Parser::scan_braced_parameter(size_t begin, size_t body, bool in_double_quotes) {
     WordPart part;
     auto& parts = std::get<WordPart::Parts>(part.payload);
@@ -1299,6 +1333,16 @@ WordPart Parser::scan_braced_parameter(size_t begin, size_t body, bool in_double
             (is_valid_identifier_char(source_[op + 1]) ||
              std::string_view("@*?-").find(source_[op + 1]) != std::string_view::npos)) {
             ++op;
+        }
+    }
+    // The expansion in the place of the name. Its operator follows the complete expansion.
+    size_t target = source_.size();
+    if (rules_.parameter_syntax && op < source_.size()) {
+        const size_t next = skip_continuations(op + 1);
+        if (source_[op] == '"' || source_[op] == '`' ||
+            (source_[op] == '$' && next < source_.size() &&
+             (source_[next] == '{' || source_[next] == '('))) {
+            target = op;
         }
     }
     if (op < source_.size() && is_valid_identifier_char(source_[op])) {
@@ -1351,9 +1395,11 @@ WordPart Parser::scan_braced_parameter(size_t begin, size_t body, bool in_double
             pattern = false;
             replacement = true;
         }
-        const bool quoted_value =
-            in_double_quotes && !pattern && !replacement && subscript_depth == 0;
+        // In Zsh, a single quote in a double-quoted replacement is an ordinary character.
+        const bool quoted_value = in_double_quotes && !pattern &&
+                                  (!replacement || rules_.parameter_syntax) && subscript_depth == 0;
         const bool quotes_literal = quoted_value && !rules_.quotes_in_double_quoted_parameter;
+        const size_t start = pos_;
         if (ch == '\'' && quoted_value && !quotes_literal) {
             const size_t opening = pos_++;
             while (pos_ < source_.size() && source_[pos_] != '\'') {
@@ -1367,7 +1413,9 @@ WordPart Parser::scan_braced_parameter(size_t begin, size_t body, bool in_double
                 pos_ < source_.size() || !unterminated("unterminated single quote", opening);
             pos_ = std::min(pos_ + 1, source_.size());
             record(RegionKind::SingleQuoted, {opening, pos_}, matched);
-        } else if (ch == '\'' && !quotes_literal) {
+        } else if (ch == '\'' && !quotes_literal &&
+                   (!in_double_quotes || !pattern || !rules_.parameter_syntax ||
+                    closes_before_brace(source_.substr(pos_)))) {
             auto sq = scan_single_quoted(pos_, WordPartKind::SingleQuoted);
             if (!discard_ast_) {
                 parts.push_back(std::move(sq));
@@ -1383,7 +1431,17 @@ WordPart Parser::scan_braced_parameter(size_t begin, size_t body, bool in_double
                 parts.push_back(std::move(quoted));
             }
         } else {
+            const bool nested = pos_ == target;
             scan_nested_construct(parts, quoted_value);
+            if (nested) {
+                op = skip_continuations(pos_);
+            }
+        }
+        if (rules_.parameter_syntax && pattern && start > op && pos_ > start + 1 &&
+            source_[op] == '/' && has_unescaped_slash(source_.substr(start, pos_ - start))) {
+            // In Zsh, a slash inside a quote or an expansion also ends the pattern.
+            pattern = false;
+            replacement = true;
         }
     }
     part.span = {begin, pos_};

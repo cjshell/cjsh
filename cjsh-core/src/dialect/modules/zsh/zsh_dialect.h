@@ -84,6 +84,7 @@ inline constexpr const char* zsh_functions_dir = "/usr/share/cjsh/functions";
 
 constexpr DialectProfile zsh_profile(DialectProfile profile) {
     profile.enable_extensions();
+    profile.grammar.quotes_in_double_quoted_parameter = false;
     profile.builtins = &zsh_builtins;
     profile.options = &zsh_option_set;
     profile.prefixes = &zsh_prefixes;

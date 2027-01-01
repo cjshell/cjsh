@@ -1005,7 +1005,8 @@ std::vector<std::string> ExpansionEngine::expand_wildcards(const std::string& pa
             if (c == ']') {
                 return i > open_index + 1;
             }
-            if (c == '/') {
+            // Zsh reports a bracket with a slash as a pattern without matches.
+            if (c == '/' && !policy.expansion.qualified_globs) {
                 return false;
             }
         }

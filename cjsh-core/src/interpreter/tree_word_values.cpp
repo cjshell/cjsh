@@ -752,10 +752,8 @@ void ShellScriptInterpreter::run_split_commands(const std::vector<std::string>& 
         std::string output;
         (void)expand_value_part(word.parts.front(), command, true, output);
     }
-    // As in Zsh, the status of the last command stays if it is an error.
-    const int status = pipeline_status_utils::last_status();
     throw InterpreterError("failed to find end of command substitution",
-                           InterpreterError::Kind::InputAbort, status == 0 ? 1 : status);
+                           InterpreterError::Kind::InputAbort);
 }
 
 // Expand the text after BEGIN in a '...' or $'...' quote that a slash divides. If the slash also
@@ -911,6 +909,10 @@ std::string ShellScriptInterpreter::expand_parameter_operand(
             }
         }
     }
+    // A replacement expands a tilde prefix and its own quotes, even inside double quotes. Zsh reads
+    // a double-quoted replacement as double-quoted text.
+    const bool own_quotes =
+        !quoted || (unescape_all_backslashes && config::active_profile().expansion == nullptr);
     while (pos < end) {
         // The rest of an outer quote starts on the closing character of an inner quote.
         if (child != last_child && child->span.begin <= pos) {
@@ -928,8 +930,7 @@ std::string ShellScriptInterpreter::expand_parameter_operand(
                 throw InterpreterError("invalid parameter operand");
             }
             word.parts.push_back(*child);
-            if (quoted && (!unescape_all_backslashes || config::active_profile().expansion) &&
-                child->kind == syntax::WordPartKind::SingleQuoted) {
+            if (!own_quotes && child->kind == syntax::WordPartKind::SingleQuoted) {
                 word.parts.back().kind = syntax::WordPartKind::Literal;
             }
             pos = child->span.end;
@@ -940,7 +941,7 @@ std::string ShellScriptInterpreter::expand_parameter_operand(
         const size_t start = pos++;
         syntax::WordPart segment;
         if (source[start] == '\\' && pos < limit &&
-            (!quoted || unescape_all_backslashes ||
+            (own_quotes ||
              std::string_view("$\x60\"\\}\n").find(source[pos]) != std::string_view::npos)) {
             segment.kind = syntax::WordPartKind::Escape;
             ++pos;
@@ -965,8 +966,7 @@ std::string ShellScriptInterpreter::expand_parameter_operand(
         return expand_match_word(word, source, false, true);
     }
     std::optional<std::string> home;
-    // A replacement expands a tilde prefix and its own quotes, even inside double quotes.
-    if ((!quoted || unescape_all_backslashes) && quoted_suffix.empty() && !word.parts.empty()) {
+    if (own_quotes && quoted_suffix.empty() && !word.parts.empty()) {
         const auto tilde = tilde_prefix(word, source);
         if (tilde && (tilde->suffix_part == word.parts.size() ||
                       word.parts[tilde->suffix_part].kind == syntax::WordPartKind::Literal)) {
@@ -1004,8 +1004,8 @@ std::string ShellScriptInterpreter::expand_parameter_operand(
     };
     append_marked(quoted_suffix, true);
     for (const auto& item : word.parts) {
-        const bool part_quoted = quoted && (!unescape_all_backslashes ||
-                                            item.kind != syntax::WordPartKind::DollarSingleQuoted);
+        const bool part_quoted =
+            quoted && (!own_quotes || item.kind != syntax::WordPartKind::DollarSingleQuoted);
         if (!mark_patsub_amp) {
             (void)expand_value_part(item, source, part_quoted, result);
             continue;
