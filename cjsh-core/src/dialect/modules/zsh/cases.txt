@@ -80,3 +80,37 @@ c1
 rejected
 g0
 g1
+=== Test the next case patterns after a clause that ends with ;|
+case ab in a*) print 1 ;| *b) print 2 ;; *) print 3 ;; esac
+case ab in a*) print only ;| x) print 2 ;; y) print 3 ;; esac
+case ab in a*) print first ;| *b) print final ;| esac
+case ab in a*) print 1 ;| x) print 2 ;; *b) print 3 ;& z) print 4 ;| *b) print 5 ;; *) print 6 ;; esac
+case ab in
+  a*)
+    print 1
+    ;|
+  # comment
+  (*b|c)
+    print 2 ;|
+esac
+case ab in a*) (exit 3) ;| x) ;; esac; print $?
+print "$(case ab in a*) print 1 ;| *b) print 2 ;; esac)"
+f() { case ab in a*) print f1 ;| *b) print f2 ;; esac }
+eval "$(typeset -f f)"; f
+--- 0
+1
+2
+only
+first
+final
+1
+3
+4
+5
+1
+2
+3
+1
+2
+f1
+f2

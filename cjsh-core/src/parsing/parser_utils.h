@@ -62,6 +62,14 @@ inline bool is_valid_identifier(std::string_view name) {
            std::all_of(name.begin(), name.end(), is_valid_identifier_char);
 }
 
+// The operators after the body of a case clause. ;;& and the Zsh form ;| test the next patterns.
+inline bool is_case_terminator(std::string_view op) {
+    return op == ";;" || op == ";&" || op == ";;&" || op == ";|";
+}
+inline bool continues_case_matching(std::string_view op) {
+    return op == ";;&" || op == ";|";
+}
+
 struct NamedLoopHeader {
     std::string variable;
     bool has_in = false;

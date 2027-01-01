@@ -56,6 +56,7 @@
 #include "interpreter_error.h"
 #include "interpreter_utils.h"
 #include "numeric_utils.h"
+#include "parser_utils.h"
 #include "prompt.h"
 #include "read_command.h"
 #include "readonly_command.h"
@@ -843,16 +844,17 @@ int ShellScriptInterpreter::execute_compound(const syntax::Command& command,
                         continue;
                     }
                 }
-                if (item.terminator == ";;&") {
+                const bool continue_matching = continues_case_matching(item.terminator);
+                if (continue_matching) {
                     own_subject();
                 }
-                if (item.body && item.terminator != ";&" && item.terminator != ";;&" &&
+                if (item.body && item.terminator != ";&" && !continue_matching &&
                     (compound_tail == TailContext::ZshCommand ||
                      config::dialect_policy().execution.reuse_tail_subshell)) {
                     tail_context_ = compound_tail;
                 }
                 status = item.body ? run(*item.body) : 0;
-                if (stopped(status) || item.terminator != ";&" && item.terminator != ";;&") {
+                if (stopped(status) || (item.terminator != ";&" && !continue_matching)) {
                     return status;
                 }
                 fall_through = item.terminator == ";&";

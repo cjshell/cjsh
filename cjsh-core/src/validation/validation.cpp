@@ -362,7 +362,8 @@ class ControlKeywordScanner {
                             }
                         }
                     } else if (segment.compare(index, 2, ";;") == 0 ||
-                               segment.compare(index, 2, ";&") == 0) {
+                               segment.compare(index, 2, ";&") == 0 ||
+                               segment.compare(index, 2, ";|") == 0) {
                         current.pattern = true;
                         next = index + 1;
                     }

@@ -265,6 +265,10 @@ std::string_view Parser::match_operator(size_t& end) {
                     end = p1 + 1;
                     return ";&";
                 }
+                if (data[p1] == '|' && rules_.zsh_groups) {
+                    end = p1 + 1;
+                    return ";|";
+                }
             }
             end = p0 + 1;
             return ";";

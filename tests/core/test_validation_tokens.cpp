@@ -510,6 +510,10 @@ bool test_zsh_input_validation() {
         ok = expect(has_error(source), (std::string("Bash rejects ") + source).c_str()) && ok;
     }
     config::set_shell_dialect(config::ShellDialect::Zsh);
+    for (const char* source : {"case ab in a*) print 1 ;| *b) print 2 ;; esac",
+                               "print $(case ab in a*) print 1 ;| *b) print 2 ;; esac)"}) {
+        ok = expect(!has_error(source), (std::string("Zsh accepts ") + source).c_str()) && ok;
+    }
     for (const char* source : {"for ((i = 0; i < 2; i++))", "if true", "done"}) {
         ok = expect(has_error(source), (std::string("Zsh rejects ") + source).c_str()) && ok;
     }

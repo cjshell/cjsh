@@ -937,7 +937,7 @@ size_t find_matching_delimiter(const std::string& text, size_t start_pos, char o
                 continue;
             }
             if (top == 2 && c == ';' && i + 1 < source.size() &&
-                (source[i + 1] == ';' || source[i + 1] == '&')) {
+                (source[i + 1] == ';' || source[i + 1] == '&' || source[i + 1] == '|')) {
                 cases.back() = 1;
                 ++i;
                 continue;

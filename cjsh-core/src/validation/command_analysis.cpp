@@ -43,6 +43,7 @@
 
 #include "cjsh_filesystem.h"
 #include "command_lookup.h"
+#include "parser_utils.h"
 #include "shell.h"
 #include "shell_env.h"
 #include "syntax_tree.h"
@@ -386,8 +387,7 @@ std::vector<CasePatternRange> case_pattern_ranges(const std::string& analysis,
                     state.pattern.operators.push_back(token.span);
                     finish_pattern(state, token.span.end);
                     state.phase = Phase::Body;
-                } else if (state.phase == Phase::Body &&
-                           (op == ";;" || op == ";&" || op == ";;&")) {
+                } else if (state.phase == Phase::Body && is_case_terminator(op)) {
                     state.phase = Phase::Patterns;
                     state.pattern.span.begin = token.span.end;
                     state.pattern_has_content = false;

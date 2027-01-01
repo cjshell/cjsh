@@ -599,7 +599,7 @@ void AliasExpander::pass_operator(std::string_view op) {
     }
     operand_ = false;
     function_name_ = false;
-    if (op == ";;" || op == ";&" || op == ";;&") {
+    if (is_case_terminator(op)) {
         loop_ = Loop::None;
         if (cases_.empty()) {
             command_ = true;
