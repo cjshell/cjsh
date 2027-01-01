@@ -588,6 +588,7 @@ void test_dialect_rules() {
              Case{"cjshopt dialect bash '{'", true, true},
              Case{"function f { :; }", true, false},
              Case{"for ((i = 0; i < 2; i++)); do :; done", true, false},
+             Case{"for ((i = 0; i < 2; i++)) echo $i", false, false},
              Case{"select x in a; do :; done", true, false},
              Case{"a=(1 2) b[1]=(3) c+=(4)", true, false},
              Case{"declare -a d=(1 2)", true, false},

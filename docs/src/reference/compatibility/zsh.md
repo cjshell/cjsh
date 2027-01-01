@@ -303,7 +303,8 @@ Use `setopt NULL_GLOB` to remove unmatched patterns. Use `unsetopt NOMATCH` to k
 - Use `for x (a b) print "$x"` to iterate over a parenthesized list.
 - Use `for x y (a b c d) print "$x:$y"` to assign each pair of values. The last group gets empty values for missing items.
 - Use `foreach x (a b)` with a list of commands and `end`.
-- `SHORT_LOOPS` enables short bodies for loops and conditions such as `if [[ -n $x ]] print "$x"`.
+- `SHORT_LOOPS` enables short bodies for loops and conditions such as `if [[ -n $x ]] print "$x"`
+  or `for ((i = 0; i < 3; i++)) print $i`.
   `SHORT_REPEAT` permits a short `repeat` body when `SHORT_LOOPS` is off.
 - Use `f() print "$1"` to define a function with a single command.
 - `typeset -f name` and `declare -f name` return status 1 silently for a missing function.
