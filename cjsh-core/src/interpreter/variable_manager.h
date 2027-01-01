@@ -166,6 +166,11 @@ class VariableManager {
     void set_display_format(const std::string& name, bool local, std::optional<size_t> width,
                             std::optional<int> base);
     std::string export_value(const std::string& name) const;
+    // The value of TEXT for a variable with the integer attribute.
+    static long long evaluate_integer(const std::string& text, int* base = nullptr);
+    // Replace the expressions in ELEMENTS with their values: each value of an integer array, and
+    // each subscript of an indexed array.
+    static void evaluate_elements(std::vector<ArrayElement>& elements, bool integer, bool indexed);
     std::optional<double> get_float_value(const std::string& name) const;
     bool is_global_indexed_array(const std::string& name) const;
     bool is_global_associative_array(const std::string& name) const;
@@ -181,7 +186,12 @@ class VariableManager {
     };
     // The bindings that hide the global scalar of a name: locals and arrays.
     struct HidingBinding {
-        size_t frame = 0;  // the number of scopes means the global scope
+        // The frame of a global binding. More functions can be active when it returns.
+        static constexpr size_t kGlobalFrame = static_cast<size_t>(-1);
+        bool is_global() const {
+            return frame == kGlobalFrame;
+        }
+        size_t frame = 0;
         std::optional<std::optional<std::string>> scalar;
         std::optional<IndexedArray> indexed;
         std::optional<AssociativeArray> associative;
@@ -241,6 +251,25 @@ class VariableManager {
         std::vector<Binding> bindings;
         std::vector<TiedPrefix> ties;
     };
+    // Exchange the global variable NAME with BINDING. The export and readonly states stay.
+    void swap_global_variable(const std::string& name, DialectBinding& binding);
+    // Copy the parts of the global variable NAME that a prefix assignment does not replace.
+    DialectBinding copy_global_declaration(const std::string& name) const;
+    struct SavedExport {
+        size_t frame;
+        size_t index;
+        std::optional<std::string> value;
+    };
+    // Take out the environment values of NAME that locals saved after a prefix assignment. The
+    // prefix had DEPTH scopes, and the last of them had FIRST saved values.
+    std::vector<SavedExport> take_saved_exports(const std::string& name, size_t depth,
+                                                size_t first);
+    void restore_saved_exports(const std::string& name, std::vector<SavedExport> exports);
+    // Show the locals without a value from BINDINGS, which let a child process see the global.
+    // Return their scopes, for hide_bare_locals.
+    std::vector<size_t> show_bare_locals(const std::string& name,
+                                         const std::vector<HidingBinding>& bindings);
+    void hide_bare_locals(const std::string& name, const std::vector<size_t>& frames);
     static bool global_exported(const std::string& name);
     void sync_computed_export(const std::string& name);
     static void swap_dialect_binding(const std::string& name, DialectBinding& binding,
@@ -312,6 +341,8 @@ class VariableManager {
     // Inherit the visible scalar without inheriting array storage or formatting attributes.
     void declare_local_value(const std::string& name);
     bool unset_local_variable(const std::string& name);
+    // Remove the global variable also when it is readonly or when a local variable hides it.
+    bool unset_global_binding(const std::string& name);
     bool unset_variable(const std::string& target, bool* invalid_subscript = nullptr,
                         bool expand_subscript = true);
     void mark_local_as_exported(const std::string& name);
@@ -383,7 +414,6 @@ class VariableManager {
     std::optional<ParameterTie> parameter_tie(const std::string& name, size_t frame) const;
     IndexedArray* special_array(const std::string& name, bool writing = false) const;
     bool unset_binding(const std::string& name, size_t frame);
-    bool unset_global_binding(const std::string& name);
     void save_tied_prefix(const ParameterTie& tie, const std::string& name,
                           std::vector<TiedPrefix>& backups);
     void remove_parameter_tie(const ParameterTie& tie);
