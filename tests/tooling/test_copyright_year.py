@@ -147,10 +147,12 @@ class CopyrightYearTests(unittest.TestCase):
             self.assertEqual(check_after.returncode, 0)
 
     def test_updates_startup_title(self) -> None:
+        # Keep the year apart from the name, so that the script does not rewrite this test.
+        year = "2099"
         source = (ROOT / "cjsh-core/src/interactive/main_loop.cpp").read_text(encoding="utf-8")
-        updated, _ = MODULE.update_text(source, "2099")
-        self.assertIn('Caden J Finley (c) 2099"', updated)
-        self.assertNotRegex(updated, r"Finley \(c\) (?!2099)\d{4}")
+        updated, _ = MODULE.update_text(source, year)
+        self.assertIn(f'Caden J Finley (c) {year}"', updated)
+        self.assertNotRegex(updated, rf"Finley \(c\) (?!{year})\d{{4}}")
 
     def test_excludes_matching_paths_and_directories(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
