@@ -941,10 +941,6 @@ Command Parser::parse_simple_command(std::optional<Word> first) {
         // A completeness check jumps over the elements before the last continuation.
         command = resume_->commands[key];
     }
-    const auto command_prefix = [&] {
-        const Span span = command.words.front().span;
-        return false;
-    };
     const auto dialect_prefix = [&] {
         const auto text = [&](Span span) {
             return source_.substr(span.begin, span.end - span.begin);
@@ -954,9 +950,7 @@ Command Parser::parse_simple_command(std::optional<Word> first) {
                text(command.words[1].span) == "dialect";
     };
     bool declaration_command =
-        !command.words.empty() &&
-        is_declaration_command(command.words[command.words.size() > 1 && command_prefix() ? 1 : 0],
-                               source_, rules_);
+        !command.words.empty() && is_declaration_command(command.words.front(), source_, rules_);
     // One word can still start a function definition, so it gets no resume point.
     const auto save_command = [&] {
         if (resume_ != nullptr &&
@@ -967,7 +961,7 @@ Command Parser::parse_simple_command(std::optional<Word> first) {
             state.span = command.span;
             if (!command.words.empty()) {
                 state.words.push_back(command.words.front());
-                if (command.words.size() > 1 && (command_prefix() || dialect_prefix())) {
+                if (dialect_prefix()) {
                     state.words.push_back(command.words[1]);
                 }
             }
@@ -1046,7 +1040,7 @@ Command Parser::parse_simple_command(std::optional<Word> first) {
             allow_zsh_glob_word_ = false;
             return parse_dialect_block(command.span.begin, word);
         }
-        if (command.words.empty() || (command.words.size() == 1 && command_prefix())) {
+        if (command.words.empty()) {
             declaration_command = is_declaration_command(word.word, source_, rules_);
         }
         allow_zsh_glob_word_ = rules_.pattern_syntax && !declaration_command;
@@ -1804,7 +1798,7 @@ Parser::Token Parser::parse_condition_term(Command& command) {
 Parser::Token Parser::next_regular_expression() {
     Token result = next();
     const bool zsh_regex = rules_.zsh_regex;
-    const auto starts_part = [this, zsh_regex](const Token& token) {
+    const auto starts_part = [zsh_regex](const Token& token) {
         return token.kind == TokenKind::Word ||
                (token.kind == TokenKind::Operator &&
                 (token.text == "(" || (!zsh_regex && is_one_of(token.text, {"|", "||"}))));

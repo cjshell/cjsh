@@ -81,13 +81,17 @@ date where available and the tag date otherwise, in the tag's local time zone.
 
 ### Fixed
 
+- Keep the exit status of a process after `wait` reports it. In native and Bash modes, a second `wait "$pid"` returns the same status, not 127.
 - Keep Bash `extglob` separate from Zsh `extendedglob` when a scoped command or a sticky function switches dialects.
 - `Ctrl+C` stops an agent executor that ignores the interrupt. The executor has two seconds to exit, and a second `Ctrl+C` stops it immediately.
   cjsh does not wait for a detached process that keeps the output of the executor open.
+- Expand parameters, commands, and arithmetic in the value of `${name@P}`, as Bash does. `shopt -u promptvars` disables this expansion.
+  An unknown escape such as `\q` keeps its backslash.
 - An agent executor gets one interrupt for each `Ctrl+C`, not a continuous series.
 - Limit the output that cjsh keeps from an agent executor to 4 MiB for each stream. cjsh stops an executor that writes more to standard output.
 - Accept an agent response after log lines such as `[INFO] loading model` or JSON log records.
 - Accept an agent response that wraps the suggestion list in a `commands` field.
+- Print `''` for a `printf %q` directive without an operand, as Bash does. The `zsh` dialect prints nothing, as Zsh does.
 - Keep empty arguments in the agent executor command and in `BROWSER`.
 - Keep an escaped space at the end of a suggested command.
 - `cjshopt agent-mode set` reports an option without a value. It no longer ignores the option.
@@ -109,8 +113,7 @@ date where available and the tag date otherwise, in the tag's local time zone.
 - Scan Windows drives in the WSL `PATH` in the background. The scan no longer delays the first key at a prompt, even with `completion-auto-menu` on.
 - Stop drawing an outdated line when new input arrives.
 - Expand a word that mixes quoted text and many brace ranges such as `{1..1}` in one pass. Each range no longer causes a new scan of the word.
-- Expand parameters, commands, and arithmetic in the value of `${name@P}`, as Bash does. `shopt -u promptvars` disables this expansion.
-  An unknown escape such as `\q` keeps its backslash.
+- Read the outer variable in the initializer of a local array with the same name. For example, `local -a args=("${args[@]}" extra)` now keeps the arguments of the caller.
 
 ### Security
 

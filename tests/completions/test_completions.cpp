@@ -63,7 +63,6 @@
 #include "cjsh_completions.h"
 #include "cjsh_filesystem.h"
 #include "cjshopt_registry.h"
-#include "command_line_utils.h"
 #include "completion_context.h"
 #include "completion_history.h"
 #include "completion_spec.h"
@@ -81,6 +80,7 @@
 #include "string_utils.h"
 #include "suggestion_utils.h"
 #include "usage.h"
+#include "word_scanner.h"
 extern "C" {
 #include "common.h"
 #include "completions.h"
@@ -589,10 +589,10 @@ static bool test_complete_path_component() {
     return true;
 }
 
-static bool test_tokenize_command_line() {
-    const char* test_name = "tokenize_command_line";
+static bool test_split_words() {
+    const char* test_name = "split_words";
     std::string line = "cmd \"arg with space\" 'single quoted' plain\\ space";
-    auto tokens = completion_utils::tokenize_command_line(line);
+    auto tokens = syntax::split_words(line, true);
 
     EXPECT_TRUE(tokens.size() == 4, test_name, "expected four tokens");
     EXPECT_TRUE(tokens[0] == "cmd", test_name, "first token should be command");
@@ -604,10 +604,10 @@ static bool test_tokenize_command_line() {
     return true;
 }
 
-static bool test_tokenize_command_line_escaped_quotes() {
-    const char* test_name = "tokenize_command_line_escaped_quotes";
+static bool test_split_words_escaped_quotes() {
+    const char* test_name = "split_words_escaped_quotes";
     std::string line = "cmd \"a\\\"b\" tail";
-    auto tokens = completion_utils::tokenize_command_line(line);
+    auto tokens = syntax::split_words(line, true);
 
     EXPECT_TRUE(tokens.size() == 3, test_name, "expected three tokens");
     EXPECT_TRUE(tokens[0] == "cmd", test_name, "first token should be command");
@@ -616,10 +616,10 @@ static bool test_tokenize_command_line_escaped_quotes() {
     return true;
 }
 
-static bool test_tokenize_command_line_unterminated_quote() {
-    const char* test_name = "tokenize_command_line_unterminated_quote";
+static bool test_split_words_unterminated_quote() {
+    const char* test_name = "split_words_unterminated_quote";
     std::string line = "cmd \"unterminated quote tail";
-    auto tokens = completion_utils::tokenize_command_line(line);
+    auto tokens = syntax::split_words(line, true);
 
     EXPECT_TRUE(tokens.size() == 2, test_name,
                 "unterminated quoted text should remain a single token");
@@ -800,7 +800,7 @@ static bool test_lexer_decides_completion_quotes() {
                 "the word after a closed substitution in quotes should be gi");
 
     // A command substitution is one word.
-    auto tokens = command_line_utils::tokenize_shell_words("cmd $(printf '%s' a) tail");
+    auto tokens = syntax::split_words("cmd $(printf '%s' a) tail", true);
     EXPECT_TRUE(tokens.size() == 3 && tokens[1] == "$(printf %s a)" && tokens[2] == "tail",
                 test_name, "a command substitution should be one word");
 
@@ -815,10 +815,10 @@ static bool test_lexer_decides_completion_quotes() {
     return true;
 }
 
-static bool test_tokenize_shell_words_preserve_literals() {
-    const char* test_name = "tokenize_shell_words_preserve_literals";
+static bool test_split_words_preserve_literals() {
+    const char* test_name = "split_words_preserve_literals";
     std::string line = "cmd \"arg with space\" plain\\ space 'single quoted'";
-    auto tokens = command_line_utils::tokenize_shell_words(line, true);
+    auto tokens = syntax::split_words(line, false);
 
     EXPECT_TRUE(tokens.size() == 4, test_name, "expected four tokens");
     EXPECT_TRUE(tokens[0] == "cmd", test_name, "first token should be command");
@@ -2655,8 +2655,13 @@ static bool test_completion_tracker_delete_before_bounds() {
         return false;
     }
 
-    (void)tracker.added_completions.insert("abcz");
-    EXPECT_TRUE(tracker.would_create_duplicate("z", 5), test_name,
+    g_completion_actions = {
+        {"z", 5, 0, "test"},
+        {"abcz", 3, 0, "test"},
+    };
+    const ssize_t count = run_completion_generation("abc", &completion_action_completer, 64);
+    g_completion_actions.clear();
+    EXPECT_TRUE(count == 1, test_name,
                 "out-of-range delete_before should still deduplicate canonical result");
     return true;
 }
@@ -5012,16 +5017,16 @@ static const test_case_t kTests[] = {
     {"unquote_path_with_mixed_quote_segments", test_unquote_path_with_mixed_quote_segments},
     {"completed_path_encoding", test_completed_path_encoding},
     {"complete_path_component", test_complete_path_component},
-    {"tokenize_command_line", test_tokenize_command_line},
-    {"tokenize_command_line_escaped_quotes", test_tokenize_command_line_escaped_quotes},
-    {"tokenize_command_line_unterminated_quote", test_tokenize_command_line_unterminated_quote},
+    {"split_words", test_split_words},
+    {"split_words_escaped_quotes", test_split_words_escaped_quotes},
+    {"split_words_unterminated_quote", test_split_words_unterminated_quote},
     {"completion_context_shell_state", test_completion_context_shell_state},
     {"completion_context_cursor_and_quotes", test_completion_context_cursor_and_quotes},
     {"completion_context_wrapper_value_state", test_completion_context_wrapper_value_state},
     {"completion_context_assignment_lhs_at_cursor",
      test_completion_context_assignment_lhs_at_cursor},
     {"completion_context_before_existing_word", test_completion_context_before_existing_word},
-    {"tokenize_shell_words_preserve_literals", test_tokenize_shell_words_preserve_literals},
+    {"split_words_preserve_literals", test_split_words_preserve_literals},
     {"lexer_decides_completion_quotes", test_lexer_decides_completion_quotes},
     {"default_completer_command_in_command_substitution",
      test_default_completer_command_in_command_substitution},
