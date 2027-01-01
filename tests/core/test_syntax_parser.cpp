@@ -1135,21 +1135,33 @@ void test_word_scanner() {
     expect(seconds < 1.0,
            "deep unclosed input scans within one second (" + std::to_string(seconds) + " s)");
 
-    // An enclosing retry reads each backquote body again. Keep the first result.
-    // The control input has single-quoted strings in place of the backquotes. A
-    // new parse of each body for each retry takes about 50 times as long as it.
+    // Each retry of an enclosing substitution must reuse the first scan of each
+    // backquote body. Compare the same input with single quotes in place of backquotes.
+    constexpr int item_count = 240;
     const auto deep_input = [](const char* item) {
         std::string text = ": ";
         for (int i = 0; i < 80; ++i) {
             text += "$(\"";
         }
-        for (int i = 0; i < 240; ++i) {
+        // Close the innermost double quote. Otherwise the apostrophes are literal
+        // and the $( in each item nests until the control hits the depth limit.
+        text += '"';
+        for (int i = 0; i < item_count; ++i) {
             text += item;
         }
         return text;
     };
     const std::string backquotes = deep_input("`a $(b \"c` ");
     const std::string control = deep_input("'a $(b \"c' ");
+    const auto scans_all = [](std::string_view source, syntax::RegionKind kind) {
+        const auto scan = syntax::scan_words(source, posix());
+        return scan.complete &&
+               std::count_if(scan.regions.begin(), scan.regions.end(), [kind](const auto& region) {
+                   return region.kind == kind;
+               }) == item_count;
+    };
+    expect(scans_all(backquotes, syntax::RegionKind::Backquote), "scan all 240 backquotes");
+    expect(scans_all(control, syntax::RegionKind::SingleQuoted), "scan all 240 single quotes");
     const double backquote_seconds =
         fastest_run([&] { (void)syntax::QuoteMap(backquotes, posix()); });
     const double control_seconds = fastest_run([&] { (void)syntax::QuoteMap(control, posix()); });
