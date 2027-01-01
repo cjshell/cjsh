@@ -1673,31 +1673,7 @@ void TemporaryEnvAssignmentScope::restore_visible(Backup& backup) {
     if (backup.kept_value) {
         keep_after_restore(backup);
     }
-    for (const auto& [reference, value, number] : backup.results) {
-        auto& variables = shell_->get_interpreter()->get_variable_manager();
-        if (reference.size() > backup.name.size()) {
-            if (variables.is_associative_array(backup.name)) {
-                // The prefix was a scalar, so its index is not a key of the old array.
-                continue;
-            }
-            if (!variables.variable_is_set(backup.name) &&
-                !variables.is_declared_unset(backup.name) &&
-                !variables.is_indexed_array(backup.name)) {
-                // As in Bash, an element does not create the variable. Later results also end.
-                break;
-            }
-        }
-        if (!value) {
-            (void)unset_shell_or_local_variable_value(shell_, reference);
-            continue;
-        }
-        // An integer variable evaluates a value. The prefix variable already did that, so use its
-        // number. A local without the attribute gets the text.
-        const bool integer =
-            (variables.get_variable_attributes(backup.name) & VariableManager::AttrInteger) != 0;
-        (void)set_shell_or_local_variable_value(shell_, reference,
-                                                integer && number ? *number : *value);
-    }
+    write_results_after_restore(backup);
     if (backup.name == "OPTIND") {
         if (const auto parse = profile_.parse_optind) {
             flags::positional_getopts() = {parse(get_shell_variable_value("OPTIND"), true), 1};
@@ -1760,53 +1736,6 @@ void TemporaryEnvAssignmentScope::keep_after_restore(const Backup& backup) const
     if (backup.make_readonly) {
         variables.mark_readonly(backup.name);
     }
-}
-
-void TemporaryEnvAssignmentScope::keep_results_of(const std::vector<std::string>& command) {
-    const auto name = std::find_if(command.begin(), command.end(), [](const std::string& word) {
-        return word != "command" && word != "builtin" && word.rfind('-', 0) != 0;
-    });
-    keeps_results_ = restores_exports_ && name != command.end() &&
-                     (*name == "printf" || *name == "let" || *name == "getopts" || *name == "wait");
-}
-
-TemporaryEnvAssignmentScope::Backup* TemporaryEnvAssignmentScope::find_result(
-    const std::string& reference) {
-    if (active_ == nullptr || !active_->keeps_results_ || active_->depth_ != function_depth()) {
-        return nullptr;
-    }
-    return active_->find(reference.substr(0, reference.find('[')));
-}
-
-void TemporaryEnvAssignmentScope::record_result(const std::string& reference,
-                                                std::optional<std::string> value,
-                                                std::optional<std::string> number) {
-    if (Backup* backup = find_result(reference)) {
-        backup->results.push_back({reference, std::move(value), std::move(number)});
-    }
-}
-
-bool TemporaryEnvAssignmentScope::write_result(Shell* shell, std::string reference,
-                                               const std::string& value) {
-    const size_t bracket = reference.find('[');
-    if (bracket != std::string::npos && reference.back() == ']' &&
-        find_result(reference) != nullptr) {
-        const std::string subscript = reference.substr(bracket + 1, reference.size() - bracket - 2);
-        const long long index = shell->get_interpreter()->evaluate_value_subscript(subscript);
-        reference.replace(bracket + 1, subscript.size(), std::to_string(index));
-    }
-    if (!set_shell_or_local_variable_value(shell, reference, value)) {
-        return false;
-    }
-    if (find_result(reference) != nullptr) {
-        const auto& variables = shell->get_interpreter()->get_variable_manager();
-        const bool integer = (variables.get_variable_attributes(reference.substr(0, bracket)) &
-                              VariableManager::AttrInteger) != 0;
-        record_result(
-            reference, value,
-            integer ? std::optional(variables.get_variable_value(reference)) : std::nullopt);
-    }
-    return true;
 }
 
 bool TemporaryEnvAssignmentScope::remove(const std::string& name) {

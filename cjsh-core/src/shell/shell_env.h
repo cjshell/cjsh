@@ -343,6 +343,7 @@ class TemporaryEnvAssignmentScope {
     void restore(Backup& backup);
     void restore_visible(Backup& backup);
     void keep_after_restore(const Backup& backup) const;
+    void write_results_after_restore(const Backup& backup) const;
     static size_t function_depth();
 
     Shell* shell_;
