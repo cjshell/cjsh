@@ -421,8 +421,9 @@ that declared the variable. Without a local variable, `readonly` marks the globa
 - Only one coprocess connection is retained by the parent shell at a time. Starting another
   coprocess closes the parent's previous coprocess descriptors.
 - After a coprocess ends, the shell closes its descriptors and unsets `NAME` and `NAME_PID`. Native mode first lets the
-  script read the output to its end. Bash mode discards that output, as Bash does. Save the process ID in another
-  variable if the script waits for the coprocess later.
+  script read the output to its end. A child of the coprocess that keeps the output open also keeps the variables set.
+  Bash mode discards the output, as Bash does. Save the process ID in another variable if the script waits for the
+  coprocess later.
 - Associative-array enumeration is deterministic and key-sorted in CJSH. Scripts should not depend
   on Bash or Zsh producing the same enumeration order.
 - Assigning `"${map[*]}"` to a variable preserves separators for empty associative-array values.

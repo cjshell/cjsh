@@ -110,9 +110,13 @@ std::vector<Coprocess> coprocesses;
 // True until the script reads the output to its end. A child of the coprocess can still write.
 bool has_unread_output(const Coprocess& coprocess) {
     struct pollfd output{coprocess.reader.get(), POLLIN, 0};
+    if (output.fd < 0) {
+        return false;
+    }
+    // Look for the last writer first. No output can arrive after it ends.
+    const bool open_writer = poll(&output, 1, 0) <= 0 || (output.revents & POLLHUP) == 0;
     int available = 0;
-    return output.fd >= 0 && ((ioctl(output.fd, FIONREAD, &available) == 0 && available > 0) ||
-                              poll(&output, 1, 0) <= 0 || (output.revents & POLLHUP) == 0);
+    return open_writer || (ioctl(output.fd, FIONREAD, &available) == 0 && available > 0);
 }
 
 // The status can wait for its collector, for example in a subshell that handles no SIGCHLD.
