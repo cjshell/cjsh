@@ -206,6 +206,116 @@ else
     fail_test "parameter names in a word list produced '$OUT'"
 fi
 
+# Bash and native modes accept a line continuation before an array literal. Each
+# expected line comes from GNU Bash 5.2.
+SCRIPT=$(cat <<'SCRIPT_END'
+themes=\
+(
+  'circles'
+  'squares'
+)
+echo "${themes[1]}"
+themes+=\
+(x y); echo "${themes[@]}"
+a\
+b=(1 2); echo "${ab[@]}"
+a\
+b\
++=\
+\
+(3); echo "${ab[@]}"
+name\
+=(q r); echo "${name[1]}"
+name2+\
+=(q r); echo "${name2[1]}"
+declare -a d=\
+(1 "2 3"); echo "${d[1]}"
+declare -A m=\
+([k]=v [j]="w x"); echo "${m[j]}"
+declare -a e\
+e=(5 6); echo "${ee[1]}"
+declare -a e\
+e+=\
+(7); echo "${ee[@]}"
+f() { local -a l=\
+(8 9); local l\
+m=(1 2 3); echo "${l[1]} ${#lm[@]}"; }; f
+readonly -a ro=\
+(z); echo ${ro[0]}
+export ex\
+p="a b"; echo "$exp"
+v='c d'; declare s\
+t=$v; echo "$st"
+p=\
+(1) q=\
+(2 3); echo "${p[0]}${q[1]}"
+x=\
+() ; echo ${#x[@]}
+eval 'z=\
+(1 2)'; echo ${z[1]}
+SCRIPT_END
+)
+EXPECTED=$(cat <<'EXPECTED_END'
+squares
+circles squares x y
+1 2
+1 2 3
+r
+r
+2 3
+w x
+6
+5 6 7
+9 3
+z
+a b
+c d
+13
+0
+2
+EXPECTED_END
+)
+TMP_SCRIPT=$(mktemp)
+printf '%s\n' "$SCRIPT" >"$TMP_SCRIPT"
+for dialect in cjsh bash; do
+    for method in file command eval source check; do
+        WANT=$EXPECTED
+        case $method in
+            file) OUT=$("$CJSH_PATH" --no-config --dialect $dialect "$TMP_SCRIPT" 2>&1) ;;
+            command) OUT=$("$CJSH_PATH" --no-config --dialect $dialect -c "$SCRIPT" 2>&1) ;;
+            eval) OUT=$(SCRIPT="$SCRIPT" "$CJSH_PATH" --no-config --dialect $dialect -c 'eval "$SCRIPT"' 2>&1) ;;
+            source) OUT=$("$CJSH_PATH" --no-config --dialect $dialect -c ". '$TMP_SCRIPT'" 2>&1) ;;
+            check)
+                WANT="status 0"
+                OUT=$("$CJSH_PATH" --no-config --dialect $dialect -n "$TMP_SCRIPT" 2>&1; echo "status $?")
+                ;;
+        esac
+        if [ "$OUT" = "$WANT" ]; then
+            pass_test "array literals after line continuations ($dialect, $method)"
+        else
+            rm -f "$TMP_SCRIPT"
+            fail_test "array literals after line continuations ($dialect, $method) produced '$OUT'"
+        fi
+    done
+    # After a plain newline, the parenthesis starts a subshell, so the word after it is an error.
+    if OUT=$("$CJSH_PATH" --no-config --dialect $dialect -c 'themes=
+(
+  a
+) b' 2>&1); then
+        fail_test "a plain newline before ( accepted as an array ($dialect)"
+    else
+        pass_test "a plain newline before ( is not an array ($dialect)"
+    fi
+done
+rm -f "$TMP_SCRIPT"
+# POSIX mode has no arrays, with or without a continuation.
+if OUT=$("$CJSH_PATH" --no-config --posix -c 'x=\
+(1)' 2>&1); then
+    fail_test "POSIX mode accepted an array after a line continuation"
+else
+    pass_test "POSIX mode rejects an array after a line continuation"
+fi
+
 echo ""
 echo "Line Continuation Tests Summary:"
 echo "Passed: $TESTS_PASSED"
