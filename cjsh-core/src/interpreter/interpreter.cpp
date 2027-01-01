@@ -1034,6 +1034,10 @@ long long ShellScriptInterpreter::evaluate_arithmetic_expression(std::string_vie
             throw ArithmeticError(name + ": readonly variable");
         }
         (void)self->variable_manager.assign_numeric_variable(name, value);
+        using Prefix = cjsh_env::TemporaryEnvAssignmentScope;
+        if (Prefix::HiddenGlobal::any_prefix()) {
+            Prefix::record_result(name, std::to_string(value));
+        }
     };
 
     auto resolve_target = [](void* context, std::string_view name_view) -> std::string {

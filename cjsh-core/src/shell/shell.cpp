@@ -537,6 +537,7 @@ int Shell::execute_prepared_command(cjsh_env::PreparedCommand command) {
         const bool mirror_process_env = assignments_persist || command_args[0] != "read";
         cjsh_env::TemporaryEnvAssignmentScope assignments(this, env_assignments,
                                                           assignments_persist, mirror_process_env);
+        assignments.keep_results_of(command_args);
         return builtins->builtin_or_runtime_command(command_args);
     }
     command.is_builtin = false;

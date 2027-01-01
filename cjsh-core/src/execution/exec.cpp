@@ -1049,6 +1049,7 @@ int Exec::execute_pipeline(const std::vector<Command>& input_commands) {
                 exit_code = execute_builtin_or_special_command(cmd.args);
             } else {
                 TemporaryEnvAssignmentScope temp_scope(shell.get(), env_assignments);
+                temp_scope.keep_results_of(cmd.args);
                 exit_code = execute_builtin_or_special_command(cmd.args);
             }
             set_last_pipeline_statuses({exit_code});
@@ -1077,6 +1078,7 @@ int Exec::execute_pipeline(const std::vector<Command>& input_commands) {
                 builtin_exit = execute_builtin_with_redirections(cmd);
             } else {
                 TemporaryEnvAssignmentScope temp_scope(shell.get(), env_assignments);
+                temp_scope.keep_results_of(cmd.args);
                 builtin_exit = execute_builtin_with_redirections(cmd);
             }
             set_last_pipeline_statuses({builtin_exit});
