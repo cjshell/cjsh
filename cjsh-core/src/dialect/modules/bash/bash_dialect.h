@@ -69,6 +69,7 @@ constexpr DialectProfile bash_profile(DialectProfile profile) {
     policy.builtin.reject_errexit_severity = true;
     policy.builtin.require_indexed_read = true;
     policy.builtin.reusable_symbolic_mask = true;
+    policy.builtin.shopt_use_set_option_errors = true;
     policy.builtin.signal_table = true;
     policy.builtin.strict_return = true;
     policy.builtin.truncate_printf_nul = true;
@@ -111,6 +112,7 @@ constexpr DialectProfile bash_profile(DialectProfile profile) {
     policy.variables.trace_array_source = true;
     profile.regex.report_errors = true;
     profile.grammar.condition_extended_glob = true;
+    profile.grammar.dollar_quotes_in_quoted_operand = true;
     profile.grammar.require_assignment_builtin = true;
     profile.enable({ShellOption::Promptvars, ShellOption::Checkwinsize,
                     ShellOption::PatsubReplacement, ShellOption::Cmdhist, ShellOption::Progcomp,

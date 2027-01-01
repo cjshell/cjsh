@@ -58,7 +58,7 @@
 "return": ["check() { return 0; }", "Returns the requested status or the previous status. Requires a function or sourced file."]
 "set": ["set -o", "Returns status 0 when it displays or changes shell settings. Returns nonzero on invalid input."]
 "shift": ["shift", "Returns status 0 when it shifts positional parameters. Returns nonzero when too few parameters remain."]
-"shopt": ["shopt -q extglob", "A query returns 0 if all named options are on. A disabled or unknown option returns 1."]
+"shopt": ["shopt -q extglob", "A query returns 0 if all named options are on. It returns 1 for a disabled or unknown option. In Bash mode, shopt -so and shopt -uo report unknown names but return 0."]
 "source": ["source ./setup.sh", "Returns the sourced file's status. Returns nonzero if the file cannot be read."]
 "suspend": ["suspend --help", "Returns status 0 when the command succeeds. Returns nonzero if it cannot suspend the shell."]
 "test": ["test -n \"$HOME\"", "Returns 0 for true, 1 for false, or 2 for invalid syntax."]

@@ -44,6 +44,9 @@ void append_utf8(std::string& out, std::uint32_t code_point);
 // Without DOLLAR_QUOTE, decode them as ${value@E} does: \c\\ is control-backslash and a backslash.
 std::string decode_ansi_c_escapes(std::string_view text, bool dollar_quote);
 
+// Decode a complete $'...' string. Line continuations can separate $ and the first quote.
+std::string decode_dollar_quotes(std::string_view text);
+
 // End of the parameter name (including an optional length prefix), or npos
 // when the expression uses syntax outside POSIX.1-2024.
 size_t posix_parameter_name_end(std::string_view expression);
@@ -60,6 +63,14 @@ inline bool is_valid_identifier_char(char c) {
 inline bool is_valid_identifier(std::string_view name) {
     return !name.empty() && is_valid_identifier_start(name.front()) &&
            std::all_of(name.begin(), name.end(), is_valid_identifier_char);
+}
+
+// The operators after the body of a case clause. ;;& and the Zsh form ;| test the next patterns.
+inline bool is_case_terminator(std::string_view op) {
+    return op == ";;" || op == ";&" || op == ";;&" || op == ";|";
+}
+inline bool continues_case_matching(std::string_view op) {
+    return op == ";;&" || op == ";|";
 }
 
 struct NamedLoopHeader {

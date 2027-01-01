@@ -85,6 +85,9 @@ struct WordPart {
     };
 
     WordPartKind kind = WordPartKind::Literal;
+    // For $'...': decode the text also in a quoted expansion. The grammar of the source sets
+    // this, so a later change of the dialect does not change the value.
+    bool decode_in_quotes = false;
     Span span;
     std::variant<Parts, Elements, Substitution, std::string, TerminalParameter> payload;
 
@@ -148,7 +151,7 @@ enum class CommandKind : std::uint8_t {
 struct CaseItem {
     std::vector<Word> patterns;
     std::shared_ptr<List> body;
-    std::string terminator;  // ;;, ;&, ;;&, or empty before esac
+    std::string terminator;  // ;;, ;&, ;;&, ;| (Zsh), or empty before esac
 };
 
 struct Command {

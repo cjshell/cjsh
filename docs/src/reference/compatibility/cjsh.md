@@ -86,6 +86,7 @@ A scalar parameter such as `${name:-word}` expands its operand only when the ope
 Native and POSIX modes allow a line continuation in a scalar assignment name or before its equals sign.
 Native and Bash modes also allow it in an array assignment, and between the equals sign and the opening parenthesis.
 Quoted parts of a default word stay together during field splitting.
+Native and Bash modes decode `$'…'` in a quoted default such as `"${name:-$'\t'}"`. POSIX mode and here-documents keep the literal text.
 In UTF-8 locales, native and POSIX modes split fields on whole `IFS` characters.
 Quoted `"$*"` joins positional parameters with the first `IFS` character.
 In prefix and suffix removal, ANSI-C quotes preserve literal pattern characters.
@@ -416,6 +417,7 @@ The initializer of a new local reads the outer variable, as in `local -a args=("
 In the native and Bash dialects, `declare -gx NAME=value` sets and exports a global
 scalar. Use `declare -gx NAME` to export the global without changing its value or
 `declare -g +x NAME` to remove its export. Both leave local variables unchanged.
+`declare -g` also ignores a local nameref with the same name, and follows a global nameref.
 A prefix assignment such as `NAME=value function` is also local to the function.
 `declare -g` changes the global behind it, and the function keeps the prefix value.
 An element such as `declare -g 'NAME[1]=value'` follows the same rule. Bash 5.2 changes the visible variable instead.

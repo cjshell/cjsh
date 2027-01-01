@@ -108,6 +108,7 @@ struct DialectPolicy {
         bool require_indexed_read = false;
         bool reusable_symbolic_mask = false;
         bool scoped_eval_and_source = false;
+        bool shopt_use_set_option_errors = false;
         bool show_errexit_severity = false;
         bool signal_table = false;
         bool smart_cd = false;

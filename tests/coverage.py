@@ -96,21 +96,23 @@ def parse_limits(contents: str) -> dict[tuple[str, str], float]:
     return parse_timings(rows)
 
 
-def sample_timings(build: Path, env: dict[str, str]):
-    binaries = build / "tests"
-    rows = []
+def sample_pair(builds: tuple[Path, Path], env: dict[str, str]):
+    rows = {build: [] for build in builds}
     for suite in TIMING_SUITES:
-        run = subprocess.run(
-            [binaries / "cjsh_test_runner", binaries / suite],
-            cwd=build / "modules/tests", env=env, stdout=subprocess.PIPE,
-            stderr=subprocess.STDOUT, text=True, errors="replace", timeout=120,
-        )
-        if run.returncode:
-            print(run.stdout, file=sys.stderr)
-            run.check_returncode()
-        rows.extend(line.removeprefix(METRIC_PREFIX) for line in run.stdout.splitlines()
-                    if line.startswith(METRIC_PREFIX))
-    return parse_timings(rows)
+        # Run the same suite on both builds before other suites can change the load.
+        for build in builds:
+            binaries = build / "tests"
+            run = subprocess.run(
+                [binaries / "cjsh_test_runner", binaries / suite],
+                cwd=build / "modules/tests", env=env, stdout=subprocess.PIPE,
+                stderr=subprocess.STDOUT, text=True, errors="replace", timeout=120,
+            )
+            if run.returncode:
+                print(run.stdout, file=sys.stderr)
+                run.check_returncode()
+            rows[build].extend(line.removeprefix(METRIC_PREFIX) for line in run.stdout.splitlines()
+                               if line.startswith(METRIC_PREFIX))
+    return {build: parse_timings(rows[build]) for build in builds}
 
 
 def paired_timing_ratios(base: str, keys: set[tuple[str, str]]):
@@ -134,8 +136,9 @@ def paired_timing_ratios(base: str, keys: set[tuple[str, str]]):
         samples = {base_build: [], BUILD: []}
         for index in range(RETRY_SAMPLES):
             # Alternate the order to reduce bias from runner load.
-            for build in (base_build, BUILD) if index % 2 == 0 else (BUILD, base_build):
-                samples[build].append(sample_timings(build, env))
+            order = (base_build, BUILD) if index % 2 == 0 else (BUILD, base_build)
+            for build, timings in sample_pair(order, env).items():
+                samples[build].append(timings)
         return {
             key: median_paired_ratio([run[key] for run in samples[base_build]],
                                      [run[key] for run in samples[BUILD]])

@@ -60,6 +60,7 @@ constexpr DialectProfile cjsh_profile(DialectProfile profile) {
     profile.enable({DialectFeature::ExtensionBuiltins});
     profile.grammar.reject_in_loop_variable = true;
     profile.grammar.auto_background = true;
+    profile.grammar.dollar_quotes_in_quoted_operand = true;
     profile.grammar.compact_function_body = true;
     profile.grammar.relaxed_compound_lists = true;
     profile.enable({ShellOption::Autocd, ShellOption::InteractiveComments});

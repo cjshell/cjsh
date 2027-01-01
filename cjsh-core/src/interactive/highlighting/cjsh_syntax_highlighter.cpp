@@ -27,7 +27,6 @@
 */
 
 #include "cjsh_syntax_highlighter.h"
-#include <dirent.h>
 #include <algorithm>
 #include <cstdint>
 
@@ -35,7 +34,6 @@
 #include <cerrno>
 #include <cstring>
 #include <filesystem>
-#include <memory>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -49,6 +47,7 @@
 #include "cjsh_filesystem.h"
 #include "command_analysis.h"
 #include "command_lookup.h"
+#include "directory_stream.h"
 #include "function_evaluator.h"
 #include "highlight_helpers.h"
 #include "input_analysis.h"
@@ -115,7 +114,7 @@ struct HighlightPathContext {
         if (!directory_observed) {
             directory_observed = true;
             initialize();
-            std::unique_ptr<DIR, decltype(&closedir)> entries(opendir(cwd->c_str()), &closedir);
+            auto entries = cjsh_filesystem::open_directory(cwd->c_str());
             if (entries) {
                 std::vector<std::pair<std::string, ExistingPathType>> observed;
                 observed.reserve(directory_entry_limit);

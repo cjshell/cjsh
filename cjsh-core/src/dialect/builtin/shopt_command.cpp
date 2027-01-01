@@ -144,11 +144,17 @@ int shopt_command(const std::vector<std::string>& args, Shell* shell) {
                 std::find_if(descriptors.begin(), descriptors.end(),
                              [&](const auto& d) { return available(d) && args[i] == d.name; });
             if (found == descriptors.end()) {
+                const bool set_error =
+                    set_options && config::dialect_policy().builtin.shopt_use_set_option_errors;
                 print_error({ErrorType::UNKNOWN_ERROR,
                              "shopt",
-                             args[i] + ": invalid shell option name",
+                             args[i] + (set_error ? ": invalid option name"
+                                                  : ": invalid shell option name"),
                              {}});
-                status = 1;
+                // Bash reports an unknown name but keeps status zero for shopt -so and -uo.
+                if (!set_error || !change) {
+                    status = 1;
+                }
             } else {
                 selected.push_back({found->name, found->option, false});
             }

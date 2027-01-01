@@ -362,7 +362,9 @@ class ControlKeywordScanner {
                             }
                         }
                     } else if (segment.compare(index, 2, ";;") == 0 ||
-                               segment.compare(index, 2, ";&") == 0) {
+                               segment.compare(index, 2, ";&") == 0 ||
+                               (segment.compare(index, 2, ";|") == 0 &&
+                                syntax::current_grammar_rules().zsh_groups)) {
                         current.pattern = true;
                         next = index + 1;
                     }

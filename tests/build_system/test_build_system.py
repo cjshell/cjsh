@@ -323,7 +323,9 @@ class BuildSystemConfigurationTests(unittest.TestCase):
         args = load_cpp_compile_arguments(build_dir)
         return build_dir, extract_definitions(args)
 
-    def build_project(self, build_dir: Path, target: str, config: str = "Release") -> None:
+    def build_project(
+        self, build_dir: Path, target: str, env_overrides: Mapping[str, str], config: str = "Release"
+    ) -> None:
         # This build runs inside CTest alongside other suites. A bare --parallel
         # gives Make an unlimited job count and can starve the interactive tests.
         command = [
@@ -337,6 +339,7 @@ class BuildSystemConfigurationTests(unittest.TestCase):
             CCACHE_BASEDIR=str(self.source_dir),
             CCACHE_NOHASHDIR="1",
         )
+        env.update(env_overrides)
         completed = subprocess.run(
             command,
             env=env,
@@ -1044,16 +1047,22 @@ exec {shlex.quote(real_compiler)} "$@"
         subprocess.run(["tar", "-xzf", str(archive)], cwd=root, check=True, timeout=30)
         self.source_dir = root / f"cjsh-{tag[1:]}"
         self.assertFalse((self.source_dir / ".git").exists())
+        metadata_env = {
+            "CJSH_RELEASE_TAG": "",
+            "CJSH_GIT_HASH_OVERRIDE": "runtime-meta-hash-42",
+            "SOURCE_DATE_EPOCH": "1767225600",
+        }
         build_dir, definitions = self.configure_and_get_definitions(
             ["-DCMAKE_BUILD_TYPE=Release", "-DCMAKE_DISABLE_FIND_PACKAGE_Git=ON", *generator_args()],
-            env_overrides={
-                "CJSH_RELEASE_TAG": "",
-                "CJSH_GIT_HASH_OVERRIDE": "runtime-meta-hash-42",
-                "SOURCE_DATE_EPOCH": "1767225600",
-            },
+            env_overrides=metadata_env,
             parent_dir=root,
         )
-        self.build_project(build_dir, "cjsh", config="Release")
+        # CMake can regenerate the build during compilation. It must keep the same metadata.
+        self.build_project(build_dir, "rebuild_cache", metadata_env)
+        regenerated = extract_definitions(load_cpp_compile_arguments(build_dir))
+        for key in METADATA_DEFINITION_KEYS:
+            self.assertEqual(regenerated[key], definitions[key], key)
+        self.build_project(build_dir, "cjsh", metadata_env)
         stage = root / "stage"
         subprocess.run(
             ["cmake", "--install", str(build_dir), "--prefix", str(stage)], check=True, timeout=30,
