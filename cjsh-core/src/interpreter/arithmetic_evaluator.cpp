@@ -800,7 +800,6 @@ ArithmeticEvaluator::Value ArithmeticEvaluator::combine(Op op, const Value& a, c
         case Op::Mod:
         case Op::ModAssign:
             return {0, {}, std::fmod(x, y)};
-            return {apply(op, integer(x), integer(y)), {}};
         case Op::Pow:
             return {0, {}, std::pow(x, y)};
         case Op::Eq:
@@ -817,7 +816,6 @@ ArithmeticEvaluator::Value ArithmeticEvaluator::combine(Op op, const Value& a, c
             return {x <= y, {}};
         default:
             return {apply(op, integer(x), integer(y)), {}};
-            fail("operator requires integer operands");
     }
 }
 
@@ -994,7 +992,6 @@ ArithmeticEvaluator::Value ArithmeticEvaluator::unary(unsigned depth) {
         if (tok.op == Op::Tilde) {
             if (operand.real) {
                 return {~integer(*operand.real), {}};
-                fail("operator requires an integer operand");
             }
             return {~operand.number, {}};
         }

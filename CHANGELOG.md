@@ -81,6 +81,7 @@ date where available and the tag date otherwise, in the tag's local time zone.
 
 ### Fixed
 
+- Keep the exit status of a process after `wait` reports it. In native and Bash modes, a second `wait "$pid"` returns the same status, not 127.
 - Keep Bash `extglob` separate from Zsh `extendedglob` when a scoped command or a sticky function switches dialects.
 - `Ctrl+C` stops an agent executor that ignores the interrupt. The executor has two seconds to exit, and a second `Ctrl+C` stops it immediately.
   cjsh does not wait for a detached process that keeps the output of the executor open.
@@ -102,7 +103,14 @@ date where available and the tag date otherwise, in the tag's local time zone.
 - List all builtins in the `help` overview. Show `-P` and `-T` in the help for `cjsh` and `set`, and `on` in the usage of `completion-preview` and `history-preview`.
 - Show the word movement keys that work on macOS in the `F1` help.
 - Describe the `-C` and `-c` options in the help for `mapfile` and `readarray`.
+- Use the last of `-t`, `-p`, and `-P` to select the output format of `type` in Bash mode.
+- In native, POSIX, and Bash modes, `wait "$!"` reports the rightmost failed stage of a background pipeline that started with `pipefail` enabled.
+- Export the global variable with `declare -gx` in native and Bash modes when a local variable has the same name. The local variable does not change.
+- Keep the input editable when the prompt is wider than the terminal.
+- Scan Windows drives in the WSL `PATH` in the background. The scan no longer delays the first key at a prompt, even with `completion-auto-menu` on.
+- Stop drawing an outdated line when new input arrives.
 - Expand a word that mixes quoted text and many brace ranges such as `{1..1}` in one pass. Each range no longer causes a new scan of the word.
+- Read the outer variable in the initializer of a local array with the same name. For example, `local -a args=("${args[@]}" extra)` now keeps the arguments of the caller.
 
 ### Security
 
