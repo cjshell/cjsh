@@ -284,8 +284,9 @@ void ShellScriptInterpreter::interrupt_evaluation(int status) {
     (void)cjsh_env::script_error_exit(status);
 }
 
-// Run the ERR trap after a command that returned status. True when errexit ends the shell.
-bool ShellScriptInterpreter::failure_stops_shell(int status) {
+// Run the ERR trap after a command that returned status. As in Bash, a command that sets the first
+// ERR trap does not run that trap for its own status. True when errexit ends the shell.
+bool ShellScriptInterpreter::failure_stops_shell(int status, bool had_err_trap) {
     if (status == 0 || interrupt_status_ || g_input_abandoned) {
         return false;
     }
@@ -294,7 +295,7 @@ bool ShellScriptInterpreter::failure_stops_shell(int status) {
     const bool line_dropped = list_abort_;
     if (!line_dropped || !config::dialect_policy().execution.assignment_failure_aborts_list) {
         // Zsh runs ERR once for a failure that propagates through function calls.
-        if (!zsh_err_handled_ && !shell->errexit_suppressed()) {
+        if (had_err_trap && !zsh_err_handled_ && !shell->errexit_suppressed()) {
             zsh_err_handled_ = trap_manager_execute_err_trap(status) &&
                                config::dialect_policy().execution.scoped_traps;
             if (trap_manager_consume_interrupt() || g_input_abandoned) {
@@ -589,6 +590,7 @@ int ShellScriptInterpreter::execute_function_call(
     std::optional<DialectState::TraceScope> trace;
     std::optional<Shell::EmulationScope> emulation;
     std::optional<LocalTrapScope> traps;
+    std::optional<FunctionErrTrapScope> err_trap;
     const auto& profile = config::active_profile();
     if (profile.policy.execution.trace_redirections) {
         trace.emplace(shell->dialect_state.trace, DialectState::Trace{});
@@ -601,6 +603,8 @@ int ShellScriptInterpreter::execute_function_call(
     }
     if (profile.policy.execution.scoped_traps) {
         traps.emplace();
+    } else {
+        err_trap.emplace();
     }
     const auto saved_tail_exec = std::exchange(tail_context_, TailContext::None);
     // A loop of the caller does not enclose the body.

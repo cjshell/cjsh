@@ -194,6 +194,7 @@ int export_command(const std::vector<std::string>& args, Shell* shell) {
             name.pop_back();
         }
 
+        bool through_reference = false;
         auto* interpreter = shell->get_interpreter();
         if (!config::is_posix_mode() && interpreter != nullptr && is_valid_identifier(name) &&
             interpreter->get_variable_manager().is_nameref(name)) {
@@ -238,6 +239,7 @@ int export_command(const std::vector<std::string>& args, Shell* shell) {
                 continue;
             }
             name = std::move(target);
+            through_reference = true;
         }
 
         bool is_readonly = false;
@@ -282,7 +284,9 @@ int export_command(const std::vector<std::string>& args, Shell* shell) {
             }
             continue;
         }
-        if (!is_readonly &&
+        // As in Bash, export REF without a value leaves the variable behind the prefix unchanged.
+        const bool keeps_prefix = !is_readonly && (operand.has_assignment || !through_reference);
+        if (keeps_prefix &&
             cjsh_env::TemporaryEnvAssignmentScope::keep(
                 name,
                 operand.has_assignment ? std::optional<std::string>(operand.value) : std::nullopt,

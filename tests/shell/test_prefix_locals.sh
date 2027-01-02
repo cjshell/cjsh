@@ -564,6 +564,32 @@ check 'declare -g with a value that is not a target behind a prefix' 'declare -n
 unset'
 check 'declare -gi behind a prefix for a reference' 'declare -n V; f() { declare -gi V=3; echo $?; }; V=Q f; declare -p V' \
     '1'
+# export with a name reference and no value does not change the variable behind the prefix.
+check 'export of a reference with its own prefix' 'declare -n V=W; W=1; V=x command export V; declare -p V W; printenv W' \
+    'declare -n V="W"
+declare -- W="1"'
+check 'export of a reference with a prefix of the target' 'declare -n V=W; W=1; W=x command export V; declare -p W' \
+    'declare -- W="1"'
+check 'export of a reference to an exported variable' 'declare -n V=W; export W=1; V=x builtin export V; declare -p W; printenv W' \
+    'declare -x W="1"
+1'
+check 'export of a reference to an unset variable' 'declare -n V=W; V=x command export V; echo "${W-unset}"' \
+    'unset'
+check 'export of a reference to a reference' 'declare -n V=W X=V; W=1; X=x command export X; declare -p W' \
+    'declare -- W="1"'
+check 'export of a reference to an array' 'declare -n V=A; A=(1 2); V=x command export V; declare -p A' \
+    'declare -a A=([0]="1" [1]="2")'
+check 'export of a reference to a local' 'f() { local W=1; local -n V=W; V=x command export V; declare -p W; }; f' \
+    'declare -- W="1"'
+check 'export of a reference to a local of the caller' 'f() { local W=1; local -n V=W; g; declare -p W; }; g() { V=x command export V; }; f' \
+    'declare -- W="1"'
+check 'export of a reference and of another prefix' 'declare -n V=W; W=1; V=x U=5 command export V U; declare -p W U' \
+    'declare -- W="1"
+declare -x U="5"'
+check 'export of a reference and of its target' 'declare -n V=W; W=1; V=x command export V W; declare -p W' \
+    'declare -x W="x"'
+check_bash 'export of a reference without the builtin command' 'declare -n V=W; W=1; V=x export V; declare -p W' \
+    'declare -- W="1"'
 
 # Bash loses the written value in these cases. cjsh keeps it on purpose.
 check 'export keeps the value of a reference with its own prefix' 'declare -n V=W; W=1; V=2 command export V=3; declare -p W' \
@@ -584,6 +610,20 @@ check 'a value over the array of a caller' 'g() { local -a A=(7 8); f; declare -
 declare -a A=([0]="7" [1]="8")'
 check 'declare of an element keeps an associative array' 'declare -A A=([k]=v); A=x declare "A[j]=3"; echo "${A[k]}${A[j]}"' \
     'v3'
+check 'declare -ar keeps its value behind its own prefix' 'A=1; A=x declare -ar A=3; declare -p A' \
+    'declare -ar A=([0]="3")'
+check 'declare -ai evaluates its value behind its own prefix' 'A=1; A=x declare -ai A=1+1; declare -p A' \
+    'declare -ai A=([0]="2")'
+check 'declare keeps a local array behind its own prefix' 'f() { local -a A=(7 8); A=1 declare A; declare -p A; }; f' \
+    'declare -a A=([0]="7" [1]="8")'
+check 'declare keeps a local associative array behind its own prefix' 'f() { local -A A=([k]=v); A=1 declare A; declare -p A; }; f' \
+    'declare -A A=([k]="v" )'
+check 'an exported value for a local array' 'f() { local -a A=(7 8); A=1 declare -x A=3; declare -p A; }; f' \
+    'declare -ax A=([0]="3" [1]="8")'
+check 'declare -gi changes the array behind a prefix' 'A=(1 2); f() { declare -gi A=3+4; }; A=5 f; declare -p A' \
+    'declare -ai A=([0]="7" [1]="2")'
+check 'declare -g += changes the array behind a prefix' 'A=(1 2); f() { declare -g A+=7; }; A=5 f; declare -p A' \
+    'declare -a A=([0]="17" [1]="2")'
 
 # declare -g sets the clock or the generator, not a plain global.
 check 'declare -g of a clock behind a prefix of a function' 'f() { declare -g SECONDS=90; echo $SECONDS; }; SECONDS=70 f; echo $((SECONDS>=90))' \
