@@ -1062,6 +1062,9 @@ int declare_command(const std::vector<std::string>& args, Shell* shell,
                                        arrays);
     }
 
+    if (operand_start >= args.size()) {
+        cjsh_env::TemporaryEnvAssignmentScope::end_own();
+    }
     if (opts.print_mode) {
         return handle_print_mode(args, operand_start, opts, command_name, interpreter);
     }
@@ -1098,14 +1101,24 @@ int declare_command(const std::vector<std::string>& args, Shell* shell,
                 variable_manager.declaration_target(normalized_target, force_global_scope);
             base_name = assignment_target_base_name(normalized_target);
         }
+        if (operand.has_assignment && arrays.count(i) == 0 &&
+            opts.nameref_action == AttributeAction::NoChange &&
+            config::dialect_policy().variables.namerefs &&
+            !variable_manager.accepts_first_target(
+                normalized_target, operand.value, force_global_scope,
+                opts.integer_action == AttributeAction::Set || (append && operand.value.empty()))) {
+            print_error({ErrorType::INVALID_ARGUMENT,
+                         command_name,
+                         "invalid assignment target: " + normalized_target,
+                         {}});
+            all_successful = false;
+            continue;
+        }
         using Kind = DialectModules::Parameter;
         const auto special = (config::active_profile().modules != nullptr) && !local_scope &&
                                      !variable_manager.has_parameter_binding(base_name)
                                  ? shell->dialect_modules().parameter(base_name, false)
                                  : Kind::None;
-        const bool had_existing_value =
-            special == Kind::Autoload || variable_manager.variable_is_set(base_name);
-        const bool was_current_local = variable_manager.is_current_local_variable(base_name);
         const auto fail = [&](const std::string& message) {
             print_error({ErrorType::INVALID_ARGUMENT, command_name, message, {}});
             all_successful = false;
@@ -1119,6 +1132,27 @@ int declare_command(const std::vector<std::string>& args, Shell* shell,
             fail("invalid variable name: " + operand.name);
             continue;
         }
+
+        if (!in_function_scope && !config::dialect_policy().variables.typeset_attributes &&
+            operand.has_assignment && opts.associative_action != AttributeAction::Set &&
+            (opts.array_action == AttributeAction::Set || target_has_index(normalized_target)) &&
+            cjsh_env::TemporaryEnvAssignmentScope::own_hides(base_name)) {
+            // As in Bash, an indexed array value changes the variable behind the prefix of the
+            // declaration.
+            cjsh_env::TemporaryEnvAssignmentScope::end_own(base_name);
+        }
+        if (local_scope && !config::dialect_policy().variables.typeset_attributes &&
+            operand.has_assignment && arrays.count(i) == 0 && normalized_target == base_name &&
+            opts.array_action != AttributeAction::Set &&
+            opts.associative_action != AttributeAction::Set &&
+            opts.nameref_action != AttributeAction::Set &&
+            cjsh_env::TemporaryEnvAssignmentScope::own_hides_local_array(base_name)) {
+            // Bash drops the elements of the array. Store the value in the array instead.
+            cjsh_env::TemporaryEnvAssignmentScope::end_own(base_name);
+        }
+        const bool had_existing_value =
+            special == Kind::Autoload || variable_manager.variable_is_set(base_name);
+        const bool was_current_local = variable_manager.is_current_local_variable(base_name);
 
         const auto literal = arrays.find(i);
         const bool has_array = literal != arrays.end();
@@ -1210,6 +1244,10 @@ int declare_command(const std::vector<std::string>& args, Shell* shell,
                                    InterpreterError::Kind::InputAbort);
         }
         const bool creates_local = local_scope && !reuse_local && !was_current_local;
+        std::optional<VariableManager::CallerReadonly> caller_readonly;
+        if (creates_local) {
+            caller_readonly.emplace(variable_manager, base_name);
+        }
         const bool hide_special =
             creates_local && config::dialect_policy().variables.typeset_attributes &&
             (opts.hide == AttributeAction::Set ||
@@ -1272,6 +1310,8 @@ int declare_command(const std::vector<std::string>& args, Shell* shell,
                                       was_current_local &&
                                       !variable_manager.parameter_local(base_name);
         if (creates_local && opts.nameref_action != AttributeAction::Set) {
+            const auto prefix_value = cjsh_env::TemporaryEnvAssignmentScope::value_for_local(
+                base_name, associative || indexed);
             if (hide_special) {
                 variable_manager.declare_local_unset(base_name, true);
                 variable_manager.set_variable_attribute(base_name, VariableManager::AttrOrdinary,
@@ -1279,9 +1319,16 @@ int declare_command(const std::vector<std::string>& args, Shell* shell,
             } else {
                 variable_manager.declare_local(base_name, opts.inherit);
             }
-            if (const auto value =
-                    cjsh_env::TemporaryEnvAssignmentScope::value_for_local(base_name)) {
-                variable_manager.set_local_variable(base_name, *value);
+            if (caller_readonly->hidden() && (opts.inherit || VariableManager::inherits_locals())) {
+                // As in Bash, the local also inherits the readonly attribute.
+                variable_manager.mark_readonly(base_name);
+                if (operand.has_assignment) {
+                    fail(base_name + ": readonly variable");
+                    continue;
+                }
+            }
+            if (prefix_value) {
+                variable_manager.set_local_variable(base_name, *prefix_value);
             }
         }
         const auto is_array = [&] {
@@ -1378,10 +1425,13 @@ int declare_command(const std::vector<std::string>& args, Shell* shell,
         if (!local_scope && !changes_hidden &&
             (opts.export_action == AttributeAction::Set ||
              opts.readonly_action == AttributeAction::Set)) {
-            (void)cjsh_env::TemporaryEnvAssignmentScope::keep(
+            using Prefix = cjsh_env::TemporaryEnvAssignmentScope;
+            const bool make_readonly = opts.readonly_action == AttributeAction::Set;
+            (void)Prefix::keep(
                 base_name,
                 operand.has_assignment ? std::optional<std::string>(operand.value) : std::nullopt,
-                opts.readonly_action == AttributeAction::Set);
+                make_readonly);
+            (void)Prefix::keep_from_command(base_name, make_readonly);
         }
 
         bool assignment_ok = true;

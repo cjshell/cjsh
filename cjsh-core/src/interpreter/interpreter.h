@@ -85,7 +85,7 @@ class ShellScriptInterpreter {
                        bool aliases_expanded = false, bool skip_validation = false,
                        bool sourced_file = false, bool input_text = false);
     int execute_eval(const std::string& source);
-    bool failure_stops_shell(int status);
+    bool failure_stops_shell(int status, bool had_err_trap = true);
     // Expand shell substitutions without word splitting or pathname expansion.
     std::string expand_substitutions(std::string text);
     // A complete command can end at the input boundary without a final newline.
@@ -296,6 +296,13 @@ class ShellScriptInterpreter {
                                                                  bool associative);
     // Stop the commands of the input line after a fatal error.
     void abandon_line();
+    // Stop all commands after a usage error, as Bash does. The text of -c and a subshell end with
+    // status 1. Other input continues at its next line with status 2.
+    int abandon_input() const;
+    // Make commands run again after abandon_input. Return false if it did not stop them.
+    bool resume_input();
+    // True from abandon_input until resume_input. No command starts in this state.
+    static bool input_abandoned();
     void clear_input_stop() {
         input_stop_depth = 0;
     }
@@ -531,9 +538,10 @@ class ShellScriptInterpreter {
                              std::vector<std::string>& out,
                              std::vector<ProcessSubstitution>* substitutions, Pathnames pathnames);
     // DECLARATION is true for the array operand of declare, local, and similar commands.
+    // SPLITS_PAIRS expands a list of key and value words as for an indexed array.
     std::vector<VariableManager::ArrayElement> expand_array_assignment(
         const syntax::WordPart& array, std::string_view source, bool associative,
-        bool declaration = false);
+        bool declaration = false, bool splits_pairs = false);
     static void append_command_trace_array(
         std::string& line, const std::vector<VariableManager::ArrayElement>& elements);
     void trace_array_assignment(const std::string& target, const syntax::WordPart& array,
@@ -577,6 +585,7 @@ class ShellScriptInterpreter {
     const char* expanded_alias_source = nullptr;
     size_t eval_execution_depth = 0;
     size_t sourced_file_depth = 0;
+    size_t try_input_depth_ = 0;  // the eval and source levels that enclose a try list
     pid_t input_pid_ = 0;
     bool input_from_file_ = false;
     size_t input_line_ = 0;

@@ -86,8 +86,15 @@ std::optional<int> collect_pending_signal_exit_code_slow() {
         return std::nullopt;
     }
 
+    // After a command abandoned the input, the signals wait for the next line.
+    if (ShellScriptInterpreter::input_abandoned()) {
+        return 2;
+    }
     SignalProcessingResult pending = shell->process_pending_signals();
     int exit_code = pending_signal_exit_code(pending);
+    if (ShellScriptInterpreter::input_abandoned()) {
+        return 2;
+    }
     if (cjsh_env::exit_requested()) {
         return cjsh_env::get_exit_code().value_or(exit_code < 0 ? 0 : exit_code);
     }

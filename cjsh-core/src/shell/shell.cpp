@@ -298,8 +298,11 @@ void Shell::run_exit_handlers(int status) {
 
     // each stage sees the original status, not the previous hook's return value.
     // clear the exit request so one stage cannot prevent the next from executing.
-    const auto prepare_handler = [status] {
+    const auto prepare_handler = [this, status] {
         cjsh_env::clear_exit_request();
+        if (interpreter) {
+            (void)interpreter->resume_input();
+        }
         pipeline_status_utils::set_last_status_env(status);
     };
     prepare_handler();
@@ -537,7 +540,7 @@ int Shell::execute_prepared_command(cjsh_env::PreparedCommand command) {
         const bool mirror_process_env = assignments_persist || command_args[0] != "read";
         cjsh_env::TemporaryEnvAssignmentScope assignments(this, env_assignments,
                                                           assignments_persist, mirror_process_env);
-        assignments.keep_results_of(command_args);
+        assignments.runs_builtin(command_args);
         return builtins->builtin_or_runtime_command(command_args);
     }
     command.is_builtin = false;

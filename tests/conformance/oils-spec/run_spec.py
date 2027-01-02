@@ -59,6 +59,13 @@ NATIVE_AND_BASH_RESULTS = {
     # A nameref subscript cannot run a command, although Bash allows it. The section about
     # subscripts in docs/src/reference/language-compatibility.md describes this difference.
     ('nameref', 546): {'status': 1, 'stdout': ''},
+    # Bash 5.3.20 sets status 2 after exit with too many operands in a script file. The suite
+    # records status 1 for Bash, as in Bash 5.2.21.
+    ('builtin-process', 59): {'status': 0, 'stdout': 'status=2\n'},
+    # Bash 5.3.20 repeats status 0 for a process that an earlier wait -n reported. The suite
+    # records status 127, as in Bash 5.2.21. Bash 5.3.20 prints no message about the invalid
+    # operand "bad" here. cjsh does, as docs/src/reference/compatibility/cjsh.md describes.
+    ('background', 19): {'stdout': 'x\nstatus=0\nstatus=0\n\ngot error lines\n'},
 }
 BASH_RESULTS = {
     # Bash 5.3 rejects a single-quoted operand in arithmetic. Older releases removed the quotes.

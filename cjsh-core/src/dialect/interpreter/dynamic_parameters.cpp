@@ -47,13 +47,21 @@ bool VariableManager::is_assignable_dynamic_scalar(std::string_view name) const 
     return profile.policy.variables.extended_dynamic_vars &&
            (name == "SECONDS" || (name == "RANDOM" && profile.policy.variables.dynamic_random) ||
             (params && params->assignable && params->assignable(name))) &&
-           !dynamic_parameter_unset(name);
+           !dynamic_parameter_unset(name) && plain_dynamic_parameters_.count(name) == 0;
+}
+
+bool VariableManager::hide_dynamic_parameter(const std::string& name) {
+    // FUNCNAME and the other arrays of the call stack keep their values, as in Bash.
+    return (is_dynamic_scalar(name) || is_line_number(name) ||
+            (name == "DIRSTACK" && is_dynamic_array(name))) &&
+           plain_dynamic_parameters_.insert(name).second;
 }
 
 // unset removes the special meaning of LINENO, as in Bash and yash.
 bool VariableManager::is_line_number(std::string_view name) const {
     return name == "LINENO" && config::dialect_policy().variables.dynamic_lineno &&
-           unset_dynamic_scalars_.count(name) == 0 && !hides_special_parameter(name);
+           unset_dynamic_scalars_.count(name) == 0 && plain_dynamic_parameters_.count(name) == 0 &&
+           !hides_special_parameter(name);
 }
 
 void VariableManager::enter_subshell() {
@@ -80,7 +88,7 @@ std::uint32_t VariableManager::next_random() const {
 
 bool VariableManager::is_dynamic_scalar(std::string_view name) const {
     const auto& policy = config::dialect_policy();
-    if (!policy.variables.extended_dynamic_vars) {
+    if (!policy.variables.extended_dynamic_vars || plain_dynamic_parameters_.count(name) != 0) {
         return false;
     }
     if (is_assignable_dynamic_scalar(name)) {
@@ -106,7 +114,7 @@ bool VariableManager::is_dynamic_scalar(std::string_view name) const {
 
 bool VariableManager::is_dynamic_array(std::string_view name) const {
     const auto* params = config::active_profile().parameters;
-    return params && params->has_array(*this, name);
+    return params && params->has_array(*this, name) && plain_dynamic_parameters_.count(name) == 0;
 }
 
 const DialectArrayWriter* VariableManager::dynamic_array_writer(std::string_view name) const {

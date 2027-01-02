@@ -996,12 +996,13 @@ void mirror_unset_from_process_env(const std::string& name) {
 
 // The variable manager resolves subscripts and local bindings before assignment.
 bool set_shell_or_local_variable_value(Shell* shell, const std::string& name,
-                                       const std::string& value) {
+                                       const std::string& value, bool append) {
     auto* interpreter = shell != nullptr ? shell->get_interpreter() : nullptr;
     if (interpreter == nullptr) {
-        return set_shell_variable_value(name, value);
+        return set_shell_variable_value(name,
+                                        append ? get_shell_variable_value(name) + value : value);
     }
-    if (!interpreter->get_variable_manager().assign_variable(name, value)) {
+    if (!interpreter->get_variable_manager().assign_variable(name, value, append)) {
         return false;
     }
     variable_changed(name);
@@ -1537,8 +1538,14 @@ TemporaryEnvAssignmentScope::TemporaryEnvAssignmentScope(
                 backup.shell_value = it->second;
             }
             if (variables != nullptr) {
-                backup.hiding = variables->take_hiding_bindings(name);
+                backup.owns_attributes =
+                    restores_exports_ && !backup.masked && !variables->is_nameref(name);
+                backup.declared_unset = variables->is_declared_unset(name, true);
+                backup.hiding = variables->take_hiding_bindings(name, backup.owns_attributes);
+                backup.has_reference =
+                    depth_ != 0 && variables->has_binding_in_frame(name, depth_ - 1);
                 if (restores_exports_) {
+                    backup.hides_dynamic = variables->hide_dynamic_parameter(name);
                     backup.outer_exports = variables->take_saved_exports(name, 0, 0);
                 }
             }
@@ -1563,10 +1570,22 @@ TemporaryEnvAssignmentScope::TemporaryEnvAssignmentScope(
             (void)variables->assign_variable(name, value);
             continue;
         }
-        if (persist && variables != nullptr && variables->is_local_variable(name)) {
-            (void)variables->assign_variable(name, value);
+        // A persistent prefix is an ordinary assignment, so it uses the attributes of the variable.
+        std::string stored = value;
+        if (persist && restores_exports_ && variables != nullptr) {
+            try {
+                stored = variables->assigned_value(name, value);
+            } catch (...) {
+                active_ = outer_;  // No destructor runs after this error.
+                throw;
+            }
+        }
+        if (persist && variables != nullptr &&
+            (variables->is_local_variable(name) ||
+             (restores_exports_ && variables->is_assignable_dynamic_scalar(name)))) {
+            (void)variables->assign_variable(name, stored);
         } else {
-            g_env_vars[name] = value;
+            g_env_vars[name] = stored;
             if (persist) {
                 export_again(name);
             }
@@ -1575,7 +1594,7 @@ TemporaryEnvAssignmentScope::TemporaryEnvAssignmentScope(
             invalidate_special_var_cache();
         }
         if (mirror_process_env_) {
-            (void)cjsh_env::set_process_env(name.c_str(), value.c_str(), 1);
+            (void)cjsh_env::set_process_env(name.c_str(), stored.c_str(), 1);
         }
         variable_changed(name);
     }
@@ -1584,19 +1603,28 @@ TemporaryEnvAssignmentScope::TemporaryEnvAssignmentScope(
 // restore both presence and value, then refresh the parser from the restored
 // shell map. a persistent scope has no backups and leaves its assignments in place.
 TemporaryEnvAssignmentScope::~TemporaryEnvAssignmentScope() {
-    active_ = outer_;
     // As in Bash, the EXIT trap sees the prefix variables if a function runs exit.
     // After a signal or a failure with set -e, it sees the old variables.
     if (detail::g_exit_reason == detail::ExitReason::Command && exit_keeps_function_context() &&
         function_depth() != 0) {
+        keep_for_exit();
         return;
     }
+    active_ = outer_;
     for (auto& backup : tied_backups_) {
         shell_->get_interpreter()->get_variable_manager().restore_tied_prefix(backup);
     }
     for (auto it = backups_.rbegin(); it != backups_.rend(); ++it) {
         restore(*it);
     }
+}
+
+void TemporaryEnvAssignmentScope::keep_for_exit() {
+    // The shell exits, so these scopes never end.
+    static auto& kept = *new std::vector<TemporaryEnvAssignmentScope*>();
+    auto* scope = new TemporaryEnvAssignmentScope(std::move(*this));
+    (kept.empty() ? active_ : kept.back()->outer_) = scope;
+    kept.push_back(scope);
 }
 
 void TemporaryEnvAssignmentScope::restore(Backup& backup) {
@@ -1622,6 +1650,9 @@ void TemporaryEnvAssignmentScope::restore(Backup& backup) {
 }
 
 void TemporaryEnvAssignmentScope::restore_visible(Backup& backup) {
+    if (backup.keeps_last_value && !backup.kept_value) {
+        take_last_value(backup);
+    }
     if (mirror_process_env_) {
         if (backup.process_value) {
             (void)cjsh_env::set_process_env(backup.name.c_str(), backup.process_value->c_str(), 1);
@@ -1638,8 +1669,16 @@ void TemporaryEnvAssignmentScope::restore_visible(Backup& backup) {
         invalidate_special_var_cache();
     }
     bool global_readonly = false;
+    std::optional<size_t> new_local;
     if (shell_->get_interpreter() != nullptr) {
         auto& variables = shell_->get_interpreter()->get_variable_manager();
+        if (backup.hides_dynamic) {
+            variables.show_dynamic_parameter(backup.name);
+        }
+        new_local = end_new_local(backup);
+        if (backup.owns_attributes) {
+            backup.kept_attributes = variables.take_global_attributes(backup.name);
+        }
         if (backup.global) {
             variables.swap_global_variable(backup.name, *backup.global);
             if (backup.global->exported) {
@@ -1659,8 +1698,11 @@ void TemporaryEnvAssignmentScope::restore_visible(Backup& backup) {
         }
         variables.correct_saved_export(backup.name, saved_exports_, backup.process_value);
         variables.restore_saved_exports(backup.name, std::move(backup.outer_exports));
-        if (restores_exports_ && backup.exported && !backup.global && !backup.shell_value &&
-            !backup.process_value) {
+        if (new_local) {
+            variables.refresh_local_export(backup.name, *new_local);
+        }
+        if (restores_exports_ && (backup.exported || backup.declared_unset) && !backup.global &&
+            !backup.shell_value && !backup.process_value) {
             // An assignment in the function removed the declaration of the unset variable.
             variables.declare_global_unset(backup.name);
         }
@@ -1674,11 +1716,12 @@ void TemporaryEnvAssignmentScope::restore_visible(Backup& backup) {
                 forget_exported(backup.name);
             }
         }
-        if (!backup.readonly && !global_readonly && readonly_manager_is_declared(backup.name)) {
+        if (!backup.readonly && !global_readonly && !new_local &&
+            readonly_manager_is_declared(backup.name)) {
             readonly_manager_clear(backup.name);
         }
     }
-    if (backup.kept_value) {
+    if (backup.kept_value || !backup.kept_array.empty()) {
         keep_after_restore(backup);
     }
     write_results_after_restore(backup);
@@ -1711,8 +1754,9 @@ TemporaryEnvAssignmentScope::Backup* TemporaryEnvAssignmentScope::find(const std
 bool TemporaryEnvAssignmentScope::remove(const std::string& name) {
     for (TemporaryEnvAssignmentScope* scope = active_; scope != nullptr; scope = scope->outer_) {
         if (Backup* backup = scope->find(name)) {
+            backup->keeps_last_value = false;
             scope->restore(*backup);
-            scope->backups_.erase(scope->backups_.begin() + (backup - scope->backups_.data()));
+            scope->erase(backup);
             return true;
         }
     }
@@ -1740,15 +1784,6 @@ bool TemporaryEnvAssignmentScope::exported_before_prefix(const std::string& name
         }
     }
     return exported;
-}
-
-std::optional<std::string> TemporaryEnvAssignmentScope::value_for_local(const std::string& name) {
-    // The prefix of a function call belongs to the scope outside the function.
-    if (active_ == nullptr || active_->depth_ + 1 < function_depth() ||
-        active_->find(name) == nullptr) {
-        return std::nullopt;
-    }
-    return g_env_vars[name];
 }
 
 namespace {
@@ -1789,9 +1824,15 @@ std::optional<int> g_exit_code;
 
 void request_exit() {
     // With set -e, the status of the exit command is not a second reason.
-    if (detail::g_exit_reason != detail::ExitReason::Command) {
+    if (detail::g_exit_reason != detail::ExitReason::Command &&
+        detail::g_exit_reason != detail::ExitReason::InvalidStatus) {
         detail::g_exit_reason = detail::ExitReason::Requested;
     }
+}
+
+void request_invalid_exit(int status) {
+    detail::g_exit_reason = detail::ExitReason::InvalidStatus;
+    set_exit_code(status);
 }
 
 void request_command_exit() {

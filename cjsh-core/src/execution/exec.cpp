@@ -340,21 +340,6 @@ CommandExecutionPlan resolve_command_exec_plan(
     return plan;
 }
 
-// The redirections of the command stay in effect for the EXIT trap of the child, as in Bash.
-// A copy of the replaced descriptors would keep a pipe of the parent open while the child runs.
-[[noreturn]] void finish_shell_child(int status) {
-    if (cjsh_env::exit_requested()) {
-        status = read_exit_code_or(status);
-    }
-    if (shell) {
-        status = shell->run_exit_trap(status);
-    }
-    (void)fflush(stdout);
-    (void)fflush(stderr);
-    read_command_flush_buffer();
-    exec_utils::exit_child_with_status(status);
-}
-
 [[noreturn]] void exec_builtin_or_external_child(const std::vector<std::string>& cmd_args,
                                                  bool is_builtin,
                                                  const std::string& cached_exec_path) {
@@ -363,7 +348,7 @@ CommandExecutionPlan resolve_command_exec_plan(
         try {
             exit_code = execute_builtin_or_special_command(cmd_args);
         } catch (...) {
-            exec_utils::exit_child_after_exception();
+            finish_failed_child();
         }
         finish_shell_child(exit_code);
     }
@@ -398,9 +383,16 @@ void apply_assignments_to_shell_env(
     }
 
     auto& env_vars = cjsh_env::env_vars();
+    auto* interpreter = shell->get_interpreter();
+    const bool uses_attributes = interpreter != nullptr && !config::is_posix_mode() &&
+                                 !config::dialect_policy().variables.typeset_attributes;
     for (const auto& env : assignments) {
-        env_vars[env.first] = env.second;
-        cjsh_env::mirror_set_to_process_env(env.first, env.second);
+        const std::string value =
+            uses_attributes
+                ? interpreter->get_variable_manager().assigned_value(env.first, env.second)
+                : env.second;
+        env_vars[env.first] = value;
+        cjsh_env::mirror_set_to_process_env(env.first, value);
         if (env.first == "PATH") {
             cjsh_filesystem::reset_path_hash();
         }
@@ -1049,7 +1041,7 @@ int Exec::execute_pipeline(const std::vector<Command>& input_commands) {
                 exit_code = execute_builtin_or_special_command(cmd.args);
             } else {
                 TemporaryEnvAssignmentScope temp_scope(shell.get(), env_assignments);
-                temp_scope.keep_results_of(cmd.args);
+                temp_scope.runs_builtin(cmd.args);
                 exit_code = execute_builtin_or_special_command(cmd.args);
             }
             set_last_pipeline_statuses({exit_code});
@@ -1080,7 +1072,7 @@ int Exec::execute_pipeline(const std::vector<Command>& input_commands) {
                 builtin_exit = execute_builtin_with_redirections(cmd);
             } else {
                 TemporaryEnvAssignmentScope temp_scope(shell.get(), env_assignments);
-                temp_scope.keep_results_of(cmd.args);
+                temp_scope.runs_builtin(cmd.args);
                 builtin_exit = execute_builtin_with_redirections(cmd);
             }
             set_last_pipeline_statuses({builtin_exit});
@@ -1636,6 +1628,8 @@ int Exec::execute_pipeline(const std::vector<Command>& input_commands) {
                                          !runs_function && builtin_retains_assignments(cmd.args));
                         if (runs_function) {
                             bindings->calls_function();
+                        } else {
+                            bindings->runs_builtin(cmd.args);
                         }
                     }
                     // POSIX: the redirections of trap end with the command. The EXIT trap action
@@ -1688,7 +1682,7 @@ int Exec::execute_pipeline(const std::vector<Command>& input_commands) {
                     apply_child_redirections(cmd);
                     finish_shell_child(run_stage());
                 } catch (...) {
-                    exec_utils::exit_child_after_exception();
+                    finish_failed_child();
                 }
             }
 

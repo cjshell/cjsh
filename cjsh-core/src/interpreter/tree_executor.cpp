@@ -222,9 +222,14 @@ int ShellScriptInterpreter::execute_tree_list(
             last_pipeline_line_ = pipeline_line + 1;
             if ((i == 0 || !config::dialect_policy().execution.scoped_traps) &&
                 !announce_pipeline(pipeline, source, terminator, pipeline_line)) {
+                if (input_abandoned()) {
+                    return 2;
+                }
                 continue;
             }
             zsh_err_handled_ = false;
+            const bool had_err_trap = config::dialect_policy().execution.scoped_traps ||
+                                      trap_manager_has_active_err_trap();
             // A command with only assignments runs from its word parts.
             if (pipeline.commands.size() == 1 && terminator.empty() && !pipeline.negated &&
                 pipeline.span.begin == pipeline.commands.front().span.begin &&
@@ -241,7 +246,7 @@ int ShellScriptInterpreter::execute_tree_list(
                         (void)set_last_status(last_code);
                     }
                     if (last_code != 0 && !control_flow.pending() &&
-                        failure_stops_shell(last_code)) {
+                        failure_stops_shell(last_code, had_err_trap)) {
                         input_stop_depth = block_depth() + 1;
                         return cjsh_env::errexit_exit(last_code);
                     }
@@ -268,7 +273,7 @@ int ShellScriptInterpreter::execute_tree_list(
                 const bool header_failed = std::exchange(compound_header_failed_, false);
                 tail_context_ = TailContext::None;
                 if (header_failed && last_code != 0 && !control_flow.pending() &&
-                    failure_stops_shell(last_code)) {
+                    failure_stops_shell(last_code, had_err_trap)) {
                     input_stop_depth = block_depth() + 1;
                     return cjsh_env::errexit_exit(last_code);
                 }
@@ -309,7 +314,7 @@ int ShellScriptInterpreter::execute_tree_list(
                             shell_script_interpreter::detail::collect_pending_signal_exit_code()) {
                         return set_last_status(*signal);
                     }
-                    if (failure_stops_shell(status)) {
+                    if (failure_stops_shell(status, had_err_trap)) {
                         return stop_input(cjsh_env::errexit_exit(status));
                     }
                     return status;
@@ -727,7 +732,7 @@ int ShellScriptInterpreter::execute_tree_list(
                                     collect_pending_signal_exit_code()) {
                                 return set_last_status(*signal);
                             }
-                            if (failure_stops_shell(status)) {
+                            if (failure_stops_shell(status, had_err_trap)) {
                                 return stop_input(cjsh_env::errexit_exit(status));
                             }
                             return status;
@@ -789,7 +794,7 @@ int ShellScriptInterpreter::execute_tree_list(
                 if (std::exchange(tree_status_exempt, false)) {
                     return status;
                 }
-                if (failure_stops_shell(status)) {
+                if (failure_stops_shell(status, had_err_trap)) {
                     return stop_input(cjsh_env::errexit_exit(status));
                 }
                 return status;
@@ -1736,6 +1741,12 @@ int ShellScriptInterpreter::execute_source(const std::string& source, size_t fir
                 if (use_expansion) {
                     echo_line(stop);
                     status = execute_source(expanded, line, true, skip_validation);
+                    if (evaluation_depth_ == 1 && resume_input()) {
+                        status = set_last_status(2);
+                        if (cjsh_env::startup_active() || trap_manager_action_running()) {
+                            return status;
+                        }
+                    }
                     if (control_flow.pending() || cjsh_env::exit_requested() ||
                         input_stop_depth == block_depth() + 1 ||
                         shell_script_interpreter::detail::is_terminating_signal_exit_code(status) ||
@@ -1858,6 +1869,13 @@ int ShellScriptInterpreter::execute_source(const std::string& source, size_t fir
             }
             list_abort_ = false;
             expanded_alias_source = previous_source;
+        }
+        if (evaluation_depth_ == 1 && resume_input()) {
+            status = set_last_status(2);
+            // As in Bash, a startup file ends here.
+            if (cjsh_env::startup_active() || trap_manager_action_running()) {
+                return status;
+            }
         }
         begin = end;
         if (control_flow.pending() || cjsh_env::exit_requested() ||

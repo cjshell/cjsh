@@ -74,6 +74,22 @@ class LocalTrapScope {
     bool zerr_name;
 };
 
+// Without errtrace, a function starts without the ERR trap of its caller. The trap returns with the
+// caller, unless the function set another one.
+class FunctionErrTrapScope {
+   public:
+    FunctionErrTrapScope();
+    ~FunctionErrTrapScope();
+    FunctionErrTrapScope(const FunctionErrTrapScope&) = delete;
+    FunctionErrTrapScope& operator=(const FunctionErrTrapScope&) = delete;
+
+   private:
+    std::optional<std::string> action_;
+    config::StickyDialectPtr dialect_;
+    pid_t pid_ = 0;
+    pid_t trap_pid_ = 0;
+};
+
 void trap_manager_execute_trap(int signal);
 
 bool trap_manager_has_trap(int signal);

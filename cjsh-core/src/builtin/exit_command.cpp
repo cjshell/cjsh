@@ -124,7 +124,10 @@ int exit_command(const std::vector<std::string>& args) {
                      "too many arguments",
                      {"Use at most one exit status argument."}});
         g_last_exit_warning = ExitWarningState::NONE;
-        // The shell continues with status 1, as Bash does. A POSIX shell ends with status 2.
+        if (config::dialect_policy().builtin.strict_exit) {
+            return shell->get_interpreter()->abandon_input();
+        }
+        // A POSIX shell ends with status 2.
         return config::is_posix_mode() ? 2 : 1;
     }
     if (!operands.empty()) {
@@ -135,9 +138,7 @@ int exit_command(const std::vector<std::string>& args) {
                          command_name,
                          "invalid numeric argument: " + value,
                          {"Use a signed integer exit status."}});
-            // As in Bash, this is an error, so the EXIT trap does not see prefix variables.
-            cjsh_env::request_exit();
-            cjsh_env::set_exit_code(2);
+            cjsh_env::request_invalid_exit(2);
             return 2;
         }
         exit_code = *status;

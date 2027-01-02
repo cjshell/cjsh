@@ -611,7 +611,8 @@ bool ShellScriptInterpreter::expand_assignment_target(const syntax::Word& target
 }
 
 std::vector<VariableManager::ArrayElement> ShellScriptInterpreter::expand_array_assignment(
-    const syntax::WordPart& array, std::string_view source, bool associative, bool declaration) {
+    const syntax::WordPart& array, std::string_view source, bool associative, bool declaration,
+    bool splits_pairs) {
     const auto& words = std::get<syntax::WordPart::Elements>(array.payload);
 
     const bool keyed = !words.empty() && syntax::array_element_key(words.front(), source);
@@ -621,8 +622,12 @@ std::vector<VariableManager::ArrayElement> ShellScriptInterpreter::expand_array_
     out.reserve(words.size());
     std::vector<std::string> fields;
     for (const auto& word : words) {
-        const auto key = pairs ? std::nullopt : syntax::array_element_key(word, source);
-        if (!key && (!associative || config::dialect_policy().variables.dense_arrays)) {
+        const auto element_key = syntax::array_element_key(word, source);
+        const auto key = pairs ? std::nullopt : element_key;
+        // In k=(key [x]=$y), the last word is a value. It has the form of an element, so it does
+        // not split.
+        if (!key && (!associative || (pairs && splits_pairs && !element_key) ||
+                     config::dialect_policy().variables.dense_arrays)) {
             fields.clear();
             expand_word_fields(word, source, fields, nullptr,
                                config::dialect_policy().variables.dense_arrays
@@ -796,7 +801,11 @@ void ShellScriptInterpreter::assign_declaration_array(const std::string& utility
             const VariableManager::GlobalReadonly global_readonly(variable_manager, name);
             return readonly_manager_is(name);
         };
-        if (is_readonly() && !shadows_module) {
+        const bool inherits =
+            flags.find('I') != std::string::npos || VariableManager::inherits_locals();
+        const bool hides_readonly =
+            makes_local && !global && !inherits && variable_manager.hides_caller_readonly(name);
+        if (is_readonly() && !shadows_module && !hides_readonly) {
             throw InterpreterError(name + ": readonly variable", InterpreterError::Kind::ListAbort);
         }
         const bool associative = flags.find('A') != std::string::npos;
@@ -808,7 +817,8 @@ void ShellScriptInterpreter::assign_declaration_array(const std::string& utility
             const bool indexed = !associative && (flags.find('a') != std::string::npos ||
                                                   !HiddenGlobal(resolved).is_associative());
             if (HiddenGlobal(resolved).exists()) {
-                visible_expansion = expand_array_assignment(array, source, !indexed, true);
+                visible_expansion =
+                    expand_array_assignment(array, source, !indexed, true, !associative);
             }
             // A substitution that runs in this shell can remove the prefix. Look it up again.
             hidden_global.emplace(resolved);
@@ -831,17 +841,21 @@ void ShellScriptInterpreter::assign_declaration_array(const std::string& utility
                       makes_local ? variable_manager.resolve_global_reference(name) : name)
                 : variable_manager.is_associative_array(name);
         // Expand the values first. They can read the variable that the new local hides.
+        // As in Bash, a command without -A expands the words before it finds the array type.
         const auto expansion =
             visible_expansion
                 ? std::move(*visible_expansion)
-                : expand_array_assignment(
-                      array, source, associative || (!hides_type && has_associative_type), true);
+                : expand_array_assignment(array, source,
+                                          associative || (!hides_type && has_associative_type),
+                                          true, !associative);
         std::optional<VariableManager::GlobalReadonly> global_readonly;
         if (changes_global && !(hidden_global && hidden_global->exists())) {
             global_readonly.emplace(variable_manager, name);
         }
         if (declares) {
             if (makes_local && local && !variable_manager.is_current_local_variable(name)) {
+                // The values are complete, so they cannot write to the variable of the caller.
+                const VariableManager::CallerReadonly caller_readonly(variable_manager, name);
                 variable_manager.declare_local(name, flags.find('I') != std::string::npos);
             }
             for (const auto [flag, attribute] : {std::pair{'i', VariableManager::AttrInteger},

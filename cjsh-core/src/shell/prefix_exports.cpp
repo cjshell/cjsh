@@ -115,6 +115,7 @@ bool TemporaryEnvAssignmentScope::keep(const std::string& name,
                                        bool make_readonly) {
     Backup* backup = active_ == nullptr ||
                              active_->profile_.policy.variables.scope_prefix_attributes ||
+                             (active_->restores_exports_ && !active_->declares_) ||
                              active_->depth_ != function_depth()
                          ? nullptr
                          : active_->find(name);
@@ -150,9 +151,10 @@ bool TemporaryEnvAssignmentScope::keep(const std::string& name,
         (void)cjsh_env::set_process_env(name.c_str(), kept.c_str(), 1);
     }
     variable_changed(name);
-    const auto attributes = backup->global && backup->hiding.empty()
-                                ? backup->global->attributes.value_or(VariableManager::AttrNone)
-                                : variables.attributes_behind(name, backup->hiding);
+    const auto attributes = variables.get_variable_attributes(name) |
+                            (backup->global && backup->hiding.empty()
+                                 ? backup->global->attributes.value_or(VariableManager::AttrNone)
+                                 : variables.attributes_behind(name, backup->hiding));
     if ((attributes & VariableManager::AttrInteger) != 0 && !kept.empty()) {
         // An error must end the command here. The end of the scope cannot report it.
         kept = std::to_string(VariableManager::evaluate_integer(kept));
@@ -162,21 +164,59 @@ bool TemporaryEnvAssignmentScope::keep(const std::string& name,
     return true;
 }
 
-void TemporaryEnvAssignmentScope::keep_after_restore(const Backup& backup) const {
+bool TemporaryEnvAssignmentScope::keep_from_command(const std::string& name, bool make_readonly) {
+    for (auto* scope = active_; scope != nullptr && scope->depth_ == function_depth();
+         scope = scope->outer_) {
+        if (Backup* backup = scope->find(name)) {
+            if (!scope->restores_exports_ || scope->calls_function_ || !backup->owns_attributes) {
+                return false;
+            }
+            backup->keeps_last_value = true;
+            backup->make_readonly |= make_readonly;
+            return true;
+        }
+    }
+    return false;
+}
+
+void TemporaryEnvAssignmentScope::take_last_value(Backup& backup) const {
+    if (const auto last = env_vars().find(backup.name); last != env_vars().end()) {
+        backup.kept_value = last->second;
+    } else {
+        backup.kept_array =
+            shell_->get_interpreter()->get_variable_manager().take_global_array(backup.name);
+    }
+}
+
+void TemporaryEnvAssignmentScope::keep_after_restore(Backup& backup) const {
     auto& variables = shell_->get_interpreter()->get_variable_manager();
-    if (variables.is_local_variable(backup.name)) {
+    variables.add_attributes(backup.name, backup.kept_attributes);
+    if (backup.keeps_last_value && backup.unexported) {
+        // declare +x ran after declare -x.
+    } else if (variables.is_local_variable(backup.name)) {
         variables.mark_local_as_exported(backup.name);
     } else {
         mark_exported(backup.name);
     }
     try {
-        (void)variables.assign_variable(backup.name, *backup.kept_value);
+        if (backup.kept_value) {
+            (void)variables.assign_variable(backup.name, *backup.kept_value);
+        } else {
+            variables.discard_global_arrays(backup.name);
+            variables.restore_hiding_bindings(backup.name, std::move(backup.kept_array));
+            (void)env_vars().erase(backup.name);
+            (void)unset_process_env(backup.name);
+        }
     } catch (const InterpreterError& error) {
         // The variable became an integer after the declaration. A destructor runs this code.
         print_error({ErrorType::RUNTIME_ERROR, backup.name, error.what(), {}});
     }
     if (backup.make_readonly) {
         variables.mark_readonly(backup.name);
+    }
+    if (backup.keeps_last_value) {
+        // The command can run in another eval with a prefix of the same name.
+        (void)keep_from_command(backup.name, backup.make_readonly);
     }
 }
 

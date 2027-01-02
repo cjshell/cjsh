@@ -288,6 +288,7 @@ int set_command(const std::vector<std::string>& args, Shell* shell) {
         if (names_only) {
             flags::set_positional_parameters({});
         }
+        cjsh_env::TemporaryEnvAssignmentScope::end_own();
         auto& manager = shell->get_interpreter()->get_variable_manager();
         auto names = manager.get_variable_names();
         std::sort(names.begin(), names.end());

@@ -190,8 +190,8 @@ void VariableManager::pop_scope() {
         local_readonly_stack.pop_back();
     }
     while (!hidden_readonly_.empty() &&
-           hidden_readonly_.back().first > local_variable_stack.size()) {
-        readonly_manager_set(hidden_readonly_.back().second);
+           hidden_readonly_.back().depth > local_variable_stack.size()) {
+        readonly_manager_set(hidden_readonly_.back().name);
         hidden_readonly_.pop_back();
     }
     while (!local_restores_.empty() && local_restores_.back().depth > function_scope_depth()) {
@@ -233,11 +233,6 @@ void VariableManager::apply_local_effect(const std::string& name) {
         effective_locals_.emplace_back(local_variable_stack.size(), name);
         cjsh_env::variable_changed(name);
     }
-}
-
-void VariableManager::shadow_readonly(const std::string& name) {
-    hidden_readonly_.emplace_back(local_variable_stack.size(), name);
-    readonly_manager_clear(name);
 }
 
 void VariableManager::mark_readonly(const std::string& name) {
@@ -443,57 +438,6 @@ bool VariableManager::is_declared_unset(const std::string& name, bool force_glob
 
 bool VariableManager::has_global_value(const std::string& name) const {
     return is_dynamic_scalar(name) || lookup_global_scalar(name, false).is_set;
-}
-
-std::vector<VariableManager::HidingBinding> VariableManager::take_hiding_bindings(
-    const std::string& name) {
-    std::vector<HidingBinding> bindings;
-    const auto take = [&](auto& map, auto& slot) {
-        if (const auto it = map.find(name); it != map.end()) {
-            slot = std::move(it->second);
-            (void)map.erase(it);
-        }
-    };
-    const size_t scopes = local_variable_stack.size();
-    for (size_t frame = 0; frame <= scopes; ++frame) {
-        HidingBinding binding;
-        binding.frame = frame < scopes ? frame : HidingBinding::kGlobalFrame;
-        if (frame < scopes) {
-            take(local_variable_stack[frame], binding.scalar);
-        }
-        take(frame < scopes ? local_array_stack[frame] : global_array_variables, binding.indexed);
-        take(frame < scopes ? local_associative_array_stack[frame]
-                            : global_associative_array_variables,
-             binding.associative);
-        if (binding.scalar || binding.indexed || binding.associative) {
-            bindings.push_back(std::move(binding));
-        }
-    }
-    return bindings;
-}
-
-void VariableManager::discard_global_arrays(const std::string& name) {
-    (void)global_array_variables.erase(name);
-    (void)global_associative_array_variables.erase(name);
-}
-
-void VariableManager::restore_hiding_bindings(const std::string& name,
-                                              std::vector<HidingBinding> bindings) {
-    for (auto& binding : bindings) {
-        const size_t frame = binding.frame;
-        if (binding.scalar) {
-            local_variable_stack[frame].insert_or_assign(name, std::move(*binding.scalar));
-        }
-        if (binding.indexed) {
-            (!binding.is_global() ? local_array_stack[frame] : global_array_variables)
-                .insert_or_assign(name, std::move(*binding.indexed));
-        }
-        if (binding.associative) {
-            (!binding.is_global() ? local_associative_array_stack[frame]
-                                  : global_associative_array_variables)
-                .insert_or_assign(name, std::move(*binding.associative));
-        }
-    }
 }
 
 VariableManager::TempScalarSnapshot VariableManager::bind_temporary_scalar(const std::string& name,
@@ -736,7 +680,7 @@ bool VariableManager::assign_variable(const std::string& target, const std::stri
             return assign_scalar_in_frame(target, value, append, frame);
         }
         if (get_nameref_target(target).empty()) {
-            if (append) {
+            if (append && config::dialect_policy().variables.typeset_attributes) {
                 return false;
             }
             const size_t frame = local_variable_stack.empty() ? local_variable_stack.size()
@@ -769,7 +713,7 @@ bool VariableManager::assign_global_variable(const std::string& target, const st
     const auto reference = global_nameref_variables.find(target);
     if (reference != global_nameref_variables.end() && reference->second.empty() &&
         config::dialect_policy().variables.namerefs) {
-        if (append) {
+        if (append && config::dialect_policy().variables.typeset_attributes) {
             return false;
         }
         return set_nameref(target, value, true);
@@ -827,10 +771,7 @@ std::vector<std::string> VariableManager::get_current_local_names() const {
 }
 
 void VariableManager::declare_local(const std::string& name, bool inherit) {
-    if (config::dialect_policy().variables.inherit_local_attributes && shell &&
-        shell->get_shell_option(ShellOption::LocalvarInherit)) {
-        inherit = true;
-    }
+    inherit = inherit || inherits_locals();
     if (!inherit || local_variable_stack.empty()) {
         declare_local_unset(name);
         return;
@@ -891,6 +832,7 @@ bool VariableManager::unset_binding(const std::string& name, size_t frame) {
     if (frame == local_variable_stack.size()) {
         return unset_global_binding(name);
     }
+    const bool exported = is_exported_local(name, frame);
     if (config::dialect_policy().variables.keep_local_shadow ||
         frame == local_variable_stack.size() - 1 ||
         (config::dialect_policy().variables.local_unset && shell &&
@@ -912,6 +854,8 @@ bool VariableManager::unset_binding(const std::string& name, size_t frame) {
     if (!is_local_variable(name) && take_hidden_readonly(name)) {
         readonly_manager_set(name);
     }
+    show_caller_readonly(name, frame);
+    cjsh_env::TemporaryEnvAssignmentScope::local_unset(name, frame, exported);
     reset_getopts_pos_if_optind(name, std::string_view{});
     return true;
 }

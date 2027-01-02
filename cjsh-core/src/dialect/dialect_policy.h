@@ -79,7 +79,6 @@ struct DialectPolicy {
         bool extended_escapes = true;
         bool extended_aliases = false;
         bool extended_printf_formats = false;
-        bool extended_read = false;
         bool fatal_option_errors = false;
         bool force_exit = false;
         bool intercept_builtin_help = false;
@@ -112,6 +111,8 @@ struct DialectPolicy {
         bool show_errexit_severity = false;
         bool signal_table = false;
         bool smart_cd = false;
+        // exit with too many operands ends the input line, or the shell for -c and a subshell.
+        bool strict_exit = false;
         bool strict_return = false;
         bool strict_test_operands = false;
         bool top_level_local = false;
@@ -227,6 +228,8 @@ struct DialectPolicy {
         bool defer_foreground_interrupt = false;
         bool exit_trap_in_function = false;
         bool exit_trap_on_signal = true;
+        // An exit in the action of a DEBUG, ERR, or RETURN trap keeps that trap from running again.
+        bool exit_disables_running_trap = false;
         bool prefix_signal_names = false;
         bool print_job_syntax = false;
         bool quote_function_names = false;

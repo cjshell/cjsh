@@ -82,6 +82,20 @@ date where available and the tag date otherwise, in the tag's local time zone.
 
 ### Fixed
 
+- In native and Bash modes, run an `ERR` trap that a function sets for the later commands of that function. Without `set -E`, a function starts without the `ERR` trap of its caller, and the trap returns with the caller.
+- Give `RANDOM`, `SECONDS`, `LINENO` and other computed variables a plain value behind a command prefix, as in `SECONDS=5 f`. `A=5 declare -x` no longer lists its own prefix variable.
+- Keep the new value of `A=1 local A=3` if the function has a local array `A`.
+- Export a readonly variable even when `export NAME=value` cannot assign the value, as Bash does.
+- Let `V+=NAME` set the first target of a name reference, as Bash does.
+- Keep the value of a variable when a command such as `REF=x command export REF` uses a name reference to it, as Bash does. Before, the prefix value replaced it.
+- Print the message when a declaration fails in a pipeline or a background job, as in `declare -i V; export V=1/0 | cat`.
+- In native mode, `V=2+3 export V` evaluates the value of an integer variable.
+- Match Bash 5.3 for a local variable behind a command prefix such as `A=5 f`. In native and Bash modes, `local A` in a nested function gets `5`, and `unset A` shows the variable from before the prefix.
+  The prefix variable no longer has the integer or case attribute of the old variable. `A=5 command eval "export A"` no longer changes `A` after `eval`.
+- In native and Bash modes, let a local variable hide the readonly local variable of a caller. A readonly global still prevents the declaration.
+- Repeat the status when a second `wait -n "$pid"` names a process that `wait -n` already reported. In POSIX mode, keep the status for `wait "$pid"` after `wait %job`, and the status of `$!` after a plain `wait`.
+- Split the words in `declare map=(key $words)` when `map` is an associative array and the command has no `-A`, as Bash does.
+- Evaluate `readonly NAME+=VALUE` for an integer variable. Make `OPTIND` an integer variable in native and Bash modes, so `OPTIND+=1` adds 1.
 - Keep element zero visible after a command with several prefix assignments. In native and Bash modes, `A=5 B=6 true` no longer hides `$A` when `A` is a local array.
 - Expand a slice with a negative length to an empty value when the parameter is unset or the offset is outside the list.
   `"${1:0:-1}"` without an argument no longer stops the line. Zsh mode still reports an error.
@@ -97,6 +111,8 @@ date where available and the tag date otherwise, in the tag's local time zone.
 - Unset `COPROC`, `COPROC_PID` and the variables of a named coprocess after the coprocess ends, as Bash does. Native mode keeps them until the script reads the output to its end.
 - Accept an agent response that wraps the suggestion list in a `commands` field.
 - Print `''` for a `printf %q` directive without an operand, as Bash does. The `zsh` dialect prints nothing, as Zsh does.
+- In the `zsh` dialect, `select` keeps the answer in `REPLY` as typed, with its spaces and backslashes. The number at the start of the answer selects the item, as in Zsh.
+- In the `zsh` dialect, `read -qA` without a name sets `reply`, as in Zsh.
 - Keep empty arguments in the agent executor command and in `BROWSER`.
 - Keep an escaped space at the end of a suggested command.
 - Use only commands of the current session for `!!`, `!$`, `!-N`, and `^old^new`. Previously, a command from another terminal could replace the previous command.
@@ -134,10 +150,14 @@ date where available and the tag date otherwise, in the tag's local time zone.
 - Keep a variable unset in POSIX mode if `export` or `readonly` follows `unset` behind a command prefix.
 - Keep the input editable when the prompt is wider than the terminal.
 - In native and Bash modes, an `EXIT` trap sees the parameters and local variables of the function that runs `exit` or fails with `set -e`, as in Bash.
+- In native and Bash modes, stop the input line after `exit` with too many operands, as in Bash. With `-c`, the shell exits with status 1.
+- Run the `EXIT` trap in native and Bash modes when a `DEBUG` or `ERR` trap action runs `exit`. The action ran again for the `EXIT` trap and ended it.
+- In native and Bash modes, show the variables of the script to the `EXIT` trap after `exit` with an invalid status in a function. An `unset` in the trap shows the variable behind a command prefix again.
 - Scan Windows drives in the WSL `PATH` in the background. The scan no longer delays the first key at a prompt, even with `completion-auto-menu` on.
 - Stop drawing an outdated line when new input arrives.
 - Expand a word that mixes quoted text and many brace ranges such as `{1..1}` in one pass. Each range no longer causes a new scan of the word.
 - Read the outer variable in the initializer of a local array with the same name. For example, `local -a args=("${args[@]}" extra)` now keeps the arguments of the caller.
+- In Zsh mode, an error that `eval` or `source` handles in a try list no longer sets `TRY_BLOCK_ERROR` or stops the commands after the `always` block.
 
 ### Security
 

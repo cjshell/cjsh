@@ -47,9 +47,11 @@ constexpr DialectProfile cjsh_profile(DialectProfile profile) {
     policy.builtin.scoped_eval_and_source = true;
     policy.builtin.show_errexit_severity = true;
     policy.builtin.smart_cd = true;
+    policy.builtin.strict_exit = true;
     policy.builtin.strict_return = true;
     policy.errors.invocation_error_status = 1;
     policy.errors.parameter_error_127 = true;
+    policy.execution.exit_disables_running_trap = true;
     policy.execution.exit_trap_in_function = true;
     policy.expansion.aliases = AliasExpansion::Pipeline;
     policy.expansion.preserve_substitution_quotes = true;

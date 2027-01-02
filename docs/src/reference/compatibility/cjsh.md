@@ -51,8 +51,8 @@ All dialects enable `hashall` by default. Use `set +h` to disable automatic comm
 | Named file descriptors | Supported extension | Supports `{fd}>file`, `{fd}<file`, and `{fd}>&-` to allocate and close descriptors `>= 10` dynamically. Disabled in POSIX mode. |
 | No-fork command substitution | Supported extension | Supports `$(< file)`, `${ cmd; }`, and `${| cmd; }` without forking a subshell. As in Bash, the `}` closes the substitution where a reserved word can be, also before other text. Disabled in POSIX mode. |
 | `shopt` options | Supported extension | Native mode supports `autocd`, `dotglob`, `expand_aliases`, `extdebug`, `extglob`, `failglob`, `globskipdots`, `globstar`, `huponexit`, `nocaseglob`, `nocasematch`, and `nullglob`. Use `shopt -o` for `set -o` options. See [Bash](bash.md) for additional Bash-mode options. |
-| `EXIT` trap in functions | Supported extension | In native and `bash` modes, the trap sees the positional parameters, local variables and `FUNCNAME` of the function that runs `exit`, that fails with `set -e`, or that a signal ends. If the function runs `exit` with a valid status, the trap also sees its prefix variables, as in `NAME=value function`. After an expansion error such as an unset variable with `set -u`, it sees the parameters of the script. POSIX mode always uses the parameters of the script. |
-| `DEBUG` and `RETURN` traps | Supported extension | `trap COMMAND DEBUG` runs before commands and `trap COMMAND RETURN` runs after functions or sourced files in native and `bash` modes. Functions inherit `DEBUG` and `RETURN` traps only when `set -T` (`functrace`) is active. An inherited `DEBUG` trap also runs once when the function starts, before its first command. `BASH_COMMAND` then contains the call. `shopt -s extdebug` also enables `functrace` and `errtrace`. A nonzero `DEBUG` trap then skips the next command, or the function that starts. The skipped function call gets the status of the trap. Rejected in POSIX mode. |
+| `EXIT` trap in functions | Supported extension | In native and `bash` modes, the trap sees the positional parameters, local variables and `FUNCNAME` of the function that runs `exit`, that fails with `set -e`, or that a signal ends. If the function runs `exit` with a valid status, the trap also sees its prefix variables, as in `NAME=value function`. An `unset` in the trap removes the prefix variable and shows the previous one. After an invalid status, as in `exit abc`, the function ends first and the trap sees the parameters and variables of the script. After an expansion error such as an unset variable with `set -u`, it sees the parameters of the script. POSIX mode always uses the parameters of the script. |
+| `DEBUG` and `RETURN` traps | Supported extension | `trap COMMAND DEBUG` runs before commands and `trap COMMAND RETURN` runs after functions or sourced files in native and `bash` modes. Functions inherit `DEBUG` and `RETURN` traps only when `set -T` (`functrace`) is active. An inherited `DEBUG` trap also runs once when the function starts, before its first command. `BASH_COMMAND` then contains the call. `shopt -s extdebug` also enables `functrace` and `errtrace`. A nonzero `DEBUG` trap then skips the next command, or the function that starts. The skipped function call gets the status of the trap. If the action of a `DEBUG`, `ERR`, or `RETURN` trap runs `exit`, that trap does not run again for the commands of the `EXIT` trap. Rejected in POSIX mode. |
 | Case continuation | POSIX.1-2024 and extension | `;&` executes the next clause body without testing its pattern and is available in POSIX mode. `;;&` continues testing subsequent patterns and is rejected in POSIX mode. |
 | ANSI-C and locale quoting | POSIX.1-2024 and extension | `$'…'` decodes escapes such as `\n`, `\t`, `\e`, `\x41`, `\101`, `\u00e9`, `\U0001F600`, `\'`, and `\cA` in all dialects. The `$` that ends `$$` does not start one, so `$$'x'` is the process ID followed by `x`. `$"…"` performs double-quoted expansion in non-POSIX modes. |
 | Brace range strides | Supported extension | Numeric and character ranges accept `{start..end..stride}`. Direction is inferred, and numeric zero padding is preserved. |
@@ -120,6 +120,8 @@ In native and `bash` modes, `${!name}` uses the value of `name` as the name of a
 - If `name` does not exist, or its value is not a valid parameter, the expansion is an error.
 
 An indexed array subscript is an arithmetic expression. An associative array subscript is a key.
+In native and `bash` modes, `OPTIND` is an integer variable, so `OPTIND+=1` adds 1.
+If `map` is an associative array, `declare map=(key $words)` splits `$words`. `declare -A map=(key $words)` and `map=(key $words)` do not.
 A key can contain spaces, a tilde prefix, quoted text, and the value of a parameter.
 `read`, `printf -v`, `unset`, `test -v`, `${!name}`, and namerefs accept a subscript that comes from a value.
 Such a subscript can use parameters and arithmetic. For safety, it cannot run a command, although Bash allows it.
@@ -174,6 +176,13 @@ cjsh does not export this value. An empty `PATH` from the environment stays empt
 
 `eval` and `unset` succeed with no operands. They accept `--` before their operands.
 The `shift`, `return`, and `exit` builtins accept `--` before an optional numeric operand.
+
+In native and `bash` modes, `exit` with more than one operand is an error and stops the commands that run.
+With `-c`, the shell then exits with status 1. A subshell also ends with status 1.
+A script file, standard input, and an interactive shell continue at the next line with status 2.
+If the action of another trap makes this error while the `EXIT` trap runs, only that action ends. In Bash, the `EXIT` trap also ends.
+A startup file ends there, and the shell then runs its command, script, or prompt.
+Bash 5.3 continues after `exit` with an invalid status, such as `exit abc`. cjsh exits with status 2, as Bash 5.2 does.
 Native mode accepts `. -- FILE [ARG ...]` and `source -- FILE [ARG ...]`.
 Omitting the filename gives status 2.
 Use `printf -- FORMAT` to end option parsing. The `%c` conversion writes the first byte of its operand, as POSIX requires. For a multibyte character, `%c` writes only the first byte. An empty or absent operand gives a null byte.
@@ -369,7 +378,8 @@ In native, POSIX, and Bash modes, `(wait "$pid")` returns 127 for a job of the p
 The same rule applies to a job ID.
 The parent keeps the exit status, even if the child finished before the subshell started.
 In native and Bash modes, each `wait "$pid"` for the same process returns its saved status. The shell saves the 256 most recent statuses that a `wait` reported, and the 256 most recent others.
-`wait -n` reports each process one time.
+`wait -n` first reports a process that no `wait` reported before. If no operand can still end, it repeats the saved status of the first process ID that an earlier `wait -n` reported. Bash 5.3 can repeat a status before it reports the other processes. Remove each reported process ID from the list before you call `wait -n` in a loop. `wait -n` always prints a message for an invalid operand. Bash 5.3 prints none if it repeats a status.
+In POSIX mode, `wait "$pid"` returns a saved status one time. After `wait %job`, the shell keeps the status for one `wait "$pid"`.
 `wait` without operands discards the saved statuses. It keeps the status of `$!` if that job ended before this `wait` and no earlier `wait` reported it.
 `fg` and `bg` in a subshell fail for a job of the parent shell.
 A command substitution reports the `monitor` option of the shell in `$-`, `set -o`, and `set +o`.
@@ -410,6 +420,10 @@ script. It does not run for these commands:
 The trap sees the failed status in `$?`. Functions, command substitutions, and subshells
 inherit the ERR trap only when `set -E` (`set -o errtrace`) is on.
 
+An ERR trap that a function sets runs for the later commands of that function, and it stays set after
+the function returns. The function call itself does not run a trap that did not exist before the call.
+If the function sets no ERR trap, or removes its own, the trap of the caller is active again after the call.
+
 ## Variable scope
 
 In the native dialect, `local` uses dynamic scope, as in Bash. A function can read
@@ -428,6 +442,15 @@ A prefix assignment such as `NAME=value function` is also local to the function.
 `declare -g` changes the global behind it, and the function keeps the prefix value.
 `export -n` or `declare +x` in the function removes only the export of the prefix value. A child process then sees the exported value from before the prefix.
 When the function returns, the old variable returns with its own type, export and readonly attributes.
+The prefix variable does not have the attributes of the variable that it hides, such as the integer attribute.
+`local NAME` takes the place of the prefix variable. The new local gets the value of a prefix of the function or of a caller, and `unset` removes both variables.
+In native and `bash` modes, a local can hide a readonly local of a caller, but not a readonly global. `local -I` also inherits the readonly attribute.
+`export` and `readonly` keep the value of their own prefix. In `NAME=value command eval "export NAME"`, the variable ends with `eval`. A local that `eval` declares behind such a prefix also ends.
+`declare -x` or `declare -r` outside a function keeps the variable after `eval`, as in Bash 5.3.
+`A=value declare -a A=(...)` and `A=value declare 'A[1]=x'` change the variable behind the prefix. A listing such as `A=value declare -x` does not show the prefix variable.
+A prefix gives a computed variable such as `SECONDS` or `EPOCHSECONDS` a plain value for the command.
+In native mode, a prefix that stays after the command, such as `V=2+3 export V`, uses the attributes of `V`.
+If an array is local, `NAME=value declare NAME` does not change it, and `NAME=value declare NAME=new` changes its first element. Bash replaces the array with the value.
 If `A` is a local array, `A=5 B=$A true` leaves the array intact.
 In the native and Bash dialects, `$A` still reads element zero after the command.
 If `printf -v`, `let`, `getopts` or `wait -p` writes to a variable of its own prefix, the old variable also gets the result.

@@ -439,7 +439,7 @@ background#123	Start background pipeline, wait $pid
 background#15	wait with nothing to wait for
 background#157	Start background pipeline, wait %job_spec
 background#171	Wait for job and PIPESTATUS
-background#19	wait -n with arguments - arguments are respected
+background#19	wait -n with arguments - arguments are respected	match=exception
 background#196	Wait for job and PIPESTATUS - cat
 background#229	Brace group in background, wait all
 background#236	Wait on background process PID
@@ -889,7 +889,7 @@ builtin-process#478	write big file with ulimit
 builtin-process#503	ulimit -S for soft limit (default), -H for hard limit
 builtin-process#52	Exit builtin with invalid arg	match=bash:OK
 builtin-process#561	Changing resource limit is denied
-builtin-process#59	Exit builtin with too many args	match=bash:BUG
+builtin-process#59	Exit builtin with too many args	match=exception
 builtin-process#603	ulimit -n limits file descriptors
 builtin-process#7	exec builtin
 builtin-read#100	read -n doesn't strip whitespace (bug fix)

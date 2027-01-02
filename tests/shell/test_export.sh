@@ -707,6 +707,26 @@ for mode in cjsh bash; do
     check_exit_prefix "$mode" '2 0 unset' 'A=0; f() { A=(1 2); exit abc; }; A=5 f'
     check_exit_prefix "$mode" '127 0 unset' 'A=0; f() { A=8; : "${Z?}"; }; A=5 f'
 done
+# An unset in the EXIT trap removes the prefix variable and shows the previous variable again.
+while IFS='~' read -r action script expected; do
+    for mode in cjsh bash; do
+        OUTPUT=$("$CJSH_PATH" --no-config --dialect "$mode" -c "trap '$action' EXIT; $script" 2>/dev/null |
+            tr '\n' ',')
+        if [ "$OUTPUT" = "$expected" ]; then
+            pass_test "unset in the EXIT trap behind a prefix: $script ($mode)"
+        else
+            fail_test "unset in the EXIT trap behind a prefix: $script ($mode, got '$OUTPUT')"
+        fi
+    done
+done <<'EOF'
+unset A; echo "${A-unset}"~A=0; f() { A=8; exit; }; A=5 f~0,
+unset A; echo "${A-unset}"~f() { A=8; exit; }; A=5 f~unset,
+unset A; echo "${A-unset}"; unset A; echo "${A-unset}"~A=0; f() { exit; }; g() { A=6 f; }; A=5 g~5,0,
+unset A; echo "${A[*]}"~A=(1 2); f() { A=8; exit; }; A=5 f~1 2,
+h() { unset A; echo "h=$A"; }; h; echo "$A"~A=0; f() { exit; }; A=5 f~h=0,0,
+echo "$A"; A=9; unset A; /bin/sh -c "echo \${A-unset}"~export A=0; f() { exit; }; A=5 f~5,0,
+unset B; echo "$A ${B-unset}"~A=0; B=1; f() { exit; }; A=5 B=6 f~5 1,
+EOF
 check_exit_prefix bash '0 0 unset' 'A=0; A=5 eval "A=8; exit"'
 check_exit_prefix bash '127 8 8' 'A=0; f() { A=8; exec no-such-command; }; A=5 f'
 
