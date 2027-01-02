@@ -216,6 +216,24 @@ check 'readonly -a without a value through a reference' \
 check 'readonly does not change the array of an element that a reference selects' \
     "f() { local -n a='b[0]'; readonly a; echo \"s=\$?\"; }; f; declare -p b || echo none" 's=0
 none'
+# Bash also removes the value of the global here.
+check 'an array of export does not change the global behind a cycle through an element' \
+    "a=1; f() { local -n a='b[0]' b=a; export a=(3); echo \"s=\$?\"; }; f; declare -p a" 's=0
+declare -- a="1"'
+check 'readonly -a appends to the value of a local of a caller' \
+    'f() { readonly -a a+=(1 2); }; g() { local a=5; f; declare -p a; }; g' \
+    'declare -ar a=([0]="5" [1]="1" [2]="2")'
+check 'readonly -a appends to a local of a caller through a reference' \
+    'f() { local -n r=a; readonly -a r+=(1 2); }; g() { local a=5; f; declare -p a; }; g' \
+    'declare -ar a=([0]="5" [1]="1" [2]="2")'
+check 'readonly -A appends to the value of a local of a caller' \
+    'f() { readonly -A a+=([k]=1); }; g() { local a=5; f; echo "${a[0]} ${a[k]}"; }; g' '5 1'
+check 'readonly -a appends to the value of a local' \
+    'f() { local a=5; readonly -a a+=(1 2); declare -p a; }; f' \
+    'declare -ar a=([0]="5" [1]="1" [2]="2")'
+check 'declare -a does not keep the value of a local' \
+    'f() { local a=5; declare -a a+=(1 2); declare -p a; }; f' \
+    'declare -a a=([0]="1" [1]="2")'
 check 'readonly -a changes a local of a caller' \
     'g() { readonly -a a=(1 2); }; f() { local a=1; g; declare -p a; }; f; declare -p a || echo none' \
     'declare -ar a=([0]="1" [1]="2")

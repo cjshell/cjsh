@@ -240,8 +240,10 @@ int export_command(const std::vector<std::string>& args, Shell* shell) {
                     all_successful = false;
                     continue;
                 }
-                print_error(
-                    {ErrorType::INVALID_ARGUMENT, "export", target + ": invalid identifier", {}});
+                print_error({ErrorType::INVALID_ARGUMENT,
+                             "export",
+                             (circular ? name : target) + ": invalid identifier",
+                             {}});
                 continue;
             }
             name = std::move(target);

@@ -793,10 +793,15 @@ void ShellScriptInterpreter::assign_declaration_array(const std::string& utility
     }
     // readonly -a and readonly -A declare the variable that a reference selects.
     std::optional<VariableManager::GlobalReadonly> circular_readonly;
-    if (!makes_local && !flags.empty() && variable_manager.has_any_nameref()) {
+    if (!makes_local && variable_manager.has_any_nameref()) {
         bool circular = false;
         const std::string resolved = variable_manager.resolve_nameref_reference(name, &circular);
-        if (circular) {
+        if (circular && !is_valid_identifier(resolved)) {
+            return;  // A cycle through an array element has no variable for the array.
+        }
+        if (flags.empty()) {
+            // The assignment follows the reference.
+        } else if (circular) {
             circular_readonly.emplace(variable_manager, name);
             if (!variable_manager.prepare_circular_write(resolved, true)) {
                 throw InterpreterError(name + ": array declaration failed",
@@ -920,6 +925,12 @@ void ShellScriptInterpreter::assign_declaration_array(const std::string& utility
                                     flags.find('a') == std::string::npos &&
                                     (local ? variable_manager.is_associative_array(name)
                                            : variable_manager.is_global_associative_array(name));
+            // As in Bash, readonly -a NAME+=( ... ) keeps the value of a local as an element.
+            const auto old_value = !makes_local && local && append
+                                       ? variable_manager.get_variable_if_set(name)
+                                       : std::nullopt;
+            const bool was_array = variable_manager.is_indexed_array(name) ||
+                                   variable_manager.is_associative_array(name);
             if (!keeps_type &&
                 !variable_manager.declare_array_attribute(name, associative, local, !local)) {
                 throw InterpreterError(
@@ -927,6 +938,9 @@ void ShellScriptInterpreter::assign_declaration_array(const std::string& utility
                         (associative ? "indexed to associative" : "associative to indexed") +
                         " array: array declaration failed",
                     InterpreterError::Kind::ListAbort);
+            }
+            if (old_value && !was_array) {
+                (void)variable_manager.assign_variable(name, *old_value);
             }
         }
         trace_array_assignment(text, array, source, expansion, true);
