@@ -917,6 +917,9 @@ void test_completeness() {
              Row{"echo )\n", "C"},
              Row{"if true; then fi\n", "C"},
              // An unexpected newline at the end of the text is an error, as in bash.
+             // Only the first command of a pipeline accepts !, also after a resume.
+             Row{"a |\n! {\n", ".C"},
+             Row{"a |\nb |&\n! {\n", "..C"},
              Row{"echo <\necho next\n", "CC"},
              Row{"for\n", "C"},
              Row{"cat <<\n", "C"},
