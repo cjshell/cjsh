@@ -497,8 +497,9 @@ fi
 
 # exit, return, shift, break and continue with too many operands end the shell for -c. A script file
 # and standard input continue at the next line. The expected output comes from Bash 5.3.20. The rows
-# with a DEBUG, ERR, or USR1 trap come from Bash 5.2.21, with the status 2 of Bash 5.3.20 in place of 1. A DEBUG trap that stays set
-# ends the EXIT trap of Bash 5.2.21. cjsh runs the complete EXIT trap.
+# with a DEBUG, ERR, or USR1 trap come from Bash 5.2.21, with the status 2 of Bash 5.3.20 in place
+# of 1. A DEBUG trap that stays set ends the EXIT trap of Bash 5.2.21. cjsh runs the complete EXIT
+# trap.
 check_abandoned_input() {
     printf '%s\n' "trap 'echo \"\$? \$A \$1 \${FUNCNAME[0]-none}\"' EXIT; A=0; set -- main" "$1" \
         'echo "next $?"' > "$TRAP_TMP/abandoned"
@@ -555,6 +556,10 @@ f() { shift 1 2; }; : | f; echo "sub $?"~sub 1,next 0,0 0 main none~sub 2,next 0
 shift 1 2 & wait $!; echo "sub $?"~sub 1,next 0,0 0 main none~sub 1,next 0,0 0 main none
 v=$( (shift 1 2) ); echo "sub $?"~sub 1,next 0,0 0 main none~sub 1,next 0,0 0 main none
 (v=$(shift 1 2); echo "sub $?")~sub 1,next 0,0 0 main none~sub 1,next 0,0 0 main none
+(trap "shift 1 2; echo no" EXIT; exit 7); echo "sub $?"~sub 1,next 0,0 0 main none~sub 7,next 0,0 0 main none
+(trap "exit 1 2; echo no" EXIT; exit 7); echo "sub $?"~sub 1,next 0,0 0 main none~sub 7,next 0,0 0 main none
+trap '(shift 1 2); echo "in $?"' EXIT; (exit 7)~next 7,in 0~next 7,in 0
+trap '(shift 1 2); echo "in $?"; : | shift 1 2; echo "in $?"' EXIT; exit 7~in 7,in 7~in 7,in 7
 shift "" 2; echo "$?"~2,next 0,0 0 main none~2,next 0,0 0 main none
 return abc 2; echo "$?"~2,next 0,0 0 main none~2,next 0,0 0 main none
 command shift 1 2; echo no~1 0 main none
@@ -622,6 +627,15 @@ trap "kill -USR1 $$; echo clean" EXIT; trap "shift 1 2; echo no" USR1; :
 trap "f; echo clean" EXIT; f() { trap "return 1 2" RETURN; :; }; :
 trap "false; echo clean" EXIT; trap "for i in 1; do break 1 2; done" ERR; false
 EOF
+for script in 'shift 99999999999' 'shift 4294967297 2'; do
+    "$CJSH_PATH" --no-config --dialect posix -c "$script" > /dev/null 2>&1
+    STATUS=$?
+    if [ "$STATUS" -eq 2 ]; then
+        pass_test "a POSIX shell rejects the operand of $script"
+    else
+        fail_test "a POSIX shell returned $STATUS for $script"
+    fi
+done
 STATUS=0
 "$CJSH_PATH" --no-config -c 'trap "exit 1 2; echo no" EXIT; exit 5' > /dev/null 2>&1 || STATUS=$?
 if [ "$STATUS" -eq 5 ]; then

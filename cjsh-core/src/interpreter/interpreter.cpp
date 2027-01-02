@@ -418,12 +418,15 @@ void ShellScriptInterpreter::abandon_line() {
 
 int ShellScriptInterpreter::abandon_input() const {
     // A startup file ends, but the shell still runs the command of -c. An exit handler ends, but
-    // the shell keeps its exit status.
+    // the shell keeps its exit status. As in Bash, a subshell of -c takes the status of the error.
     const bool command_string = config::execute_command && !cjsh_env::startup_active();
     const bool child = SignalHandler::is_forked_child();
-    if ((command_string || child) && !shell->running_exit_handlers()) {
-        const int status =
-            command_string || SignalHandler::in_substitution() || runs_one_builtin_ ? 1 : 2;
+    const bool ends_exit_trap = child && command_string && trap_manager_in_exit_trap();
+    if ((child || command_string) && (!shell->running_exit_handlers() || ends_exit_trap)) {
+        const bool ends_with_one =
+            command_string || SignalHandler::in_substitution() || runs_one_builtin_;
+        // As in Bash, a child of an EXIT trap ends with the exit status of the shell.
+        const int status = shell->exit_trap_child_status().value_or(ends_with_one ? 1 : 2);
         cjsh_env::detail::g_exit_reason = cjsh_env::detail::ExitReason::ScriptError;
         cjsh_env::set_exit_code(status);
         return status;

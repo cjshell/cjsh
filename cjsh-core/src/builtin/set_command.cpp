@@ -573,8 +573,13 @@ int shift_command(const std::vector<std::string>& args, Shell* shell) {
         return reject("invalid option: " + args[first], 1);
     }
     long number = 0;
-    const bool is_number =
+    bool is_number =
         !zsh && first < args.size() && numeric_utils::parse_long_strict(args[first], number);
+    if (is_number && config::is_posix_mode()) {
+        // POSIX mode also rejects a number outside the range of int.
+        int small = 0;
+        is_number = numeric_utils::parse_int_strict(args[first], small);
+    }
     // As in Bash, an operand that is not a number is the first error. The command then continues.
     if (!zsh && args.size() > first + 1 && (is_number || config::is_posix_mode())) {
         print_error({ErrorType::INVALID_ARGUMENT,
