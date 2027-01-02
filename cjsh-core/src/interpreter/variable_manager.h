@@ -341,6 +341,9 @@ class VariableManager {
     bool declare_array_attribute(const std::string& name, bool associative, bool local_scope,
                                  bool force_global);
     bool set_nameref(const std::string& name, const std::string& target, bool force_global = false);
+    // The target or value of NAME that declare -n makes a target. With GLOBAL, skip the locals.
+    std::string nameref_source(const std::string& name, bool global) const;
+    static std::string apply_case(std::string text, std::uint16_t attrs);
     // True if NAME is a reference without a target. GLOBAL ignores locals.
     bool is_empty_nameref(const std::string& name, bool global = false) const;
     bool is_valid_nameref_target(const std::string& name, const std::string& value) const;
@@ -558,7 +561,6 @@ class VariableManager {
     };
     VariableLookup lookup_variable(const std::string& name, bool include_value,
                                    bool format = true) const;
-    static std::string apply_case(std::string text, std::uint16_t attrs);
     void export_local_value(const std::string& name, size_t frame, const std::string& value) const;
     VariableLookup lookup_global_scalar(const std::string& name, bool include_value) const;
     ArrayLookup lookup_array_join(const std::string& reference) const;

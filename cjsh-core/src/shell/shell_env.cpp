@@ -1581,6 +1581,9 @@ TemporaryEnvAssignmentScope::TemporaryEnvAssignmentScope(
                 throw;
             }
         }
+        if (persist && variables != nullptr && persist_in_local(name, stored)) {
+            continue;
+        }
         if (persist && variables != nullptr &&
             (variables->is_local_variable(name) ||
              (restores_exports_ && variables->is_assignable_dynamic_scalar(name)))) {
@@ -1613,6 +1616,7 @@ TemporaryEnvAssignmentScope::~TemporaryEnvAssignmentScope() {
         return;
     }
     active_ = outer_;
+    end_persistent();
     for (auto& backup : tied_backups_) {
         shell_->get_interpreter()->get_variable_manager().restore_tied_prefix(backup);
     }
@@ -1763,29 +1767,6 @@ bool TemporaryEnvAssignmentScope::remove(const std::string& name) {
         }
     }
     return false;
-}
-
-bool TemporaryEnvAssignmentScope::exported_before_prefix(const std::string& name,
-                                                         std::optional<bool> hidden_export) {
-    bool exported = hidden_export.value_or(std::getenv(name.c_str()) != nullptr);
-    for (auto* scope = active_; scope != nullptr; scope = scope->outer_) {
-        const auto* backup = scope->find(name);
-        if (!backup || backup->masked || !scope->mirror_process_env_) {
-            continue;
-        }
-        if (!backup->outer_exports.empty()) {
-            // The last entry belongs to the oldest local, so it holds the export of the global.
-            exported = backup->outer_exports.back().value.has_value();
-            continue;
-        }
-        // An exported local keeps the global export in a separate slot.
-        // Only a prefix outside that local can replace the saved global value.
-        if (!hidden_export || backup->hiding.empty() ||
-            backup->hiding.front().frame >= scope->depth_) {
-            exported = backup->process_value.has_value();
-        }
-    }
-    return exported;
 }
 
 namespace {

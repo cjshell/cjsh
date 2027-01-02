@@ -349,6 +349,16 @@ bool VariableManager::accepts_first_target(const std::string& name, const std::s
     return false;
 }
 
+std::string VariableManager::nameref_source(const std::string& name, bool global) const {
+    if (!global) {
+        return is_nameref(name)        ? get_nameref_target(name)
+               : variable_is_set(name) ? get_variable_value(name)
+                                       : std::string{};
+    }
+    const auto it = global_nameref_variables.find(name);
+    return it != global_nameref_variables.end() ? it->second : get_global_scalar_value(name);
+}
+
 bool VariableManager::set_nameref(const std::string& name, const std::string& target,
                                   bool force_global) {
     return set_nameref_in_frame(name, target,

@@ -29,6 +29,7 @@
 
 #include <algorithm>
 #include <cstddef>
+#include <cstdlib>
 #include <optional>
 #include <string>
 
@@ -104,6 +105,77 @@ void TemporaryEnvAssignmentScope::local_unset(const std::string& name, size_t lo
             variables.mark_local_as_exported(name, local_frame);
         }
         return;
+    }
+}
+
+bool TemporaryEnvAssignmentScope::persist_in_local(const std::string& name,
+                                                   const std::string& value) {
+    auto& variables = shell_->get_interpreter()->get_variable_manager();
+    const auto frame = variables.local_frame(name);
+    if (!frame) {
+        return false;
+    }
+    if (variables.is_nameref(name)) {
+        // The target belongs to the local reference.
+        return variables.is_empty_nameref(name) && variables.set_first_target(name, value);
+    }
+    const char* old = std::getenv(name.c_str());
+    const std::optional<std::string> previous =
+        old != nullptr ? std::optional<std::string>(old) : std::nullopt;
+    (void)variables.assign_variable(name, value);
+    variables.mark_local_as_exported(name);
+    variables.refresh_local_export(name, *frame);
+    if (!variables.local_scalar(name, *frame)) {
+        // Only this command gets the value of an array in its environment.
+        exported_arrays_.push_back({name, *frame, previous});
+        (void)set_process_env(name.c_str(), value.c_str(), 1);
+    }
+    variable_changed(name);
+    return true;
+}
+
+void TemporaryEnvAssignmentScope::end_persistent() {
+    if (shell_ == nullptr || shell_->get_interpreter() == nullptr) {
+        return;
+    }
+    auto& variables = shell_->get_interpreter()->get_variable_manager();
+    // One prefix can assign the array more than once. The first entry has the oldest value.
+    for (auto it = exported_arrays_.rbegin(); it != exported_arrays_.rend(); ++it) {
+        const auto& [name, frame, previous] = *it;
+        // The command can remove the array, which shows another variable.
+        if (variables.local_frame(name) != frame || variables.local_scalar(name, frame)) {
+            continue;
+        }
+        bool outer_exports = false;
+        for (const auto* scope = outer_; scope != nullptr; scope = scope->outer_) {
+            outer_exports =
+                outer_exports ||
+                std::any_of(scope->exported_arrays_.begin(), scope->exported_arrays_.end(),
+                            [&name = name, frame = frame](const ExportedArray& array) {
+                                return array.name == name && array.frame == frame;
+                            });
+        }
+        if (outer_exports) {
+            continue;  // The command of an outer prefix of this array still runs.
+        }
+        if (previous) {
+            (void)set_process_env(name.c_str(), previous->c_str(), 1);
+        } else {
+            (void)unset_process_env(name);
+        }
+    }
+    if (!restores_exports_) {
+        return;
+    }
+    for (const auto& name : persisted_) {
+        const auto value = env_vars().find(name);
+        if (value != env_vars().end() && !variables.is_local_variable(name) &&
+            variables.is_empty_nameref(name)) {
+            const std::string target = value->second;
+            if (variables.is_valid_nameref_target(name, target)) {
+                (void)variables.set_first_target(name, target);
+            }
+        }
     }
 }
 

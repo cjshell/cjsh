@@ -1445,25 +1445,30 @@ int declare_command(const std::vector<std::string>& args, Shell* shell,
         const auto upper = config::dialect_policy().variables.typeset_attributes && integer
                                ? AttributeAction::Clear
                                : opts.uppercase_action;
-        for (const auto [action, attribute] :
-             {std::pair{opts.integer_action, VariableManager::AttrInteger},
-              std::pair{opts.float_action, VariableManager::AttrFloat},
-              std::pair{opts.exponent_action, VariableManager::AttrExponent},
-              std::pair{opts.lowercase_action, VariableManager::AttrLowercase},
-              std::pair{upper, VariableManager::AttrUppercase},
-              std::pair{opts.left, VariableManager::AttrLeft},
-              std::pair{opts.right, VariableManager::AttrRight},
-              std::pair{opts.zeros, VariableManager::AttrZeros},
-              std::pair{opts.capitalize_action, VariableManager::AttrCapitalize},
-              std::pair{opts.unique_action, VariableManager::AttrUnique},
-              std::pair{opts.tag, VariableManager::AttrTag},
-              std::pair{opts.hide, VariableManager::AttrHide},
-              std::pair{opts.hide_value, VariableManager::AttrHideValue}}) {
-            if (action != AttributeAction::NoChange) {
-                variable_manager.set_variable_attribute(base_name, attribute,
-                                                        action == AttributeAction::Set, local_scope,
-                                                        force_global_scope);
+        const auto set_attributes = [&] {
+            for (const auto [action, attribute] :
+                 {std::pair{opts.integer_action, VariableManager::AttrInteger},
+                  std::pair{opts.float_action, VariableManager::AttrFloat},
+                  std::pair{opts.exponent_action, VariableManager::AttrExponent},
+                  std::pair{opts.lowercase_action, VariableManager::AttrLowercase},
+                  std::pair{upper, VariableManager::AttrUppercase},
+                  std::pair{opts.left, VariableManager::AttrLeft},
+                  std::pair{opts.right, VariableManager::AttrRight},
+                  std::pair{opts.zeros, VariableManager::AttrZeros},
+                  std::pair{opts.capitalize_action, VariableManager::AttrCapitalize},
+                  std::pair{opts.unique_action, VariableManager::AttrUnique},
+                  std::pair{opts.tag, VariableManager::AttrTag},
+                  std::pair{opts.hide, VariableManager::AttrHide},
+                  std::pair{opts.hide_value, VariableManager::AttrHideValue}}) {
+                if (action != AttributeAction::NoChange) {
+                    variable_manager.set_variable_attribute(base_name, attribute,
+                                                            action == AttributeAction::Set,
+                                                            local_scope, force_global_scope);
+                }
             }
+        };
+        if (opts.nameref_action != AttributeAction::Set) {
+            set_attributes();
         }
 
         if (implicit_partner && !reuse_local) {
@@ -1508,16 +1513,53 @@ int declare_command(const std::vector<std::string>& args, Shell* shell,
                 fail(base_name + ": a name reference cannot be an array");
                 continue;
             }
+            const bool new_local = local_scope && !was_current_local;
+            // A new local does not read the variable that it hides.
             std::string nameref_target;
-            if (operand.has_assignment) {
-                nameref_target = operand.value;
-            } else if (variable_manager.is_nameref(base_name)) {
-                nameref_target = variable_manager.get_nameref_target(base_name);
-            } else if (variable_manager.variable_is_set(base_name)) {
-                nameref_target = variable_manager.get_variable_value(base_name);
+            if (!operand.has_assignment || append) {
+                nameref_target =
+                    new_local && !opts.inherit && !VariableManager::inherits_locals()
+                        ? cjsh_env::TemporaryEnvAssignmentScope::value_for_local(base_name)
+                              .value_or("")
+                        : variable_manager.nameref_source(base_name, force_global_scope);
             }
-            assignment_ok =
-                variable_manager.set_nameref(base_name, nameref_target, force_global_scope);
+            if (operand.has_assignment) {
+                nameref_target += operand.value;
+                nameref_target = VariableManager::apply_case(
+                    std::move(nameref_target),
+                    (opts.lowercase_action == AttributeAction::Set ? VariableManager::AttrLowercase
+                     : opts.uppercase_action == AttributeAction::Set
+                         ? VariableManager::AttrUppercase
+                     : opts.capitalize_action == AttributeAction::Set
+                         ? VariableManager::AttrCapitalize
+                         : VariableManager::AttrNone));
+            }
+            const bool evaluates =
+                operand.has_assignment && opts.integer_action == AttributeAction::Set;
+            if (evaluates || (operand.has_assignment && nameref_target.empty())) {
+                // As in Bash, a number or an empty value is not a target, but a local stays.
+                if (new_local) {
+                    variable_manager.declare_local(base_name, false);
+                }
+                if (evaluates &&
+                    (local_scope || had_existing_value || variable_manager.is_nameref(base_name) ||
+                     variable_manager.is_declared_unset(base_name, true))) {
+                    set_attributes();
+                }
+                assignment_ok = false;
+            } else {
+                assignment_ok =
+                    variable_manager.set_nameref(base_name, nameref_target, force_global_scope);
+                if (assignment_ok) {
+                    // As in Bash, a new reference keeps none of these attributes.
+                    variable_manager.set_variable_attribute(
+                        base_name,
+                        VariableManager::AttrInteger | VariableManager::AttrLowercase |
+                            VariableManager::AttrUppercase | VariableManager::AttrCapitalize,
+                        false, local_scope, force_global_scope);
+                    set_attributes();
+                }
+            }
         } else {
             if (has_array) {
                 assignment_ok = variable_manager.assign_array_literal(

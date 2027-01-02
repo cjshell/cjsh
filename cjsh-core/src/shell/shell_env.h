@@ -423,6 +423,11 @@ class TemporaryEnvAssignmentScope {
     void erase(Backup* backup) {
         (void)backups_.erase(backups_.begin() + (backup - backups_.data()));
     }
+    // A persistent prefix changes and exports the local NAME, so the value ends with the function.
+    // Return false if NAME is not a local variable.
+    bool persist_in_local(const std::string& name, const std::string& value);
+    // Remove the environment values of arrays, and give references their first targets.
+    void end_persistent();
     void write_results_after_restore(const Backup& backup) const;
     static size_t function_depth();
     // The prefix of a function that runs exit stays active for the EXIT trap. An unset in the trap
@@ -441,7 +446,13 @@ class TemporaryEnvAssignmentScope {
     bool can_end_early_ = false;
     bool calls_function_ = false;
     std::vector<Backup> backups_;
-    std::vector<std::string> persisted_;  // global names that keep the value of the prefix
+    struct ExportedArray {
+        std::string name;
+        size_t frame;
+        std::optional<std::string> previous;
+    };
+    std::vector<ExportedArray> exported_arrays_;  // local arrays that a persistent prefix changed
+    std::vector<std::string> persisted_;          // global names that keep the value of the prefix
     std::vector<VariableManager::TiedPrefix> tied_backups_;
     size_t depth_ = 0;
     size_t saved_exports_ = 0;

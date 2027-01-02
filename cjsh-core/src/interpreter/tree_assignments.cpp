@@ -793,7 +793,7 @@ void ShellScriptInterpreter::assign_declaration_array(const std::string& utility
     }
     // readonly -a and readonly -A declare the variable that a reference selects.
     std::optional<VariableManager::GlobalReadonly> circular_readonly;
-    if (!makes_local && variable_manager.has_any_nameref()) {
+    if (!makes_local && is_valid_identifier(name) && variable_manager.has_any_nameref()) {
         bool circular = false;
         const std::string resolved = variable_manager.resolve_nameref_reference(name, &circular);
         if (circular && !is_valid_identifier(resolved)) {

@@ -29,6 +29,7 @@
 // The export attribute of a prefix variable, and the prefix values that export and readonly keep.
 
 #include <cstddef>
+#include <cstdlib>
 #include <optional>
 #include <string>
 #include <utility>
@@ -223,6 +224,29 @@ void TemporaryEnvAssignmentScope::keep_after_restore(Backup& backup) const {
         // The command can run in another eval with a prefix of the same name.
         (void)keep_from_command(backup.name, backup.make_readonly);
     }
+}
+
+bool TemporaryEnvAssignmentScope::exported_before_prefix(const std::string& name,
+                                                         std::optional<bool> hidden_export) {
+    bool exported = hidden_export.value_or(std::getenv(name.c_str()) != nullptr);
+    for (auto* scope = active_; scope != nullptr; scope = scope->outer_) {
+        const auto* backup = scope->find(name);
+        if (!backup || backup->masked || !scope->mirror_process_env_) {
+            continue;
+        }
+        if (!backup->outer_exports.empty()) {
+            // The last entry belongs to the oldest local, so it holds the export of the global.
+            exported = backup->outer_exports.back().value.has_value();
+            continue;
+        }
+        // An exported local keeps the global export in a separate slot.
+        // Only a prefix outside that local can replace the saved global value.
+        if (!hidden_export || backup->hiding.empty() ||
+            backup->hiding.front().frame >= scope->depth_) {
+            exported = backup->process_value.has_value();
+        }
+    }
+    return exported;
 }
 
 void TemporaryEnvAssignmentScope::HiddenGlobal::show_new_export() {
