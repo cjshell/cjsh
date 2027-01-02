@@ -338,7 +338,15 @@ int readonly_command(const std::vector<std::string>& args) {
                 return 1;
             }
             auto& variables = shell->get_interpreter()->get_variable_manager();
-            if (variables.is_empty_nameref(variables.write_target_name(target_name))) {
+            if (const std::string empty = variables.write_target_name(target_name);
+                variables.is_empty_nameref(empty)) {
+                // As in Bash, the prefix of the command gives the reference its target.
+                const auto target = cjsh_env::TemporaryEnvAssignmentScope::take_own_value(empty);
+                if (target && variables.is_valid_nameref_target(empty, *target) &&
+                    variables.set_first_target(empty, *target)) {
+                    variables.mark_readonly(empty);
+                    continue;
+                }
                 // As in Bash, this error does not change the status.
                 print_error({ErrorType::INVALID_ARGUMENT,
                              "readonly",

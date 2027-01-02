@@ -1588,6 +1588,7 @@ TemporaryEnvAssignmentScope::TemporaryEnvAssignmentScope(
         } else {
             g_env_vars[name] = stored;
             if (persist) {
+                persisted_.push_back(name);
                 export_again(name);
             }
         }

@@ -137,10 +137,6 @@ bool VariableManager::assign_array_literal(const std::string& name,
     if (!writable(name) || !is_valid_identifier(name)) {
         return false;
     }
-    if (is_empty_nameref(name, force_global) &&
-        !config::dialect_policy().variables.typeset_attributes) {
-        replace_nameref_with_array(name, force_global);
-    }
     const bool local_scope = !force_global && is_local_variable(name);
     const size_t frame = local_scope ? find_local_frame(name) : local_variable_stack.size();
     if (const auto tie = parameter_tie(name, frame); tie && name == tie->scalar) {
@@ -1062,6 +1058,10 @@ const VariableManager::AssociativeArray* VariableManager::get_global_associative
 VariableManager::IndexedArray& VariableManager::prepare_indexed_array(const std::string& name,
                                                                       bool local_scope,
                                                                       bool keep_existing_values) {
+    if (is_empty_nameref(name, !local_scope) &&
+        !config::dialect_policy().variables.typeset_attributes) {
+        replace_nameref_with_array(name, !local_scope);
+    }
     const size_t frame = local_scope ? find_local_frame(name) : local_variable_stack.size();
     if (!local_scope && config::dialect_policy().variables.dense_arrays) {
         if (auto* special = special_array(name, true)) {

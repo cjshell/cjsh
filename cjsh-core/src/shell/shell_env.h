@@ -287,6 +287,8 @@ class TemporaryEnvAssignmentScope {
     // End the prefix of the active declaration builtin or of set, or only its variable NAME. The
     // variable from before the prefix is visible again.
     static void end_own(const std::string& name = {});
+    // Return the value of the prefix NAME of the active declaration, and end that prefix.
+    static std::optional<std::string> take_own_value(const std::string& name);
     // True if that prefix hides a global variable NAME that has a value.
     static bool own_hides(const std::string& name);
     static bool own_hides_global_array(const std::string& name);
@@ -439,6 +441,7 @@ class TemporaryEnvAssignmentScope {
     bool can_end_early_ = false;
     bool calls_function_ = false;
     std::vector<Backup> backups_;
+    std::vector<std::string> persisted_;  // global names that keep the value of the prefix
     std::vector<VariableManager::TiedPrefix> tied_backups_;
     size_t depth_ = 0;
     size_t saved_exports_ = 0;

@@ -255,6 +255,9 @@ int mapfile_command(const std::vector<std::string>& args, Shell* shell) {
             return 1;
         }
     } else if (!variables.is_indexed_array(target_name)) {
+        if (variables.is_empty_nameref(target_name)) {
+            variables.replace_nameref_with_array(target_name, false);
+        }
         (void)variables.declare_array_attribute(target_name, false,
                                                 variables.is_local_variable(target_name), false);
     }

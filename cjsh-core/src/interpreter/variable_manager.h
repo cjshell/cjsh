@@ -347,7 +347,10 @@ class VariableManager {
     // false if the failed assignment to TARGET has another cause.
     bool report_element_of_nameref(const std::string& target, bool stops_line) const;
     // An array takes the place of a reference, as in Bash. The name stays in the same scope.
-    void replace_nameref_with_array(const std::string& name, bool force_global);
+    void replace_nameref_with_array(const std::string& name, bool force_global,
+                                    bool new_type = false);
+    // Give the reference NAME its first target and export it.
+    bool set_first_target(const std::string& name, const std::string& target);
     // False if a declaration assigns VALUE to a reference without a target, and VALUE cannot be a
     // target. A value that the declaration EVALUATES is a number. A global reference also ends.
     bool accepts_first_target(const std::string& name, const std::string& value, bool global,

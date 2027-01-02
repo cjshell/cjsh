@@ -1100,21 +1100,21 @@ int declare_command(const std::vector<std::string>& args, Shell* shell,
             const std::string resolved =
                 variable_manager.declaration_target(normalized_target, force_global_scope);
             const bool element = normalized_target != base_name;
-            const bool makes_array = operand.has_assignment && arrays.count(i) == 0 &&
-                                     !local_scope && !readonly_manager_is(base_name) &&
-                                     (element || opts.array_action == AttributeAction::Set ||
-                                      opts.associative_action == AttributeAction::Set) &&
-                                     !config::dialect_policy().variables.typeset_attributes &&
-                                     variable_manager.is_empty_nameref(
-                                         assignment_target_base_name(resolved), force_global_scope);
-            if (makes_array && !force_global_scope) {
+            const bool makes_array =
+                arrays.count(i) == 0 && !local_scope && !readonly_manager_is(base_name) &&
+                ((element && operand.has_assignment) || opts.array_action == AttributeAction::Set ||
+                 opts.associative_action == AttributeAction::Set) &&
+                !config::dialect_policy().variables.typeset_attributes &&
+                variable_manager.is_empty_nameref(assignment_target_base_name(resolved),
+                                                  force_global_scope);
+            if (makes_array && operand.has_assignment && !force_global_scope) {
                 // The array must stay after the prefix of this declaration.
-                cjsh_env::TemporaryEnvAssignmentScope::end_own(
-                    element ? base_name : assignment_target_base_name(resolved));
+                cjsh_env::TemporaryEnvAssignmentScope::end_own(base_name);
             }
-            if (makes_array && element) {
-                // An element has no reference to follow, so the first name becomes the array.
-                variable_manager.replace_nameref_with_array(base_name, force_global_scope);
+            if (makes_array) {
+                // No reference leads to a variable, so the first name becomes the array.
+                variable_manager.replace_nameref_with_array(base_name, force_global_scope,
+                                                            !element);
             } else {
                 normalized_target = resolved;
                 base_name = assignment_target_base_name(normalized_target);
@@ -1221,6 +1221,8 @@ int declare_command(const std::vector<std::string>& args, Shell* shell,
             // The prefix hid a reference without a target, so check the value now.
             if (operand.has_assignment && !has_array &&
                 opts.nameref_action == AttributeAction::NoChange &&
+                opts.array_action != AttributeAction::Set &&
+                opts.associative_action != AttributeAction::Set &&
                 variable_manager.is_empty_nameref(base_name, true) &&
                 !variable_manager.accepts_first_target(
                     normalized_target, operand.value, true,
@@ -1229,9 +1231,12 @@ int declare_command(const std::vector<std::string>& args, Shell* shell,
                 fail("invalid assignment target: " + normalized_target);
                 continue;
             }
-            if (target_has_index(normalized_target) &&
+            const bool element = target_has_index(normalized_target);
+            if (operand.has_assignment &&
+                (element || opts.array_action == AttributeAction::Set ||
+                 opts.associative_action == AttributeAction::Set) &&
                 variable_manager.is_empty_nameref(base_name, true)) {
-                variable_manager.replace_nameref_with_array(base_name, true);
+                variable_manager.replace_nameref_with_array(base_name, true, !element);
             }
         }
         std::optional<VariableManager::GlobalReadonly> global_readonly;

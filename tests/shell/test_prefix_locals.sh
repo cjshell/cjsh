@@ -646,12 +646,14 @@ declare -n V'
 check 'arithmetic with an element of a reference' 'declare -n V; (( V[1]=2 )); echo $?; declare -p V' \
     '0
 declare -n V'
-check 'export of an array for a local reference' 'f() { local -n V; export V=(1 2); echo $?; declare -p V; }; f' \
+check 'export of an array for a local reference' 'f() { local -n V; export V=(1 2); echo $?; declare -p V; }; f; declare -p V' \
     '0
-declare -n V'
-check 'readonly of an array for a local reference' 'f() { local -n V; readonly V=(1 2); echo $?; declare -p V; }; f' \
+declare -n V
+declare -a V=([0]="1" [1]="2")'
+check 'readonly of an array for a local reference' 'f() { local -n V; readonly V=(1 2); echo $?; declare -p V; }; f; declare -p V' \
     '0
-declare -n V'
+declare -n V
+declare -a V=([0]="1" [1]="2")'
 check 'readonly of a reference without a target' 'declare -n V; readonly V; echo $?; declare -p V' \
     '0
 declare -n V'
@@ -671,6 +673,59 @@ check 'local -n with the name of a global array' 'a=(x y); f() { local -n a=b; a
     'declare -a a=([0]="x" [1]="y")
 declare -- b="3"'
 
+check 'readonly -A of a map for a local reference' 'f() { local -n V; readonly -A V=([a]=1); declare -p V; }; f; declare -p V' \
+    'declare -n V
+declare -A V=([a]="1" )'
+check 'export of an array for a reference of a caller' 'f() { local -n V; g; }; g() { export V=(1 2); }; f; declare -p V' \
+    'declare -a V=([0]="1" [1]="2")'
+check 'an array assignment with += to an exported reference' 'declare -nx V; V+=(1 2); declare -p V' \
+    'declare -ax V=([0]="1" [1]="2")'
+check 'declare of an element for an exported reference' 'declare -nx V; declare "V[1]=2"; declare -p V' \
+    'declare -ax V=([1]="2")'
+check 'mapfile -O with an exported reference' 'declare -nx V; mapfile -t -O 1 V <<<a; declare -p V' \
+    'declare -ax V=([1]="a")'
+check 'declare -a for an exported reference' 'declare -nx V; declare -a V=(1 2); declare -p V' \
+    'declare -a V=([0]="1" [1]="2")'
+check 'declare -a with a value for an integer reference' 'declare -in V; declare -a V=3; declare -p V' \
+    'declare -a V=([0]="3")'
+check 'declare -a with a value for a reference to a reference' 'declare -n V; declare -n R=V; declare -a R=3; declare -p V R' \
+    'declare -n V
+declare -a R=([0]="3")'
+check 'declare -ga with an array for a reference to a reference' 'declare -n V; declare -n R=V; f() { declare -ga R=(1 2); }; f; declare -p V R' \
+    'declare -n V
+declare -a R=([0]="1" [1]="2")'
+check 'declare -a for a reference to a reference' 'declare -n V; declare -n R=V; declare -a R; declare -p V R' \
+    'declare -n V
+declare -a R'
+check 'declare -gA with a value behind a prefix' 'declare -n V; f() { declare -gA V=3; }; V=Q f; declare -p V' \
+    'declare -A V=([0]="3" )'
+check 'readonly of a reference with its own prefix' 'declare -n V; V=Q readonly V; V=Z; declare -p V' \
+    'declare -nrx V="Q"'
+check 'readonly of a reference with an invalid prefix' 'declare -n V; V=9x command readonly V; echo $?; declare -p V' \
+    '0
+declare -n V'
+
+# The messages tell the user why a reference changed or why an assignment failed.
+check_message() {
+    for dialect in cjsh bash; do
+        OUT=$("$CJSH_PATH" --no-config --dialect "$dialect" -c "$1" 2>&1 >/dev/null </dev/null)
+        case $OUT in
+            *"$2"*)
+                echo "PASS: message of $1 ($dialect)"
+                TESTS_PASSED=$((TESTS_PASSED + 1)) ;;
+            *)
+                echo "FAIL: message of $1 ($dialect, got '$OUT')"
+                TESTS_FAILED=$((TESTS_FAILED + 1)) ;;
+        esac
+    done
+}
+check_message 'declare -n V; V=(1 2)' 'warning: V: removing nameref attribute'
+check_message 'declare -n V; declare "V[1]=2"' 'warning: V: removing nameref attribute'
+check_message 'declare -n V; V[1]=2' 'name reference has no target'
+check_message 'declare -n V; (( V[1]=2 ))' 'name reference has no target'
+check_message 'declare -n V; readonly V' 'name reference has no target'
+check_message 'a=(x y); declare -n a' 'a name reference cannot be an array'
+
 check 'declare -n of an array with its own prefix' 'a=(1 2); a=Q declare -n a=b; echo $?; declare -p a' \
     '0
 declare -a a=([0]="1" [1]="2")'
@@ -682,6 +737,10 @@ check 'an array for a reference with its own prefix' 'declare -n V; V=Q declare 
 # Bash loses the written value in these cases. cjsh keeps it on purpose.
 check 'declare -g of an element for a reference behind a prefix' 'declare -n V; f() { declare -g "V[1]=2"; }; V=Q f; declare -p V' \
     'declare -a V=([1]="2")'
+check 'declare -ga with a value behind a prefix' 'declare -n V; f() { declare -ga V=3; }; V=Q f; declare -p V' \
+    'declare -a V=([0]="3")'
+check 'declare -r of an element for a reference' 'declare -n V; declare -r "V[1]=2"; declare -p V' \
+    'declare -ar V=([1]="2")'
 check 'declare of an element for a reference with its own prefix' 'declare -n V; V=Q declare "V[1]=2"; declare -p V' \
     'declare -a V=([1]="2")'
 check 'declare -a with a value for a reference with its own prefix' 'declare -n V; V=Q declare -a V=3; declare -p V' \

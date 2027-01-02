@@ -30,6 +30,7 @@
 
 #include <algorithm>
 #include <cstddef>
+#include <cstdlib>
 #include <optional>
 #include <string>
 #include <utility>
@@ -92,6 +93,18 @@ bool TemporaryEnvAssignmentScope::own_hides_local_array(const std::string& name)
                return binding.frame + 1 == active_->depth_ &&
                       (binding.indexed || binding.associative);
            });
+}
+
+std::optional<std::string> TemporaryEnvAssignmentScope::take_own_value(const std::string& name) {
+    if (active_ == nullptr || (active_->find(name) == nullptr &&
+                               std::find(active_->persisted_.begin(), active_->persisted_.end(),
+                                         name) == active_->persisted_.end())) {
+        return std::nullopt;
+    }
+    const char* value = std::getenv(name.c_str());
+    std::optional<std::string> result = value ? std::optional<std::string>(value) : std::nullopt;
+    end_own(name);
+    return result;
 }
 
 void TemporaryEnvAssignmentScope::end_own(const std::string& name) {

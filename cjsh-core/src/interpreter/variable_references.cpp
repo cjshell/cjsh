@@ -281,7 +281,8 @@ bool VariableManager::report_element_of_nameref(const std::string& target, bool 
     return true;
 }
 
-void VariableManager::replace_nameref_with_array(const std::string& name, bool force_global) {
+void VariableManager::replace_nameref_with_array(const std::string& name, bool force_global,
+                                                 bool new_type) {
     const size_t frame = force_global ? local_variable_stack.size() : find_local_frame(name);
     const bool local = frame < local_variable_stack.size();
     if ((local ? local_nameref_stack[frame] : global_nameref_variables).erase(name) == 0) {
@@ -290,14 +291,39 @@ void VariableManager::replace_nameref_with_array(const std::string& name, bool f
     if (local) {
         // The frame must still have the name when the array is stored.
         (void)local_variable_stack[frame].try_emplace(name, std::nullopt);
+    } else if (has_global_scalar_binding(name)) {
+        // The environment of an exported reference has an empty value, which is not an element.
+        const bool exported = cjsh_env::is_marked_exported(name);
+        remove_global_scalar_binding(name);
+        if (exported) {
+            cjsh_env::mark_exported(name);
+        }
     }
-    if (!config::dialect_policy().variables.typeset_attributes) {
-        print_error({ErrorType::RUNTIME_ERROR,
+    if (new_type) {
+        // As in Bash, declare -a and declare -A give no warning and remove the old attributes.
+        (local ? local_attribute_stack[frame] : global_variable_attributes).erase(name);
+        if (local) {
+            unexport_local(name, frame);
+        } else {
+            cjsh_env::forget_exported(name);
+        }
+    } else if (!config::dialect_policy().variables.typeset_attributes) {
+        print_error({ErrorType::UNKNOWN_ERROR,
                      ErrorSeverity::WARNING,
-                     name,
-                     "removing nameref attribute",
+                     "warning",
+                     name + ": removing nameref attribute",
                      {}});
     }
+}
+
+bool VariableManager::set_first_target(const std::string& name, const std::string& target) {
+    const size_t frame = find_local_frame(name);
+    if (frame < local_nameref_stack.size()) {
+        mark_local_as_exported(name, frame);
+    } else {
+        cjsh_env::mark_exported(name);
+    }
+    return set_nameref_in_frame(name, target, frame);
 }
 
 bool VariableManager::accepts_first_target(const std::string& name, const std::string& value,
