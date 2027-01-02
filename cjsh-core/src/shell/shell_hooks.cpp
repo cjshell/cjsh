@@ -196,8 +196,13 @@ void Shell::execute_hooks(HookType hook_type, const std::vector<std::string>& ar
             }
             (void)execute(entry.target);
         }
-        if (cjsh_env::exit_requested() || (interpreter != nullptr && interpreter->line_stopped())) {
-            saved_status.dismiss();
+        const bool exits = cjsh_env::exit_requested();
+        if (exits || (interpreter != nullptr && interpreter->line_stopped())) {
+            // A failed chpwd hook also fails the cd command that started it. The other hooks run
+            // between commands, so the status of the previous command stays.
+            if (exits || hook_type == HookType::Chpwd) {
+                saved_status.dismiss();
+            }
             break;
         }
     }
