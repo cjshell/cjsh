@@ -30,6 +30,7 @@
 #include <clocale>
 #include <cstddef>
 #include <cstdio>
+#include <iterator>
 #include <memory>
 #include <string>
 #include <string_view>
@@ -38,6 +39,7 @@
 
 #include "pattern_matcher.h"
 #include "shell.h"
+#include "shell_dialect.h"
 #include "shell_env.h"
 #include "string_utils.h"
 #include "test_support.h"
@@ -194,6 +196,42 @@ bool check_multibyte_endpoints(PatternMatcher& matcher, test_support::Counts& co
                        counts.check(!matcher.matches_pattern(u8"é", "?"));
     (void)std::setlocale(LC_ALL, saved_locale.c_str());
     return bytes;
+}
+
+// A Zsh substitution finds the captures of each match, so the offset of a match must not add work.
+bool check_capture_growth(test_support::Counts& counts) {
+    const auto zsh =
+        std::find_if(std::begin(config::dialects), std::end(config::dialects),
+                     [](const auto& dialect) { return dialect.id == config::ShellDialect::Zsh; });
+    if (zsh == std::end(config::dialects)) {
+        (void)std::printf("SKIP: capture checks require the Zsh dialect\n");
+        ++counts.skipped;
+        return true;
+    }
+    const auto saved_dialect = config::shell_dialect();
+    config::set_shell_dialect(zsh->id);
+    cjsh_env::reset_shell_state();
+    shell = std::make_unique<Shell>();
+    shell->set_shell_option(ShellOption::Extglob, true);
+    const std::string near(100, 'a');
+    const std::string far(1000000, 'a');
+    const std::string pattern = "(#b)((a))";
+    bool captured = true;
+    const double ratio = test_support::paired_growth(near, far, [&](std::string_view view) {
+        const auto& text = view.size() == near.size() ? near : far;
+        const size_t begin = text.size() - 1;
+        const auto captures =
+            PatternMatcher::match_captures(text, begin, text.size(), pattern).groups;
+        captured = captured && captures.size() == 2 &&
+                   captures.back() == std::make_pair(begin, text.size());
+    });
+    shell.reset();
+    config::set_shell_dialect(saved_dialect);
+    if (!counts.check(captured) || !counts.check(ratio < 16)) {
+        (void)std::fprintf(stderr, "late captures take %.1f times as long (limit 16)\n", ratio);
+        return false;
+    }
+    return true;
 }
 
 int run_test(test_support::Counts& counts) {
@@ -435,7 +473,7 @@ int run_test(test_support::Counts& counts) {
     if (!check_multibyte_endpoints(matcher, counts)) {
         return 1;
     }
-    return 0;
+    return check_capture_growth(counts) ? 0 : 1;
 }
 
 int main() {

@@ -38,6 +38,7 @@
 #include <cstdlib>
 #include <cwchar>
 #include <cwctype>
+#include <functional>
 #include <iterator>
 #include <optional>
 #include <string>
@@ -671,33 +672,42 @@ class EndpointMemo {
     // most twice, and a group that one path reaches uses one bit for each offset.
     template <typename Compute>
     std::vector<size_t> get(const void* key, size_t begin, const Compute& compute) {
+        const PageKey page_key{key, begin / kWordBits};
+        const size_t slot = begin % kWordBits;
         {
-            auto& group = groups_[key];
-            if (begin < group.records.size() && group.records[begin] != 0) {
-                return load(group.records[begin], begin);
+            auto& page = pages_[page_key];
+            if (page.records != 0 && words_[page.records + slot] != 0) {
+                return load(words_[page.records + slot], begin);
             }
-            // Grow only to the offset in use. Many matches stop near the start of a long text.
-            if (group.visited.size() <= begin) {
-                group.visited.resize(begin + 1, false);
-            }
-            if (!group.visited[begin]) {
-                group.visited[begin] = true;
+            const auto bit = std::uint64_t{1} << slot;
+            if ((page.visited & bit) == 0) {
+                page.visited |= bit;
                 return compute();
             }
         }
         auto result = compute();
-        auto& records = groups_[key].records;
-        if (records.size() <= begin) {
-            records.resize(begin + 1, 0);
+        const size_t record = store(result, begin);
+        auto& records = pages_[page_key].records;
+        if (records == 0) {
+            records = words_.size();
+            words_.resize(records + kWordBits, 0);
         }
-        records[begin] = store(result, begin);
+        words_[records + slot] = record;
         return result;
     }
 
    private:
-    struct Group {
-        std::vector<bool> visited;
-        std::vector<size_t> records;  // the position in words_, or 0
+    // The state of one group for 64 offsets. Only the pages that a match reaches exist, so a
+    // match never does work for the rest of a long text.
+    struct Page {
+        std::uint64_t visited = 0;
+        size_t records = 0;  // the position in words_ of one record position for each offset, or 0
+    };
+    using PageKey = std::pair<const void*, size_t>;
+    struct PageHash {
+        size_t operator()(const PageKey& key) const {
+            return std::hash<const void*>{}(key.first) * 31U + key.second;
+        }
     };
     static constexpr size_t kWordBits = 64;
 
@@ -753,7 +763,7 @@ class EndpointMemo {
     }
 
     size_t text_size_;
-    std::unordered_map<const void*, Group> groups_;
+    std::unordered_map<PageKey, Page, PageHash> pages_;
     std::vector<std::uint64_t> words_ = {0};  // no record starts at 0
 };
 
