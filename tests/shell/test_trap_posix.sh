@@ -659,6 +659,18 @@ trap "echo E; exit 1 2" ERR; false; echo no~E,1 0 main none~E,next 2,0 0 main no
 trap "exit 1 2; echo no" ERR; false; echo no~1 0 main none
 trap "echo T; exit 1 2; echo no" USR1; v=$(kill -USR1 $$); echo no; echo no~T,1 0 main none~T,next 2,0 0 main none
 EOF
+# An error that ends the script does not stop the loops of the EXIT trap. The output comes from Bash.
+printf '%s\n' "trap 'for i in 1 2; do echo \$i; done; case x in x) echo case ;; esac' EXIT" \
+    ': ${nope?bad}' 'echo no' > "$TRAP_TMP/line-error"
+for dialect in cjsh bash; do
+    OUT=$("$CJSH_PATH" --no-config --dialect "$dialect" "$TRAP_TMP/line-error" 2>/dev/null |
+        tr '\n' ',')
+    if [ "$OUT" = "1,2,case," ]; then
+        pass_test "a loop in the EXIT trap runs after an expansion error ($dialect)"
+    else
+        fail_test "a loop in the EXIT trap after an expansion error ($dialect, got '$OUT')"
+    fi
+done
 # The action of another trap does not end the EXIT trap. Bash 5.2.21 prints nothing for these scripts.
 while IFS= read -r script; do
     printf '%s\n' "$script" > "$TRAP_TMP/cleanup"

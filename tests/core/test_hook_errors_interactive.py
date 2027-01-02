@@ -96,6 +96,46 @@ def check_idle_status(binary: str, home: str) -> None:
         session.close()
 
 
+def check_next_command(session: IdleHookSession, error: bytes) -> None:
+    expect(session, b'for i in 1 2; do echo "LOOP:$i"; done', error, b"\nLOOP:1\nLOOP:2\n")
+    expect(session, b'echo "STATUS:$?"', b"\nSTATUS:0\n")
+
+
+def check_native_next_command(binary: str, home: str) -> None:
+    for event in (b"precmd", b"preexec"):
+        for hook, definition, error in FAILING_HOOKS:
+            session = start_session(binary, home)
+            try:
+                session.run_command(definition)
+                session.run_command(b"hook add " + event + b" " + hook)
+                check_next_command(session, error)
+                expect(session, b"case x in x) echo CASE-RAN;; esac", error, b"\nCASE-RAN\n")
+                if event == b"precmd":
+                    # The prompt command runs after the failed hook.
+                    session.run_command(b"PROMPT_COMMAND='for i in 1; do echo PROMPT:$i; done'")
+                    expect(session, b"true", error, b"\nPROMPT:1\n")
+            finally:
+                session.close()
+
+
+def check_zsh_next_command(binary: str, home: str) -> None:
+    for event in (b"preexec", b"zshaddhistory"):
+        session = start_session(binary, home, "--dialect", "zsh")
+        try:
+            session.run_command(b"r() { r; }")
+            session.run_command(event + b"() { unfunction " + event + b"; r; }")
+            check_next_command(session, NESTING_ERROR)
+            session.run_command(event + b"() { r; }")
+            check_next_command(session, NESTING_ERROR)
+            expect(session, b"case x in x) echo CASE-RAN;; esac", NESTING_ERROR, b"\nCASE-RAN\n")
+            if event == b"zshaddhistory":
+                # The preexec hook runs after the failed zshaddhistory hook.
+                session.run_command(b"preexec() { for i in 1; do echo PREEXEC:$i; done; }")
+                expect(session, b"true", NESTING_ERROR, b"\nPREEXEC:1\n")
+        finally:
+            session.close()
+
+
 def check_chpwd_status(binary: str, home: str) -> None:
     # The hook runs inside cd, so its error stays the status of cd.
     session = start_session(binary, home)
@@ -135,6 +175,8 @@ def main() -> int:
         check_status(binary, home, b"precmd")
         check_status(binary, home, b"preexec")
         check_idle_status(binary, home)
+        check_native_next_command(binary, home)
+        check_zsh_next_command(binary, home)
         check_chpwd_status(binary, home)
         check_exit(binary, home)
     print("Interactive hook error test passed")

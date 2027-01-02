@@ -577,7 +577,7 @@ int ShellScriptInterpreter::execute_function_call(
             }
         }
     } evaluation_scope{*this};
-    ++evaluation_depth_;
+    begin_evaluation();
 
     if (function.second->loader) {
         const std::string name = function.first;
