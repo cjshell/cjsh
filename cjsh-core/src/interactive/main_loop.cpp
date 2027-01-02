@@ -1054,6 +1054,13 @@ void main_process_loop() {
             }
         }
 
+        // A prompt hook can abandon its own evaluation before this line starts.
+        // Leave its diagnostic and the saved command status intact.
+        if (auto* interpreter = shell->get_interpreter();
+            interpreter && interpreter->line_stopped()) {
+            interpreter->clear_line_error();
+        }
+
         command_to_run = std::move(*next_command);
 
         ic_mark_command_start();

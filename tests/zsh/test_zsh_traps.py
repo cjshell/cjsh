@@ -85,6 +85,10 @@ true 0
 hook
 usr1
 loop 5
+after error 1
+after error 2
+loop status 0
+case ran
 """
 
 
@@ -144,6 +148,17 @@ def main(binary):
             # An eval in a hook does not end the interrupt before the hook ends.
             session.run_command(b"precmd() { log hook; eval 'kill -USR1 $$; log no'; log no; }")
             session.run_command(b"unfunction precmd; for i in 5; do log loop $i; done")
+            # A failing precmd must not stop the next line before it starts.
+            # Keep the trip to the stack guard short on instrumented builds.
+            session.run_command(b"ulimit -S -s 2048; recurse() { recurse; }")
+            start = len(session.output)
+            session.run_command(b"precmd() { recurse; }")
+            if b"maximum nesting depth exceeded" not in session.output[start:]:
+                raise AssertionError("precmd did not hit the nesting limit")
+            session.run_command(b"for i in 1 2; do log after error $i; done")
+            session.run_command(b"log loop status $?")
+            session.run_command(b"case x in x) log case ran;; esac")
+            session.run_command(b"unfunction precmd")
             session.enter_text(b"exit 0")
             if session.process.wait(timeout=8) != 0:
                 raise AssertionError("The shell did not exit with status 0.")
