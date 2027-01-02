@@ -595,6 +595,7 @@ class ShellScriptInterpreter {
     bool input_from_file_ = false;
     size_t input_line_ = 0;
     bool input_eof_ = false;
+    bool runs_one_builtin_ = false;
     size_t substitution_depth = 0;
     size_t alias_text_depth_ = 0;  // the levels of bodies that run from a text with an alias
     std::string error_source;
@@ -610,7 +611,6 @@ class ShellScriptInterpreter {
     int input_stop_depth = 0;
     int active_input_depth_ = 0;
     int evaluation_depth_ = 0;  // active inputs and function calls
-    bool runs_one_builtin_ = false;
     int arithmetic_recursion_depth_ = 0;
     std::optional<int> pending_assignment_exit_status;
     ControlFlowState control_flow;
