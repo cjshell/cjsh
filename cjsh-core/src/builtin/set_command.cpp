@@ -574,7 +574,7 @@ int shift_command(const std::vector<std::string>& args, Shell* shell) {
         return reject("invalid option: " + args[first], 1);
     }
     long number = 0;
-    bool is_number = !zsh && first < args.size() &&
+    bool is_number = first < args.size() &&
                      numeric_utils::parse_long_strict(numeric_operand(args[first]), number);
     if (is_number && config::is_posix_mode()) {
         // POSIX mode also rejects a number outside the range of int.
