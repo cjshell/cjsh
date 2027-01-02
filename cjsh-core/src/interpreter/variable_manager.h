@@ -329,7 +329,7 @@ class VariableManager {
     // The value that the variable would have after name+=suffix.
     std::string appended_value(const std::string& name, const std::string& suffix) const;
     bool assign_global_variable(const std::string& target, const std::string& value,
-                                bool append = false);
+                                bool append = false, bool expand_subscript = true);
     // Assign the elements of name=( ... ). An associative array keeps its type.
     bool assign_array_literal(const std::string& name, const std::vector<ArrayElement>& elements,
                               bool append, bool force_global = false, bool initializing = false);
@@ -360,6 +360,8 @@ class VariableManager {
     bool clear_nameref_attribute(const std::string& name, bool force_global = false);
     // Mark a variable readonly. A local variable stays readonly until its function scope ends.
     void mark_readonly(const std::string& name);
+    // Mark the variable that the operand NAME selects, after nameref resolution.
+    void mark_target_readonly(const std::string& name);
     void shadow_readonly(const std::string& name);
     // True if a new local NAME hides the readonly local of a caller. It cannot hide a readonly
     // global. POSIX mode and Zsh have other rules.
@@ -409,10 +411,18 @@ class VariableManager {
     // The variable or element that a declaration changes. It follows a nameref only if it does not
     // make a new local that hides the nameref. With GLOBAL, only global namerefs apply.
     std::string declaration_target(const std::string& target, bool global) const;
+    // A write through the circular reference NAME changes the global variable. An array takes the
+    // place of a global reference. Return false for a scalar, which cannot do that.
+    bool prepare_circular_write(const std::string& name, bool array);
     bool writable(const std::string& name, const char* command_name = "assignment") const;
     // Give an existing name reference a new target, as a for loop does with its variable.
     bool retarget_nameref(const std::string& name, const std::string& target);
     bool is_nameref(const std::string& name) const;
+    // True if NAME is a reference that leads back to a reference that it already used. As in Bash,
+    // NAME then selects the global variable with its own name. This prints the warning.
+    bool is_circular_nameref(const std::string& name) const;
+    // Export the variable that the circular reference NAME selects, or end its export.
+    void export_circular_target(const std::string& name, bool enable);
     std::string get_nameref_target(const std::string& name) const;
     // With GLOBAL, follow only global namerefs.
     std::string resolve_nameref_reference(const std::string& reference, bool* circular = nullptr,
@@ -643,6 +653,13 @@ class VariableManager {
 
     size_t find_local_frame(const std::string& name) const;
     size_t find_local_frame(const std::string& name, size_t limit) const;
+    // The frame that holds the value of NAME, which is the result of a nameref resolution. A local
+    // reference that remains is in a cycle, so the value is in the global variable.
+    size_t find_value_frame(const std::string& name) const;
+    // True if the result NAME of a resolution is a local reference in a cycle.
+    bool selects_hidden_global(const std::string& name) const {
+        return is_local_variable(name) && find_value_frame(name) == local_variable_stack.size();
+    }
     std::uint16_t attributes_for_frame(const std::string& name, size_t frame) const;
     DisplayState display_state(const std::string& name, size_t frame) const;
     std::string transform_scalar(const std::string& name, size_t frame, const std::string& current,

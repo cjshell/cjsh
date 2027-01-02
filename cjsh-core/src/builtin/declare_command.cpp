@@ -1136,6 +1136,20 @@ int declare_command(const std::vector<std::string>& args, Shell* shell,
             all_successful = false;
             continue;
         }
+        if (operand.has_assignment && local_scope && arrays.count(i) == 0 &&
+            opts.nameref_action == AttributeAction::NoChange &&
+            opts.array_action != AttributeAction::Set &&
+            opts.associative_action != AttributeAction::Set && normalized_target == base_name &&
+            variable_manager.is_current_local_variable(base_name) &&
+            variable_manager.is_circular_nameref(base_name)) {
+            // A local declaration does not change the global variable that the cycle selects.
+            print_error({ErrorType::INVALID_ARGUMENT,
+                         command_name,
+                         "invalid assignment target: " + normalized_target,
+                         {}});
+            all_successful = false;
+            continue;
+        }
         using Kind = DialectModules::Parameter;
         const auto special = (config::active_profile().modules != nullptr) && !local_scope &&
                                      !variable_manager.has_parameter_binding(base_name)
