@@ -82,6 +82,7 @@ date where available and the tag date otherwise, in the tag's local time zone.
 
 ### Fixed
 
+- In native and Bash modes, run an `ERR` trap that a function sets for the later commands of that function. Without `set -E`, a function starts without the `ERR` trap of its caller, and the trap returns with the caller.
 - Give `RANDOM`, `SECONDS`, `LINENO` and other computed variables a plain value behind a command prefix, as in `SECONDS=5 f`. `A=5 declare -x` no longer lists its own prefix variable.
 - Keep the new value of `A=1 local A=3` if the function has a local array `A`.
 - Export a readonly variable even when `export NAME=value` cannot assign the value, as Bash does.

@@ -85,7 +85,7 @@ class ShellScriptInterpreter {
                        bool aliases_expanded = false, bool skip_validation = false,
                        bool sourced_file = false, bool input_text = false);
     int execute_eval(const std::string& source);
-    bool failure_stops_shell(int status);
+    bool failure_stops_shell(int status, bool had_err_trap = true);
     // Expand shell substitutions without word splitting or pathname expansion.
     std::string expand_substitutions(std::string text);
     // A complete command can end at the input boundary without a final newline.

@@ -484,6 +484,38 @@ LocalTrapScope::~LocalTrapScope() {
     }
 }
 
+FunctionErrTrapScope::FunctionErrTrapScope() {
+    auto& state = trap_manager_state();
+    const auto it = state.traps.find(-2);
+    if (it == state.traps.end() || it->second.empty() || config::is_posix_mode() ||
+        shell->get_shell_option(ShellOption::Errtrace)) {
+        return;
+    }
+    action_ = std::move(it->second);
+    pid_ = getpid();
+    trap_pid_ = state.err_trap_pid;
+    (void)state.traps.erase(it);
+    if (const auto owner = state.trap_dialects.find(-2); owner != state.trap_dialects.end()) {
+        dialect_ = std::move(owner->second);
+        (void)state.trap_dialects.erase(owner);
+    }
+}
+
+FunctionErrTrapScope::~FunctionErrTrapScope() {
+    auto& state = trap_manager_state();
+    // A trap that the function set replaces the trap of the caller. A subshell inherits neither.
+    if (!action_ || getpid() != pid_ || cjsh_env::exit_keeps_function_context()) {
+        return;
+    }
+    if (!state.traps.try_emplace(-2, std::move(*action_)).second) {
+        return;
+    }
+    state.err_trap_pid = trap_pid_;
+    if (dialect_) {
+        state.trap_dialects[-2] = std::move(dialect_);
+    }
+}
+
 void trap_manager_execute_trap(int signal) {
     auto& state = trap_manager_state();
     auto it = state.traps.find(signal);
@@ -572,11 +604,9 @@ bool trap_manager_has_active_err_trap() {
         state.shell == nullptr || state.executing_err_trap || nested_trap_function(-2)) {
         return false;
     }
-    auto* interpreter = state.shell->get_interpreter();
+    // FunctionErrTrapScope removes the trap of the caller from a function.
     return config::dialect_policy().execution.scoped_traps ||
-           state.shell->get_shell_option(ShellOption::Errtrace) ||
-           ((interpreter == nullptr || !interpreter->in_function_scope()) &&
-            getpid() == state.err_trap_pid);
+           state.shell->get_shell_option(ShellOption::Errtrace) || getpid() == state.err_trap_pid;
 }
 
 namespace {
