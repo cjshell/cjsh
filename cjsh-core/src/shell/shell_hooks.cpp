@@ -121,14 +121,18 @@ int Shell::execute_dialect_hooks(const std::string& event,
     }
     const pipeline_status_utils::ScopedStatus saved_status;
     int result = 0;
+    // As in Zsh, an error in one callback skips the later callbacks of the event. An error from
+    // before the event does not.
+    bool callback_failed = false;
     const auto invoke = [&](const std::string& name) {
-        if (!interpreter->has_function(name)) {
+        if (callback_failed || !interpreter->has_function(name)) {
             return;
         }
         saved_status.restore();
         std::vector<std::string> args{name};
         args.insert(args.end(), arguments.begin(), arguments.end());
         const int status = interpreter->invoke_function(args);
+        callback_failed = interpreter->line_stopped();
         if (result == 0) {
             result = status;
         }
@@ -142,10 +146,6 @@ int Shell::execute_dialect_hooks(const std::string& event,
     const auto array = event + suffix;
     if (variables.is_indexed_array(array)) {
         for (const auto& entry : variables.get_array_entries(array)) {
-            // As in Zsh, an error in one callback also skips the callbacks after it.
-            if (interpreter->line_stopped()) {
-                break;
-            }
             invoke(entry.second);
         }
     }

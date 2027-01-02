@@ -30,6 +30,8 @@
 
 from __future__ import annotations
 
+import os
+import subprocess
 import sys
 import tempfile
 
@@ -159,6 +161,46 @@ def check_zsh_hook_array(binary: str, home: str) -> None:
                 session.close()
 
 
+def check_zsh_earlier_error(binary: str, home: str) -> None:
+    # An error from before an event does not skip the functions of the event.
+    both = b"\nHOOK:1\nHOOK:2\n"
+    for error in (b": ${nope?bad}", b"f", b"echo $((1 / 0))"):
+        session = start_session(binary, home, "--dialect", "zsh")
+        try:
+            session.run_command(b"f() { : ${nope?bad}; }; g() { echo HOOK:1; }; h() { echo HOOK:2; }")
+            session.run_command(b"precmd_functions=(g h)")
+            expect(session, error, both)
+        finally:
+            session.close()
+    for failed, event in ((b"precmd", b"zshaddhistory"), (b"precmd", b"preexec"),
+                          (b"zshaddhistory", b"preexec")):
+        session = start_session(binary, home, "--dialect", "zsh")
+        try:
+            session.run_command(b"g() { echo HOOK:1; }; h() { echo HOOK:2; }")
+            session.run_command(failed + b"() { : ${nope?bad}; }")
+            session.run_command(event + b"_functions=(g h)")
+            expect(session, b"true", PARAMETER_ERROR, both)
+        finally:
+            session.close()
+
+
+def check_zsh_exit_hooks(binary: str, home: str) -> None:
+    setup = "g() { echo HOOK:1; }; h() { echo HOOK:2; }; b() { : ${nope?bad}; }; "
+    for script, expected in (
+        ("zshexit_functions=(g h); : ${nope?bad}", "HOOK:1\nHOOK:2\n"),
+        ("zshexit_functions=(g h); set -u; echo $nope", "HOOK:1\nHOOK:2\n"),
+        ("zshexit_functions=(g h); trap ': ${nope?bad}' EXIT; exit 3", "HOOK:1\nHOOK:2\n"),
+        ("zshexit_functions=(g b h); exit 3", "HOOK:1\n"),
+    ):
+        result = subprocess.run(
+            [binary, "--no-config", "--dialect", "zsh", "-c", setup + script],
+            env={"HOME": home, "PATH": os.defpath}, stdin=subprocess.DEVNULL,
+            capture_output=True, text=True, timeout=20, check=False,
+        )
+        if result.stdout != expected:
+            raise AssertionError(f"{script!r} printed {result.stdout!r}, expected {expected!r}")
+
+
 def check_chpwd_status(binary: str, home: str) -> None:
     # The hook runs inside cd, so its error stays the status of cd.
     session = start_session(binary, home)
@@ -201,6 +243,8 @@ def main() -> int:
         check_native_next_command(binary, home)
         check_zsh_next_command(binary, home)
         check_zsh_hook_array(binary, home)
+        check_zsh_earlier_error(binary, home)
+        check_zsh_exit_hooks(binary, home)
         check_chpwd_status(binary, home)
         check_exit(binary, home)
     print("Interactive hook error test passed")
