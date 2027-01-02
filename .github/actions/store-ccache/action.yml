@@ -37,15 +37,17 @@ runs:
       shell: bash
       run: ccache -s
 
+    # A failure in the next two steps makes later builds slower. It must not block a merge.
     # ccache removes the entries with the oldest modification times first. A tar archive keeps these times.
     - name: Archive the compiler cache
+      id: archive
       if: github.event_name == 'merge_group'
+      continue-on-error: true
       shell: bash
       run: tar -cf "$RUNNER_TEMP/ccache-entries.tar" -C "$RUNNER_TEMP" ccache
 
-    # A failed upload makes later builds slower. It must not block a merge.
     - name: Upload the compiler cache
-      if: github.event_name == 'merge_group'
+      if: github.event_name == 'merge_group' && steps.archive.outcome == 'success'
       continue-on-error: true
       uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
       with:

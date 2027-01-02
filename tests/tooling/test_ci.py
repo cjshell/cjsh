@@ -34,6 +34,7 @@ from pathlib import Path
 import re
 import subprocess
 import tempfile
+import textwrap
 import unittest
 
 
@@ -109,6 +110,9 @@ class WorkflowTests(unittest.TestCase):
         store = (ROOT / ".github/actions/store-ccache/action.yml").read_text(encoding="utf-8")
         self.assertIn("run: ccache -s", store)
         self.assertEqual(store.count("if: github.event_name == 'merge_group'"), 2)
+        # A failed hand-over must not block a merge.
+        self.assertEqual(store.count("continue-on-error: true"), 2)
+        self.assertIn("&& steps.archive.outcome == 'success'", store)
         self.assertIn("name: ccache-${{ inputs.key }}", store)
 
         ci = (ROOT / ".github/workflows/ci.yml").read_text(encoding="utf-8")
@@ -123,7 +127,13 @@ class WorkflowTests(unittest.TestCase):
         # A documentation merge must not cancel the refresh for the code merge before it.
         self.assertNotIn("concurrency:", refresh)
         # Never save entries from a pull request run on master.
-        self.assertIn("runs?event=merge_group&head_sha=$GITHUB_SHA", refresh)
+        self.assertIn("runs?event=merge_group&head_sha=$commit", refresh)
+        self.assertIn("    permissions:\n      actions: read\n      contents: read\n    strategy:", refresh)
+        # A documentation merge has no cache, so each later step must wait for a found run.
+        steps = refresh.split("    steps:\n")[1].split("      - name: ")[2:]
+        self.assertEqual(len(steps), 3)
+        for step in steps:
+            self.assertIn("\n        if: steps.find.outputs.run\n", step)
         self.assertIn("name: ccache-${{ matrix.key }}", refresh)
         self.assertIn("key: ccache-${{ matrix.key }}-${{ github.sha }}", refresh)
 
@@ -144,6 +154,54 @@ class WorkflowTests(unittest.TestCase):
         macos_keys = re.findall(r"- key: (\S+)\n +runner: macos-", macos)
         self.assertEqual(sorted(linux_keys + macos_keys), sorted(expected))
         self.assertTrue(all(key.startswith("linux-") for key in linux_keys))
+
+    def test_find_the_merge_queue_cache(self):
+        refresh = (ROOT / ".github/workflows/compiler-cache.yml").read_text(encoding="utf-8")
+        find = refresh.split("        id: find\n")[1].split("      - name: ")[0]
+        self.assertIn("BEFORE: ${{ github.event.before }}", find)
+        script = textwrap.dedent(find.split("        run: |\n")[1])
+        # The stub gives the commits of the push, a queue run for each commit, and an artifact for some runs.
+        stub = """#!/bin/sh
+            case "$2" in
+            repos/o/r/compare/base...head) echo "$COMMITS" ;;
+            *"/ci.yml/runs?event=merge_group&head_sha="*) [ "${2##*=}" = direct ] || echo "run-${2##*=}" ;;
+            repos/o/r/actions/runs/run-*/artifacts\\?name=ccache-linux-minimal)
+                case "$2" in *run-code*) echo 7 ;; esac ;;
+            *) exit 1 ;;
+            esac
+            """
+        for commits, run in (
+            ("code", "run-code"),
+            ("docs", None),
+            ("direct", None),
+            ("docs code", "run-code"),
+            ("docs code2 code1", "run-code2"),
+            ("direct docs code", "run-code"),
+        ):
+            with self.subTest(commits=commits), tempfile.TemporaryDirectory() as directory:
+                gh = Path(directory, "gh")
+                gh.write_text(stub, encoding="utf-8")
+                gh.chmod(0o755)
+                output = Path(directory, "output")
+                output.touch()
+                result = subprocess.run(
+                    ["bash", "-e", "-c", script],
+                    env={
+                        "PATH": f"{directory}:{os.environ['PATH']}",
+                        "BEFORE": "base",
+                        "COMMITS": commits.replace(" ", "\n"),
+                        "GITHUB_OUTPUT": str(output),
+                        "GITHUB_REPOSITORY": "o/r",
+                        "GITHUB_SHA": "head",
+                        "KEY": "linux-minimal",
+                    },
+                    capture_output=True,
+                    text=True,
+                    check=False,
+                )
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertEqual(output.read_text(), f"run={run}\n" if run else "")
+                self.assertEqual("::notice::" in result.stdout, run is None)
 
     def test_fuzzers_get_the_known_inputs(self):
         # libFuzzer runs each seed first, so a regression for a known input fails each time.

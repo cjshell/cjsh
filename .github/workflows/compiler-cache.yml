@@ -43,6 +43,7 @@ jobs:
     timeout-minutes: 15
     permissions:
       actions: read
+      contents: read
     strategy:
       fail-fast: false
       matrix:
@@ -64,19 +65,25 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           KEY: ${{ matrix.key }}
+          BEFORE: ${{ github.event.before }}
         run: |
-          run=$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/ci.yml/runs?event=merge_group&head_sha=$GITHUB_SHA" \
-            --jq '.workflow_runs[0].id // empty')
-          artifact=
-          if [ -n "$run" ]; then
+          # One push can land several queue entries. Each entry has its own queue run.
+          # An entry that changes only documentation stores no cache, so use the newest entry that has one.
+          commits=$(gh api "repos/$GITHUB_REPOSITORY/compare/$BEFORE...$GITHUB_SHA" --jq '.commits | reverse | .[].sha')
+          for commit in $commits; do
+            run=$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/ci.yml/runs?event=merge_group&head_sha=$commit" \
+              --jq '.workflow_runs[0].id // empty')
+            if [ -z "$run" ]; then
+              continue
+            fi
             artifact=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$run/artifacts?name=ccache-$KEY" \
               --jq '.artifacts[0].id // empty')
-          fi
-          if [ -z "$artifact" ]; then
-            echo "::notice::The merge queue stored no $KEY cache for this commit. A change to documentation compiles nothing."
-          else
-            echo "run=$run" >> "$GITHUB_OUTPUT"
-          fi
+            if [ -n "$artifact" ]; then
+              echo "run=$run" >> "$GITHUB_OUTPUT"
+              exit 0
+            fi
+          done
+          echo "::notice::The merge queue stored no $KEY cache for this push. A change to documentation compiles nothing."
 
       - name: Download the cache
         if: steps.find.outputs.run
