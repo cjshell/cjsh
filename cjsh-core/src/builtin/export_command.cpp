@@ -212,7 +212,7 @@ int export_command(const std::vector<std::string>& args, Shell* shell) {
             }
             bool circular = false;
             std::string target = variables.resolve_nameref_reference(name, &circular);
-            if (circular) {
+            if (circular && is_valid_identifier(target)) {
                 // As in Bash, the operand selects the global variable, and only an assignment can
                 // fail.
                 if (operand.has_assignment &&

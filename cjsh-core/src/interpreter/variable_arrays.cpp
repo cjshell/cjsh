@@ -386,7 +386,8 @@ bool VariableManager::declare_array_attribute(const std::string& name, bool asso
     }
 
     if (use_local) {
-        const size_t frame = local_variable_stack.size() - 1;
+        // readonly -a can change a local of a caller.
+        const size_t frame = std::min(find_local_frame(name), local_variable_stack.size() - 1);
         if (local_array_stack[frame].count(name) != 0) {
             return !associative;
         }

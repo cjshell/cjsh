@@ -1288,6 +1288,10 @@ ParameterExpansionEvaluator& ShellScriptInterpreter::parameter_evaluator() {
 
             if (!variable_manager.assign_variable(name, value, false)) {
                 (void)variable_manager.report_element_of_nameref(name, true);
+                if (variable_manager.is_circular_nameref(name)) {
+                    throw InterpreterError(name + ": invalid assignment target",
+                                           InterpreterError::Kind::ListAbort);
+                }
             }
         };
         auto var_checker = [this](const std::string& name) -> bool {

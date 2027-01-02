@@ -791,6 +791,22 @@ void ShellScriptInterpreter::assign_declaration_array(const std::string& utility
             name = resolved;
         }
     }
+    // readonly -a and readonly -A declare the variable that a reference selects.
+    std::optional<VariableManager::GlobalReadonly> circular_readonly;
+    if (!makes_local && !flags.empty() && variable_manager.has_any_nameref()) {
+        bool circular = false;
+        const std::string resolved = variable_manager.resolve_nameref_reference(name, &circular);
+        if (circular) {
+            circular_readonly.emplace(variable_manager, name);
+            if (!variable_manager.prepare_circular_write(resolved, true)) {
+                throw InterpreterError(name + ": array declaration failed",
+                                       InterpreterError::Kind::ListAbort);
+            }
+        } else if (!variable_manager.is_empty_nameref(resolved)) {
+            name = resolved;
+        }
+    }
+    const bool circular = circular_readonly.has_value();
     if (is_valid_identifier(name)) {
         const bool global = flags.find('g') != std::string::npos || !in_function_scope();
         const bool shadows_module = makes_local && !global &&
@@ -840,7 +856,7 @@ void ShellScriptInterpreter::assign_declaration_array(const std::string& utility
             }
         }
         const bool declares = makes_local ? (!global || !flags.empty()) : !flags.empty();
-        const bool local = makes_local ? !global : is_local_variable(name);
+        const bool local = makes_local ? !global : is_local_variable(name) && !circular;
         // The type of a hidden variable does not change how the elements of a new local expand.
         // As in Bash, this is also true when the local inherits that type.
         const bool hides_type =
@@ -914,8 +930,8 @@ void ShellScriptInterpreter::assign_declaration_array(const std::string& utility
             }
         }
         trace_array_assignment(text, array, source, expansion, true);
-        const bool ok =
-            variable_manager.assign_array_literal(name, expansion, append, makes_local && global);
+        const bool ok = variable_manager.assign_array_literal(name, expansion, append,
+                                                              (makes_local && global) || circular);
         if (!ok) {
             throw InterpreterError(name + ": array declaration failed",
                                    InterpreterError::Kind::ListAbort);

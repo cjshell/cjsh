@@ -411,6 +411,9 @@ class VariableManager {
     // The variable or element that a declaration changes. It follows a nameref only if it does not
     // make a new local that hides the nameref. With GLOBAL, only global namerefs apply.
     std::string declaration_target(const std::string& target, bool global) const;
+    // A write through the circular reference NAME changes the global variable. An array takes the
+    // place of a global reference. Return false for a scalar, which cannot do that.
+    bool prepare_circular_write(const std::string& name, bool array);
     bool writable(const std::string& name, const char* command_name = "assignment") const;
     // Give an existing name reference a new target, as a for loop does with its variable.
     bool retarget_nameref(const std::string& name, const std::string& target);
@@ -657,9 +660,6 @@ class VariableManager {
     bool selects_hidden_global(const std::string& name) const {
         return is_local_variable(name) && find_value_frame(name) == local_variable_stack.size();
     }
-    // A write through the circular reference NAME changes the global variable. An array takes the
-    // place of a global reference. Return false for a scalar, which cannot do that.
-    bool prepare_circular_write(const std::string& name, bool array);
     std::uint16_t attributes_for_frame(const std::string& name, size_t frame) const;
     DisplayState display_state(const std::string& name, size_t frame) const;
     std::string transform_scalar(const std::string& name, size_t frame, const std::string& current,

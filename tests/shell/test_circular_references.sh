@@ -187,6 +187,44 @@ for command in 'a=5' 'a=(5 6)' 'a[2]=5' 'b=5' 'read a <<<5' 'read -a a <<<5'; do
 none'
 done
 
+check 'export does not change the global behind a cycle through an element' \
+    "a=secret; f() { local -n a='b[0]' b=a; export a; echo \"s=\$?\"; }; f; declare -p a" 's=0
+declare -- a="secret"'
+check 'export does not change the global behind a longer cycle through an element' \
+    "a=secret; f() { local -n a='b[0]' b=c c=a; export a; }; f; declare -p a" 'declare -- a="secret"'
+check 'export -n does not change the global behind a cycle through an element' \
+    "export a=1; f() { local -n a='b[0]' b=a; export -n a; }; f; declare -p a" 'declare -x a="1"'
+
+# readonly -a and readonly -A change the variable that a reference selects.
+check_local 'readonly -a a=(1 2)' 'declare -ar a=([0]="1" [1]="2")'
+check_local 'readonly -A a=([k]=1)' 'declare -Ar a=([k]="1" )'
+check 'readonly -a appends to the global' \
+    'a=(9); f() { local -n a=b b=a; readonly -a a+=(1 2); }; f; declare -p a' \
+    'declare -ar a=([0]="9" [1]="1" [2]="2")'
+check 'readonly -a with references of a caller' \
+    'g() { readonly -a a=(1); }; f() { local -n a=b b=a; g; }; f; declare -p a' \
+    'declare -ar a=([0]="1")'
+check 'readonly -a and readonly -A with both names of a cycle' \
+    'f() { local -n a=b b=a; readonly -a a=(1); readonly -A b=([k]=1); }; f; declare -p a b' \
+    'declare -ar a=([0]="1")
+declare -Ar b=([k]="1" )'
+check 'readonly -a through a reference without a cycle' \
+    'f() { local -n a=b; readonly -a a=(1 2); }; f; declare -p b' \
+    'declare -ar b=([0]="1" [1]="2")'
+check 'readonly -a without a value through a reference' \
+    'f() { local -n a=b; readonly -a a; }; f; declare -p b' 'declare -r b'
+check 'readonly does not change the array of an element that a reference selects' \
+    "f() { local -n a='b[0]'; readonly a; echo \"s=\$?\"; }; f; declare -p b || echo none" 's=0
+none'
+check 'readonly -a changes a local of a caller' \
+    'g() { readonly -a a=(1 2); }; f() { local a=1; g; declare -p a; }; f; declare -p a || echo none' \
+    'declare -ar a=([0]="1" [1]="2")
+none'
+
+# shellcheck disable=SC2016 # The test shell expands these words.
+check 'an expansion cannot assign through a global cycle' \
+    'declare -n a=b b=a; (: ${a:=5}; echo lost) || echo failed' 'failed'
+
 echo ""
 echo "Circular References Tests Summary:"
 echo "Passed: $TESTS_PASSED"

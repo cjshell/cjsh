@@ -244,11 +244,23 @@ void VariableManager::mark_readonly(const std::string& name) {
 }
 
 void VariableManager::mark_target_readonly(const std::string& name) {
+    if (const std::string element = resolve_nameref_reference(name);
+        element != name && element.find('[') != std::string::npos) {
+        // As in Bash, this error does not change the status.
+        print_error({ErrorType::INVALID_ARGUMENT,
+                     "readonly",
+                     (element.front() == '[' ? name : element) + ": invalid identifier",
+                     {}});
+        return;
+    }
     const std::string target = write_target_name(name);
     if (selects_hidden_global(target)) {
         declare_global_unset(target);
         set_global_readonly(target);
     } else {
+        if (target != name && !is_local_variable(target)) {
+            declare_global_unset(target);
+        }
         mark_readonly(target);
     }
 }
