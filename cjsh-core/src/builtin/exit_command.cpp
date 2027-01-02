@@ -39,6 +39,7 @@
 #include <cstdlib>
 #include <optional>
 #include <string>
+#include <string_view>
 #include <vector>
 
 #include "arithmetic_evaluator.h"
@@ -72,11 +73,12 @@ int get_last_command_status() {
 }  // namespace
 
 std::string numeric_operand(const std::string& value) {
-    const size_t first = value.find_first_not_of(" \t\n\v\f\r");
+    constexpr std::string_view blanks = " \t\n\v\f\r";
+    const size_t first = value.find_first_not_of(blanks);
     if (!config::dialect_policy().builtin.strict_return || first == std::string::npos) {
         return value;
     }
-    return value.substr(first, value.find_last_not_of(" \t") + 1 - first);
+    return value.substr(first, value.find_last_not_of(blanks) + 1 - first);
 }
 
 std::optional<int> parse_status_operand(const std::string& operand, bool end_of_options) {
