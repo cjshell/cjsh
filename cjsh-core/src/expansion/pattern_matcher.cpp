@@ -38,7 +38,6 @@
 #include <cstdlib>
 #include <cwchar>
 #include <cwctype>
-#include <functional>
 #include <iterator>
 #include <optional>
 #include <string>
@@ -664,32 +663,97 @@ bool matches_simple_sequence(const std::vector<PatternNode>& sequence, const std
 // nested groups multiplies the work, because many paths reach the same group at the same offset.
 class EndpointMemo {
    public:
+    explicit EndpointMemo(size_t text_size) : text_size_(text_size) {
+    }
+
     // KEY is the address of a group or of its alternatives in the compiled pattern.
+    // Store a result only when a second path needs it. Thus a match computes each result at
+    // most twice, and a group that one path reaches uses one bit for each offset.
     template <typename Compute>
-    std::vector<size_t> get(const void* key, size_t text_index, const Compute& compute) {
-        const auto found = endpoints_.find({key, text_index});
-        if (found != endpoints_.end()) {
-            return found->second;
+    std::vector<size_t> get(const void* key, size_t begin, const Compute& compute) {
+        {
+            auto& group = groups_[key];
+            if (!group.records.empty() && group.records[begin] != 0) {
+                return load(group.records[begin], begin);
+            }
+            if (group.visited.empty()) {
+                group.visited.resize(text_size_ + 1, false);
+            }
+            if (!group.visited[begin]) {
+                group.visited[begin] = true;
+                return compute();
+            }
         }
         auto result = compute();
-        // Bound the memory for long text. A result that is not stored is computed again.
-        constexpr size_t kMaxStored = size_t{1} << 23U;
-        if (stored_ + result.size() < kMaxStored) {
-            stored_ += result.size() + 1;
-            endpoints_.emplace(Key{key, text_index}, result);
+        auto& records = groups_[key].records;
+        if (records.empty()) {
+            records.resize(text_size_ + 1, 0);
         }
+        records[begin] = store(result, begin);
         return result;
     }
 
    private:
-    using Key = std::pair<const void*, size_t>;
-    struct KeyHash {
-        size_t operator()(const Key& key) const {
-            return std::hash<const void*>{}(key.first) * 31U + key.second;
-        }
+    struct Group {
+        std::vector<bool> visited;
+        std::vector<size_t> records;  // the position in words_, or 0
     };
-    std::unordered_map<Key, std::vector<size_t>, KeyHash> endpoints_;
-    size_t stored_ = 0;
+    static constexpr size_t kWordBits = 64;
+
+    size_t bit_words(size_t begin) const {
+        return (text_size_ - begin) / kWordBits + 1;
+    }
+
+    // A record has the number of endpoints, and then the endpoints. If one bit for each
+    // offset from BEGIN needs fewer words, the record has these bits instead.
+    size_t store(const std::vector<size_t>& endpoints, size_t begin) {
+        const size_t record = words_.size();
+        words_.push_back(endpoints.size());
+        if (endpoints.size() <= bit_words(begin)) {
+            words_.insert(words_.end(), endpoints.begin(), endpoints.end());
+            return record;
+        }
+        words_.resize(record + 1 + bit_words(begin), 0);
+        for (const size_t endpoint : endpoints) {
+            const size_t bit = endpoint - begin;
+            words_[record + 1 + bit / kWordBits] |= std::uint64_t{1} << (bit % kWordBits);
+        }
+        return record;
+    }
+
+    std::vector<size_t> load(size_t record, size_t begin) const {
+        std::vector<size_t> endpoints(words_[record]);
+        const std::uint64_t* words = &words_[record] + 1;
+        if (endpoints.size() <= bit_words(begin)) {
+            std::copy_n(words, endpoints.size(), endpoints.begin());
+            return endpoints;
+        }
+        size_t* next = endpoints.data();
+        for (size_t index = 0; index < bit_words(begin); ++index) {
+            const size_t base = begin + index * kWordBits;
+            std::uint64_t word = words[index];
+            if (word == ~std::uint64_t{0}) {
+                // A star gives long runs of endpoints, so copy a full word quickly.
+                for (size_t bit = 0; bit < kWordBits; ++bit) {
+                    next[bit] = base + bit;
+                }
+                next += kWordBits;
+                continue;
+            }
+            for (size_t offset = base; word != 0; word >>= 1U, ++offset) {
+                if ((word & 1U) != 0) {
+                    *next++ = offset;
+                }
+            }
+        }
+        // Invalid characters can give the same endpoint more than once. The bits keep one.
+        endpoints.resize(static_cast<size_t>(next - endpoints.data()));
+        return endpoints;
+    }
+
+    size_t text_size_;
+    std::unordered_map<const void*, Group> groups_;
+    std::vector<std::uint64_t> words_ = {0};  // no record starts at 0
 };
 
 std::vector<size_t> match_sequence(const std::vector<PatternNode>& sequence, size_t node_index,
@@ -721,22 +785,14 @@ std::vector<size_t> repeat_group(const PatternNode& node, const std::string& tex
     for (size_t endpoint : endpoints) {
         seen[endpoint] = true;
     }
-    // Alternatives without groups are cheap to match again, so the memo does not store them.
-    const bool nested =
-        std::any_of(node.alternatives.begin(), node.alternatives.end(), [](const auto& sequence) {
-            return std::any_of(sequence.begin(), sequence.end(), [](const PatternNode& item) {
-                return item.kind == PatternNodeKind::ExtendedGroup;
-            });
-        });
     // Visit each reachable offset once, including for overlapping or empty alternatives.
     // This worklist grows while matching, so iterators would be invalidated.
     // NOLINTNEXTLINE(modernize-loop-convert)
     for (size_t cursor = 0; cursor < endpoints.size(); ++cursor) {
         size_t begin = endpoints[cursor];
-        const auto compute = [&] {
+        const auto next = memo.get(&node.alternatives, begin, [&] {
             return match_alternatives(node.alternatives, text, begin, memo);
-        };
-        const auto next = nested ? memo.get(&node.alternatives, begin, compute) : compute();
+        });
         for (size_t endpoint : next) {
             if (!seen[endpoint]) {
                 seen[endpoint] = true;
@@ -1108,7 +1164,7 @@ PatternMatcher::Captures PatternMatcher::match_captures(const std::string& text,
     Captures captures;
     captures.whole = compiled.capture_whole;
     captures.groups.assign(compiled.captures, {std::string::npos, std::string::npos});
-    EndpointMemo memo;
+    EndpointMemo memo(text.size());
     for (const auto& alternative : compiled.alternatives) {
         const auto ends = match_sequence(alternative.nodes, 0, text, begin, memo);
         if (compiled.captures != 0 && std::find(ends.begin(), ends.end(), end) != ends.end()) {
@@ -1149,7 +1205,7 @@ bool PatternMatcher::can_match_substitution(const std::string& pattern) {
 bool PatternMatcher::matches_pattern(const std::string& text, const std::string& pattern,
                                      bool top_level_alternatives, Captures* captures) const {
     const auto& compiled = compiled_pattern_for(pattern, top_level_alternatives);
-    EndpointMemo memo;
+    EndpointMemo memo(text.size());
     for (const auto& alternative : compiled.alternatives) {
         if (!alternative.has_extended_group && !compiled.capture_whole) {
             switch (alternative.simple_kind) {
@@ -1213,7 +1269,7 @@ std::optional<std::vector<size_t>> PatternMatcher::match_end_positions(const std
         }
         // Anchors refer to the original value, including inside repetitions and exclusions.
         std::vector<size_t> ends(text.size() + 1, std::string::npos);
-        EndpointMemo memo;
+        EndpointMemo memo(text.size());
         for (size_t start = 0;; start = character_end(text, start)) {
             for (const auto& alternative : compiled.alternatives) {
                 for (size_t end : match_sequence(alternative.nodes, 0, text, start, memo)) {

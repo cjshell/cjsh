@@ -175,6 +175,18 @@ bool check_multibyte_endpoints(PatternMatcher& matcher, test_support::Counts& co
         (void)std::fprintf(stderr, "invalid multibyte input mismatch\n");
         return false;
     }
+    // The first byte of a character can give a group the same endpoint two times.
+    config::extglob_enabled = true;
+    std::string accents;
+    for (int i = 0; i < 100; ++i) {
+        accents += u8"é";
+    }
+    if (!counts.check(matcher.matches_pattern(accents, "*(*(*(@(*?(\xC3)?))))")) ||
+        !counts.check(!matcher.matches_pattern(accents, "*(*(*(@(*?(\xC3)?))))a"))) {
+        (void)std::fprintf(stderr, "repeated endpoint mismatch\n");
+        return false;
+    }
+    config::extglob_enabled = false;
     (void)std::setlocale(LC_ALL, saved_locale.c_str());
     // The cache must not keep the characters of the previous locale.
     (void)std::setlocale(LC_ALL, "C");
@@ -357,6 +369,23 @@ int run_test(test_support::Counts& counts) {
             (void)std::fprintf(stderr, "nested group mismatch: pattern=%s\n", entry.pattern);
             return 1;
         }
+    }
+    // Long text has endpoints in more than one word of a stored result.
+    const std::string long_ab = [] {
+        std::string text;
+        for (int i = 0; i < 50; ++i) {
+            text += "aab";
+        }
+        return text;
+    }();
+    if (!counts.check(matcher.matches_pattern(long_ab + "c", "*+(*+(a|*(b)))c")) ||
+        !counts.check(!matcher.matches_pattern(long_ab + "c", "*+(*+(a|*(b)))d")) ||
+        !counts.check(matcher.matches_pattern(long_ab + "c", "+(+(a)+(b))c")) ||
+        !counts.check(!matcher.matches_pattern(long_ab + "ac", "+(+(a)+(b))c")) ||
+        !counts.check(matcher.matches_pattern(long_ab + "c", "*(!(*b)|b)c")) ||
+        !counts.check(!matcher.matches_pattern(long_ab + "c", "+(!(!(c)))"))) {
+        (void)std::fprintf(stderr, "nested groups do not match a long text correctly\n");
+        return 1;
     }
     // Each level of nested groups adds work. It must not multiply the work.
     const std::string repeated_a(12, 'a');
