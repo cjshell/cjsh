@@ -276,6 +276,11 @@ tuvwx
 tuvwxy
 3:3
 AB'
+# Bash adds each value to the old one, so it stores 1r and loses q.
+run_both_modes "two += for one key in an associative array list add both values" \
+    'declare -A m=([x]=1); m=([x]+=q [x]+=r); declare -p m; m+=([x]+=s [x]+=t); echo "${m[x]}"' \
+    'declare -A m=([x]="1qr" )
+1qrst'
 run_both_modes "+= in an associative array list uses the array that the assignment changes" \
     'declare -A m=([x]=1); f() { local -A m=([x]+=l); echo "${m[x]}"; m=([x]+=q); echo "${m[x]}"; }; f
      g() { declare -gA m=([x]+=g); m=([x]+=h); }; g; echo "${m[x]}"; h() { m=7 g; }; h; echo "${m[x]}"
