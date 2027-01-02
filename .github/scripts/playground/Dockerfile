@@ -39,7 +39,7 @@ FROM $ALPINE
 # Alpine keeps only the newest package revisions, so do not pin them. apk checks the package signatures.
 RUN apk add --no-cache build-base cmake cpio git gzip linux-headers samurai tar
 WORKDIR /assets
-# busybox.net is often slow. The mirrors keep the same archive, and the script checks its digest.
+# busybox.net is often slow. Mirrors keep the same archives, and the script checks each digest.
 COPY download.sh /
 RUN sh /download.sh 34f9ea6ff8636f2c9241153b9114eefa9e65674a45318ae1ef95bb5f31c53bb2 busybox-1.38.0.tar.bz2 \
     https://sources.buildroot.net/busybox/busybox-1.38.0.tar.bz2 \
@@ -61,6 +61,8 @@ ADD --checksum=sha256:be2a564f95c110b381fde87ea17b24adb50a5cd4c279ecb7991dee7821
 ADD --checksum=sha256:73e3f359102e3a9982c35fce98eb7cd08f18303ac7f1ba6ebfbe6cdc1c244d98 \
     https://raw.githubusercontent.com/copy/v86/02983caf881d0f6b45552d112bf71487185ec33f/bios/seabios.bin ./
 RUN sh /download.sh efa8d529442ad168056f94ac6666b1b3543c62ff7af6d9e020561f4d0e32f959 seabios-1.16.2.tar.gz \
+    https://distfiles.alpinelinux.org/distfiles/v3.18/seabios-1.16.2.tar.gz \
+    https://snapshot.debian.org/archive/debian/20230601T000000Z/pool/main/s/seabios/seabios_1.16.2.orig.tar.gz \
     https://www.seabios.org/downloads/seabios-1.16.2.tar.gz
 ADD --checksum=sha256:0d44b573a25c196349fe026fa53f0bb5c5e48db1125cd019313afc96a43f49cf \
     https://raw.githubusercontent.com/copy/v86/02983caf881d0f6b45552d112bf71487185ec33f/bios/seabios.config ./

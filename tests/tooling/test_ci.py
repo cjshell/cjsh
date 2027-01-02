@@ -215,9 +215,12 @@ class WorkflowTests(unittest.TestCase):
         dockerfile = (source / "Dockerfile").read_text()
         # These small servers do not always answer, so a single ADD request is not sufficient.
         self.assertNotRegex(dockerfile, r"ADD [^\n]*\\\n +https://(www\.)?(busybox\.net|seabios\.org)")
-        busybox = re.search(r"RUN sh /download\.sh [0-9a-f]{64} busybox-\S+((?: \\\n +https://\S+)+)",
-                            dockerfile)
-        self.assertGreaterEqual(len(set(re.findall(r"https://([^/]+)/", busybox[1]))), 3)
+        calls = re.findall(r"RUN sh /download\.sh [0-9a-f]{64} (\S+)((?: \\\n +https://\S+)+)",
+                           dockerfile)
+        self.assertEqual([name for name, _ in calls],
+                         ["busybox-1.38.0.tar.bz2", "seabios-1.16.2.tar.gz"])
+        for name, urls in calls:
+            self.assertGreaterEqual(len(set(re.findall(r"https://([^/]+)/", urls))), 3, name)
 
         def download(answers):
             """Give one answer for each request: None fails, and text is the content."""
