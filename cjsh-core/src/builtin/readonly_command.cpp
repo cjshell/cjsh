@@ -338,6 +338,30 @@ int readonly_command(const std::vector<std::string>& args) {
                 return 1;
             }
             auto& variables = shell->get_interpreter()->get_variable_manager();
+            if (const std::string empty = variables.write_target_name(target_name);
+                variables.is_empty_nameref(empty)) {
+                // As in Bash, a prefix gives the operand its target, but not a reference behind it.
+                const auto target =
+                    empty == target_name
+                        ? cjsh_env::TemporaryEnvAssignmentScope::take_own_value(empty)
+                        : std::nullopt;
+                if (target && *target == empty) {
+                    // A reference cannot have its own name as a target, but it becomes readonly.
+                    variables.mark_readonly(empty);
+                    continue;
+                }
+                if (target && variables.is_valid_nameref_target(empty, *target) &&
+                    variables.set_first_target(empty, *target)) {
+                    variables.mark_readonly(empty);
+                    continue;
+                }
+                // As in Bash, this error does not change the status.
+                print_error({ErrorType::INVALID_ARGUMENT,
+                             "readonly",
+                             target_name + ": name reference has no target",
+                             {}});
+                continue;
+            }
             if (!config::is_posix_mode() && !variables.is_local_variable(target_name)) {
                 variables.declare_global_unset(target_name);
             }

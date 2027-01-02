@@ -1081,7 +1081,10 @@ long long ShellScriptInterpreter::evaluate_arithmetic_expression(std::string_vie
             }
             throw ArithmeticError(name + ": readonly variable");
         }
-        (void)self->variable_manager.assign_numeric_variable(name, value);
+        if (!self->variable_manager.assign_numeric_variable(name, value)) {
+            // As in Bash, the expression keeps its result.
+            (void)self->variable_manager.report_element_of_nameref(name, false);
+        }
         using Prefix = cjsh_env::TemporaryEnvAssignmentScope;
         if (Prefix::HiddenGlobal::any_prefix()) {
             Prefix::record_result(name, std::to_string(value));
@@ -1279,7 +1282,9 @@ ParameterExpansionEvaluator& ShellScriptInterpreter::parameter_evaluator() {
                                        InterpreterError::Kind::ListAbort);
             }
 
-            (void)variable_manager.assign_variable(name, value, false);
+            if (!variable_manager.assign_variable(name, value, false)) {
+                (void)variable_manager.report_element_of_nameref(name, true);
+            }
         };
         auto var_checker = [this](const std::string& name) -> bool {
             if (active_param_context_ != nullptr && active_param_context_->element != nullptr) {

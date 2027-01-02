@@ -260,12 +260,14 @@ bool VariableManager::set_indexed_array_elements(const std::string& name,
 
     const bool local_scope = !force_global && is_local_variable(name);
     const size_t frame = local_scope ? find_local_frame(name) : local_variable_stack.size();
+    replace_nameref_with_array(name, !local_scope);
     if (local_scope) {
-        (void)local_associative_array_stack[frame].erase(name);
-        (void)local_nameref_stack[frame].erase(name);
+        // The frame keeps the name until it has the new array.
+        if (local_associative_array_stack[frame].erase(name) != 0) {
+            (void)local_variable_stack[frame].try_emplace(name, std::nullopt);
+        }
     } else {
         (void)global_associative_array_variables.erase(name);
-        (void)global_nameref_variables.erase(name);
     }
 
     set_unassigned_attribute(name, frame, false);
@@ -1065,6 +1067,10 @@ const VariableManager::AssociativeArray* VariableManager::get_global_associative
 VariableManager::IndexedArray& VariableManager::prepare_indexed_array(const std::string& name,
                                                                       bool local_scope,
                                                                       bool keep_existing_values) {
+    if (is_empty_nameref(name, !local_scope) &&
+        !config::dialect_policy().variables.typeset_attributes) {
+        replace_nameref_with_array(name, !local_scope);
+    }
     const size_t frame = local_scope ? find_local_frame(name) : local_variable_stack.size();
     if (!local_scope && config::dialect_policy().variables.dense_arrays) {
         if (auto* special = special_array(name, true)) {

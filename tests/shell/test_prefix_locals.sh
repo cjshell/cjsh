@@ -591,7 +591,225 @@ check 'export of a reference and of its target' 'declare -n V=W; W=1; V=x comman
 check_bash 'export of a reference without the builtin command' 'declare -n V=W; W=1; V=x export V; declare -p W' \
     'declare -- W="1"'
 
+# An array takes the place of a reference without a target. An element needs declare.
+check 'an array assignment to a reference' 'declare -n V; V=(1 2); echo $?; declare -p V' \
+    '0
+declare -a V=([0]="1" [1]="2")'
+check 'an array assignment with += to a reference' 'declare -n V; V+=(1 2); echo $?; declare -p V' \
+    '0
+declare -a V=([0]="1" [1]="2")'
+check 'declare of an array for a reference' 'declare -n V; declare V=(1 2); echo $?; declare -p V' \
+    '0
+declare -a V=([0]="1" [1]="2")'
+check 'declare of an element for a reference' 'declare -n V; declare "V[1]=2"; echo $?; declare -p V' \
+    '0
+declare -a V=([1]="2")'
+check 'declare += of an element for a reference' 'declare -n V; declare "V[1]+=2"; echo $?; declare -p V' \
+    '0
+declare -a V=([1]="2")'
+check 'declare -i of an element for a reference' 'declare -n V; declare -i "V[1]=1+1"; echo $?; declare -p V' \
+    '0
+declare -ai V=([1]="2")'
+check 'declare -g of an element for a reference' 'declare -n V; f() { declare -g "V[1]=2"; }; f; declare -p V' \
+    'declare -a V=([1]="2")'
+check 'declare of an element for a reference to a reference' 'declare -n V; declare -n R=V; declare "R[1]=2"; declare -p V R' \
+    'declare -n V
+declare -a R=([1]="2")'
+check 'declare -a with a value for a reference' 'declare -n V; declare -a V=3; echo $?; declare -p V' \
+    '0
+declare -a V=([0]="3")'
+check 'declare -A with a value for a reference' 'declare -n V; declare -A V=3; echo $?; declare -p V' \
+    '0
+declare -A V=([0]="3" )'
+check 'declare -ga with a value for a reference' 'declare -n V; f() { declare -ga V=3; }; f; declare -p V' \
+    'declare -a V=([0]="3")'
+check 'readonly with an array for a reference' 'declare -n V; readonly V=(1 2); echo $?; declare -p V' \
+    '0
+declare -ar V=([0]="1" [1]="2")'
+check 'export with an array for a reference' 'declare -n V; export V=(1 2); echo $?; declare -p V' \
+    '0
+declare -ax V=([0]="1" [1]="2")'
+check 'export -n with an array for a reference' 'declare -n V; export -n V=(1 2); echo $?; declare -p V' \
+    '0
+declare -a V=([0]="1" [1]="2")'
+check 'an array assignment to an exported reference' 'declare -nx V; V=(1 2); declare -p V' \
+    'declare -ax V=([0]="1" [1]="2")'
+check 'an array assignment through two references' 'declare -n V; declare -n R=V; R=(1 2); declare -p V R' \
+    'declare -a V=([0]="1" [1]="2")
+declare -n R="V"'
+check 'an array assignment to a reference of a caller' 'f() { local -n V; g; declare -p V; }; g() { V=(1 2); }; f; echo "${V-unset}"' \
+    'declare -a V=([0]="1" [1]="2")
+unset'
+check 'an array assignment to a global reference in a function' 'f() { V=(1 2); }; declare -n V; f; declare -p V' \
+    'declare -a V=([0]="1" [1]="2")'
+check 'mapfile with a local reference' 'f() { local -n V; mapfile -t V <<<W; declare -p V; }; f' \
+    'declare -a V=([0]="W")'
+check 'mapfile with a reference of a caller' 'f() { local -n V; g; declare -p V; }; g() { mapfile -t V <<<W; }; f' \
+    'declare -a V=([0]="W")'
+check 'read -a with a local reference' 'f() { local -n V; read -a V <<<"x y"; declare -p V; }; f' \
+    'declare -a V=([0]="x" [1]="y")'
+check 'read -a with a reference of a caller' 'f() { local -n V; g; declare -p V; }; g() { read -a V <<<"x y"; }; f' \
+    'declare -a V=([0]="x" [1]="y")'
+check 'an element assignment to a reference' 'declare -n V; V[1]=2; echo no' \
+    ''
+check 'an element assignment with += to a reference' 'declare -n V; V[1]+=2; echo no' \
+    ''
+check 'an element assignment to a reference in eval' 'declare -n V; eval "V[1]=2; echo no"; echo after; declare -p V' \
+    'after
+declare -n V'
+check 'an element assignment to a reference in a subshell' 'declare -n V; (V[1]=2; echo no); echo $?' \
+    '1'
+check 'an element assignment through two references' 'declare -n V; declare -n R=V; R[1]=2; echo no' \
+    ''
+check 'a default value for an element of a reference' 'declare -n V; : ${V[1]=2}; echo no' \
+    ''
+check 'read with an element of a reference' 'declare -n V; read "V[1]" <<<W; echo $?; declare -p V' \
+    '1
+declare -n V'
+check 'printf -v with an element of a reference' 'declare -n V; printf -v "V[1]" W; echo $?; declare -p V' \
+    '1
+declare -n V'
+check 'arithmetic with an element of a reference' 'declare -n V; (( V[1]=2 )); echo $?; declare -p V' \
+    '0
+declare -n V'
+check 'export of an array for a local reference' 'f() { local -n V; export V=(1 2); echo $?; declare -p V; }; f; declare -p V' \
+    '0
+declare -n V
+declare -a V=([0]="1" [1]="2")'
+check 'readonly of an array for a local reference' 'f() { local -n V; readonly V=(1 2); echo $?; declare -p V; }; f; declare -p V' \
+    '0
+declare -n V
+declare -a V=([0]="1" [1]="2")'
+check 'readonly of a reference without a target' 'declare -n V; readonly V; echo $?; declare -p V' \
+    '0
+declare -n V'
+check 'declare -n with an array' 'declare -n V; declare -n V=(a b); echo $?; declare -p V' \
+    '1
+declare -a V=([0]="a" [1]="b")'
+check 'declare -n of an array' 'a=(x y); declare -n a; echo $?; declare -p a' \
+    '1
+declare -a a=([0]="x" [1]="y")'
+check 'declare -n of a map with a target' 'declare -A a=([k]=x); declare -n a=b; echo $?; declare -p a' \
+    '1
+declare -A a=([k]="x" )'
+check 'local -n of a local array' 'f() { local a=(x y); local -n a=b; echo $?; declare -p a; }; f' \
+    '1
+declare -a a=([0]="x" [1]="y")'
+check 'local -n with the name of a global array' 'a=(x y); f() { local -n a=b; a=3; }; f; declare -p a b' \
+    'declare -a a=([0]="x" [1]="y")
+declare -- b="3"'
+
+check 'readonly -A of a map for a local reference' 'f() { local -n V; readonly -A V=([a]=1); declare -p V; }; f; declare -p V' \
+    'declare -n V
+declare -A V=([a]="1" )'
+check 'export of an array for a reference of a caller' 'f() { local -n V; g; }; g() { export V=(1 2); }; f; declare -p V' \
+    'declare -a V=([0]="1" [1]="2")'
+check 'an array assignment with += to an exported reference' 'declare -nx V; V+=(1 2); declare -p V' \
+    'declare -ax V=([0]="1" [1]="2")'
+check 'declare of an element for an exported reference' 'declare -nx V; declare "V[1]=2"; declare -p V' \
+    'declare -ax V=([1]="2")'
+check 'mapfile -O with an exported reference' 'declare -nx V; mapfile -t -O 1 V <<<a; declare -p V' \
+    'declare -ax V=([1]="a")'
+check 'declare -a for an exported reference' 'declare -nx V; declare -a V=(1 2); declare -p V' \
+    'declare -a V=([0]="1" [1]="2")'
+check 'declare -a with a value for an integer reference' 'declare -in V; declare -a V=3; declare -p V' \
+    'declare -a V=([0]="3")'
+check 'declare -a with a value for a reference to a reference' 'declare -n V; declare -n R=V; declare -a R=3; declare -p V R' \
+    'declare -n V
+declare -a R=([0]="3")'
+check 'declare -ga with an array for a reference to a reference' 'declare -n V; declare -n R=V; f() { declare -ga R=(1 2); }; f; declare -p V R' \
+    'declare -n V
+declare -a R=([0]="1" [1]="2")'
+check 'declare -a for a reference to a reference' 'declare -n V; declare -n R=V; declare -a R; declare -p V R' \
+    'declare -n V
+declare -a R'
+check 'declare -gA with a value behind a prefix' 'declare -n V; f() { declare -gA V=3; }; V=Q f; declare -p V' \
+    'declare -A V=([0]="3" )'
+check 'readonly of a reference with its own prefix' 'declare -n V; V=Q readonly V; V=Z; declare -p V' \
+    'declare -nrx V="Q"'
+check 'readonly of a reference with an invalid prefix' 'declare -n V; V=9x command readonly V; echo $?; declare -p V' \
+    '0
+declare -n V'
+check 'readonly of a reference behind another reference with a prefix' 'declare -n V; declare -n U=V; V=Q command readonly U; declare -p V U' \
+    'declare -n V
+declare -n U="V"'
+check 'readonly of a reference to a reference with its own prefix' 'declare -n V; declare -n U=V; U=Q command readonly U; declare -p V U' \
+    'declare -n V
+declare -n U="V"'
+check 'readonly of a reference with a quoted prefix value' 'declare -n V; V=" Q " command readonly V; echo $?; declare -p V' \
+    '0
+declare -n V'
+check 'mapfile -O with a reference of a caller' 'f() { local -n V; g; declare -p V; }; g() { mapfile -t -O 2 V <<<W; echo $?; }; f' \
+    '0
+declare -a V=([2]="W")'
+check 'readarray -O with a reference two levels above' 'f() { local -n V; g; declare -p V; }; g() { h; }; h() { readarray -t -O 1 V <<<W; }; f' \
+    'declare -a V=([1]="W")'
+check 'mapfile -O with a local of a caller' 'f() { local V=x; g; declare -p V; }; g() { mapfile -t -O 1 V <<<W; }; f' \
+    'declare -a V=([0]="x" [1]="W")'
+check 'export += of an array for a local reference' 'f() { local -n V; g; export V+=(1 2); }; g() { declare -ga V=(8 9); }; f; declare -p V' \
+    'declare -a V=([0]="1" [1]="2")'
+check 'export of an array for a local reference to a reference' 'f() { local -n V; local -n R=V; export R=(1 2); }; f; declare -p R; echo "${V-unset}"' \
+    'declare -a R=([0]="1" [1]="2")
+unset'
+check 'a new array target for a local reference' 'A=(1 2); B=(3 4); f() { local x; for x in A B; do local -n r=$x; echo "${r[0]}"; done; }; f' \
+    '1
+3'
+check 'a new map target for a local reference' 'declare -A A=([k]=1) B=([k]=2); f() { local x; for x in A B; do declare -n r=$x; echo "${r[k]}"; done; }; f' \
+    '1
+2'
+check 'a new local array target for a local reference' 'f() { local -a A=(1 2) B=(3 4); local -n r=A; local -n r=B; r[0]=9; declare -p A B; }; f' \
+    'declare -a A=([0]="1" [1]="2")
+declare -a B=([0]="9" [1]="4")'
+check_bash 'export of an array behind two references with a prefix' 'declare -n V; declare -n R=V; V=Q export R=(1 2); declare -p V' \
+    'declare -a V=([0]="1" [1]="2")'
+check_bash 'export of an array through a reference with a prefix' 'V=(7 8); declare -n R=V; V=Q export R=(5 6); declare -p V' \
+    'declare -a V=([0]="5" [1]="6")'
+check 'export of an array behind two references in a function' 'declare -n V; declare -n R=V; f() { export R=(1 2); }; f; declare -p V R' \
+    'declare -n V
+declare -ax R=([0]="1" [1]="2")'
+check 'readonly of an array for an exported reference in a function' 'declare -nx V; f() { readonly V=(1 2); }; f; declare -p V' \
+    'declare -ar V=([0]="1" [1]="2")'
+
+# The messages tell the user why a reference changed or why an assignment failed.
+check_message() {
+    for dialect in cjsh bash; do
+        OUT=$("$CJSH_PATH" --no-config --dialect "$dialect" -c "$1" 2>&1 >/dev/null </dev/null)
+        case $OUT in
+            *"$2"*)
+                echo "PASS: message of $1 ($dialect)"
+                TESTS_PASSED=$((TESTS_PASSED + 1)) ;;
+            *)
+                echo "FAIL: message of $1 ($dialect, got '$OUT')"
+                TESTS_FAILED=$((TESTS_FAILED + 1)) ;;
+        esac
+    done
+}
+check_message 'declare -n V; V=(1 2)' 'warning: V: removing nameref attribute'
+check_message 'declare -n V; declare "V[1]=2"' 'warning: V: removing nameref attribute'
+check_message 'declare -n V; V[1]=2' 'name reference has no target'
+check_message 'declare -n V; (( V[1]=2 ))' 'name reference has no target'
+check_message 'declare -n V; readonly V' 'name reference has no target'
+check_message 'a=(x y); declare -n a' 'a name reference cannot be an array'
+
+check 'declare -n of an array with its own prefix' 'a=(1 2); a=Q declare -n a=b; echo $?; declare -p a' \
+    '0
+declare -a a=([0]="1" [1]="2")'
+check 'local -n with its own prefix and the name of a global array' 'a=(1 2); f() { a=Q declare -n a=b; declare -p a; }; f' \
+    'declare -nx a="b"'
+check 'an array for a reference with its own prefix' 'declare -n V; V=Q declare V=(1 2); declare -p V' \
+    'declare -a V=([0]="1" [1]="2")'
+
 # Bash loses the written value in these cases. cjsh keeps it on purpose.
+check 'declare -g of an element for a reference behind a prefix' 'declare -n V; f() { declare -g "V[1]=2"; }; V=Q f; declare -p V' \
+    'declare -a V=([1]="2")'
+check 'declare -ga with a value behind a prefix' 'declare -n V; f() { declare -ga V=3; }; V=Q f; declare -p V' \
+    'declare -a V=([0]="3")'
+check 'declare -r of an element for a reference' 'declare -n V; declare -r "V[1]=2"; declare -p V' \
+    'declare -ar V=([1]="2")'
+check 'declare of an element for a reference with its own prefix' 'declare -n V; V=Q declare "V[1]=2"; declare -p V' \
+    'declare -a V=([1]="2")'
+check 'declare -a with a value for a reference with its own prefix' 'declare -n V; V=Q declare -a V=3; declare -p V' \
+    'declare -a V=([0]="3")'
 check 'export keeps the value of a reference with its own prefix' 'declare -n V=W; W=1; V=2 command export V=3; declare -p W' \
     'declare -x W="3"'
 check 'declare -g changes the array behind a prefix' 'A=(5 6); f() { declare -g A=7; echo $A; }; A=5 f; declare -p A' \

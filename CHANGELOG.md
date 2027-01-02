@@ -84,6 +84,9 @@ date where available and the tag date otherwise, in the tag's local time zone.
 
 - In native and Bash modes, run an `ERR` trap that a function sets for the later commands of that function. Without `set -E`, a function starts without the `ERR` trap of its caller, and the trap returns with the caller.
 - Give `RANDOM`, `SECONDS`, `LINENO` and other computed variables a plain value behind a command prefix, as in `SECONDS=5 f`. `A=5 declare -x` no longer lists its own prefix variable.
+- Store an array that a script assigns to a name reference without a target, as in `declare -n REF; REF=(1 2)`. The array replaces the reference, as in Bash.
+  `REF[1]=2` now reports an error, and `mapfile REF` and `read -a REF` no longer crash for a local reference. `declare -n ARRAY` fails and keeps the array.
+- `mapfile -O N NAME` in a nested function stores the lines in the local `NAME` of the caller. Before, the lines were lost.
 - If a nested function gives a local name reference its first target, store the target in the function that declared the reference. Before, the target was lost.
   A prefix such as `REF=x function` no longer changes a name reference without a target, and an exported name reference stays exported.
 - Keep the new value of `A=1 local A=3` if the function has a local array `A`.

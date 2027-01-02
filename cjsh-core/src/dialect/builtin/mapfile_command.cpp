@@ -255,8 +255,8 @@ int mapfile_command(const std::vector<std::string>& args, Shell* shell) {
             return 1;
         }
     } else if (!variables.is_indexed_array(target_name)) {
-        (void)variables.declare_array_attribute(target_name, false,
-                                                variables.is_local_variable(target_name), false);
+        // An empty list keeps the old value and the scope, which can be a function that called.
+        (void)variables.assign_array_literal(target_name, {}, true);
     }
 
     long long skipped = 0;

@@ -43,6 +43,7 @@
 #include "builtin.h"
 #include "error_out.h"
 #include "interpreter.h"
+#include "interpreter_error.h"
 #include "parameter_utils.h"
 #include "parser_utils.h"
 #include "readonly_command.h"
@@ -264,6 +265,68 @@ bool VariableManager::is_valid_nameref_target(const std::string& name,
     const std::string target = normalize_nameref_target(value);
     ParsedArrayReference parsed;
     return !target.empty() && name != value && parse_array_reference(target, parsed);
+}
+
+bool VariableManager::report_element_of_nameref(const std::string& target, bool stops_line) const {
+    const size_t bracket = target.find('[');
+    if (bracket == std::string::npos || !has_any_nameref() ||
+        !is_empty_nameref(write_target_name(target.substr(0, bracket)))) {
+        return false;
+    }
+    const std::string message = "name reference has no target";
+    if (stops_line) {
+        throw InterpreterError(target + ": " + message, InterpreterError::Kind::ListAbort);
+    }
+    print_error({ErrorType::INVALID_ARGUMENT, target, message, {}});
+    return true;
+}
+
+void VariableManager::replace_nameref_with_array(const std::string& name, bool force_global,
+                                                 bool new_type) {
+    const size_t frame = force_global ? local_variable_stack.size() : find_local_frame(name);
+    const bool local = frame < local_variable_stack.size();
+    if ((local ? local_nameref_stack[frame] : global_nameref_variables).erase(name) == 0) {
+        return;
+    }
+    if (local) {
+        // The frame must still have the name when the array is stored.
+        (void)local_variable_stack[frame].try_emplace(name, std::nullopt);
+    } else if (has_global_scalar_binding(name)) {
+        // The environment of an exported reference has an empty value, which is not an element.
+        const bool exported = cjsh_env::is_marked_exported(name);
+        remove_global_scalar_binding(name);
+        if (exported) {
+            cjsh_env::mark_exported(name);
+        }
+    }
+    if (new_type) {
+        // As in Bash, declare -a and declare -A give no warning and remove the old attributes.
+        (local ? local_attribute_stack[frame] : global_variable_attributes).erase(name);
+        if (local) {
+            unexport_local(name, frame);
+        } else {
+            cjsh_env::forget_exported(name);
+        }
+    } else if (!config::dialect_policy().variables.typeset_attributes) {
+        print_error({ErrorType::UNKNOWN_ERROR,
+                     ErrorSeverity::WARNING,
+                     "warning",
+                     name + ": removing nameref attribute",
+                     {}});
+    }
+}
+
+bool VariableManager::set_first_target(const std::string& name, const std::string& target) {
+    if (normalize_nameref_target(target) != target) {
+        return false;
+    }
+    const size_t frame = find_local_frame(name);
+    if (frame < local_nameref_stack.size()) {
+        mark_local_as_exported(name, frame);
+    } else {
+        cjsh_env::mark_exported(name);
+    }
+    return set_nameref_in_frame(name, target, frame);
 }
 
 bool VariableManager::accepts_first_target(const std::string& name, const std::string& value,

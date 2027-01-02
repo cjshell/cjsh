@@ -30,6 +30,7 @@
 
 #include <algorithm>
 #include <cstddef>
+#include <cstdlib>
 #include <optional>
 #include <string>
 #include <utility>
@@ -72,11 +73,16 @@ void TemporaryEnvAssignmentScope::runs_builtin(const std::vector<std::string>& c
 bool TemporaryEnvAssignmentScope::own_hides(const std::string& name) {
     const Backup* backup =
         active_ == nullptr || !active_->can_end_early_ ? nullptr : active_->find(name);
+    return backup != nullptr && (backup->shell_value || own_hides_global_array(name));
+}
+
+bool TemporaryEnvAssignmentScope::own_hides_global_array(const std::string& name) {
+    const Backup* backup =
+        active_ == nullptr || !active_->can_end_early_ ? nullptr : active_->find(name);
     return backup != nullptr &&
-           (backup->shell_value ||
-            std::any_of(backup->hiding.begin(), backup->hiding.end(), [](const auto& binding) {
-                return binding.is_global() && (binding.indexed || binding.associative);
-            }));
+           std::any_of(backup->hiding.begin(), backup->hiding.end(), [](const auto& binding) {
+               return binding.is_global() && (binding.indexed || binding.associative);
+           });
 }
 
 bool TemporaryEnvAssignmentScope::own_hides_local_array(const std::string& name) {
@@ -87,6 +93,18 @@ bool TemporaryEnvAssignmentScope::own_hides_local_array(const std::string& name)
                return binding.frame + 1 == active_->depth_ &&
                       (binding.indexed || binding.associative);
            });
+}
+
+std::optional<std::string> TemporaryEnvAssignmentScope::take_own_value(const std::string& name) {
+    if (active_ == nullptr || (active_->find(name) == nullptr &&
+                               std::find(active_->persisted_.begin(), active_->persisted_.end(),
+                                         name) == active_->persisted_.end())) {
+        return std::nullopt;
+    }
+    const char* value = std::getenv(name.c_str());
+    std::optional<std::string> result = value ? std::optional<std::string>(value) : std::nullopt;
+    end_own(name);
+    return result;
 }
 
 void TemporaryEnvAssignmentScope::end_own(const std::string& name) {

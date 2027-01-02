@@ -522,6 +522,7 @@ std::optional<int> ShellScriptInterpreter::try_tree_assignments(
         }
         if (!variable_manager.assign_variable(normalized_target, rhs_value, append,
                                               !config::dialect_policy().variables.dense_arrays)) {
+            (void)variable_manager.report_element_of_nameref(normalized_target, true);
             if (config::dialect_policy().execution.assignment_failure_aborts_list) {
                 list_abort_ = true;
             }
@@ -778,8 +779,17 @@ void ShellScriptInterpreter::assign_declaration_array(const std::string& utility
         }
     }
     if (makes_local && is_valid_identifier(name) && variable_manager.has_any_nameref()) {
-        name = variable_manager.declaration_target(
-            name, in_function_scope() && flags.find('g') != std::string::npos);
+        const bool global = in_function_scope() && flags.find('g') != std::string::npos;
+        const std::string resolved = variable_manager.declaration_target(name, global);
+        // As in Bash, -a and -A make the first name the array if no reference has a target.
+        if ((resolved != name || global || !in_function_scope()) &&
+            flags.find_first_of("aA") != std::string::npos &&
+            !config::dialect_policy().variables.typeset_attributes &&
+            variable_manager.is_empty_nameref(resolved, global)) {
+            variable_manager.replace_nameref_with_array(name, global, true);
+        } else {
+            name = resolved;
+        }
     }
     if (is_valid_identifier(name)) {
         const bool global = flags.find('g') != std::string::npos || !in_function_scope();
@@ -848,6 +858,28 @@ void ShellScriptInterpreter::assign_declaration_array(const std::string& utility
                 : expand_array_assignment(array, source,
                                           associative || (!hides_type && has_associative_type),
                                           true, !associative);
+        if (!makes_local && in_function_scope() &&
+            !config::dialect_policy().variables.typeset_attributes &&
+            variable_manager.is_empty_nameref(variable_manager.resolve_nameref_reference(name))) {
+            // As in Bash, the global variable NAME gets a new array, also for +=. The command then
+            // reports a local reference.
+            const bool is_local = is_local_variable(name);
+            const VariableManager::GlobalReadonly hides_local(variable_manager, name);
+            if (readonly_manager_is(name)) {
+                throw InterpreterError(name + ": readonly variable",
+                                       InterpreterError::Kind::ListAbort);
+            }
+            if (variable_manager.is_empty_nameref(name, true) || !is_local) {
+                variable_manager.replace_nameref_with_array(name, true, true);
+            }
+            if ((!flags.empty() &&
+                 !variable_manager.declare_array_attribute(name, associative, false, true)) ||
+                !variable_manager.assign_array_literal(name, expansion, false, true)) {
+                throw InterpreterError(name + ": array declaration failed",
+                                       InterpreterError::Kind::ListAbort);
+            }
+            return;
+        }
         std::optional<VariableManager::GlobalReadonly> global_readonly;
         if (changes_global && !(hidden_global && hidden_global->exists())) {
             global_readonly.emplace(variable_manager, name);
