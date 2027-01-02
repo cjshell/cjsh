@@ -282,6 +282,10 @@ class GlobPatternParser {
         return whole_;
     }
 
+    bool has_unclosed_group_or_bracket() const {
+        return unclosed_;
+    }
+
    private:
     const std::string& pattern_;
     bool top_level_alternatives_ = false;
@@ -289,8 +293,10 @@ class GlobPatternParser {
     bool capturing_ = false;
     char case_mode_ = 0;
     bool whole_ = false;
+    bool unclosed_ = false;
     size_t captures_ = 0;
     const bool extended_ = zsh_extended_glob();
+    const bool groups_ = zsh_groups_enabled();
     // A group that has no closing ')' stays unclosed, so the parser does not parse it again.
     std::vector<bool> unclosed_groups_;
 
@@ -329,7 +335,7 @@ class GlobPatternParser {
             }
 
             PatternNode node;
-            if (extended_ && ch == '(' && zsh_groups_enabled() && position_ + 3 < pattern_.size() &&
+            if (extended_ && ch == '(' && groups_ && position_ + 3 < pattern_.size() &&
                 pattern_[position_ + 1] == '#') {
                 const auto end = pattern_.find_first_not_of("bBmMiIl", position_ + 2);
                 if (end != std::string::npos && end > position_ + 2 && pattern_[end] == ')') {
@@ -391,7 +397,7 @@ class GlobPatternParser {
                 continue;
             }
             const auto range =
-                ch == '<' && zsh_groups_enabled()
+                ch == '<' && groups_
                     ? syntax::number_pattern_size(std::string_view(pattern_).substr(position_))
                     : 0;
             if (range) {
@@ -405,7 +411,7 @@ class GlobPatternParser {
             } else if ((config::extglob_enabled && is_extglob_operator(ch) &&
                         position_ + 1 < pattern_.size() && pattern_[position_ + 1] == '(' &&
                         !unclosed_groups_[position_]) ||
-                       (ch == '(' && zsh_groups_enabled() && !unclosed_groups_[position_])) {
+                       (ch == '(' && groups_ && !unclosed_groups_[position_])) {
                 const size_t group_start = position_;
                 node.kind = PatternNodeKind::ExtendedGroup;
                 const bool bare_zsh_group = ch == '(';
@@ -422,6 +428,7 @@ class GlobPatternParser {
                     ++position_;
                 } else {
                     unclosed_groups_[group_start] = true;
+                    unclosed_ = unclosed_ || groups_;
                     node.kind = PatternNodeKind::Literal;
                     node.value = ch;
                     node.alternatives.clear();
@@ -438,7 +445,10 @@ class GlobPatternParser {
                 if (!read_bracket(node)) {
                     position_ = bracket_start;
                     node = {};
-                    read_literal(node);
+                    if (!read_empty_bracket(node)) {
+                        unclosed_ = true;
+                        read_literal(node);
+                    }
                 }
             } else {
                 read_literal(node);
@@ -567,6 +577,28 @@ class GlobPatternParser {
             set_ascii_match(node, ch);
         }
         set_ascii_match(node, 127);
+        return true;
+    }
+
+    // In Zsh, [] matches nothing and [^] matches each character when no later ] can end them.
+    bool read_empty_bracket(PatternNode& node) {
+        size_t close = position_ + 1;
+        const bool negated =
+            close < pattern_.size() && PatternMatcher::negates_bracket(pattern_[close]);
+        close += negated ? 1 : 0;
+        if (!config::active_profile().expansion || close >= pattern_.size() ||
+            pattern_[close] != ']') {
+            return false;
+        }
+        for (size_t i = close + 1; i < pattern_.size(); ++i) {
+            if (pattern_[i] == ']') {
+                return false;
+            }
+            i += pattern_[i] == '\\' ? 1 : 0;
+        }
+        node.kind = negated ? PatternNodeKind::AnyCharacter : PatternNodeKind::CharacterClass;
+        node.bracket = pattern_.substr(position_, close + 1 - position_);
+        position_ = close + 1;
         return true;
     }
 
@@ -1044,6 +1076,7 @@ struct CompiledPattern {
     bool zsh_extended = false;
     size_t captures = 0;
     bool capture_whole = false;
+    bool unclosed = false;
     bool top_level_alternatives = false;
     bool ascii_ranges = false;
     bool caret_negates = true;
@@ -1141,6 +1174,7 @@ const CompiledPattern& compiled_pattern_for(const std::string& pattern,
         compiled.zsh_extended = zsh_extended_glob();
         compiled.captures = parser.capture_count();
         compiled.capture_whole = parser.capture_whole();
+        compiled.unclosed = parser.has_unclosed_group_or_bracket();
         compiled.top_level_alternatives = top_level_alternatives;
         compiled.ascii_ranges = ascii_ranges;
         compiled.caret_negates = expansion.caret_negates;
@@ -1162,6 +1196,15 @@ const CompiledPattern& compiled_pattern_for(const std::string& pattern,
 
 bool PatternMatcher::negates_bracket(char first) {
     return first == '!' || (first == '^' && config::dialect_policy().expansion.caret_negates);
+}
+
+bool PatternMatcher::has_unclosed_group_or_bracket(const std::string& pattern) {
+    return pattern.find_first_of("([") != std::string::npos &&
+           compiled_pattern_for(pattern, false).unclosed;
+}
+
+bool PatternMatcher::supports_groups() {
+    return zsh_groups_enabled();
 }
 
 bool PatternMatcher::records_match(const std::string& pattern) {
@@ -1191,7 +1234,8 @@ PatternMatcher::Captures PatternMatcher::match_captures(const std::string& text,
 }
 
 bool PatternMatcher::can_match_substitution(const std::string& pattern) {
-    if (pattern.find("[!]") == std::string::npos && pattern.find("[^]") == std::string::npos) {
+    if (config::active_profile().expansion ||
+        (pattern.find("[!]") == std::string::npos && pattern.find("[^]") == std::string::npos)) {
         return true;
     }
     // Bash counts the first ] after negation as the class end when it computes a fixed width.

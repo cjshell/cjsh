@@ -40,6 +40,8 @@ namespace syntax {
 struct GrammarRules;
 struct List;
 struct Pipeline;
+struct Span;
+struct WordPart;
 
 struct ValidationIssue {
     std::string code;
@@ -70,10 +72,24 @@ struct ParameterPrefix {
     std::optional<bool> glob;
 };
 
+// The result when the slash after a replacement pattern stands inside an expansion or a quote.
+struct SplitPattern {
+    std::string error;
+    // Expand the parts before the error, and then these parts.
+    bool expand = false;
+    std::vector<const WordPart*> parts;
+    // The pattern is its own source text, without expansions.
+    bool literal = false;
+};
+
 struct ParameterSyntax {
     ParameterModifier (&modifier)(std::string_view);
     ParameterPrefix (&prefix)(std::string_view);
     std::string_view (&flags)(std::string_view&, bool*);
+    SplitPattern (&split_pattern)(const WordPart&, std::string_view, Span);
+    // The commands that a replacement runs if the slash before it divides a backquote.
+    std::optional<std::vector<std::string>> (&split_commands)(const WordPart&, std::string_view,
+                                                              size_t, bool);
 };
 
 struct GlobQualifiers {

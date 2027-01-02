@@ -701,6 +701,161 @@ void ShellScriptInterpreter::expand_here_document(std::string& body, std::string
     body = std::move(expanded);
 }
 
+namespace {
+// Append the expansions of PART that stand after BEGIN, where a slash divides PART.
+// Each divided double quote gives one quoted part that starts on the character before its text.
+// Return the position after the outermost divided quote.
+size_t append_split_suffix(const syntax::WordPart& part, size_t begin,
+                           syntax::WordPart::Parts& suffix) {
+    syntax::WordPart::Parts parts;
+    size_t pos = begin;
+    for (const auto& child : part.parts()) {
+        if (child.span.begin < begin && child.span.end > begin) {
+            pos = append_split_suffix(child, begin, parts);
+        } else if (child.span.begin >= pos) {
+            parts.push_back(child);
+        }
+    }
+    if (part.kind == syntax::WordPartKind::SingleQuoted ||
+        part.kind == syntax::WordPartKind::DollarSingleQuoted) {
+        // expand_split_quote gives the text of these quotes.
+        return part.span.end;
+    }
+    if (part.kind == syntax::WordPartKind::CommandSubstitution ||
+        part.kind == syntax::WordPartKind::Arithmetic) {
+        // expand_split_quote gives the text of these parts too.
+        return part.span.end;
+    }
+    if (part.kind != syntax::WordPartKind::DoubleQuoted) {
+        suffix.insert(suffix.end(), parts.begin(), parts.end());
+        return pos;
+    }
+    const auto inside = std::find_if(parts.begin(), parts.end(),
+                                     [pos](const auto& item) { return item.span.begin >= pos; });
+    suffix.insert(suffix.end(), parts.begin(), inside);
+    auto& rest = suffix.emplace_back();
+    rest.kind = part.kind;
+    rest.span = {pos - 1, part.span.end};
+    rest.payload = syntax::WordPart::Parts(inside, parts.end());
+    return part.span.end;
+}
+}  // namespace
+
+// Run the COMMANDS that a divided backquote leaves in a replacement, and then report its open end.
+void ShellScriptInterpreter::run_split_commands(const std::vector<std::string>& commands) {
+    for (const auto& command : commands) {
+        syntax::Word word;
+        try {
+            word = syntax::Parser(command,
+                                  syntax::with_runtime_extensions(syntax::current_grammar_rules()))
+                       .here_document_word();
+        } catch (const syntax::SyntaxError& error) {
+            print_error({ErrorType::SYNTAX_ERROR, "", error.what(), {}});
+            throw InterpreterError("parse error in command substitution",
+                                   InterpreterError::Kind::InputAbort);
+        }
+        std::string output;
+        (void)expand_value_part(word.parts.front(), command, true, output);
+    }
+    throw InterpreterError("failed to find end of command substitution",
+                           InterpreterError::Kind::InputAbort);
+}
+
+// Expand the text after BEGIN in a quote or a substitution that a slash divides. If the slash also
+// divides a backquote, run COMMANDS.
+std::string ShellScriptInterpreter::expand_split_quote(
+    const syntax::WordPart& part, std::string_view source, bool quoted, size_t begin,
+    const std::optional<std::vector<std::string>>& commands) {
+    if (part.kind == syntax::WordPartKind::SingleQuoted ||
+        part.kind == syntax::WordPartKind::DollarSingleQuoted) {
+        const auto text = source.substr(begin, part.span.end - 1 - begin);
+        if (!quoted) {
+            std::string value;
+            for (size_t i = 0; i < text.size(); ++i) {
+                // The rest of $'...' has no opening quote, so Zsh keeps the other escapes.
+                const bool escaped = part.kind == syntax::WordPartKind::DollarSingleQuoted &&
+                                     text[i] == '\\' && i + 1 < text.size() &&
+                                     (text[i + 1] == '\\' || text[i + 1] == '\'');
+                value += text[escaped ? ++i : i];
+            }
+            return value;
+        }
+        // Inside double quotes, a single quote is an ordinary character. A double quote in the
+        // text closes or opens the outer quotes, so Zsh removes it.
+        bool closed = true;
+        for (size_t i = part.span.begin; i < part.span.end; ++i) {
+            closed = source[i] == '"' ? !closed : closed;
+            i += source[i] == '\\' ? 1 : 0;
+        }
+        const auto read = [&closed](std::string_view input) {
+            try {
+                return syntax::Parser(
+                           input, syntax::with_runtime_extensions(syntax::current_grammar_rules()))
+                    .here_document_word();
+            } catch (const syntax::SyntaxError&) {
+                closed = false;
+                return syntax::Word();
+            }
+        };
+        // Zsh reads the complete quote before it expands the text.
+        (void)read(source.substr(part.span.begin, part.span.end - part.span.begin));
+        if (!closed) {
+            throw InterpreterError("unmatched \"", InterpreterError::Kind::InputAbort);
+        }
+        if (commands) {
+            run_split_commands(*commands);
+        }
+        std::string value;
+        for (const auto& item : read(text).parts) {
+            if (item.kind != syntax::WordPartKind::Literal) {
+                (void)expand_value_part(item, text, true, value);
+                continue;
+            }
+            for (size_t i = item.span.begin; i < item.span.end; ++i) {
+                const bool escaped = text[i] == '\\' && i + 1 < item.span.end && text[i + 1] == '"';
+                i += escaped ? 1 : 0;
+                if (escaped || text[i] != '"') {
+                    value += text[i];
+                }
+            }
+        }
+        return value + '\'';
+    }
+    if (part.kind == syntax::WordPartKind::CommandSubstitution) {
+        // The rest of $(...) has no opening text, so it is not a command.
+        return std::string(source.substr(begin, part.span.end - begin));
+    }
+    if (part.kind == syntax::WordPartKind::Arithmetic) {
+        // Zsh replaces only the expansions in the rest of $((...)).
+        const auto text = source.substr(begin, part.span.end - begin);
+        syntax::Word word;
+        try {
+            word = syntax::Parser(text,
+                                  syntax::with_runtime_extensions(syntax::current_grammar_rules()))
+                       .here_document_word();
+        } catch (const syntax::SyntaxError&) {
+            return std::string(text);
+        }
+        std::string value;
+        for (const auto& item : word.parts) {
+            if (item.kind == syntax::WordPartKind::Literal) {
+                value += text.substr(item.span.begin, item.span.end - item.span.begin);
+            } else {
+                (void)expand_value_part(item, text, true, value);
+            }
+        }
+        return value;
+    }
+    for (const auto& child : part.parts()) {
+        if (child.span.begin < begin && child.span.end > begin) {
+            return expand_split_quote(child, source,
+                                      quoted || part.kind == syntax::WordPartKind::DoubleQuoted,
+                                      begin, commands);
+        }
+    }
+    return {};
+}
+
 std::string ShellScriptInterpreter::expand_parameter_operand(
     const syntax::WordPart& part, std::string_view source, bool quoted, syntax::Span span,
     const std::function<void(const syntax::Word&, const std::optional<std::string>&)>& emit_default,
@@ -708,9 +863,9 @@ std::string ShellScriptInterpreter::expand_parameter_operand(
     const ValueJoinScope join(*this, space_joined_values_ || pattern || unescape_all_backslashes);
     const size_t begin = span.begin;
     const size_t end = span.end;
-    const auto& children = part.parts();
-    auto child = std::find_if(children.begin(), children.end(),
+    auto child = std::find_if(part.parts().begin(), part.parts().end(),
                               [&](const auto& item) { return item.span.begin >= begin; });
+    auto last_child = part.parts().end();
     const bool mark_patsub_amp = unescape_all_backslashes && !config::is_posix_mode() &&
                                  shell != nullptr &&
                                  shell->get_shell_option(ShellOption::PatsubReplacement);
@@ -718,62 +873,106 @@ std::string ShellScriptInterpreter::expand_parameter_operand(
                          source[begin] == '=' &&
                          config::dialect_policy().expansion.equals_expansion &&
                          shell->get_shell_option(ShellOption::Equals);
-    if (!emit_default && !mark_patsub_amp && !command &&
-        (child == children.end() || child->span.begin >= end)) {
+    const bool divided_before = child != part.parts().begin() && std::prev(child)->span.end > begin;
+    if (!emit_default && !mark_patsub_amp && !command && !divided_before &&
+        (child == last_child || child->span.begin >= end)) {
         const std::string_view raw = source.substr(begin, end - begin);
-        if (raw.find_first_of("\\'\"~") == std::string_view::npos) {
+        if (raw.find_first_of("\\'\"~`") == std::string_view::npos) {
             return std::string(raw);
         }
     }
     syntax::Word word;
     word.span = {begin, end};
     size_t pos = begin;
-    // Zsh can split a quoted word at the slash between a pattern and its replacement.
-    if (config::active_profile().expansion && unescape_all_backslashes &&
-        child != children.begin() && begin != 0 && source[begin - 1] == '/') {
-        const auto& quote = *std::prev(child);
-        if (quote.span.end > begin && (quote.kind == syntax::WordPartKind::DoubleQuoted ||
-                                       quote.kind == syntax::WordPartKind::SingleQuoted)) {
-            auto& suffix = word.parts.emplace_back(quote);
-            suffix.span.begin = begin - 1;
-            if (quote.kind == syntax::WordPartKind::SingleQuoted && quoted) {
-                suffix.kind = syntax::WordPartKind::Literal;
-                suffix.span.begin = begin;
-            } else if (auto* parts = std::get_if<syntax::WordPart::Parts>(&suffix.payload)) {
-                parts->erase(parts->begin(),
-                             std::find_if(parts->begin(), parts->end(), [begin](const auto& item) {
-                                 return item.span.begin >= begin;
-                             }));
+    // Zsh splits at the first slash, also when it stands inside a quote or an expansion.
+    syntax::SplitPattern split;
+    syntax::WordPart::Parts suffix;
+    std::string quoted_suffix;
+    if (const auto* syntax = config::active_profile().grammar.parameter_syntax) {
+        if (pattern && end < source.size() && source[end] == '/') {
+            const auto divided = std::find_if(child, last_child, [end](const auto& item) {
+                return item.span.begin < end && end < item.span.end;
+            });
+            if (divided != last_child) {
+                split = syntax->split_pattern(*divided, source, span);
             }
-            pos = quote.span.end;
+            if (split.literal) {
+                // A backslash quotes only a pattern character here. Before other text, it is text.
+                std::string text;
+                bool alternatives = false;
+                for (size_t i = begin; i < end; ++i) {
+                    text += source[i];
+                    alternatives = alternatives || source[i] == '|';
+                    if (source[i] == '\\' && i + 1 < end) {
+                        const bool quotes =
+                            std::string_view("\\/<>()|^#~[]*?=-!").find(source[i + 1]) !=
+                            std::string_view::npos;
+                        text += quotes ? "" : "\\";
+                        text += source[++i];
+                    }
+                }
+                // Each | separates alternatives here, also outside a group.
+                if (alternatives && PatternMatcher::supports_groups()) {
+                    const size_t anchor = text.front() == '#' || text.front() == '%' ? 1 : 0;
+                    text = text.substr(0, anchor) + '(' + text.substr(anchor) + ')';
+                }
+                return text;
+            }
+            if (!split.error.empty() && !split.expand) {
+                throw InterpreterError(split.error, InterpreterError::Kind::InputAbort);
+            }
+        } else if (unescape_all_backslashes && child != part.parts().begin() && begin != 0 &&
+                   source[begin - 1] == '/' && std::prev(child)->span.end > begin) {
+            const auto& divided = *std::prev(child);
+            pos = append_split_suffix(divided, begin, suffix);
+            suffix.insert(suffix.end(), child, last_child);
+            child = suffix.begin();
+            last_child = suffix.end();
+            const auto commands = syntax->split_commands(part, source, begin, quoted);
+            quoted_suffix = expand_split_quote(divided, source, quoted, begin, commands);
+            if (commands) {
+                run_split_commands(*commands);
+            }
+            if (child != last_child && child->span.begin < begin) {
+                // Drop an empty rest of the quote, so a tilde after it can start the word.
+                pos = child->span.end == begin + 1 ? child->span.end : child->span.begin;
+                child += child->span.end == begin + 1 ? 1 : 0;
+            }
         }
     }
+    // A replacement expands a tilde prefix and its own quotes, even inside double quotes. Zsh reads
+    // a double-quoted replacement as double-quoted text.
+    const bool own_quotes =
+        !quoted || (unescape_all_backslashes && config::active_profile().expansion == nullptr);
     while (pos < end) {
-        if (child != children.end() && child->span.begin == pos) {
+        // The rest of an outer quote starts on the closing character of an inner quote.
+        if (child != last_child && child->span.begin <= pos) {
             if (child->span.end > end) {
-                if (pattern && config::active_profile().expansion && end < source.size() &&
-                    source[end] == '/' &&
-                    (child->kind == syntax::WordPartKind::SingleQuoted ||
-                     child->kind == syntax::WordPartKind::DoubleQuoted)) {
-                    word.parts.emplace_back().span = {pos, end};
+                if (child->kind == syntax::WordPartKind::ExtendedGlob && pattern) {
+                    // The matcher needs the text of an open group to report it.
+                    const auto& group = child->parts();
+                    child = group.begin();
+                    last_child = group.end();
+                    continue;
+                }
+                if (!split.error.empty()) {
                     break;
                 }
                 throw InterpreterError("invalid parameter operand");
             }
             word.parts.push_back(*child);
-            if (quoted && (!unescape_all_backslashes || config::active_profile().expansion) &&
-                child->kind == syntax::WordPartKind::SingleQuoted) {
+            if (!own_quotes && child->kind == syntax::WordPartKind::SingleQuoted) {
                 word.parts.back().kind = syntax::WordPartKind::Literal;
             }
             pos = child->span.end;
             ++child;
             continue;
         }
-        const size_t limit = child == children.end() ? end : std::min(end, child->span.begin);
+        const size_t limit = child == last_child ? end : std::min(end, child->span.begin);
         const size_t start = pos++;
         syntax::WordPart segment;
         if (source[start] == '\\' && pos < limit &&
-            (!quoted || unescape_all_backslashes ||
+            (own_quotes ||
              std::string_view("$\x60\"\\}\n").find(source[pos]) != std::string_view::npos)) {
             segment.kind = syntax::WordPartKind::Escape;
             ++pos;
@@ -785,12 +984,20 @@ std::string ShellScriptInterpreter::expand_parameter_operand(
         segment.span = {start, pos};
         word.parts.push_back(std::move(segment));
     }
+    if (!split.error.empty()) {
+        // Expand the complete parts before the error, once and in order.
+        (void)expand_match_word(word, source, true, false, true);
+        for (const auto* item : split.parts) {
+            std::string value;
+            (void)expand_value_part(*item, source, false, value);
+        }
+        throw InterpreterError(split.error, InterpreterError::Kind::InputAbort);
+    }
     if (command) {
         return expand_match_word(word, source, false, true);
     }
     std::optional<std::string> home;
-    // A replacement expands a tilde prefix and its own quotes, even inside double quotes.
-    if ((!quoted || unescape_all_backslashes) && !word.parts.empty()) {
+    if (own_quotes && quoted_suffix.empty() && !word.parts.empty()) {
         const auto tilde = tilde_prefix(word, source);
         if (tilde && (tilde->suffix_part == word.parts.size() ||
                       word.parts[tilde->suffix_part].kind == syntax::WordPartKind::Literal)) {
@@ -826,9 +1033,10 @@ std::string ShellScriptInterpreter::expand_parameter_operand(
             result.push_back(ch);
         }
     };
+    append_marked(quoted_suffix, true);
     for (const auto& item : word.parts) {
-        const bool part_quoted = quoted && (!unescape_all_backslashes ||
-                                            item.kind != syntax::WordPartKind::DollarSingleQuoted);
+        const bool part_quoted =
+            quoted && (!own_quotes || item.kind != syntax::WordPartKind::DollarSingleQuoted);
         if (!mark_patsub_amp) {
             (void)expand_value_part(item, source, part_quoted, result);
             continue;
@@ -1185,6 +1393,32 @@ std::string ShellScriptInterpreter::expand_match_word(const syntax::Word& word,
         std::string value;
         const std::string_view text =
             source.substr(part.span.begin, part.span.end - part.span.begin);
+        if (escape_slash && text.find("\\/") != std::string_view::npos &&
+            (part.kind == syntax::WordPartKind::Parameter ||
+             part.kind == syntax::WordPartKind::Arithmetic ||
+             part.kind == syntax::WordPartKind::DoubleQuoted ||
+             part.kind == syntax::WordPartKind::DollarSingleQuoted ||
+             part.kind == syntax::WordPartKind::CommandSubstitution ||
+             part.kind == syntax::WordPartKind::Backquote)) {
+            // The slash belongs to the nested syntax after Zsh removes the outer escape.
+            std::string nested;
+            for (size_t i = 0; i < text.size(); ++i) {
+                if (text[i] == '\\' && i + 1 < text.size() && text[i + 1] == '/') {
+                    ++i;
+                }
+                nested += text[i];
+            }
+            if (part.kind == syntax::WordPartKind::DollarSingleQuoted) {
+                append(decode_dollar_quotes(nested), true);
+                return;
+            }
+            syntax::Parser reader(nested,
+                                  syntax::with_runtime_extensions(syntax::current_grammar_rules()));
+            for (const auto& word_part : reader.word_list({})) {
+                result += expand_match_word(word_part, nested, pattern);
+            }
+            return;
+        }
         if (pattern && part.kind == syntax::WordPartKind::Parameter && may_select_operand(text)) {
             (void)expand_parameter_value(
                 part, source, false,
@@ -1203,9 +1437,11 @@ std::string ShellScriptInterpreter::expand_match_word(const syntax::Word& word,
                             part.kind == syntax::WordPartKind::DollarSingleQuoted ||
                             part.kind == syntax::WordPartKind::Escape ||
                             (config::active_profile().expansion && pattern &&
-                             part.kind == syntax::WordPartKind::Parameter &&
-                             !expansion_prefix(parameter_name(text))
-                                  .glob.value_or(shell->get_shell_option(ShellOption::GlobSubst)));
+                             !(part.kind == syntax::WordPartKind::Parameter
+                                   ? expansion_prefix(parameter_name(text)).glob
+                                   : std::nullopt)
+                                  .value_or(part.kind == syntax::WordPartKind::Literal ||
+                                            shell->get_shell_option(ShellOption::GlobSubst)));
         append(value, quoted);
     };
     for (const auto& part : word.parts) {

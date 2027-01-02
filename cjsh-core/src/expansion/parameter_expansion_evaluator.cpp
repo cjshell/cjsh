@@ -616,8 +616,8 @@ std::string ParameterExpansionEvaluator::expand(const std::string& param_expr, s
                                   op == ParamOp::PrefixLong || op == ParamOp::SuffixLong, options);
         case ParamOp::ReplaceFirst:
         case ParamOp::ReplaceAll:
-            // An empty value can match, but an unset parameter has no value.
-            return var_value.empty() && !var_is_set()
+            // An empty value can match. An unset parameter has no value, except in Zsh.
+            return var_value.empty() && !config::active_profile().expansion && !var_is_set()
                        ? var_value
                        : pattern_substitute(var_value, make_operand(), op == ParamOp::ReplaceAll,
                                             options);
@@ -923,12 +923,17 @@ std::string ParameterExpansionEvaluator::pattern_substitute(const std::string& v
             escaped = false;
             continue;
         }
-        if (zsh && ch == '/' && parentheses == 0 && braces == 0) {
-            slash_pos = i;
-            break;
+        if (zsh) {
+            // Zsh splits at the first unescaped slash, even inside a nested expansion.
+            if (ch == '/') {
+                slash_pos = i;
+                break;
+            }
+            escaped = ch == '\\';
+            continue;
         }
         const bool after_dollar = std::exchange(dollar, ch == '$' && !dollar);
-        if (ch == '\\' && (quote != '\'' || zsh)) {
+        if (ch == '\\' && quote != '\'') {
             escaped = true;
             continue;
         }
@@ -1035,6 +1040,15 @@ std::string ParameterExpansionEvaluator::pattern_substitute(const std::string& v
     }
     if (anchor_prefix || anchor_suffix) {
         (void)pattern.erase(0, 1);
+    }
+    if (zsh && ::PatternMatcher::has_unclosed_group_or_bracket(pattern)) {
+        std::string message = "bad pattern: ";
+        for (size_t i = 0; i < pattern.size(); ++i) {
+            // The matcher needs the backslashes that quote the text of a pattern. Zsh omits them.
+            i += pattern[i] == '\\' && i + 1 < pattern.size() ? 1 : 0;
+            message += pattern[i];
+        }
+        throw InterpreterError(message, InterpreterError::Kind::InputAbort);
     }
     const bool reads_match = zsh && record_match && ::PatternMatcher::records_match(pattern);
     if (zsh && !reads_match) {

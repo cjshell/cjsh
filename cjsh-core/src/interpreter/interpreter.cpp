@@ -254,7 +254,7 @@ int ShellScriptInterpreter::stop_failed_expansion(int status) {
         try_input_depth_ == eval_execution_depth + sourced_file_depth) {
         zsh_try_error_ = true;
         list_abort_ = true;
-        return 1;
+        return std::max(status, 1);
     }
     if (eval_execution_depth || sourced_file_depth) {
         // An assignment alone can bypass with_tree_command. Use the input's own depth.
@@ -262,7 +262,7 @@ int ShellScriptInterpreter::stop_failed_expansion(int status) {
         input_stop_depth = active_input_depth_;
         // In Zsh, eval and source report their own status only in the process that read the input.
         if (config::dialect_policy().errors.source_error_context && input_pid_ == getpid()) {
-            return input_from_file_ ? 126 : 1;
+            return input_from_file_ ? 126 : std::max(status, 1);
         }
         return status;
     }
@@ -1413,6 +1413,14 @@ std::string ShellScriptInterpreter::expand_parameter_expression(
             elements->assign(1, string_utils::join_strings(*elements, separator));
             context.element = &elements->front();
             elements->front() = evaluator.expand(param_expr, name_end, options);
+            return {};
+        }
+        if (elements->empty() && config::active_profile().expansion && !operation.empty() &&
+            std::string_view("#%/").find(operation.front()) != std::string_view::npos) {
+            // Zsh expands the operands of an empty array once, and it reports their errors.
+            std::string empty;
+            context.element = &empty;
+            (void)evaluator.expand(param_expr, name_end, options);
             return {};
         }
         for (auto& value : *elements) {

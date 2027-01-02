@@ -54,6 +54,7 @@
 #include "parameter_utils.h"
 #include "parser.h"
 #include "parser_utils.h"
+#include "pipeline_status_utils.h"
 #include "prompt.h"
 #include "quote_info.h"
 #include "readonly_command.h"
@@ -567,6 +568,14 @@ std::vector<std::string> split_expansion(std::string_view text, std::string_view
         words.push_back(std::move(field.text));
     }
     return words;
+}
+
+void keep_failed_status(InterpreterError& error) {
+    const int status = pipeline_status_utils::last_status();
+    if (config::dialect_policy().execution.stop_failed_expansion &&
+        error.kind == InterpreterError::Kind::InputAbort && status != 0) {
+        error.exit_status = status;
+    }
 }
 
 }  // namespace cjsh::tree_detail
@@ -1510,7 +1519,7 @@ void ShellScriptInterpreter::expand_arguments(const syntax::Command& command,
     bool literal_utility = !config::dialect_policy().expansion.expand_declaration_words &&
                            !config::dialect_policy().variables.typeset_attributes;
     bool noglob = false;
-    for (const auto& word : command.words) {
+    const auto expand_operand = [&](const syntax::Word& word) {
         if (scalar_operands) {
             const size_t prefix =
                 alias_operands ? assignment_prefix(word, source) : operand_prefix(word, source);
@@ -1559,7 +1568,7 @@ void ShellScriptInterpreter::expand_arguments(const syntax::Command& command,
                         prepared.args.push_back(normalize_assignment_target(target, append));
                     }
                     traced_words = prepared.args.size();
-                    continue;
+                    return;
                 }
             }
             if (prefix && literal_utility && array == nullptr) {
@@ -1578,7 +1587,7 @@ void ShellScriptInterpreter::expand_arguments(const syntax::Command& command,
                     declaration_trace += cjsh_env::quote_trace_value(value.substr(start));
                     traced_words = prepared.args.size();
                 }
-                continue;
+                return;
             }
             // An identifier-only declaration treats a positional parameter as an ordinary word.
             if (!alias_operands &&
@@ -1586,7 +1595,7 @@ void ShellScriptInterpreter::expand_arguments(const syntax::Command& command,
                 special_parameter_operand(word, source)) {
                 prepared.args.emplace_back(
                     source.substr(word.span.begin, word.span.end - word.span.begin));
-                continue;
+                return;
             }
         }
         const size_t operand_index = prepared.args.size();
@@ -1606,7 +1615,7 @@ void ShellScriptInterpreter::expand_arguments(const syntax::Command& command,
                     text.pop_back();
                 }
                 prepared.args.push_back(text + ')');
-                continue;
+                return;
             }
         }
         try {
@@ -1648,7 +1657,7 @@ void ShellScriptInterpreter::expand_arguments(const syntax::Command& command,
                 }
             }
             if (prepared.args.size() == first) {
-                continue;
+                return;
             }
         }
         const auto text = source.substr(word.span.begin, word.span.end - word.span.begin);
@@ -1685,6 +1694,14 @@ void ShellScriptInterpreter::expand_arguments(const syntax::Command& command,
                     (!config::dialect_policy().variables.typeset_attributes || literal_utility);
             }
         }
+    };
+    try {
+        for (const auto& word : command.words) {
+            expand_operand(word);
+        }
+    } catch (InterpreterError& error) {
+        keep_failed_status(error);
+        throw;
     }
 
     if (!declaration_trace.empty()) {

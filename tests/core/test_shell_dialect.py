@@ -10208,8 +10208,99 @@ SCRIPT_CASES = {
          'hEllO\nouter\n'),
         ('setopt extendedglob; b=abab; x=banana; print "${b//(#b)((#s)(a)|(a))/<$match[2]:$match[3]:$mbegin>}"; print "${b//(#b)((b)(#e)|(b))/<$match[2]:$match[3]:$mbegin>}"; print "${x/(#b)(a(#e)|(a))/<$match[2]:$mbegin[2]>}"; print "${b/#(#b)(a(#e)|(a))/<$match[2]:$mbegin[2]>}"; print "${b/%(#b)((#s)b|(b))/<$match[2]:$mbegin[2]>}"',
          '<a::1 1 -1>b<:a:3 -1 3>b\na<:b:2 -1 2>a<b::4 4 -1>\nb<a:2>nana\n<a:1>bab\naba<b:4>\n'),
-        ('setopt extendedglob; i=0; x=banana; print "${x/${$((++i))/?/a}/<$((++i))>}"',
-         'b<2>nana\n'),
+        # Expand the pattern before the replacement. Each increment must run once.
+        ('setopt extendedglob; i=0; x=banana; a=(a b); print "${x/${a[$((++i))]}/<$((++i))>}" "$i"',
+         'b<2>nana 2\n'),
+        (r'x=a/b; print -r -- "${x/${missing:-a\/b}/Y}" "${x/$(print a\/b)/Y}" "${x/(a\/b)/Y}"',
+         'Y Y Y\n'),
+        (r'x=2; a=ab; print -r -- "${x/$((4\/2))/yes}" "${a/${a\/a\/a}/yes}" "${a/a/${a/b/c}}"',
+         'yes yes acb\n'),
+        (r'x=abc; print -r -- "${x/[(a]/Y}" "${x/\(a/Y}" "${x/\[a/Y}"',
+         'Ybc abc abc\n'),
+        (r'''x=a/b; print -r -- "${x/${z:-"a/b"}/Y}" "${x/${z:-'a/b'}/Y}" "${x/$'a/b'/Y}"''',
+         'a/b a/b a/b\n'),
+        (r'''x=a/b; print -r -- "${x/${z:-"a\/b"}/Y}" "${x/${z:-'a\/b'}/Y}" "${x/$'a\/b'/Y}"''',
+         'Y Y Y\n'),
+        (r'x=2; y=a/b; print -r -- "${x/"$((4\/2))"/Y}" "${y/"${v:-a\/b}"/Y}"',
+         'Y Y\n'),
+        (r'''x=a/b; i=0; print -r -- "${x/${v:-"a/$((++i))"}/Y}" "$i" "${x/${v:-'a/$((++i))'}/Y}" "$i"''',
+         'a/b 1 a/b 2\n'),
+        (r'''x='['; y='('; print -r -- "${x/$(print -r -- '[')/Y}" "${y/`print -r -- '('`/Y}"''',
+         'Y Y\n'),
+        (r'''x=abc; print -r -- "${x/$(print -r -- '*')/Y}"; [[ $x = $(print -r -- '*') ]]; print $?; setopt glob_subst; print -r -- "${x/$(print -r -- '*')/Y}"; [[ $x = $(print -r -- '*') ]]; print $?''',
+         'abc\n1\nY\n0\n'),
+        (r'''x=abc; case $x in $(print -r -- '*')) print y;; *) print n;; esac; print -r -- "${x##$(print -r -- '*')}" "${x/${v:-$(print -r -- '*')}/Y}" "${x/${~$(print -r -- '*')}/Y}"; [[ b = [a$(print -r -- -)c] ]]; print $?; a=(abc d); print -r -- ${a:#`print -r -- '*'`}''',
+         'n\nabc abc Y\n1\nabc d\n'),
+        # A slash inside a quote makes the pattern plain text. The rest of the quote joins the
+        # replacement, without the closing quote.
+        (r'''i=0; x='k${v:-"a'; print -r -- "${x/${v:-"a/$((++i))"z}/Y}" ${x/${v:-"a/$((++i))"z}/Y} "$i"''',
+         'k1z}/Y k2z}/Y 2\n'),
+        (r'''x='k"${v:-"a'; print -r -- "${x/"${v:-"a/$(print M)"}"/Y}"; x='k"${v:-a'; print -r -- "${x/"${v:-a/$(print M)}"/Y}"''',
+         'kM}/Y\nkM}/Y\n'),
+        (r'''i=0; x="k'a"; print -r -- "${x/'a/b\"$((++i))'/Y}" ${x/'a/$((++i))'/Y} "$i"; x="k\$'a"; print -r -- "${x/$'a/c'/Y}" ${x/$'a/\x62'/Y}''',
+         "kb\"1'/Y k$((++i))/Y 1\nkc'/Y k\\x62/Y\n"),
+        # The rest of a divided $'...' keeps its escapes, except for a backslash and a quote.
+        (r"""x="\$'k"; print -r -- ${x/$'k/\x62\n\t\a\e\"\u41\101\\\'\q'/Y}""",
+         '\\x62\\n\\t\\a\\e\\"\\u41\\101\\\'\\q/Y\n'),
+        # A | in a divided quote separates alternatives. An escaped | and a complete quote do not.
+        (r'''x=b; print -r -- "${x/"a|b/c"/Y}" ${x/'a|b/c'/Y} ${x/$'a|b/c'/Y} "${x/#"a|b/c"/Y}" "${x/%"a|b/c"/Y}" "${x/"|b/c"/Y}" "${x/"a\|b/c"/Y}" "${x/"[a|b]/c"/Y}" "${x/"a|b"/Y}"''',
+         'c/Y c/Y c/Y c/Y c/Y c/Y b b b\n'),
+        ('''x='"a|b'; print -r -- "${x/"a|b/c"/Y}"; x=ab; print -r -- "${x//"a|b/c"/Y}"; setopt shglob; x=b; print -r -- "${x/"a|b/c"/Y}"''',
+         'c/Y|b\nac/Y\nb\n'),
+        ('''setopt extendedglob; x=b; print -r -- "${x/"(#b)(a)|b/c"/Y}" "$#match"''', 'c/Y 1\n'),
+        # The operator after a nested expansion reads its quotes as the operator after a name does.
+        (r'''x=b; print -r -- "${${x}/${v:-'a/b'}/Y}" "${${x}/$'a/b'/Y}" "${${x}/'a|b/c'/Y}" "${${x}/'b'/Y}" "${${x}#'b'}" "${$(print b)/$'b'/Y}"; x="k'a"; print -r -- "${${x}/'${v:-a/b}'/Y}"''',
+         "b b c'/Y Y  Y\nk'a\n"),
+        # A double-quoted replacement or default is double-quoted text.
+        (r'''HOME=/h; x=b; y=q; print -r -- "${x/b/$'\n'}" "${x/b/'$y'}" "${x/b/~}" "${x/b/\*\(\/\ }" "${x/b/\}\$\"}" "${${x}/b/$'\n'}"''',
+         "$'\\n' 'q' ~ \\*\\(\\/\\  }$\" $'\\n'\n"),
+        ('''x=b; print -r -- "${x/b/it's}" "${v:-it's}" "${x/b/'Y}'}" "${v:-'a}'}"; x="b}c'd"; print -r -- "${x/'}'/Y}" "${x/'/Y}"''',
+         "it's it's 'Y'} 'a'}\nb}cd'/Y} b}cYd\n"),
+        (r'''x=b; y=q; print -r -- "${x/'b|/c'$'\t'"$y"'$y'/Y}"; x='/b'; print -r -- "${x/'\/b'/Y}" "${x/\/'b'/'Y'}"''',
+         "c'$'\\t'q'q'/Yb\nY 'Y'\n"),
+        # A backslash does not quote the single quote that ends a pattern.
+        (r'''x='C:\dir'; print -r -- "${x//'\'//}" "${x/'\'}" "${x/':\'/Y}" "${x//['\']/Y}" "${x#*'\'}" "${x%'\'*}" "${${x}//'\'//}"; x='a\'; print -r -- "${x/'a\'/Y}"; x='C:\}'; print -r -- "${x/'\'}'/Y}"''',
+         "C:/dir C:dir CYdir C:Ydir dir C: C:/dir\nY\nC:}'/Y}\n"),
+        # A " in a single-quoted part of the pattern pairs with the next " in the replacement.
+        (r'''x='a"b'; p=q; print -r -- "${x//'"'/'"'}" "${x/'"b'/'"c'}" "${x//'"'/a}b $p \" "}" "${x//'"'/"z"w"}" "${x/$'"'/Y"}" "${${x}//'"'/'"'} $x" "${x//'"'/${x//'"'/'"'}"}"; x='$a'; print -r -- "${x/'"'/Y'"'}"''',
+         "a''b a'c' aa}b q \" b azwb aYb a''b a\"b aa''bb\n$a\n"),
+        # A line continuation after the anchor of a nested target is not part of the pattern.
+        ("""x=ab; y=a; print -r -- "${${x}/%\\\n'b'/Y}" "${${x}/#\\\n'a'/Y}" "${${x}/%\\\nb/Y}" """
+         """"${$(print -r -- "$x")/%\\\n'$y'?/}" ${${x}/%\\\n\\\n$(print b)/Y} "${${x}/b\\\n/Y}\"""",
+         "aY Yb aY ab aY aY\n"),
+        # The third slash of ${name///text} ends an empty pattern.
+        ('''x=ab; print -r -- "${x///$'b'}" "${x///$'/'}" "${x////_}" "${x///it's}"''',
+         "$'b'a$'b'b $'/'a$'/'b /_a/_b it'sait'sb\n"),
+        # SH_GLOB makes the parenthesis of a divided substitution an ordinary character.
+        ('''setopt shglob; x=ab; p=q; print -r -- "${x/$(print a/b)/Y}" ${x/$((4/2))/Y} "${x/${v:-$(print a/b)}/Y}"; x='$(print a'; print -r -- "${x/$(print a/$(print c) $p 'd')/Y$p}"; x='$((4'; print -r -- ${x/$((4/2+$p+$((1+1))+"$p"*\*))/Y}''',
+         "ab ab ab\n$(print c) $p 'd')/Yq\n2+q+2+\"q\"*\\*))/Y\n"),
+        ('emulate sh; x=ab; echo "${x/$(print a/b)/Y}"', 'ab\n'),
+        # The replacement reports an open backquote, so a pattern with (#m) must match first.
+        ('setopt extendedglob; x=ab; print "${x/(#m)`print a/b`print hi >&2;`print c`/Y}"', 'ab\n'),
+        (r'''x='k$p"abc'; p=1; print -r -- "${x/$p"a/Q"/Y}" ${x/?"a?/Q"/Y}; HOME=/h; x='k"a'; print -r -- ${x/"a/"~/Y}; x='a"b""c'; print -r -- "${x/"b""c/Q"/Y}"''',
+         'kQ/Ybc k$Q/Yc\nk/h/Y\naQ/Y\n'),
+        (r'''x=qa; print -r -- "${x/$(print K)${v:-"$(print L)z/M"}/Y}"''', 'qa\n'),
+        # A double quote in the rest of a single-quoted part changes the outer quotes.
+        (r'''x=ab; print -r -- "${x/'"/"'/Y}" "${x/'"a/b"'/Y}" "${x/'a/b\'/Y}"; print end''',
+         'ab ab ab\nend\n'),
+        (r'''x="k'\""; print -r -- "${x/'"/"'/Y}" "${x/'"/"b"c"'/Y}"; x="k'a"; print -r -- "${x/'a/b\'/Y}"''',
+         "k'/Y kbc'/Y\nkb\\'/Y\n"),
+        # In the plain text, a backslash stays unless it quotes a pattern character.
+        (r'''x='"\$b'; y='"$b'; print -r -- "${x/"\$b/c"/Y}" "${y/"\$b/c"/Y}"; x='"\*b'; y='"*b'; print -r -- "${x/"\*b/c"/Y}" ${y/"\*b/c"/Y}''',
+         'c/Y "$b\n"\\*b c/Y\n'),
+        # A bracket expression can be empty when no later bracket closes it.
+        ('''x='a[]'; print -r -- "${x/[]b/Y}" "${x/(a|[])/Y}" "${x/[]/Y}" "${x/[^]/Y}" "${x/[!]/Y}"''',
+         'a[] Y[] a[] Y[] Y[]\n'),
+        ('x=xab; print -r -- "${x/[^]a/Y}" "${x/[^]a]/Y}" "${x//[^]/Y}"; [[ ab = [^]b ]]; print $?; [[ a = []b ]]; print $?',
+         'Yb Yab YYY\n0\n1\n'),
+        ("x='a('; emulate ksh; echo \"${x/@(a/Y}\"", 'a(\n'),
+        (r'''x='a[]'; p=']'; print -r -- "${x/[]$p/Y}" "${x/[]\]/Y}"; x='a[1]'; print -r -- "${x/[^]"[1]"/Y}"; x='a]'; print -r -- "${x/[^]\]/Y}" "${x/[^]\]]/Y}"''',
+         'a[] a[]\nY\nY Y]\n'),
+        # An unset parameter or an empty array still expands both operands once.
+        ('i=0; print -r -- "${u/$((++i))/Y$((++i))}" $i; print -r -- "${u/#/b}" "${u/x/b}" "${u/*/b}"',
+         ' 2\nb  b\n'),
+        ('a=(); typeset -A h; i=0; print -r -- ${a[@]/$((++i))/$((++i))} ${h[@]/$((++i))/x} ${a[@]#$((++i))} $i',
+         '4\n'),
         ('setopt extendedglob; [[ abc123xy == (#b)([a-z]##)(<->)(#B)(*) ]]; print -r -- "$match[*]:$mbegin[*]:$mend[*]:$MATCH:$MBEGIN:$MEND"',
          'abc 123:1 4:3 6:::\n'),
         ('setopt extendedglob; [[ abc == (#b)(*)(*) ]]; print -r -- "$#match:$match[1]:$match[2]:$mbegin:$mend"; [[ def == (#b)(no) ]] || echo "old:$match[1]"',
@@ -11718,6 +11809,162 @@ g'''
     if reference := os.environ.get("CJSH_ZSH_REFERENCE"):
         zsh_shells.append((reference, ["-f"]))
     for program, flags in zsh_shells:
+        # The first unescaped slash ends the pattern even inside a nested expansion.
+        for script, message in [
+            ('setopt extendedglob; i=0; x=banana; print "${x/${$((++i))/?/a}/<$((++i))>}"',
+             'bad substitution'),
+            ('x=ab; print "${x/${${:-$((++i))}/?/a}/Y}"',
+             'bad substitution'),
+            ('x=ab; print "${x//${a:-a/b}/Y}"',
+             'closing brace expected'),
+            ('x=a; print -r -- "${x/${v:-${b/a/b}}/Y}"',
+             'closing brace expected'),
+            ('x=a; print -r -- "${x/${v:-[a/b]}/Y}"',
+             'closing brace expected'),
+            ('x=a; print -r -- "${x/$(print before >&2)$(print a/b)/Y}"',
+             'bad pattern: $(print before >&2)$(print a'),
+            ('x=a; print -r -- "${x/$(print before >&2)`print a/b`/Y}"',
+             'failed to find end of command substitution'),
+            ('x=ab; print "${x/($(print before >&2)$(print a/b))/Y}"',
+             'bad pattern: ($(print before >&2)$(print a'),
+            ('x=ab; print "${x/$(print k)(a/b)/Y}"',
+             'bad pattern: k(a'),
+            ('x=ab; print "${x/"`print a/b`"/Y}"',
+             'failed to find end of command substitution'),
+            ('x=ab; print "${x/${v[1]:-a/b}/Y}"',
+             'closing brace expected'),
+            ('x=ab; print "${x/${v[1][2/b]}/Y}"',
+             'invalid subscript'),
+            ('x=ab; print "${x/${v[${w/a/b}]}/Y}"',
+             'invalid subscript'),
+            ('x=ab; print "${x/${v.a/b}/Y}"',
+             'bad substitution'),
+            ('x=ab; print "${x/${v:1/2}/Y}"',
+             'closing brace expected'),
+            ('x=ab; print "${x/$(print wrong >&2; print a/b)/Y}"',
+             'bad pattern: $(print wrong >&2; print a'),
+            ('x=ab; print "${x/$((4/2))/Y}"',
+             'bad pattern: $((4'),
+            ('x=ab; print "${x/#$(print a/b)/Y}"',
+             'bad pattern: $(print a'),
+            ('x=ab; print "${x/%$((4/2))/Y}"',
+             'bad pattern: $((4'),
+            ('x=ab; print "${x/`print a/b`/Y}"',
+             'failed to find end of command substitution'),
+            ('x=ab; print "${x/(a/b)/$(print wrong >&2)}"',
+             'bad pattern: (a'),
+            ('x=ab; print "${x/[a/b]/Y}"',
+             'bad pattern: [a'),
+            ('x=ab; print "${x/${a[4/2]}/Y}"',
+             'invalid subscript'),
+            ('x=ab; print "${x/${a[$((4/2))]}/Y}"',
+             'bad pattern: ${a[$((4'),
+            ('x=ab; print "${x/${a:#a/b}/Y}"',
+             'closing brace expected'),
+            ('x=ab; print "${x/${(s:/:)a}/Y}"',
+             "error in flags near position 5 in '${(s:'"),
+            ('x=ab; print "${x/${(s/:/)a}/Y}"',
+             "error in flags near position 5 in '${(s'"),
+            ('x=ab; print "${x/(`print a/b`)/Y}"', 'bad pattern: (`print a'),
+            ('x=ab; print "${x/[${v:-`print a/b`}]/Y}"', 'bad pattern: [${v:-`print a'),
+            ('x=ab; print "${x/(a)`print a/b`/Y}"', 'failed to find end of command substitution'),
+            (r'x=ab; print "${x/"\*(a/b)"/Y}"', r'bad pattern: "\*(a'),
+            (r"x=ab; print ${x/#'\*\/(a/b)'/Y}", r"bad pattern: '\*/(a"),
+            ('print "${u/$(print a/b)/Y}"', 'bad pattern: $(print a'),
+            ('print "${u/${z/a/b}/Y}"', 'bad substitution'),
+            ('a=(); print ${a[@]/$(print a/b)/Y}', 'bad pattern: $(print a'),
+            ('a=(); print ${a/(a/Y}', 'bad pattern: (a'),
+            (r'x=ab; print "${x/\*(a/b)/Y}"', 'bad pattern: *(a'),
+            ('x=ab; print "${x/"*"(a/b)/Y}"', 'bad pattern: *(a'),
+            ("x=ab; p='*'; print \"${x/$p(a/b)/Y}\"", 'bad pattern: *(a'),
+            ("x=ab; print \"${x/[$(print 'a-b')/b]/Y}\"", 'bad pattern: [a-b'),
+            (r'x=ab; print "${x/a\/b$((4/2))/Y}"', 'bad pattern: a/b$((4'),
+            ('x=ab; print "${x/${$x:-a/b}/Y}"', 'bad substitution'),
+            ('x=ab; print "${x/${"$x":-a/b}/Y}"', 'bad substitution'),
+            ('''x="k'a"; print "${x/'a/"b'/Y}"''', 'unmatched "'),
+            ('''x=ab; print "${x/'`print a/b`'/Y}"''', 'failed to find end of command substitution'),
+            ('''x=ab; y="${x/'`a/b`'/Y}"''', 'failed to find end of command substitution'),
+            ('''x=ab; print "${x/'a/b`c'/Y}"''', 'unmatched "'),
+            ('''x=ab; print "${x/'`print a/b'/Y}"''', 'unmatched "'),
+            ('''x=ab; print "${x/'a/${'/Y}"''', 'unmatched "'),
+        ]:
+            status, out, err = run(program, flags, script + "; print unreachable")
+            check(f"Zsh replacement delimiter {program} {script}",
+                  (status, out, err.count("\n"), err.endswith(message + "\n")),
+                  (1, "", 1, True))
+
+        # A divided backquote leaves its end in the replacement. That end starts the next command.
+        for script, expected, errors in [
+            ('x=ab; print "${x/`print a/b`print hi >&2;`print c`}"', 1, ["hi"]),
+            ('x=ab; print ${x/`print a/b`print hi >&2;`print c`print ho >&2 `print d`}', 1,
+             ["hi", "ho"]),
+            ('print "${u/"`print a/b`print \\"hi  ho\\" >&2;`print c`"/Y}"', 1, ["hi  ho"]),
+            ('''x=ab; print "${x/'`print a/b`print hi >&2;`print c`'/Y}"''', 1, ["hi"]),
+            ('x=ab; print "${x/`print a/b`print hi >&2; exit 7;`print c`}"', 7, ["hi"]),
+            ('x=ab; (exit 5); print "${x/`print a/b`/$(print wrong >&2)}"', 5, []),
+        ]:
+            status, out, err = run(program, flags, script + "; print unreachable")
+            check(f"Zsh runs the text between divided backquotes {program} {script}",
+                  (status, out, err.splitlines()[:-1],
+                   err.endswith("failed to find end of command substitution\n")),
+                  (expected, "", errors, True))
+        script = 'x=ab; print "${x/"`print a/b`"/`print c`}"; print unreachable'
+        status, out, err = run(program, flags, script)
+        check(f"Zsh rejects an invalid command between divided backquotes {program}",
+              (status, out, err.count("\n"),
+               err.endswith("parse error in command substitution\n")), (1, "", 2, True))
+
+        # An error in a command word keeps the status of the last failed command.
+        for script, expected in [
+            ('(exit 9); print "${x/[a/Y}"', 9), ('(exit 9); print "${x/$((4/2))/Y}"', 9),
+            ('print "${x/$(exit 5)${v:-a/b}/Y}"', 5), ('(exit 9); print ${u/${z/a/b}/Y}', 9),
+            ('print "$(exit 5)${x/(a/Y}"', 5), ('(exit 9); typeset y=${x/[a/Y}', 9),
+            ('(exit 9); { print ${x/[a/Y} } always { : }', 9),
+            ('(exit 9); echo "${x/(/Y}"', 9), ('(exit 9); printf "%s" "${x/${u/a/b}/Y}"', 9),
+            ('(exit 9); : "${x/(/Y}"', 9), ('(exit 9); true ${x/[a/Y}', 9),
+            ('(exit 9); test "${x/(/Y}"', 9), ('(exit 9); [ "${x/(/Y}" ]', 9),
+            ('(exit 9); return "${x/(/Y}"', 9), ('echo "$(exit 5)${x/(/Y}"', 5),
+            ('(exit 9); print $(:) ${x/[a/Y}', 1), ('(exit 9); y=${x/[a/Y}', 1),
+            ('(exit 9); a=(${x/[a/Y})', 1), ('(exit 9); y=${x/[a/Y} print a', 1),
+            ('(exit 9); print a > ${x/[a/Y}', 1),
+        ]:
+            status, out, err = run(program, flags, f"x=abc; {script}; print unreachable")
+            check(f"Zsh status after a replacement error {program} {script}",
+                  (status, out, err.count("\n")), (expected, "", 1))
+        status, out, err = run(program, flags, "x=b; (exit 9); eval 'print ${x/[a/Y}'; print $?")
+        check(f"Zsh eval keeps the status after a replacement error {program}",
+              (status, out, err.count("\n")), (0, "9\n", 1))
+        with tempfile.TemporaryDirectory() as directory:
+            script = (f"cd {directory}; mkdir sub; : > sub/fq; "
+                      "print -r -- sub/f[q/] s[u/]b/f* [!/]*/* sub/f[[:alpha:]/]")
+            check(f"Zsh keeps a slash in a bracket in one component {program}",
+                  run(program, flags, script), (0, " ".join(["sub/fq"] * 4) + "\n", ""))
+        for script in ("""x='a"b'; print "${x//'"'/Y}\"""", """x='a"b'; print "${x#*'"'}\""""):
+            status, out, err = run(program, flags, script)
+            check(f"Zsh rejects an open inner quote {program} {script}", (status, out, bool(err)),
+                  (1, "", True))
+        # A bracket with a slash is a pattern, also after the operand loses an escape.
+        for script, expected in [("print -r -- [/]q", ""),
+                                 ("x='[/]q'; print -r -- ${x/$(printf %s [\\/]q)/Y}", "Y[/]q\n")]:
+            status, out, err = run(program, flags, script)
+            check(f"Zsh reports a bracket with a slash {program} {script}",
+                  (out, err.count("\n"), err.endswith(": [/]q\n")), (expected, 1, True))
+
+        for pattern in ('$(print before >&2)${z/a/b}', '${$(print before >&2)/a/b}',
+                        '${${:-$(print before >&2)}/a/b}', '${=$(print before >&2)/a/b}',
+                        '${(U)$(print before >&2)/a/b}', '($(print before >&2)${z/a/b})',
+                        '${${$(print before >&2)/a/b}/c/d}', '${"$(print before >&2)"/a/b}'):
+            script = 'x=ab; print "${x/' + pattern + '/$(print after >&2)}"'
+            status, out, err = run(program, flags, script)
+            check(f"Zsh expands the complete part of {pattern} once {program}",
+                  (status, out, err.splitlines()[:-1], err.endswith("bad substitution\n")),
+                  (1, "", ["before"], True))
+
+        script = 'x=a/b; print -r -- "${x/${v:-"a/${b:?oops}"}/Y}"; print unreachable'
+        status, out, err = run(program, flags, script)
+        check(f"Zsh propagates errors in a split quote {program}",
+              (status, out, err.count("\n"), "b: oops" in err), (1, "", 1, True))
+
         for script, expected in [
             ("exec 3>&-; echo bad 3>&3; print result:$?",
              (0, "result:1\n", "zsh:1: 3: bad file descriptor\n")),

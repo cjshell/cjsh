@@ -630,7 +630,7 @@ int ShellScriptInterpreter::execute_compound(const syntax::Command& command,
                 }
                 return *interrupt;
             }
-            return unhandled ? stop_failed_expansion() : status;
+            return unhandled ? stop_failed_expansion(status) : status;
         }
         case syntax::CommandKind::If: {
             // lists: condition, body, [condition, body]..., [else body]
