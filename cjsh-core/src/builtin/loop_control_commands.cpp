@@ -83,7 +83,7 @@ int set_loop_control_level(const std::vector<std::string>& args, const std::stri
         const std::string& operand = args[first];
         long value = 0;
 
-        if (!numeric_utils::parse_long_strict(operand, value)) {
+        if (!numeric_utils::parse_long_strict(numeric_operand(operand), value)) {
             const bool status_one = config::is_posix_mode();
             return reject(operand + ": numeric argument required", status_one ? 1 : 2);
         }

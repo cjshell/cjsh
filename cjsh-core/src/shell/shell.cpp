@@ -291,6 +291,7 @@ void Shell::run_exit_handlers(int status) {
     // A subshell that an exit hook started runs only its own EXIT trap.
     const bool inside_exit_hook = std::exchange(exit_handlers_pid, pid) != 0;
     exit_handlers_status = status;
+    main_exit_handlers_started |= getpid() == shell_pid;
     if (!inside_exit_hook && config::uses_job_slots() && !SignalHandler::is_forked_child() &&
         SignalHandler::termination_signal() != SIGTERM) {
         JobManager::instance().hangup_running_jobs();
@@ -355,7 +356,7 @@ bool Shell::running_exit_handlers() const {
 
 std::optional<int> Shell::exit_trap_child_status() const {
     if (exit_handlers_pid == 0 || running_exit_handlers() ||
-        (config::execute_command && exit_handlers_pid != shell_pid)) {
+        (config::execute_command && !main_exit_handlers_started)) {
         return std::nullopt;
     }
     return exit_handlers_status;
@@ -371,6 +372,7 @@ int Shell::run_exit_trap(int status) {
     trap_manager_set_shell(this);
     const bool allow_hooks = std::exchange(exit_handlers_pid, getpid()) == 0;
     exit_handlers_status = status;
+    main_exit_handlers_started |= getpid() == shell_pid;
     execute_exit_trap_and_hooks(status, allow_hooks);
     return read_exit_code_or(status);
 }

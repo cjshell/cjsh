@@ -421,7 +421,8 @@ int ShellScriptInterpreter::abandon_input() const {
     // the shell keeps its exit status. As in Bash, a subshell of -c takes the status of the error.
     const bool command_string = config::execute_command && !cjsh_env::startup_active();
     const bool child = SignalHandler::is_forked_child();
-    const bool ends_exit_trap = child && command_string && trap_manager_in_exit_trap();
+    const bool ends_exit_trap = child && command_string && trap_manager_in_exit_trap() &&
+                                !shell->main_exit_handlers_active();
     if ((child || command_string) && (!shell->running_exit_handlers() || ends_exit_trap)) {
         const bool ends_with_one =
             command_string || SignalHandler::in_substitution() || runs_one_builtin_;

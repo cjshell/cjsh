@@ -95,6 +95,9 @@ class Shell {
     bool running_exit_handlers() const;
     // The exit status of a usage error in this child process if an EXIT trap started the child.
     std::optional<int> exit_trap_child_status() const;
+    bool main_exit_handlers_active() const {
+        return main_exit_handlers_started;
+    }
     bool has_active_exit_handlers() const;
     // Run shell text. With INPUT_TEXT, the text is shell input, and set -v writes its lines.
     int execute(const std::string& script, bool skip_validation = false, size_t first_line = 0,
@@ -314,6 +317,8 @@ class Shell {
     // The process that ran the exit handlers. A subshell of an exit hook has another pid.
     pid_t exit_handlers_pid = 0;
     int exit_handlers_status = 0;
+    // The exit handlers of the main shell started. Its children keep this value.
+    bool main_exit_handlers_started = false;
     int shell_terminal = -1;
     bool owns_shell_terminal = false;
     pid_t shell_pgid = 0;

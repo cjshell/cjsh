@@ -560,6 +560,15 @@ v=$( (shift 1 2) ); echo "sub $?"~sub 1,next 0,0 0 main none~sub 1,next 0,0 0 ma
 (trap "exit 1 2; echo no" EXIT; exit 7); echo "sub $?"~sub 1,next 0,0 0 main none~sub 7,next 0,0 0 main none
 trap '(shift 1 2); echo "in $?"' EXIT; (exit 7)~next 7,in 0~next 7,in 0
 trap '(shift 1 2); echo "in $?"; : | shift 1 2; echo "in $?"' EXIT; exit 7~in 7,in 7~in 7,in 7
+trap '(trap "shift 1 2" EXIT; exit 3); echo "in $?"' EXIT; exit 7~in 3~in 3
+trap '(trap "exit 1 2" EXIT; exit 3); echo "in $?"' EXIT; exit 7~in 3~in 3
+trap '(trap "(shift 1 2); echo in \$?" EXIT; exit 3); echo "in $?"' EXIT; exit 7~in 3,in 3~in 3,in 3
+(trap '(trap "shift 1 2" EXIT; exit 3); echo "in $?"' EXIT; exit 7); echo "sub $?"~in 1,sub 7,next 0,0 0 main none~in 3,sub 7,next 0,0 0 main none
+shift " 1 " 2; echo no~1 0 main none
+f() { return "1 " 2; echo no; }; f; echo no~1 0 main none
+for i in 1; do break "1 " 2; echo no; done; echo no~1 0 main none
+for i in 1; do continue " 1 "; echo no; done; echo "sub $?"~sub 0,next 0,0 0 main none~sub 0,next 0,0 0 main none
+f() { return "3 "; }; f; echo "sub $?"~sub 3,next 0,0 0 main none~sub 3,next 0,0 0 main none
 shift "" 2; echo "$?"~2,next 0,0 0 main none~2,next 0,0 0 main none
 return abc 2; echo "$?"~2,next 0,0 0 main none~2,next 0,0 0 main none
 command shift 1 2; echo no~1 0 main none

@@ -45,6 +45,7 @@
 #include "declare_command.h"
 #include "dialect_options.h"
 #include "error_out.h"
+#include "exit_command.h"
 #include "flags.h"
 #include "interpreter.h"
 #include "interpreter_error.h"
@@ -573,8 +574,8 @@ int shift_command(const std::vector<std::string>& args, Shell* shell) {
         return reject("invalid option: " + args[first], 1);
     }
     long number = 0;
-    bool is_number =
-        !zsh && first < args.size() && numeric_utils::parse_long_strict(args[first], number);
+    bool is_number = !zsh && first < args.size() &&
+                     numeric_utils::parse_long_strict(numeric_operand(args[first]), number);
     if (is_number && config::is_posix_mode()) {
         // POSIX mode also rejects a number outside the range of int.
         int small = 0;

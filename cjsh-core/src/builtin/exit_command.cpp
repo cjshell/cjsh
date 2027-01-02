@@ -71,7 +71,16 @@ int get_last_command_status() {
 }
 }  // namespace
 
-std::optional<int> parse_status_operand(const std::string& value, bool end_of_options) {
+std::string numeric_operand(const std::string& value) {
+    const size_t first = value.find_first_not_of(" \t\n\v\f\r");
+    if (!config::dialect_policy().builtin.strict_return || first == std::string::npos) {
+        return value;
+    }
+    return value.substr(first, value.find_last_not_of(" \t") + 1 - first);
+}
+
+std::optional<int> parse_status_operand(const std::string& operand, bool end_of_options) {
+    const std::string value = numeric_operand(operand);
     if (config::dialect_policy().builtin.arithmetic_exit) {
         if (value.empty()) {
             return 0;

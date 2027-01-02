@@ -33,6 +33,8 @@
 #include <string>
 #include <vector>
 
+// The text of a numeric operand. Native and Bash modes accept blanks around the number.
+std::string numeric_operand(const std::string& value);
 std::optional<int> parse_status_operand(const std::string& value, bool end_of_options);
 int exit_with_status(std::optional<int> status, bool force_exit = false);
 int exit_command(const std::vector<std::string>& args);
