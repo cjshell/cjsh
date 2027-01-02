@@ -658,9 +658,10 @@ Pipeline Parser::parse_pipeline() {
         skip_newlines();
     }
     // Like Bash, accept time and ! in any order. The pipeline has one timer.
+    // After a resume, the next command is not the first one, so it accepts neither.
     size_t bangs = 0;
-    while (true) {
-        if (rules_.time_keyword && !resumed && peek_keyword("time")) {
+    while (!resumed) {
+        if (rules_.time_keyword && peek_keyword("time")) {
             pipeline.timed = true;
             pipeline.span.end = next().span.end;
             if (peek_keyword("-p")) {
@@ -685,7 +686,7 @@ Pipeline Parser::parse_pipeline() {
     pipeline.negated = bangs % 2 == 1;
     // Bash accepts time or ! without a command only at the end of a list item, as in
     // "time; echo". The cjsh terminators &^ and &^! end an item, too.
-    if (pipeline.timed || (bangs > 0 && !resumed && rules_.repeated_bang)) {
+    if (pipeline.timed || (bangs > 0 && rules_.repeated_bang)) {
         const TokenKind kind = peek().kind;
         if (kind == TokenKind::End || kind == TokenKind::Newline || peek_operator(";") ||
             (pipeline.timed && (peek_operator("&") || peek_operator("&|") || peek_operator("&^") ||

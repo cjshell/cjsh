@@ -1268,6 +1268,53 @@ declare -x A="5"'
     fi
 done
 
+# Expanding a later assignment must leave the local array visible after the command.
+for mode in cjsh bash; do
+    OUT=$("$CJSH_PATH" --no-config --dialect "$mode" -c '
+show() { echo "$A:$B:$C"; }
+nested() { A=5 B=6 C=7 show; }
+f() {
+    local A=1
+    A=(2 3)
+    A=5 true
+    echo "[$A]"
+    A=5 B=6 true
+    echo "[$A]"
+}
+caller() {
+    local -a A=(2 3)
+    nested
+    echo "[$A] [${A[1]}]"
+}
+g() {
+    local -a A=(2 3)
+    A=5 B=$A /bin/sh -c "echo \$B"
+    echo "[$A] [${A[1]}]"
+}
+h() {
+    local -A A=([0]=zero [key]=value)
+    A=5 B=6 true
+    echo "[$A] [${A[key]}]"
+}
+f
+caller
+g
+h
+' 2>&1)
+    EXPECTED='[2]
+[2]
+5:6:7
+[2] [3]
+5
+[2] [3]
+[zero] [value]'
+    if [ "$OUT" = "$EXPECTED" ]; then
+        pass_test "a local array after multiple prefix assignments ($mode)"
+    else
+        fail_test "a local array after multiple prefix assignments ($mode, got '$OUT')"
+    fi
+done
+
 # export and readonly change a local that eval declares, not the prefix of eval.
 for mode in cjsh bash; do
     OUT=$("$CJSH_PATH" --no-config --dialect "$mode" -c '

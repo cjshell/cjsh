@@ -102,6 +102,7 @@ date where available and the tag date otherwise, in the tag's local time zone.
 - Split the words in `declare map=(key $words)` when `map` is an associative array and the command has no `-A`, as Bash does.
 - In `map=([key]+=value)` for an associative array, add the text to the value that the key had before, as Bash does. Before, the old value was lost.
 - Evaluate `readonly NAME+=VALUE` for an integer variable. Make `OPTIND` an integer variable in native and Bash modes, so `OPTIND+=1` adds 1.
+- Keep element zero visible after a command with several prefix assignments. In native and Bash modes, `A=5 B=6 true` no longer hides `$A` when `A` is a local array.
 - Expand a slice with a negative length to an empty value when the parameter is unset or the offset is outside the list.
   `"${1:0:-1}"` without an argument no longer stops the line. Zsh mode still reports an error.
 - Keep the exit status of a process after `wait` reports it. In native and Bash modes, a second `wait "$pid"` returns the same status, not 127.
@@ -165,6 +166,7 @@ date where available and the tag date otherwise, in the tag's local time zone.
 - Read the outer variable in the initializer of a local array with the same name. For example, `local -a args=("${args[@]}" extra)` now keeps the arguments of the caller.
 - In Zsh mode, an error that `eval` or `source` handles in a try list no longer sets `TRY_BLOCK_ERROR` or stops the commands after the `always` block.
 - Match nested extended glob groups such as `*+(*+(*(*)))` without a large increase of the time for each level of groups.
+- Reject `!` after `|` and a newline at the prompt, as in `a |` and then `! {`. The shell asked for more input, although more input cannot correct the error.
 
 ### Security
 
