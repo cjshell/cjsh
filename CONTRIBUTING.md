@@ -265,7 +265,8 @@ bash .github/scripts/playground/build.sh
 ```
 
 The Dockerfile in `.github/scripts/playground/` builds a kernel and BusyBox. Docker caches these layers.
-The script builds cjsh from the current checkout and creates the temporary file system.
+`download.sh` gets an archive from several servers in turn and checks its SHA-256 digest.
+`build.sh` builds cjsh from the current checkout and creates the temporary file system.
 The output in `docs/src/assets/playground/runtime/` includes source archives for the guest software.
 Run the browser tests after you change an image, the startup files, or the terminal.
 
