@@ -363,6 +363,7 @@ Do not use public issues for sensitive vulnerability details.
   Each fuzzer runs for two minutes.
 - The merge queue runs the same checks as a pull request before each merge.
 - After a merge, a Linux smoke test checks pipelines, POSIX arithmetic, and command substitution on `master`.
+  A second workflow saves the compiler caches of the merge queue run on `master`, so later runs can restore them.
 - Daily at 06:37 UTC and on manual runs, CI also tests Intel macOS, ARM64 Linux with both libraries, and Ubuntu 24.04 under WSL 2.
   It verifies both slices of the Universal2 binary. Each fuzzer runs for ten minutes.
 - Before release, the release workflow tests the seven archive targets. It calls CI for the remaining checks on the same commit.

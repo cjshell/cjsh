@@ -139,8 +139,10 @@ jobs:
       - name: Build coverage binaries
         run: cmake --build --preset coverage --parallel 4
 
-      - name: Report compiler cache statistics
-        run: ccache -s
+      - name: Store the compiler cache
+        uses: ./.github/actions/store-ccache
+        with:
+          key: coverage
 
       - name: Run tests and check coverage and function timings
         env:
@@ -229,8 +231,10 @@ jobs:
       - name: Build
         run: cmake --build --preset ci-linux-clang-debug --parallel 4
 
-      - name: Report compiler cache statistics
-        run: ccache -s
+      - name: Store the compiler cache
+        uses: ./.github/actions/store-ccache
+        with:
+          key: linux-clang-sanitizers
 
       - name: Run tests with sanitizers
         # linux-gnu-x86_64 runs the slow build-system suite for this platform.
@@ -271,8 +275,10 @@ jobs:
           cmake --build --preset ci-linux-clang-debug \
             --target parser_fuzzer validation_fuzzer exec_fuzzer pattern_fuzzer --parallel 4
 
-      - name: Report compiler cache statistics
-        run: ccache -s
+      - name: Store the compiler cache
+        uses: ./.github/actions/store-ccache
+        with:
+          key: linux-clang-fuzzers
 
       # libFuzzer uses one core, so the four fuzzers run at the same time on four vCPUs.
       - name: Fuzz the parser, syntax validation, execution, and pattern matching
@@ -375,8 +381,10 @@ jobs:
       - name: Build
         run: cmake --build --preset release --parallel
 
-      - name: Report compiler cache statistics
-        run: ccache -s
+      - name: Store the compiler cache
+        uses: ./.github/actions/store-ccache
+        with:
+          key: linux-conformance-${{ matrix.dialect }}
 
       - name: Run the conformance, corpus, and crash-matrix tests
         env:
@@ -445,8 +453,10 @@ jobs:
       - name: Build
         run: cmake --build --preset release-artifact --parallel
 
-      - name: Report compiler cache statistics
-        run: ccache -s
+      - name: Store the compiler cache
+        uses: ./.github/actions/store-ccache
+        with:
+          key: ${{ env.TARGET }}
 
       - name: Run all tests in parallel
         if: env.TARGET != 'macos-universal2'
@@ -524,8 +534,10 @@ jobs:
       - name: Build
         run: cmake --build --preset release-artifact --parallel
 
-      - name: Report compiler cache statistics
-        run: ccache -s
+      - name: Store the compiler cache
+        uses: ./.github/actions/store-ccache
+        with:
+          key: linux-gnu-${{ env.EXPECTED_MACHINE }}
 
       - name: Run all tests in parallel
         # Only one Linux and one macOS target run the slow build-system suite.
@@ -725,8 +737,10 @@ jobs:
       - name: Build
         run: cmake --build --preset minimal --parallel
 
-      - name: Report compiler cache statistics
-        run: ccache -s
+      - name: Store the compiler cache
+        uses: ./.github/actions/store-ccache
+        with:
+          key: linux-minimal
 
       - name: Run all tests in parallel
         # linux-gnu-x86_64 runs the slow build-system suite for this platform.
