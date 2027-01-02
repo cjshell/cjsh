@@ -349,6 +349,16 @@ bool VariableManager::accepts_first_target(const std::string& name, const std::s
     return false;
 }
 
+std::string VariableManager::nameref_source(const std::string& name, bool global) const {
+    if (!global) {
+        return is_nameref(name)        ? get_nameref_target(name)
+               : variable_is_set(name) ? get_variable_value(name)
+                                       : std::string{};
+    }
+    const auto it = global_nameref_variables.find(name);
+    return it != global_nameref_variables.end() ? it->second : get_global_scalar_value(name);
+}
+
 bool VariableManager::set_nameref(const std::string& name, const std::string& target,
                                   bool force_global) {
     return set_nameref_in_frame(name, target,
@@ -444,6 +454,53 @@ bool VariableManager::is_nameref(const std::string& name) const {
     const auto& refs =
         frame < local_variable_stack.size() ? local_nameref_stack[frame] : global_nameref_variables;
     return !refs.empty() && refs.count(name) != 0;
+}
+
+bool VariableManager::is_circular_nameref(const std::string& name) const {
+    bool circular = false;
+    if (is_nameref(name)) {
+        (void)resolve_nameref_reference(name, &circular);
+    }
+    return circular;
+}
+
+size_t VariableManager::find_value_frame(const std::string& name) const {
+    const size_t frame = find_local_frame(name);
+    if (frame < local_nameref_stack.size() && !local_nameref_stack[frame].empty() &&
+        config::dialect_policy().variables.namerefs) {
+        const auto& references = local_nameref_stack[frame];
+        if (const auto it = references.find(name); it != references.end() && !it->second.empty()) {
+            return local_variable_stack.size();
+        }
+    }
+    return frame;
+}
+
+bool VariableManager::prepare_circular_write(const std::string& name, bool array) {
+    if (!is_valid_identifier(name)) {
+        return false;
+    }
+    const auto reference = global_nameref_variables.find(name);
+    if (reference == global_nameref_variables.end() || reference->second.empty()) {
+        return writable(name);
+    }
+    if (!array || !writable(name)) {
+        return false;
+    }
+    replace_nameref_with_array(name, true, true);
+    return true;
+}
+
+void VariableManager::export_circular_target(const std::string& name, bool enable) {
+    if (!selects_hidden_global(name)) {
+        return;
+    }
+    if (!enable) {
+        clear_export(name, true);
+        return;
+    }
+    declare_global_unset(name);
+    export_shadowed_global(name);
 }
 
 bool VariableManager::retarget_nameref(const std::string& name, const std::string& target) {
@@ -582,7 +639,10 @@ std::string VariableManager::resolve_nameref_reference(const std::string& refere
     if (circular != nullptr) {
         *circular = true;
     }
-    return original;
+    // As in Bash, a cycle through an array element has no variable. This name is not valid.
+    return original.find('[') == std::string::npos && current.find('[') != std::string::npos
+               ? '[' + current
+               : original;
 }
 
 std::string VariableManager::resolve_global_reference(const std::string& reference,

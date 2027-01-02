@@ -243,6 +243,28 @@ void VariableManager::mark_readonly(const std::string& name) {
     readonly_manager_set(name);
 }
 
+void VariableManager::mark_target_readonly(const std::string& name) {
+    if (const std::string element = resolve_nameref_reference(name);
+        element != name && element.find('[') != std::string::npos) {
+        // As in Bash, this error does not change the status.
+        print_error({ErrorType::INVALID_ARGUMENT,
+                     "readonly",
+                     (element.front() == '[' ? name : element) + ": invalid identifier",
+                     {}});
+        return;
+    }
+    const std::string target = write_target_name(name);
+    if (selects_hidden_global(target)) {
+        declare_global_unset(target);
+        set_global_readonly(target);
+    } else {
+        if (target != name && !is_local_variable(target)) {
+            declare_global_unset(target);
+        }
+        mark_readonly(target);
+    }
+}
+
 std::string VariableManager::write_target_name(const std::string& target, bool global) const {
     ParsedArrayReference parsed;
     const std::string resolved = resolve_nameref_reference(target, nullptr, global);
@@ -685,17 +707,20 @@ bool VariableManager::assign_variable(const std::string& target, const std::stri
             }
             const size_t frame = local_variable_stack.empty() ? local_variable_stack.size()
                                                               : find_local_frame(target);
-            return set_nameref_in_frame(target, value, frame);
+            return set_nameref_in_frame(
+                target, apply_case(value, attributes_for_frame(target, frame)), frame);
         }
     }
     bool circular = false;
     std::string resolved_target = resolve_nameref_reference(target, &circular);
-    if (circular) {
-        return false;
-    }
     ParsedArrayReference parsed;
     if (!parse_array_reference(resolved_target, parsed)) {
         return false;
+    }
+    if (circular) {
+        const GlobalReadonly global_readonly(*this, parsed.name);
+        return prepare_circular_write(parsed.name, parsed.has_index) &&
+               assign_global_variable(resolved_target, value, append, expand_subscript);
     }
 
     const size_t frame = local_variable_stack.empty() ? 0 : find_local_frame(parsed.name);
@@ -713,14 +738,16 @@ bool VariableManager::assign_variable(const std::string& target, const std::stri
 }
 
 bool VariableManager::assign_global_variable(const std::string& target, const std::string& value,
-                                             bool append) {
+                                             bool append, bool expand_subscript) {
     const auto reference = global_nameref_variables.find(target);
     if (reference != global_nameref_variables.end() && reference->second.empty() &&
         config::dialect_policy().variables.namerefs) {
         if (append && config::dialect_policy().variables.typeset_attributes) {
             return false;
         }
-        return set_nameref(target, value, true);
+        return set_nameref(
+            target, apply_case(value, attributes_for_frame(target, local_variable_stack.size())),
+            true);
     }
     bool circular = false;
     std::string resolved_target = resolve_global_reference(target, &circular);
@@ -733,7 +760,8 @@ bool VariableManager::assign_global_variable(const std::string& target, const st
     }
 
     if (parsed.has_index) {
-        return assign_array_element_value(parsed.name, parsed.index, value, append, false);
+        return assign_array_element_value(parsed.name, parsed.index, value, append, false,
+                                          expand_subscript);
     }
 
     return assign_scalar_value(parsed.name, value, append, false);
@@ -868,14 +896,23 @@ bool VariableManager::unset_variable(const std::string& target, bool* invalid_su
                                      bool expand_subscript) {
     bool circular = false;
     std::string resolved_target = resolve_nameref_reference(target, &circular);
-    if (circular) {
-        return false;
-    }
-    if (resolved_target != target) {
+    if (!circular && resolved_target != target) {
         return unset_variable(resolved_target, invalid_subscript, expand_subscript);
     }
     ParsedArrayReference parsed;
-    if (!parse_array_reference(target, parsed) || !writable(parsed.name, "unset")) {
+    if (!parse_array_reference(resolved_target, parsed)) {
+        return false;
+    }
+    // As in Bash, unset NAME removes a circular reference, and unset NAME[...] removes an element
+    // of the global variable.
+    std::optional<GlobalReadonly> global_readonly;
+    if (circular && parsed.has_index) {
+        global_readonly.emplace(*this, parsed.name);
+    }
+    if (!writable(parsed.name, "unset")) {
+        if (global_readonly && invalid_subscript != nullptr) {
+            *invalid_subscript = true;
+        }
         return false;
     }
 
@@ -883,7 +920,9 @@ bool VariableManager::unset_variable(const std::string& target, bool* invalid_su
         !prompt_peer(parsed.name).empty() && variable_is_set(parsed.name)) {
         sync_prompt_peer(parsed.name, {});
     }
-    const bool local_scope = is_local_variable(parsed.name);
+    const size_t frame =
+        parsed.has_index ? find_value_frame(parsed.name) : find_local_frame(parsed.name);
+    const bool local_scope = frame < local_variable_stack.size();
 
     if (!local_scope && !parsed.has_index && parsed.name == "NUMERIC" &&
         config::active_profile().editor && shell &&
@@ -907,9 +946,7 @@ bool VariableManager::unset_variable(const std::string& target, bool* invalid_su
     }
     if (parsed.has_index) {
         const bool declared_unset = is_declared_unset(parsed.name, false);
-        set_unassigned_attribute(
-            parsed.name, local_scope ? find_local_frame(parsed.name) : local_variable_stack.size(),
-            false);
+        set_unassigned_attribute(parsed.name, frame, false);
         // An associative array can have the keys @ and *.
         AssociativeArray* associative = local_scope ? get_local_associative_array(parsed.name)
                                                     : get_global_associative_array(parsed.name);
@@ -967,10 +1004,13 @@ bool VariableManager::unset_variable(const std::string& target, bool* invalid_su
         const bool join = is_array_join_index(parsed.index);
         if (array != nullptr && join) {
             array->clear();
-            finish_indexed_assignment(parsed.name, find_local_frame(parsed.name), *array);
+            finish_indexed_assignment(parsed.name, frame, *array);
             return true;
         }
         const auto unset_scalar = [&] {
+            if (circular) {
+                return true;  // As in Bash, a cycle hides the scalar from unset NAME[0].
+            }
             // As for unset NAME, show the variable behind a prefix assignment again.
             return (!local_scope && !config::is_posix_mode() &&
                     cjsh_env::TemporaryEnvAssignmentScope::remove(parsed.name)) ||
@@ -1007,7 +1047,7 @@ bool VariableManager::unset_variable(const std::string& target, bool* invalid_su
         if (array && index && parameter_tie(parsed.name)) {
             if (auto it = array->find(*index); it != array->end()) {
                 it->second.clear();
-                finish_indexed_assignment(parsed.name, find_local_frame(parsed.name), *array);
+                finish_indexed_assignment(parsed.name, frame, *array);
             }
             return true;
         }
@@ -1025,7 +1065,6 @@ bool VariableManager::unset_variable(const std::string& target, bool* invalid_su
     if (const auto tie = parameter_tie(parsed.name)) {
         const auto& other = parsed.name == tie->array ? tie->scalar : tie->array;
         if (config::active_profile().parameter_tie && readonly_manager_is(other)) {
-            const size_t frame = find_local_frame(parsed.name);
             auto& array = tie->global_special() ? *special_array(tie->array, true)
                                                 : (frame < local_array_stack.size()
                                                        ? local_array_stack[frame]
@@ -1053,7 +1092,6 @@ bool VariableManager::unset_variable(const std::string& target, bool* invalid_su
             remove_global_scalar_binding(tie->scalar);
             return true;
         }
-        const size_t frame = find_local_frame(parsed.name);
         if (tie->special && !tie->array_local) {
             // The outer array had no local declaration to restore after the unset.
             special_arrays_[tie->array].detached = true;
@@ -1069,7 +1107,7 @@ bool VariableManager::unset_variable(const std::string& target, bool* invalid_su
             return true;
         }
     }
-    return unset_binding(parsed.name, find_local_frame(parsed.name));
+    return unset_binding(parsed.name, frame);
 }
 
 bool VariableManager::unset_global_binding(const std::string& name) {
@@ -1552,7 +1590,7 @@ VariableManager::VariableLookup VariableManager::lookup_variable(const std::stri
         }
         return value_result(value);
     };
-    const size_t frame = find_local_frame(key);
+    const size_t frame = find_value_frame(key);
     auto scalar_element = [&](VariableLookup result) -> VariableLookup {
         if (include_value && format && config::dialect_policy().variables.typeset_attributes &&
             result.is_set) {

@@ -659,6 +659,18 @@ trap "echo E; exit 1 2" ERR; false; echo no~E,1 0 main none~E,next 2,0 0 main no
 trap "exit 1 2; echo no" ERR; false; echo no~1 0 main none
 trap "echo T; exit 1 2; echo no" USR1; v=$(kill -USR1 $$); echo no; echo no~T,1 0 main none~T,next 2,0 0 main none
 EOF
+# An error that ends the script does not stop the loops of the EXIT trap. The output comes from Bash.
+printf '%s\n' "trap 'for i in 1 2; do echo \$i; done; case x in x) echo case ;; esac' EXIT" \
+    ': ${nope?bad}' 'echo no' > "$TRAP_TMP/line-error"
+for dialect in cjsh bash; do
+    OUT=$("$CJSH_PATH" --no-config --dialect "$dialect" "$TRAP_TMP/line-error" 2>/dev/null |
+        tr '\n' ',')
+    if [ "$OUT" = "1,2,case," ]; then
+        pass_test "a loop in the EXIT trap runs after an expansion error ($dialect)"
+    else
+        fail_test "a loop in the EXIT trap after an expansion error ($dialect, got '$OUT')"
+    fi
+done
 # In a subshell that an EXIT trap started, a usage error ends with $? at the start of the last trap
 # action. That action can run, or can be complete. The expected output comes from Bash 5.3.20.
 while IFS='~' read -r script want_zero want_seven; do

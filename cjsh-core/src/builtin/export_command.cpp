@@ -212,9 +212,15 @@ int export_command(const std::vector<std::string>& args, Shell* shell) {
             }
             bool circular = false;
             std::string target = variables.resolve_nameref_reference(name, &circular);
-            if (circular) {
-                // Like Bash, only an assignment fails. The warning is already visible.
-                all_successful = all_successful && !operand.has_assignment;
+            if (circular && is_valid_identifier(target)) {
+                // As in Bash, the operand selects the global variable, and only an assignment can
+                // fail.
+                if (operand.has_assignment &&
+                    !variables.assign_variable(name, operand.value, append)) {
+                    all_successful = false;
+                } else {
+                    variables.export_circular_target(name, !unexport_mode);
+                }
                 continue;
             }
             if (target.find('[') != std::string::npos || target == name) {
@@ -234,8 +240,10 @@ int export_command(const std::vector<std::string>& args, Shell* shell) {
                     all_successful = false;
                     continue;
                 }
-                print_error(
-                    {ErrorType::INVALID_ARGUMENT, "export", target + ": invalid identifier", {}});
+                print_error({ErrorType::INVALID_ARGUMENT,
+                             "export",
+                             (circular ? name : target) + ": invalid identifier",
+                             {}});
                 continue;
             }
             name = std::move(target);

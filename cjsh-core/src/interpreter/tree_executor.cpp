@@ -1620,7 +1620,7 @@ int ShellScriptInterpreter::execute_source(const std::string& source, size_t fir
                   input_from_file_,
                   std::exchange(input_line_, 0),
                   std::exchange(input_eof_, false)};
-    ++evaluation_depth_;
+    begin_evaluation();
     if (sourced_file) {
         ++sourced_file_depth;
     }

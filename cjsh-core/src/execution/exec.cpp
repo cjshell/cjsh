@@ -1027,11 +1027,13 @@ int Exec::execute_pipeline(const std::vector<Command>& input_commands) {
         const bool assignments_persist = has_temporary_env && !cmd.background && !runs_function &&
                                          builtin_retains_assignments(cmd.args);
 
+        std::optional<TemporaryEnvAssignmentScope> persistent;
         if (assignments_persist) {
+            persistent.emplace(shell.get(), env_assignments, true);
             if (config::dialect_policy().variables.scope_prefix_attributes) {
-                TemporaryEnvAssignmentScope bindings(shell.get(), env_assignments, true);
+                persistent.reset();
             } else {
-                apply_assignments_to_shell_env(env_assignments);
+                persistent->runs_builtin(cmd.args);
             }
         }
 

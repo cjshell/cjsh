@@ -325,7 +325,7 @@ int readonly_command(const std::vector<std::string>& args) {
             }
 
             auto& variables = shell->get_interpreter()->get_variable_manager();
-            variables.mark_readonly(variables.write_target_name(target_name));
+            variables.mark_target_readonly(target_name);
         } else {
             if (!cjsh_env::is_valid_env_name(target_name)) {
                 print_error(
@@ -366,7 +366,7 @@ int readonly_command(const std::vector<std::string>& args) {
                 variables.declare_global_unset(target_name);
             }
             // As in Bash, -a and -A do not change a variable without a value.
-            variables.mark_readonly(variables.write_target_name(target_name));
+            variables.mark_target_readonly(target_name);
         }
     }
 

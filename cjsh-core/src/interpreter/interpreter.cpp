@@ -577,7 +577,7 @@ int ShellScriptInterpreter::execute_function_call(
             }
         }
     } evaluation_scope{*this};
-    ++evaluation_depth_;
+    begin_evaluation();
 
     if (function.second->loader) {
         const std::string name = function.first;
@@ -768,6 +768,10 @@ int ShellScriptInterpreter::assign_array_values(
                      "assignment",
                      "invalid array assignment for '" + name + "'",
                      {}});
+        if (config::dialect_policy().execution.assignment_failure_aborts_list &&
+            variable_manager.is_circular_nameref(name)) {
+            list_abort_ = true;
+        }
         return 1;
     }
     return status;
@@ -1284,6 +1288,10 @@ ParameterExpansionEvaluator& ShellScriptInterpreter::parameter_evaluator() {
 
             if (!variable_manager.assign_variable(name, value, false)) {
                 (void)variable_manager.report_element_of_nameref(name, true);
+                if (variable_manager.is_circular_nameref(name)) {
+                    throw InterpreterError(name + ": invalid assignment target",
+                                           InterpreterError::Kind::ListAbort);
+                }
             }
         };
         auto var_checker = [this](const std::string& name) -> bool {

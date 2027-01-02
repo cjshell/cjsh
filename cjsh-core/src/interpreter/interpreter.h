@@ -314,6 +314,14 @@ class ShellScriptInterpreter {
     // A regular builtin can convert a nested shell error to its own command status.
     int recover_script_error(int status);
     void clear_line_error();
+    // Count an input or a function call that starts. Code that runs outside an input, such as a
+    // prompt hook or a trap at the prompt, can leave its line error. Discard it here, so that the
+    // next code runs.
+    void begin_evaluation() {
+        if (evaluation_depth_++ == 0) {
+            clear_line_error();
+        }
+    }
     int stop_failed_expansion(int status = 1);
     // Stop the commands that run now, also outside eval and sourced files. The input ends with
     // this status. Without a running command, only $? changes.
