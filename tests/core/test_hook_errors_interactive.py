@@ -83,6 +83,19 @@ def check_status(binary: str, home: str, event: bytes) -> None:
             session.close()
 
 
+def check_idle_status(binary: str, home: str) -> None:
+    session = start_session(binary, home)
+    try:
+        session.run_command(b"f() { : ${nope?bad}; }; hook add idle f")
+        start = len(session.output)
+        session.write(b"cjshopt idle-timeout 1; (exit 7)\r")
+        error = session.wait_for(PARAMETER_ERROR, start)
+        session.wait_for_prompt(error)
+        expect(session, b'echo "STATUS:$?"', b"\nSTATUS:7\n")
+    finally:
+        session.close()
+
+
 def check_chpwd_status(binary: str, home: str) -> None:
     # The hook runs inside cd, so its error stays the status of cd.
     session = start_session(binary, home)
@@ -121,6 +134,7 @@ def main() -> int:
     with tempfile.TemporaryDirectory(prefix="cjsh-hook-errors-") as home:
         check_status(binary, home, b"precmd")
         check_status(binary, home, b"preexec")
+        check_idle_status(binary, home)
         check_chpwd_status(binary, home)
         check_exit(binary, home)
     print("Interactive hook error test passed")
