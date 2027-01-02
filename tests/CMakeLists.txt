@@ -680,6 +680,13 @@ if(Python3_Interpreter_FOUND)
                 $<TARGET_FILE:cjsh>
         )
         cjsh_add_test(
+            NAME hook_errors_interactive_tests
+            COMMAND
+                "${Python3_EXECUTABLE}"
+                "${CMAKE_CURRENT_SOURCE_DIR}/core/test_hook_errors_interactive.py"
+                $<TARGET_FILE:cjsh>
+        )
+        cjsh_add_test(
             NAME job_notification_interactive_tests
             COMMAND
                 "${Python3_EXECUTABLE}"

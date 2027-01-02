@@ -254,7 +254,8 @@ When you set only `PS1_FINAL`, the shell clears the right prompt on submission.
 
 Hooks run shell functions at lifecycle points. If a `precmd` hook or `PROMPT_COMMAND`
 exceeds the nesting limit, the interactive shell reports the error and runs the next
-command you enter.
+command you enter. A `precmd`, `preexec`, or `idle` hook that fails does not change `$?`. A
+`chpwd` hook that stops with an error gives its status to `cd`.
 
 | Hook | Runs |
 | --- | --- |

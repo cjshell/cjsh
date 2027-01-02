@@ -1,0 +1,145 @@
+#!/usr/bin/env python3
+
+# test_hook_errors_interactive.py
+#
+# This file is part of cjsh, CJ's Shell
+#
+# MIT License
+#
+# Copyright (c) 2027 Caden Finley
+#
+# Permission is hereby granted, free of charge, to any person obtaining a copy
+# of this software and associated documentation files (the "Software"), to deal
+# in the Software without restriction, including without limitation the rights
+# to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+# copies of the Software, and to permit persons to whom the Software is
+# furnished to do so, subject to the following conditions:
+#
+# The above copyright notice and this permission notice shall be included in all
+# copies or substantial portions of the Software.
+#
+# THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+# IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+# FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+# AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+# LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+# OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+# SOFTWARE.
+
+"""Check the commands that run before and after an interactive hook fails."""
+
+from __future__ import annotations
+
+import sys
+import tempfile
+
+from pty_support import cjsh_binary_argument, normalize_terminal_output
+from test_idle_hook_interactive import IdleHookSession
+
+NESTING_ERROR = b"maximum nesting depth exceeded"
+PARAMETER_ERROR = b"nope: bad"
+# Each row has the hook to register, its definition, and the error that it prints.
+FAILING_HOOKS = (
+    (b"f", b"f() { : ${nope?bad}; }", PARAMETER_ERROR),
+    (b"f", b"f() { f; }", NESTING_ERROR),
+    (b"f", b"f() { return 1; }", b""),
+    (b"': ${nope?bad}'", b":", PARAMETER_ERROR),
+)
+
+
+def start_session(binary: str, home: str, *options: str) -> IdleHookSession:
+    session = IdleHookSession(
+        binary, home,
+        ["--no-prompt-vars", "--no-completions", "--no-syntax-highlighting", "--no-history",
+         *options],
+    )
+    session.wait_for_prompt(0)
+    session.run_command(b"cjshopt status-line off")
+    # Keep the trip to the stack guard short on instrumented builds.
+    session.run_command(b"ulimit -S -s 2048")
+    return session
+
+
+def expect(session: IdleHookSession, command: bytes, *expected: bytes) -> None:
+    start = session.run_command(command)
+    output = normalize_terminal_output(bytes(session.output[start:]))
+    for text in expected:
+        if text not in output:
+            raise AssertionError(f"{command!r} did not print {text!r}: {output!r}")
+
+
+def check_status(binary: str, home: str, event: bytes) -> None:
+    for hook, definition, error in FAILING_HOOKS:
+        session = start_session(binary, home)
+        try:
+            session.run_command(definition)
+            session.run_command(b"hook add " + event + b" " + hook)
+            expect(session, b"true", error)
+            expect(session, b'echo "STATUS:$?"', b"\nSTATUS:0\n", error)
+            expect(session, b"(exit 7)", error)
+            expect(session, b'echo "STATUS:$?"', b"\nSTATUS:7\n", error)
+            expect(session, b'echo "STATUS:$?"', b"\nSTATUS:0\n", error)
+        finally:
+            session.close()
+
+
+def check_idle_status(binary: str, home: str) -> None:
+    session = start_session(binary, home)
+    try:
+        session.run_command(b"f() { : ${nope?bad}; }; hook add idle f")
+        start = len(session.output)
+        session.write(b"cjshopt idle-timeout 1; (exit 7)\r")
+        error = session.wait_for(PARAMETER_ERROR, start)
+        session.wait_for_prompt(error)
+        expect(session, b'echo "STATUS:$?"', b"\nSTATUS:7\n")
+    finally:
+        session.close()
+
+
+def check_chpwd_status(binary: str, home: str) -> None:
+    # The hook runs inside cd, so its error stays the status of cd.
+    session = start_session(binary, home)
+    try:
+        session.run_command(b"f() { : ${nope?bad}; }; hook add chpwd f")
+        expect(session, b"cd /", PARAMETER_ERROR)
+        expect(session, b'echo "STATUS:$?"', b"\nSTATUS:1\n")
+    finally:
+        session.close()
+
+
+def check_exit(binary: str, home: str) -> None:
+    for event in (b"precmd", b"preexec"):
+        session = start_session(binary, home)
+        try:
+            session.run_command(b"f() { exit 9; }")
+            start = len(session.output)
+            session.write(b"hook add " + event + b" f\r")
+            if event == b"preexec":
+                session.wait_for_prompt(start, command_completed=True)
+                session.write(b"echo NO-$((40 + 2))\r")
+            status = session.wait_for_exit()
+            if status != 9 or b"NO-42" in session.output[start:]:
+                raise AssertionError(
+                    f"exit 9 in a {event!r} hook ended with {status}: "
+                    f"{bytes(session.output[start:])!r}"
+                )
+        finally:
+            session.close()
+
+
+def main() -> int:
+    binary = cjsh_binary_argument()
+    if binary is None:
+        return 2
+    with tempfile.TemporaryDirectory(prefix="cjsh-hook-errors-") as home:
+        check_status(binary, home, b"precmd")
+        check_status(binary, home, b"preexec")
+        check_idle_status(binary, home)
+        check_chpwd_status(binary, home)
+        check_exit(binary, home)
+    print("Interactive hook error test passed")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
