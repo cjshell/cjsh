@@ -725,6 +725,24 @@ check 'export += of an array for a local reference' 'f() { local -n V; g; export
 check 'export of an array for a local reference to a reference' 'f() { local -n V; local -n R=V; export R=(1 2); }; f; declare -p R; echo "${V-unset}"' \
     'declare -a R=([0]="1" [1]="2")
 unset'
+check 'a new array target for a local reference' 'A=(1 2); B=(3 4); f() { local x; for x in A B; do local -n r=$x; echo "${r[0]}"; done; }; f' \
+    '1
+3'
+check 'a new map target for a local reference' 'declare -A A=([k]=1) B=([k]=2); f() { local x; for x in A B; do declare -n r=$x; echo "${r[k]}"; done; }; f' \
+    '1
+2'
+check 'a new local array target for a local reference' 'f() { local -a A=(1 2) B=(3 4); local -n r=A; local -n r=B; r[0]=9; declare -p A B; }; f' \
+    'declare -a A=([0]="1" [1]="2")
+declare -a B=([0]="9" [1]="4")'
+check_bash 'export of an array behind two references with a prefix' 'declare -n V; declare -n R=V; V=Q export R=(1 2); declare -p V' \
+    'declare -a V=([0]="1" [1]="2")'
+check_bash 'export of an array through a reference with a prefix' 'V=(7 8); declare -n R=V; V=Q export R=(5 6); declare -p V' \
+    'declare -a V=([0]="5" [1]="6")'
+check 'export of an array behind two references in a function' 'declare -n V; declare -n R=V; f() { export R=(1 2); }; f; declare -p V R' \
+    'declare -n V
+declare -ax R=([0]="1" [1]="2")'
+check 'readonly of an array for an exported reference in a function' 'declare -nx V; f() { readonly V=(1 2); }; f; declare -p V' \
+    'declare -ar V=([0]="1" [1]="2")'
 
 # The messages tell the user why a reference changed or why an assignment failed.
 check_message() {
@@ -754,6 +772,32 @@ check 'local -n with its own prefix and the name of a global array' 'a=(1 2); f(
     'declare -nx a="b"'
 check 'an array for a reference with its own prefix' 'declare -n V; V=Q declare V=(1 2); declare -p V' \
     'declare -a V=([0]="1" [1]="2")'
+# export with a name reference and no value does not change the variable behind the prefix.
+check 'export of a reference with its own prefix' 'declare -n V=W; W=1; V=x command export V; declare -p V W; printenv W' \
+    'declare -n V="W"
+declare -- W="1"'
+check 'export of a reference with a prefix of the target' 'declare -n V=W; W=1; W=x command export V; declare -p W' \
+    'declare -- W="1"'
+check 'export of a reference to an exported variable' 'declare -n V=W; export W=1; V=x builtin export V; declare -p W; printenv W' \
+    'declare -x W="1"
+1'
+check 'export of a reference to an unset variable' 'declare -n V=W; V=x command export V; echo "${W-unset}"' \
+    'unset'
+check 'export of a reference to a reference' 'declare -n V=W X=V; W=1; X=x command export X; declare -p W' \
+    'declare -- W="1"'
+check 'export of a reference to an array' 'declare -n V=A; A=(1 2); V=x command export V; declare -p A' \
+    'declare -a A=([0]="1" [1]="2")'
+check 'export of a reference to a local' 'f() { local W=1; local -n V=W; V=x command export V; declare -p W; }; f' \
+    'declare -- W="1"'
+check 'export of a reference to a local of the caller' 'f() { local W=1; local -n V=W; g; declare -p W; }; g() { V=x command export V; }; f' \
+    'declare -- W="1"'
+check 'export of a reference and of another prefix' 'declare -n V=W; W=1; V=x U=5 command export V U; declare -p W U' \
+    'declare -- W="1"
+declare -x U="5"'
+check 'export of a reference and of its target' 'declare -n V=W; W=1; V=x command export V W; declare -p W' \
+    'declare -x W="x"'
+check_bash 'export of a reference without the builtin command' 'declare -n V=W; W=1; V=x export V; declare -p W' \
+    'declare -- W="1"'
 
 # Bash loses the written value in these cases. cjsh keeps it on purpose.
 check 'declare -g of an element for a reference behind a prefix' 'declare -n V; f() { declare -g "V[1]=2"; }; V=Q f; declare -p V' \

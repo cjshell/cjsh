@@ -1485,6 +1485,7 @@ int declare_command(const std::vector<std::string>& args, Shell* shell,
             }
             const bool is_array_here =
                 local_scope ? variable_manager.is_current_local_variable(base_name) &&
+                                  !variable_manager.is_nameref(base_name) &&
                                   (variable_manager.is_indexed_array(base_name) ||
                                    variable_manager.is_associative_array(base_name))
                             : variable_manager.is_global_indexed_array(base_name) ||
