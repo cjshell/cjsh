@@ -317,6 +317,9 @@ void VariableManager::replace_nameref_with_array(const std::string& name, bool f
 }
 
 bool VariableManager::set_first_target(const std::string& name, const std::string& target) {
+    if (normalize_nameref_target(target) != target) {
+        return false;
+    }
     const size_t frame = find_local_frame(name);
     if (frame < local_nameref_stack.size()) {
         mark_local_as_exported(name, frame);

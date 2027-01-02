@@ -340,8 +340,16 @@ int readonly_command(const std::vector<std::string>& args) {
             auto& variables = shell->get_interpreter()->get_variable_manager();
             if (const std::string empty = variables.write_target_name(target_name);
                 variables.is_empty_nameref(empty)) {
-                // As in Bash, the prefix of the command gives the reference its target.
-                const auto target = cjsh_env::TemporaryEnvAssignmentScope::take_own_value(empty);
+                // As in Bash, a prefix gives the operand its target, but not a reference behind it.
+                const auto target =
+                    empty == target_name
+                        ? cjsh_env::TemporaryEnvAssignmentScope::take_own_value(empty)
+                        : std::nullopt;
+                if (target && *target == empty) {
+                    // A reference cannot have its own name as a target, but it becomes readonly.
+                    variables.mark_readonly(empty);
+                    continue;
+                }
                 if (target && variables.is_valid_nameref_target(empty, *target) &&
                     variables.set_first_target(empty, *target)) {
                     variables.mark_readonly(empty);

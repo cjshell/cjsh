@@ -704,6 +704,27 @@ check 'readonly of a reference with its own prefix' 'declare -n V; V=Q readonly 
 check 'readonly of a reference with an invalid prefix' 'declare -n V; V=9x command readonly V; echo $?; declare -p V' \
     '0
 declare -n V'
+check 'readonly of a reference behind another reference with a prefix' 'declare -n V; declare -n U=V; V=Q command readonly U; declare -p V U' \
+    'declare -n V
+declare -n U="V"'
+check 'readonly of a reference to a reference with its own prefix' 'declare -n V; declare -n U=V; U=Q command readonly U; declare -p V U' \
+    'declare -n V
+declare -n U="V"'
+check 'readonly of a reference with a quoted prefix value' 'declare -n V; V=" Q " command readonly V; echo $?; declare -p V' \
+    '0
+declare -n V'
+check 'mapfile -O with a reference of a caller' 'f() { local -n V; g; declare -p V; }; g() { mapfile -t -O 2 V <<<W; echo $?; }; f' \
+    '0
+declare -a V=([2]="W")'
+check 'readarray -O with a reference two levels above' 'f() { local -n V; g; declare -p V; }; g() { h; }; h() { readarray -t -O 1 V <<<W; }; f' \
+    'declare -a V=([1]="W")'
+check 'mapfile -O with a local of a caller' 'f() { local V=x; g; declare -p V; }; g() { mapfile -t -O 1 V <<<W; }; f' \
+    'declare -a V=([0]="x" [1]="W")'
+check 'export += of an array for a local reference' 'f() { local -n V; g; export V+=(1 2); }; g() { declare -ga V=(8 9); }; f; declare -p V' \
+    'declare -a V=([0]="1" [1]="2")'
+check 'export of an array for a local reference to a reference' 'f() { local -n V; local -n R=V; export R=(1 2); }; f; declare -p R; echo "${V-unset}"' \
+    'declare -a R=([0]="1" [1]="2")
+unset'
 
 # The messages tell the user why a reference changed or why an assignment failed.
 check_message() {

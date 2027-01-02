@@ -861,17 +861,18 @@ void ShellScriptInterpreter::assign_declaration_array(const std::string& utility
         if (!makes_local) {
             const std::string resolved = variable_manager.resolve_nameref_reference(name);
             if (is_local_variable(resolved) && variable_manager.is_empty_nameref(resolved)) {
-                // As in Bash, the global variable gets the array. The command then reports the
-                // local reference.
-                const VariableManager::GlobalReadonly hides_local(variable_manager, resolved);
-                if (readonly_manager_is(resolved)) {
-                    throw InterpreterError(resolved + ": readonly variable",
+                // As in Bash, the global variable gets a new array, also for +=. The command then
+                // reports the local reference.
+                const std::string& target = is_local_variable(name) ? name : resolved;
+                const VariableManager::GlobalReadonly hides_local(variable_manager, target);
+                if (readonly_manager_is(target)) {
+                    throw InterpreterError(target + ": readonly variable",
                                            InterpreterError::Kind::ListAbort);
                 }
-                if ((!flags.empty() && !variable_manager.declare_array_attribute(
-                                           resolved, associative, false, true)) ||
-                    !variable_manager.assign_array_literal(resolved, expansion, append, true)) {
-                    throw InterpreterError(resolved + ": array declaration failed",
+                if ((!flags.empty() &&
+                     !variable_manager.declare_array_attribute(target, associative, false, true)) ||
+                    !variable_manager.assign_array_literal(target, expansion, false, true)) {
+                    throw InterpreterError(target + ": array declaration failed",
                                            InterpreterError::Kind::ListAbort);
                 }
                 return;
