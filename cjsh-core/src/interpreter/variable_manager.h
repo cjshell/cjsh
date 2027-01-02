@@ -694,6 +694,7 @@ class VariableManager {
     void normalize_unique_indexed_array(const std::string& name, size_t frame,
                                         IndexedArray& array) const;
     void assign_associative_elements(const std::string& name, size_t frame, AssociativeArray& array,
+                                     const AssociativeArray& old_map,
                                      const std::vector<ArrayElement>& elements);
     void set_unassigned_attribute(const std::string& name, size_t frame, bool enable);
     std::string normalize_associative_key(std::string_view key, bool expand = true) const;

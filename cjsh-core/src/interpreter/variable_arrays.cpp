@@ -160,10 +160,14 @@ bool VariableManager::assign_array_literal(const std::string& name,
             throw InterpreterError("bad set of key/value pairs for associative array",
                                    InterpreterError::Kind::InputAbort, initializing ? 0 : 1);
         }
+        AssociativeArray old_map;
         if (!append) {
-            array->clear();
+            old_map = std::exchange(*array, {});
         }
-        assign_associative_elements(name, frame, *array, elements);
+        if (!config::dialect_policy().variables.list_append_reads_old_map) {
+            old_map.clear();
+        }
+        assign_associative_elements(name, frame, *array, old_map, elements);
         if (special) {
             if (!append && (name == "aliases" || name == "galiases" || name == "saliases")) {
                 const auto previous = module_table(name)->entries();
@@ -203,6 +207,7 @@ std::string array_element_text(const VariableManager::ArrayElement& element) {
 
 void VariableManager::assign_associative_elements(const std::string& name, size_t frame,
                                                   AssociativeArray& array,
+                                                  const AssociativeArray& old_map,
                                                   const std::vector<ArrayElement>& elements) {
     // Without a subscript in the first element, the elements are keys and values in turn.
     const bool pairs = !elements.empty() && !elements.front().key;
@@ -225,8 +230,12 @@ void VariableManager::assign_associative_elements(const std::string& name, size_
             print_error({ErrorType::INVALID_ARGUMENT, name, "\"\": bad array subscript", {}});
             continue;
         }
+        // The first += for a key adds to the value from before the assignment.
+        const std::string* old_value =
+            element.append && array.find(key) == nullptr ? old_map.find(key) : nullptr;
         std::string& slot = array[key];
-        slot = transform_assigned_value(name, frame, slot, value, element.append);
+        slot = transform_assigned_value(name, frame, old_value ? *old_value : slot, value,
+                                        element.append);
     }
 }
 

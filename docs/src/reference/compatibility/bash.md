@@ -121,6 +121,8 @@ Native and `bash` modes keep a written value in some cases where GNU Bash 5.3 lo
 - If `REF` is a global name reference without a target, `REF=1 declare 'REF[2]=3'` and `REF=1 declare -a REF=3` outside a function make `REF` an array with the value `3`. `declare -g 'REF[2]=3'` and `declare -ga REF=3` in `REF=1 function` do the same. Bash loses the value.
 - `declare -r 'NAME[2]=3'` stores `3` in the element and makes the array readonly. Bash makes the array readonly first and loses the value.
 - In `map=([key]=a [key]+=b)` for an associative array, `+=` adds to the value from the same list. The result is `ab`. Bash does not read the value from the same list.
+  If the list has no earlier value for the key, `+=` adds to the value that `map` had before, as in Bash.
+  A second `+=` for the same key adds to the result of the first, as in `map=([key]+=a [key]+=b)`. Bash loses the first addition.
 
 After two processes end, `wait -n PID1 PID2` reports each process before it repeats a status. Bash can repeat a status before it reports the other process.
 
