@@ -1,0 +1,58 @@
+# action.yml
+#
+# This file is part of cjsh, CJ's Shell
+#
+# MIT License
+#
+# Copyright (c) 2027 Caden Finley
+#
+# Permission is hereby granted, free of charge, to any person obtaining a copy
+# of this software and associated documentation files (the "Software"), to deal
+# in the Software without restriction, including without limitation the rights
+# to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+# copies of the Software, and to permit persons to whom the Software is
+# furnished to do so, subject to the following conditions:
+#
+# The above copyright notice and this permission notice shall be included in all
+# copies or substantial portions of the Software.
+#
+# THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+# IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+# FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+# AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+# LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+# OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+# SOFTWARE.
+
+name: Store the compiler cache
+description: Report compiler cache statistics. In the merge queue, upload the cache so that compiler-cache.yml can save it on master.
+inputs:
+  key:
+    description: The key that the job gave to the ccache action.
+    required: true
+runs:
+  using: composite
+  steps:
+    - name: Report compiler cache statistics
+      shell: bash
+      run: ccache -s
+
+    # ccache removes the entries with the oldest modification times first. A tar archive keeps these times.
+    - name: Archive the compiler cache
+      if: github.event_name == 'merge_group'
+      shell: bash
+      run: tar -cf "$RUNNER_TEMP/ccache-entries.tar" -C "$RUNNER_TEMP" ccache
+
+    # A failed upload makes later builds slower. It must not block a merge.
+    - name: Upload the compiler cache
+      if: github.event_name == 'merge_group'
+      continue-on-error: true
+      uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+      with:
+        name: ccache-${{ inputs.key }}
+        path: ${{ runner.temp }}/ccache-entries.tar
+        # ccache compresses its entries.
+        compression-level: 0
+        retention-days: 1
+        overwrite: true
+        if-no-files-found: error

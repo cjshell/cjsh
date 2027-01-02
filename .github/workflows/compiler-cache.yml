@@ -1,0 +1,99 @@
+# compiler-cache.yml
+#
+# This file is part of cjsh, CJ's Shell
+#
+# MIT License
+#
+# Copyright (c) 2027 Caden Finley
+#
+# Permission is hereby granted, free of charge, to any person obtaining a copy
+# of this software and associated documentation files (the "Software"), to deal
+# in the Software without restriction, including without limitation the rights
+# to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+# copies of the Software, and to permit persons to whom the Software is
+# furnished to do so, subject to the following conditions:
+#
+# The above copyright notice and this permission notice shall be included in all
+# copies or substantial portions of the Software.
+#
+# THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+# IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+# FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+# AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+# LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+# OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+# SOFTWARE.
+
+name: Compiler cache
+
+# The merge queue compiles the exact commit that lands on master.
+# This workflow saves the compiler caches of that run on master, where later runs can restore them.
+on:
+  push:
+    branches: [master]
+
+permissions:
+  contents: read
+
+jobs:
+  save:
+    name: Save ${{ matrix.key }}
+    # Runners restore a cache only if its path matches, so each cache needs the operating system of its job.
+    runs-on: ${{ matrix.runner || 'ubuntu-24.04' }}
+    timeout-minutes: 15
+    permissions:
+      actions: read
+    strategy:
+      fail-fast: false
+      matrix:
+        key:
+          - linux-clang-sanitizers
+          - linux-clang-fuzzers
+          - linux-conformance-native
+          - linux-conformance-posix
+          - linux-gnu-x86_64
+          - linux-minimal
+        include:
+          - key: coverage
+            runner: macos-26
+          - key: macos-arm64
+            runner: macos-15
+    steps:
+      - name: Find the cache of the merge queue run
+        id: find
+        env:
+          GH_TOKEN: ${{ github.token }}
+          KEY: ${{ matrix.key }}
+        run: |
+          run=$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/ci.yml/runs?event=merge_group&head_sha=$GITHUB_SHA" \
+            --jq '.workflow_runs[0].id // empty')
+          artifact=
+          if [ -n "$run" ]; then
+            artifact=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$run/artifacts?name=ccache-$KEY" \
+              --jq '.artifacts[0].id // empty')
+          fi
+          if [ -z "$artifact" ]; then
+            echo "::notice::The merge queue stored no $KEY cache for this commit. A change to documentation compiles nothing."
+          else
+            echo "run=$run" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Download the cache
+        if: steps.find.outputs.run
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: ccache-${{ matrix.key }}
+          path: ${{ runner.temp }}/download
+          run-id: ${{ steps.find.outputs.run }}
+          github-token: ${{ github.token }}
+
+      - name: Extract the cache
+        if: steps.find.outputs.run
+        run: tar -xf "$RUNNER_TEMP/download/ccache-entries.tar" -C "$RUNNER_TEMP"
+
+      - name: Save the cache on master
+        if: steps.find.outputs.run
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/ccache
+          key: ccache-${{ matrix.key }}-${{ github.sha }}

@@ -76,7 +76,7 @@ class WorkflowTests(unittest.TestCase):
         self.assertIn("uses: ./.github/actions/ccache", sanitizers)
         self.assertIn("key: linux-clang-sanitizers", sanitizers)
         self.assertIn("ctest --preset ci-linux-clang-debug --parallel 4 -E '^build_system_configuration_tests$'", sanitizers)
-        self.assertIn("ccache -s", sanitizers)
+        self.assertIn("uses: ./.github/actions/store-ccache", sanitizers)
 
         for job_name, next_job, expected_key in (
             ("runtime-coverage", "lint", "key: coverage"),
@@ -90,12 +90,60 @@ class WorkflowTests(unittest.TestCase):
                 block = block.split(f"\n  {next_job}:\n")[0]
             self.assertIn("uses: ./.github/actions/ccache", block, job_name)
             self.assertIn(expected_key, block, job_name)
-            self.assertIn("ccache -s", block, job_name)
+            self.assertIn("uses: ./.github/actions/store-ccache", block, job_name)
 
         for job_name, next_job in (("runtime-coverage", "lint"), ("conformance", "build-macos")):
             block = ci.split(f"\n  {job_name}:\n")[1].split(f"\n  {next_job}:\n")[0]
             self.assertIn("key: conformance-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('tests/conformance/PINS') }}", block)
             self.assertLess(block.index("Restore pinned conformance suites"), block.index("Prepare pinned conformance suites"))
+
+    def test_merge_queue_caches_reach_master(self):
+        # Only the same queue branch can restore a cache that a merge queue run saves.
+        action = (ROOT / ".github/actions/ccache/action.yml").read_text(encoding="utf-8")
+        saves = re.findall(r"if: (.*)\n +uses: actions/cache(/restore)?@", action)
+        self.assertEqual(
+            saves,
+            [("github.event_name == 'merge_group'", "/restore"), ("github.event_name != 'merge_group'", "")],
+        )
+
+        store = (ROOT / ".github/actions/store-ccache/action.yml").read_text(encoding="utf-8")
+        self.assertIn("run: ccache -s", store)
+        self.assertEqual(store.count("if: github.event_name == 'merge_group'"), 2)
+        self.assertIn("name: ccache-${{ inputs.key }}", store)
+
+        ci = (ROOT / ".github/workflows/ci.yml").read_text(encoding="utf-8")
+        setups = re.findall(r"uses: \./\.github/actions/ccache\n +with:\n +key: (.+)", ci)
+        stores = re.findall(r"uses: \./\.github/actions/store-ccache\n +with:\n +key: (.+)", ci)
+        self.assertTrue(setups)
+        self.assertEqual(ci.count("uses: ./.github/actions/ccache"), len(setups))
+        self.assertEqual(setups, stores)
+
+        refresh = (ROOT / ".github/workflows/compiler-cache.yml").read_text(encoding="utf-8")
+        self.assertIn("  push:\n    branches: [master]", refresh)
+        # A documentation merge must not cancel the refresh for the code merge before it.
+        self.assertNotIn("concurrency:", refresh)
+        # Never save entries from a pull request run on master.
+        self.assertIn("runs?event=merge_group&head_sha=$GITHUB_SHA", refresh)
+        self.assertIn("name: ccache-${{ matrix.key }}", refresh)
+        self.assertIn("key: ccache-${{ matrix.key }}-${{ github.sha }}", refresh)
+
+        # These jobs run in the merge queue. Each template needs its values there.
+        queue_values = {
+            "${{ env.TARGET }}": ["macos-arm64"],
+            "${{ env.EXPECTED_MACHINE }}": ["x86_64"],
+            "${{ matrix.dialect }}": ["native", "posix"],
+        }
+        expected = []
+        for key in setups:
+            template = re.search(r"\$\{\{.*?\}\}", key)
+            values = queue_values[template[0]] if template else [""]
+            expected += [key.replace(template[0], value) if template else key for value in values]
+        matrix = refresh.split("      matrix:\n")[1].split("    steps:\n")[0]
+        linux, macos = matrix.split("        include:\n")
+        linux_keys = re.findall(r"^ +- (\S+)$", linux, re.MULTILINE)
+        macos_keys = re.findall(r"- key: (\S+)\n +runner: macos-", macos)
+        self.assertEqual(sorted(linux_keys + macos_keys), sorted(expected))
+        self.assertTrue(all(key.startswith("linux-") for key in linux_keys))
 
     def test_fuzzers_get_the_known_inputs(self):
         # libFuzzer runs each seed first, so a regression for a known input fails each time.
