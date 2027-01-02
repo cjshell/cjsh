@@ -95,6 +95,31 @@ class WorkflowTests(unittest.TestCase):
             self.assertIn("key: conformance-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('tests/conformance/PINS') }}", block)
             self.assertLess(block.index("Restore pinned conformance suites"), block.index("Prepare pinned conformance suites"))
 
+    def test_fuzzers_get_the_known_inputs(self):
+        # libFuzzer runs each seed first, so a regression for a known input fails each time.
+        ci = (ROOT / ".github/workflows/ci.yml").read_text(encoding="utf-8")
+        job = ci.split("\n  fuzz-parser:\n")[1].split("\n  conformance:\n")[0]
+        loop = re.search(r"for corpus in ([a-z ]+); do\n(.*?)\n +done\n", job, re.DOTALL)
+        self.assertEqual(loop[1].split(), ["parser", "validation", "pattern"])
+        self.assertIn('cp tests/fuzz/corpus/* "build/fuzz-corpus-$corpus/"', loop[2])
+        self.assertIn('"build/fuzz-corpus-$name"', job)
+        for name in loop[1].split():
+            self.assertRegex(job, rf"\n +fuzz {name} \d+ &")
+
+        maintenance = (ROOT / ".github/workflows/maintenance.yml").read_text(encoding="utf-8")
+        for name in loop[1].split():
+            self.assertRegex(
+                maintenance,
+                rf"- target: {name}_fuzzer\n +max_len: '\d+'\n +seeded: 'true'\n",
+            )
+
+        # libFuzzer cuts a seed at max_len. The fuzzer then does not run the known input.
+        limit = int(re.search(r"\n +fuzz pattern (\d+) &", job)[1])
+        seeds = list((ROOT / "tests/fuzz/corpus").glob("pattern-*"))
+        self.assertTrue(seeds)
+        for seed in seeds:
+            self.assertLessEqual(seed.stat().st_size, limit, seed.name)
+
     def test_platform_schedule(self):
         ci = (ROOT / ".github/workflows/ci.yml").read_text()
         self.assertNotIn("\n  push:", ci)
