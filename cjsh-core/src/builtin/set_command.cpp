@@ -45,6 +45,7 @@
 #include "declare_command.h"
 #include "dialect_options.h"
 #include "error_out.h"
+#include "exit_command.h"
 #include "flags.h"
 #include "interpreter.h"
 #include "interpreter_error.h"
@@ -572,7 +573,16 @@ int shift_command(const std::vector<std::string>& args, Shell* shell) {
                !std::isdigit(static_cast<unsigned char>(args[first][1]))) {
         return reject("invalid option: " + args[first], 1);
     }
-    if (!zsh && args.size() > first + 1) {
+    long number = 0;
+    bool is_number = first < args.size() &&
+                     numeric_utils::parse_long_strict(numeric_operand(args[first]), number);
+    if (is_number && config::is_posix_mode()) {
+        // POSIX mode also rejects a number outside the range of int.
+        int small = 0;
+        is_number = numeric_utils::parse_int_strict(args[first], small);
+    }
+    // As in Bash, an operand that is not a number is the first error. The command then continues.
+    if (!zsh && args.size() > first + 1 && (is_number || config::is_posix_mode())) {
         print_error({ErrorType::INVALID_ARGUMENT,
                      "shift",
                      "too many arguments",
@@ -580,8 +590,7 @@ int shift_command(const std::vector<std::string>& args, Shell* shell) {
         if (config::is_posix_mode()) {
             return 2;
         }
-        shell->get_interpreter()->drop_line();
-        return 1;
+        return shell->get_interpreter()->abandon_input();
     }
 
     auto& interpreter = *shell->get_interpreter();
@@ -589,11 +598,10 @@ int shift_command(const std::vector<std::string>& args, Shell* shell) {
     long long count = 1;
     if (first < args.size() &&
         !(zsh && (args[first] == "argv" || variables.is_indexed_array(args[first])))) {
-        int parsed = 0;
         if (zsh) {
             count = interpreter.evaluate_arithmetic_expression(args[first]);
-        } else if (numeric_utils::parse_int_strict(args[first], parsed)) {
-            count = parsed;
+        } else if (is_number) {
+            count = number;
         } else {
             print_error(
                 {ErrorType::INVALID_ARGUMENT, "shift", "invalid shift count: " + args[first], {}});

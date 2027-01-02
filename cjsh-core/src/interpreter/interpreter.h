@@ -296,9 +296,14 @@ class ShellScriptInterpreter {
                                                                  bool associative);
     // Stop the commands of the input line after a fatal error.
     void abandon_line();
-    // Stop all commands after a usage error, as Bash does. The text of -c and a subshell end with
-    // status 1. Other input continues at its next line with status 2.
+    // Stop all commands after a usage error, as Bash does. The text of -c, a substitution, and a
+    // child that runs only one builtin end with status 1. Another subshell ends with status 2.
+    // Other input continues at its next line with status 2.
     int abandon_input() const;
+    // This child process runs one builtin and no other shell code.
+    void note_builtin_child() {
+        runs_one_builtin_ = true;
+    }
     // Make commands run again after abandon_input. Return false if it did not stop them.
     bool resume_input();
     // True from abandon_input until resume_input. No command starts in this state.
@@ -590,6 +595,7 @@ class ShellScriptInterpreter {
     bool input_from_file_ = false;
     size_t input_line_ = 0;
     bool input_eof_ = false;
+    bool runs_one_builtin_ = false;
     size_t substitution_depth = 0;
     size_t alias_text_depth_ = 0;  // the levels of bodies that run from a text with an alias
     std::string error_source;
