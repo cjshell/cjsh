@@ -659,6 +659,45 @@ trap "echo E; exit 1 2" ERR; false; echo no~E,1 0 main none~E,next 2,0 0 main no
 trap "exit 1 2; echo no" ERR; false; echo no~1 0 main none
 trap "echo T; exit 1 2; echo no" USR1; v=$(kill -USR1 $$); echo no; echo no~T,1 0 main none~T,next 2,0 0 main none
 EOF
+# In a subshell that an EXIT trap started, a usage error ends with $? at the start of the last trap
+# action. That action can run, or can be complete. The expected output comes from Bash 5.3.20.
+while IFS='~' read -r script want_zero want_seven; do
+    for status in 0 7; do
+        [ "$status" -eq 0 ] && want=$want_zero || want=$want_seven
+        printf '%s\n' "trap '$script; echo \"in \$?\"' EXIT" "(exit $status)" > "$TRAP_TMP/action"
+        for dialect in cjsh bash; do
+            OUT=$("$CJSH_PATH" --no-config --dialect "$dialect" "$TRAP_TMP/action" 2>/dev/null)
+            OUT="$OUT,$("$CJSH_PATH" --no-config --dialect "$dialect" \
+                -c "$(cat "$TRAP_TMP/action")" 2>/dev/null)"
+            if [ "$OUT" = "in $want,in $want" ]; then
+                pass_test "usage error in a subshell of an EXIT trap: $script ($status, $dialect)"
+            else
+                fail_test "usage error in a subshell of an EXIT trap: $script ($status, $dialect, got '$OUT', expected '$want')"
+            fi
+        done
+    done
+done <<'EOF'
+(trap "shift 1 2" ERR; false)~1~1
+(trap "return 1 2" ERR; false)~1~1
+(trap "exit 1 2" ERR; false)~1~1
+(trap "shift 1 2" ERR; (exit 5))~5~5
+(trap "shift 1 2" ERR; false; echo no)~1~1
+(trap "f" ERR; f() { shift 1 2; }; false)~1~1
+( (trap "shift 1 2" ERR; false) )~1~1
+x=$(trap "shift 1 2" ERR; false)~1~1
+(trap "shift 1 2" ERR; false) & wait $!~1~1
+(trap "shift 1 2" USR1; kill -USR1 $BASHPID)~0~0
+(trap "return 1 2" USR1; kill -USR1 $BASHPID)~0~0
+(trap "shift 1 2" DEBUG; true)~0~0
+(trap : ERR; (exit 5); shift 1 2)~5~5
+(trap : ERR; (exit 5); (exit 4); shift 1 2)~4~4
+(trap : USR1; (exit 5); kill -USR1 $BASHPID; (exit 6); shift 1 2)~0~0
+trap : ERR; (exit 5); (shift 1 2)~5~5
+(shift 1 2)~0~7
+(return 1 2)~0~7
+(f() { shift 1 2; }; f)~0~7
+(trap "shift 1 2" EXIT; exit 3)~3~3
+EOF
 # The action of another trap does not end the EXIT trap. Bash 5.2.21 prints nothing for these scripts.
 while IFS= read -r script; do
     printf '%s\n' "$script" > "$TRAP_TMP/cleanup"

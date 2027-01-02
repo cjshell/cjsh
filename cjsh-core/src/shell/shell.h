@@ -94,7 +94,11 @@ class Shell {
     // True while this process runs its exit hooks or its EXIT trap.
     bool running_exit_handlers() const;
     // The exit status of a usage error in this child process if an EXIT trap started the child.
+    // As in Bash, it is $? at the start of the last trap action, also after that action ended.
     std::optional<int> exit_trap_child_status() const;
+    void note_trap_action(int entry_status) {
+        trap_entry_status = entry_status;
+    }
     bool main_exit_handlers_active() const {
         return main_exit_handlers_started;
     }
@@ -316,7 +320,8 @@ class Shell {
     void execute_exit_trap_and_hooks(int status, bool allow_hooks);
     // The process that ran the exit handlers. A subshell of an exit hook has another pid.
     pid_t exit_handlers_pid = 0;
-    int exit_handlers_status = 0;
+    // $? at the start of the last exit handler or trap action. Child processes inherit it.
+    int trap_entry_status = 0;
     // The exit handlers of the main shell started. Its children keep this value.
     bool main_exit_handlers_started = false;
     int shell_terminal = -1;

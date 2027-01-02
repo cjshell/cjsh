@@ -175,6 +175,7 @@ int execute_trap_body(Shell& owner, std::string_view command, int entry_status,
     if (sticky_dialect) {
         dialect_scope.emplace(std::move(sticky_dialect), true);
     }
+    owner.note_trap_action(entry_status);
     auto& state = trap_manager_state();
     state.active_trap_frames.push_back({entry_status, interpreter->function_scope_depth(),
                                         interpreter->source_scope_depth(), exit_action});

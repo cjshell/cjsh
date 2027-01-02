@@ -427,7 +427,7 @@ int ShellScriptInterpreter::abandon_input() const {
     if ((child || command_string) && (!shell->running_exit_handlers() || ends_exit_trap)) {
         const bool ends_with_one =
             command_string || SignalHandler::in_substitution() || runs_one_builtin_;
-        // As in Bash, a child of an EXIT trap ends with the exit status of the shell.
+        // As in Bash, a child of an EXIT trap ends with the status before the last trap action.
         const int status = shell->exit_trap_child_status().value_or(ends_with_one ? 1 : 2);
         cjsh_env::detail::g_exit_reason = cjsh_env::detail::ExitReason::ScriptError;
         cjsh_env::set_exit_code(status);
