@@ -109,8 +109,14 @@ void VariableManager::set_pipeline_status_array(const std::vector<int>& statuses
 bool VariableManager::assign_array_literal(const std::string& name,
                                            const std::vector<ArrayElement>& elements, bool append,
                                            bool force_global, bool initializing) {
-    const std::string resolved_name =
-        force_global ? resolve_global_reference(name) : resolve_nameref_reference(name);
+    bool circular = false;
+    const std::string resolved_name = force_global ? resolve_global_reference(name, &circular)
+                                                   : resolve_nameref_reference(name, &circular);
+    if (circular) {
+        const GlobalReadonly global_readonly(*this, resolved_name);
+        return prepare_circular_write(resolved_name, true) &&
+               assign_array_literal(resolved_name, elements, append, true, initializing);
+    }
     if (resolved_name != name) {
         return assign_array_literal(resolved_name, elements, append, force_global, initializing);
     }
@@ -242,8 +248,16 @@ void VariableManager::assign_associative_elements(const std::string& name, size_
 bool VariableManager::set_indexed_array_elements(const std::string& name,
                                                  const std::vector<std::string>& elements,
                                                  bool force_global) {
-    std::string resolved_name = resolve_nameref_reference(name);
-    if (resolved_name != name) {
+    bool circular = false;
+    std::string resolved_name = resolve_nameref_reference(name, &circular);
+    std::optional<GlobalReadonly> global_readonly;
+    if (circular) {
+        global_readonly.emplace(*this, resolved_name);
+        if (!prepare_circular_write(resolved_name, true)) {
+            return false;
+        }
+        force_global = true;
+    } else if (resolved_name != name) {
         return set_indexed_array_elements(resolved_name, elements, force_global);
     }
     if (config::is_terminal_dimension(name) && !hides_special_parameter(name)) {
@@ -443,7 +457,7 @@ bool VariableManager::is_indexed_array(const std::string& name) const {
                !read_dynamic_array(name).empty();
     }
     const std::string resolved = resolve_nameref_reference(name);
-    const size_t frame = find_local_frame(resolved);
+    const size_t frame = find_value_frame(resolved);
     const auto& arrays =
         frame < local_variable_stack.size() ? local_array_stack[frame] : global_array_variables;
     return arrays.count(resolved) != 0;
@@ -451,13 +465,14 @@ bool VariableManager::is_indexed_array(const std::string& name) const {
 
 bool VariableManager::is_associative_array(const std::string& name) const {
     const auto resolved = resolve_nameref_reference(name);
-    return is_local_variable(resolved) ? get_local_associative_array(resolved) != nullptr
-                                       : is_global_associative_array(resolved);
+    return find_value_frame(resolved) < local_variable_stack.size()
+               ? get_local_associative_array(resolved) != nullptr
+               : is_global_associative_array(resolved);
 }
 
 const AssociativeArray* VariableManager::get_associative_array(const std::string& name) const {
     const std::string resolved = resolve_nameref_reference(name);
-    const size_t frame = find_local_frame(resolved);
+    const size_t frame = find_value_frame(resolved);
     return frame < local_variable_stack.size() ? get_local_associative_array(resolved)
                                                : get_global_associative_array(resolved);
 }
@@ -503,7 +518,7 @@ std::vector<std::pair<std::string, std::string>> VariableManager::get_array_entr
     }
 
     std::vector<std::pair<std::string, std::string>> entries;
-    const bool local_scope = is_local_variable(array_name);
+    const bool local_scope = find_value_frame(array_name) < local_variable_stack.size();
     const IndexedArray* indexed =
         local_scope ? get_local_array(array_name) : get_global_array(array_name);
     if (indexed != nullptr) {
@@ -538,8 +553,9 @@ std::optional<std::vector<std::string>> VariableManager::get_indexed_array_slice
     if (is_dynamic_array(array_name)) {
         return std::nullopt;
     }
-    const IndexedArray* indexed =
-        is_local_variable(array_name) ? get_local_array(array_name) : get_global_array(array_name);
+    const IndexedArray* indexed = find_value_frame(array_name) < local_variable_stack.size()
+                                      ? get_local_array(array_name)
+                                      : get_global_array(array_name);
     if (indexed == nullptr) {
         return std::nullopt;
     }
@@ -719,7 +735,7 @@ VariableManager::ArrayLookup VariableManager::lookup_array_join(
         return {};
     }
     const std::string& name = parsed.name;
-    if (is_local_variable(name)) {
+    if (find_value_frame(name) < local_variable_stack.size()) {
         const auto* indexed = get_local_array(name);
         const auto* associative = get_local_associative_array(name);
         return {

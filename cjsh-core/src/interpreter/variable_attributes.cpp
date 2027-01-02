@@ -372,7 +372,7 @@ std::string VariableManager::apply_case(std::string text, std::uint16_t attrs) {
 std::string VariableManager::appended_value(const std::string& name,
                                             const std::string& suffix) const {
     const std::string resolved = resolve_nameref_reference(name);
-    return transform_assigned_value(resolved, find_local_frame(resolved),
+    return transform_assigned_value(resolved, find_value_frame(resolved),
                                     get_declared_value(resolved), suffix, true);
 }
 

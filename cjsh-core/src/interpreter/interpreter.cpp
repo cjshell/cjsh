@@ -768,6 +768,10 @@ int ShellScriptInterpreter::assign_array_values(
                      "assignment",
                      "invalid array assignment for '" + name + "'",
                      {}});
+        if (config::dialect_policy().execution.assignment_failure_aborts_list &&
+            variable_manager.is_circular_nameref(name)) {
+            list_abort_ = true;
+        }
         return 1;
     }
     return status;
