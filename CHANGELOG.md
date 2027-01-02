@@ -102,6 +102,7 @@ date where available and the tag date otherwise, in the tag's local time zone.
 - Split the words in `declare map=(key $words)` when `map` is an associative array and the command has no `-A`, as Bash does.
 - In `map=([key]+=value)` for an associative array, add the text to the value that the key had before, as Bash does. Before, the old value was lost.
 - Evaluate `readonly NAME+=VALUE` for an integer variable. Make `OPTIND` an integer variable in native and Bash modes, so `OPTIND+=1` adds 1.
+- Keep element zero visible after a command with several prefix assignments. In native and Bash modes, `A=5 B=6 true` no longer hides `$A` when `A` is a local array.
 - Expand a slice with a negative length to an empty value when the parameter is unset or the offset is outside the list.
   `"${1:0:-1}"` without an argument no longer stops the line. Zsh mode still reports an error.
 - Keep the exit status of a process after `wait` reports it. In native and Bash modes, a second `wait "$pid"` returns the same status, not 127.

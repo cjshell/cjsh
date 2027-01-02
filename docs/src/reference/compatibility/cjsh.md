@@ -452,6 +452,8 @@ In native and `bash` modes, a local can hide a readonly local of a caller, but n
 A prefix gives a computed variable such as `SECONDS` or `EPOCHSECONDS` a plain value for the command.
 In native mode, a prefix that stays after the command, such as `V=2+3 export V`, uses the attributes of `V`.
 If an array is local, `NAME=value declare NAME` does not change it, and `NAME=value declare NAME=new` changes its first element. Bash replaces the array with the value.
+If `A` is a local array, `A=5 B=$A true` leaves the array intact.
+In the native and Bash dialects, `$A` still reads element zero after the command.
 If `printf -v`, `let`, `getopts` or `wait -p` writes to a variable of its own prefix, the old variable also gets the result.
 An element such as `declare -g 'NAME[1]=value'` follows the same rule. Bash 5.2 changes the visible variable instead.
 A bare `local NAME` hides the global from the function, but child processes still
