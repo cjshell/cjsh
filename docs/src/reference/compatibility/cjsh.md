@@ -420,6 +420,10 @@ script. It does not run for these commands:
 The trap sees the failed status in `$?`. Functions, command substitutions, and subshells
 inherit the ERR trap only when `set -E` (`set -o errtrace`) is on.
 
+An ERR trap that a function sets runs for the later commands of that function, and it stays set after
+the function returns. The function call itself does not run a trap that did not exist before the call.
+If the function sets no ERR trap, or removes its own, the trap of the caller is active again after the call.
+
 ## Variable scope
 
 In the native dialect, `local` uses dynamic scope, as in Bash. A function can read
