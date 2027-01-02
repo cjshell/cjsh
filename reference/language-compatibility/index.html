@@ -1,0 +1,1068 @@
+<!DOCTYPE html><html lang="en" class="no-js"><head>
+    
+      <meta charset="utf-8">
+      <meta name="viewport" content="width=device-width,initial-scale=1">
+      
+        <meta name="description" content="A POSIX-first shell with built-in completions, syntax highlighting, and multiline editing.">
+      
+      
+        <meta name="author" content="Caden Finley">
+      
+      
+        <link rel="canonical" href="https://cjshell.github.io/cjsh/reference/language-compatibility/">
+      
+      
+        <link rel="prev" href="../cjshopt/">
+      
+      
+        <link rel="next" href="../compatibility/cjsh/">
+      
+      
+        
+      
+      
+      <link rel="icon" href="../../assets/prompt.svg">
+      <meta name="generator" content="mkdocs-1.6.1, mkdocs-material-9.8.3">
+    
+    
+      
+        <title>Overview - CJ's Shell Documentation</title>
+      
+    
+    
+      <link rel="stylesheet" href="../../assets/stylesheets/main.57a0d79d.min.css">
+      
+        
+        <link rel="stylesheet" href="../../assets/stylesheets/palette.fb2fffe2.min.css">
+      
+      
+
+
+    
+    
+      
+    
+    
+      
+    
+    
+      <link rel="stylesheet" href="../../assets/site.css">
+    
+    <script>__md_scope=new URL("../..",location),__md_hash=e=>[...e].reduce((e,_)=>(e<<5)-e+_.charCodeAt(0),0),__md_get=(e,_=localStorage,t=__md_scope)=>JSON.parse(_.getItem(t.pathname+"."+e)),__md_set=(e,_,t=localStorage,a=__md_scope)=>{try{t.setItem(a.pathname+"."+e,JSON.stringify(_))}catch(e){}}</script>
+    
+      
+
+    
+    
+  <meta name="theme-color" content="#101218">
+  <link rel="preload" href="../../assets/fonts/geist-pixel.woff2" as="font" type="font/woff2" crossorigin="">
+
+  <link href="../../assets/stylesheets/glightbox.min.css" rel="stylesheet"><script src="../../assets/javascripts/glightbox.min.js"></script><style id="glightbox-style">
+            html.glightbox-open { overflow: initial; height: 100%; }
+            .gslide-title { margin-top: 0px; user-select: text; }
+            .gslide-desc { color: #666; user-select: text; }
+            .gslide-image img { background: white; }
+            .gscrollbar-fixer { padding-right: 15px; }
+            .gdesc-inner { font-size: 0.75rem; }
+            body[data-md-color-scheme="slate"] .gdesc-inner { background: var(--md-default-bg-color); }
+            body[data-md-color-scheme="slate"] .gslide-title { color: var(--md-default-fg-color); }
+            body[data-md-color-scheme="slate"] .gslide-desc { color: var(--md-default-fg-color); }
+        </style></head>
+  
+  
+    
+    
+      
+    
+    
+    
+    
+    <body dir="ltr" data-md-color-scheme="slate" data-md-color-primary="indigo" data-md-color-accent="indigo">
+  
+    
+    <input class="md-toggle" data-md-toggle="drawer" type="checkbox" id="__drawer" autocomplete="off">
+    <input class="md-toggle" data-md-toggle="search" type="checkbox" id="__search" autocomplete="off">
+    <label class="md-overlay" for="__drawer"></label>
+    <div data-md-component="skip">
+      
+        
+        <a href="#language-compatibility-inventory" class="md-skip">
+          Skip to content
+        </a>
+      
+    </div>
+    <div data-md-component="announce">
+      
+    </div>
+    
+    
+      <header class="md-header" data-md-component="header">
+  <nav class="md-header__inner md-grid" aria-label="Site">
+    <button class="md-header__button md-icon" data-toggle="__drawer" aria-label="Open navigation">
+      <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16"><path d="M1 2.75A.75.75 0 0 1 1.75 2h12.5a.75.75 0 0 1 0 1.5H1.75A.75.75 0 0 1 1 2.75m0 5A.75.75 0 0 1 1.75 7h12.5a.75.75 0 0 1 0 1.5H1.75A.75.75 0 0 1 1 7.75M1.75 12h12.5a.75.75 0 0 1 0 1.5H1.75a.75.75 0 0 1 0-1.5"></path></svg>
+    </button>
+    <a class="wordmark" href="../.." aria-label="cjsh home" data-md-component="logo">
+      <svg viewBox="0 0 77 28" fill="currentColor" aria-hidden="true">
+        <path d="M0 6h15v5H5v6h10v5H0zM23 0h5v4h-5zm-5 6h10v22H16v-5h7V11h-5zM32 6h16v4H37v2h11v10H32v-4h11v-2H32zM52 0h5v6h10v16h-5V11h-5v11h-5z"></path>
+        <path fill="var(--signal)" d="M71 6h6v16h-6z"></path>
+      </svg>
+    </a>
+    <a class="release" href="../../changelog/#221-2026-12-28" aria-label="Release notes for v2.2.1">v2.2.1</a>
+    <ul class="menu">
+      
+        <li><a href="../../playground/#3d">Playground</a></li>
+      
+        <li><a href="../../how-to/quick-start/">Quick start</a></li>
+      
+        <li><a href="../../how-to/install/">Install</a></li>
+      
+    </ul>
+    <button class="md-header__button md-icon" data-toggle="__search" aria-label="Search documentation">
+      <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16"><path d="M10.68 11.74a6 6 0 0 1-7.922-8.982 6 6 0 0 1 8.982 7.922l3.04 3.04a.749.749 0 0 1-.326 1.275.75.75 0 0 1-.734-.215ZM11.5 7a4.499 4.499 0 1 0-8.997 0A4.499 4.499 0 0 0 11.5 7"></path></svg>
+    </button>
+    <div class="md-search" data-md-component="search" role="dialog">
+  <label class="md-search__overlay" for="__search"></label>
+  <div class="md-search__inner" role="search">
+    <form class="md-search__form" name="search">
+      <input type="text" class="md-search__input" name="query" aria-label="Search" placeholder="Search" autocapitalize="off" autocorrect="off" autocomplete="off" spellcheck="false" data-md-component="search-query" required="">
+      <label class="md-search__icon md-icon" for="__search">
+        
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16"><path d="M10.68 11.74a6 6 0 0 1-7.922-8.982 6 6 0 0 1 8.982 7.922l3.04 3.04a.749.749 0 0 1-.326 1.275.75.75 0 0 1-.734-.215ZM11.5 7a4.499 4.499 0 1 0-8.997 0A4.499 4.499 0 0 0 11.5 7"></path></svg>
+        
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M20 11v2H8l5.5 5.5-1.42 1.42L4.16 12l7.92-7.92L13.5 5.5 8 11z"></path></svg>
+      </label>
+      <nav class="md-search__options" aria-label="Search">
+        
+        <button type="reset" class="md-search__icon md-icon" title="Clear" aria-label="Clear" tabindex="-1">
+          
+          <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M19 6.41 17.59 5 12 10.59 6.41 5 5 6.41 10.59 12 5 17.59 6.41 19 12 13.41 17.59 19 19 17.59 13.41 12z"></path></svg>
+        </button>
+      </nav>
+      
+    </form>
+    <div class="md-search__output">
+      <div class="md-search__scrollwrap" tabindex="0" data-md-scrollfix="">
+        <div class="md-search-result" data-md-component="search-result">
+          <div class="md-search-result__meta">
+            Initializing search
+          </div>
+          <ol class="md-search-result__list" role="presentation"></ol>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+    
+    <a href="https://github.com/cjshell/cjsh" class="repository md-icon" data-md-component="source">
+      <span role="img" aria-label="cjsh on GitHub"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16"><path d="M8 0c4.42 0 8 3.58 8 8a8.01 8.01 0 0 1-5.45 7.59c-.4.08-.55-.17-.55-.38 0-.27.01-1.13.01-2.2 0-.75-.25-1.23-.54-1.48 1.78-.2 3.65-.88 3.65-3.95 0-.88-.31-1.59-.82-2.15.08-.2.36-1.02-.08-2.12 0 0-.67-.22-2.2.82-.64-.18-1.32-.27-2-.27s-1.36.09-2 .27c-1.53-1.03-2.2-.82-2.2-.82-.44 1.1-.16 1.92-.08 2.12-.51.56-.82 1.28-.82 2.15 0 3.06 1.86 3.75 3.64 3.95-.23.2-.44.55-.51 1.07-.46.21-1.61.55-2.33-.66-.15-.24-.6-.83-1.23-.82-.67.01-.27.38.01.53.34.19.73.9.82 1.13.16.45.68 1.31 2.69.94 0 .67.01 1.3.01 1.49 0 .21-.15.45-.55.38A7.995 7.995 0 0 1 0 8c0-4.42 3.58-8 8-8"></path></svg></span>
+      <div class="repository-stars"></div>
+    </a>
+    <form class="md-header__option" data-md-component="palette">
+  
+    
+    
+    
+    <input class="md-option" data-md-color-media="" data-md-color-scheme="slate" data-md-color-primary="indigo" data-md-color-accent="indigo" aria-label="Switch to light mode" type="radio" name="__palette" id="__palette_0">
+    
+      <label class="md-header__button md-icon" title="Switch to light mode" for="__palette_1" hidden="">
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16"><path d="M8 12a4 4 0 1 1 0-8 4 4 0 0 1 0 8m0-1.5a2.5 2.5 0 1 0 0-5 2.5 2.5 0 0 0 0 5m5.657-8.157a.75.75 0 0 1 0 1.061l-1.061 1.06a.749.749 0 0 1-1.275-.326.75.75 0 0 1 .215-.734l1.06-1.06a.75.75 0 0 1 1.06 0Zm-9.193 9.193a.75.75 0 0 1 0 1.06l-1.06 1.061a.75.75 0 1 1-1.061-1.06l1.06-1.061a.75.75 0 0 1 1.061 0M8 0a.75.75 0 0 1 .75.75v1.5a.75.75 0 0 1-1.5 0V.75A.75.75 0 0 1 8 0M3 8a.75.75 0 0 1-.75.75H.75a.75.75 0 0 1 0-1.5h1.5A.75.75 0 0 1 3 8m13 0a.75.75 0 0 1-.75.75h-1.5a.75.75 0 0 1 0-1.5h1.5A.75.75 0 0 1 16 8m-8 5a.75.75 0 0 1 .75.75v1.5a.75.75 0 0 1-1.5 0v-1.5A.75.75 0 0 1 8 13m3.536-1.464a.75.75 0 0 1 1.06 0l1.061 1.06a.75.75 0 0 1-1.06 1.061l-1.061-1.06a.75.75 0 0 1 0-1.061M2.343 2.343a.75.75 0 0 1 1.061 0l1.06 1.061a.75.75 0 0 1-.018 1.042.75.75 0 0 1-1.042.018l-1.06-1.06a.75.75 0 0 1 0-1.06Z"></path></svg>
+      </label>
+    
+  
+    
+    
+    
+    <input class="md-option" data-md-color-media="" data-md-color-scheme="default" data-md-color-primary="indigo" data-md-color-accent="indigo" aria-label="Switch to dark mode" type="radio" name="__palette" id="__palette_1">
+    
+      <label class="md-header__button md-icon" title="Switch to dark mode" for="__palette_0" hidden="">
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16"><path d="M9.598 1.591a.75.75 0 0 1 .785-.175 7.001 7.001 0 1 1-8.967 8.967.75.75 0 0 1 .961-.96 5.5 5.5 0 0 0 7.046-7.046.75.75 0 0 1 .175-.786m1.616 1.945a7 7 0 0 1-7.678 7.678 5.499 5.499 0 1 0 7.678-7.678"></path></svg>
+      </label>
+    
+  
+</form>
+    <script>var palette=__md_get("__palette");if(palette&&palette.color){if("(prefers-color-scheme)"===palette.color.media){var media=matchMedia("(prefers-color-scheme: light)"),input=document.querySelector(media.matches?"[data-md-color-media='(prefers-color-scheme: light)']":"[data-md-color-media='(prefers-color-scheme: dark)']");palette.color.media=input.getAttribute("data-md-color-media"),palette.color.scheme=input.getAttribute("data-md-color-scheme"),palette.color.primary=input.getAttribute("data-md-color-primary"),palette.color.accent=input.getAttribute("data-md-color-accent")}for(var[key,value]of Object.entries(palette.color))document.body.setAttribute("data-md-color-"+key,value)}</script>
+  </nav>
+</header>
+<button class="back-to-top md-icon" type="button" aria-label="Back to top" title="Back to top" hidden="">
+  <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16"><path d="M3.47 7.78a.75.75 0 0 1 0-1.06l4.25-4.25a.75.75 0 0 1 1.06 0l4.25 4.25a.75.75 0 0 1-.018 1.042.75.75 0 0 1-1.042.018L9 4.81v7.44a.75.75 0 0 1-1.5 0V4.81L4.53 7.78a.75.75 0 0 1-1.06 0"></path></svg>
+</button>
+    
+    <div class="md-container" data-md-component="container">
+      
+      
+        
+          
+        
+      
+      <main class="md-main" data-md-component="main">
+        <div class="md-main__inner md-grid">
+          
+            
+              
+              <div class="md-sidebar md-sidebar--primary" data-md-component="sidebar" data-md-type="navigation">
+                <div class="md-sidebar__scrollwrap">
+                  <div class="md-sidebar__inner">
+                    <nav class="md-nav md-nav--primary manual" aria-label="Documentation" data-md-level="0">
+  <button class="md-nav__title" data-toggle="__drawer" aria-label="Documentation — Close navigation">
+    Documentation
+    <span class="md-icon"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16"><path d="M3.72 3.72a.75.75 0 0 1 1.06 0L8 6.94l3.22-3.22a.749.749 0 0 1 1.275.326.75.75 0 0 1-.215.734L9.06 8l3.22 3.22a.749.749 0 0 1-.326 1.275.75.75 0 0 1-.734-.215L8 9.06l-3.22 3.22a.75.75 0 0 1-1.042-.018.75.75 0 0 1-.018-1.042L6.94 8 3.72 4.78a.75.75 0 0 1 0-1.06"></path></svg></span>
+  </button>
+  
+    <h2>Get started</h2>
+    <ul>
+      
+        
+          <li>
+            <a href="../..">
+              Overview
+              
+            </a>
+          </li>
+        
+      
+        
+          <li>
+            <a href="../../playground/">
+              Playground
+              
+            </a>
+          </li>
+        
+      
+        
+          <li>
+            <a href="../../how-to/install/">
+              Installation
+              
+            </a>
+          </li>
+        
+      
+        
+          <li>
+            <a href="../../how-to/quick-start/">
+              Quick start
+              
+            </a>
+          </li>
+        
+      
+        
+          <li>
+            <a href="../../how-to/using-cjsh/">
+              Using cjsh
+              
+            </a>
+          </li>
+        
+      
+      
+    </ul>
+  
+    <h2>Guides</h2>
+    <ul>
+      
+        
+          <li>
+            <a href="../../how-to/editing/">
+              Line editing
+              
+            </a>
+          </li>
+        
+      
+        
+          <li>
+            <a href="../../how-to/configuring/">
+              Configuration
+              
+            </a>
+          </li>
+        
+      
+        
+          <li>
+            <a href="../../how-to/cookbook/">
+              Cookbook
+              
+            </a>
+          </li>
+        
+      
+        
+          <li>
+            <a href="../../how-to/migration/">
+              Migration
+              
+            </a>
+          </li>
+        
+      
+        
+          <li>
+            <a href="../../how-to/scripting/">
+              Scripting
+              
+            </a>
+          </li>
+        
+      
+      
+    </ul>
+  
+    <h2>Reference</h2>
+    <ul>
+      
+        
+          <li>
+            <a href="../builtins/">
+              Builtins
+              
+            </a>
+          </li>
+        
+      
+        
+          <li>
+            <a href="../cjshopt/">
+              cjshopt
+              
+            </a>
+          </li>
+        
+      
+        
+          
+          <li>
+            <a href="./" aria-current="page">
+              Compatibility
+            </a>
+            
+              <ul class="manual-sub">
+                
+                  <li>
+                    <a href="../compatibility/cjsh/">
+                      Native (cjsh)
+                    </a>
+                  </li>
+                
+                  <li>
+                    <a href="../compatibility/posix/">
+                      POSIX
+                    </a>
+                  </li>
+                
+                  <li>
+                    <a href="../compatibility/bash/">
+                      Bash
+                    </a>
+                  </li>
+                
+                  <li>
+                    <a href="../compatibility/dash/">
+                      Dash
+                    </a>
+                  </li>
+                
+                  <li>
+                    <a href="../compatibility/zsh/">
+                      Zsh
+                    </a>
+                  </li>
+                
+              </ul>
+            
+          </li>
+        
+      
+      
+        <li><a href="../../how-to/using-cjsh/#keyboard-cheat-sheet">Keyboard shortcuts</a></li>
+      
+    </ul>
+  
+    <h2>Resources</h2>
+    <ul>
+      
+        
+          <li>
+            <a href="https://github.com/cjshell/cjsh/releases">
+              Releases
+              
+                <span class="md-icon"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16"><path d="M4.53 4.75A.75.75 0 0 1 5.28 4h6.01a.75.75 0 0 1 .75.75v6.01a.75.75 0 0 1-1.5 0v-4.2l-5.26 5.261a.749.749 0 0 1-1.275-.326.75.75 0 0 1 .215-.734L9.48 5.5h-4.2a.75.75 0 0 1-.75-.75"></path></svg></span>
+              
+            </a>
+          </li>
+        
+      
+        
+          <li>
+            <a href="../../changelog/">
+              Changelog
+              
+            </a>
+          </li>
+        
+      
+        
+          <li>
+            <a href="https://github.com/cjshell/cjsh/issues">
+              Report an issue
+              
+                <span class="md-icon"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16"><path d="M4.53 4.75A.75.75 0 0 1 5.28 4h6.01a.75.75 0 0 1 .75.75v6.01a.75.75 0 0 1-1.5 0v-4.2l-5.26 5.261a.749.749 0 0 1-1.275-.326.75.75 0 0 1 .215-.734L9.48 5.5h-4.2a.75.75 0 0 1-.75-.75"></path></svg></span>
+              
+            </a>
+          </li>
+        
+      
+      
+    </ul>
+  
+</nav>
+                  </div>
+                </div>
+              </div>
+            
+            
+              
+              <div class="md-sidebar md-sidebar--secondary" data-md-component="sidebar" data-md-type="toc">
+                <div class="md-sidebar__scrollwrap">
+                  <div class="md-sidebar__inner">
+                    
+
+  
+
+<nav class="md-nav md-nav--secondary" aria-label="On this page">
+  
+  
+  
+    
+  
+  
+    <label class="md-nav__title" for="__toc">
+      <span class="md-nav__icon md-icon"></span>
+      On this page
+    </label>
+    <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix="">
+      
+        <li class="md-nav__item">
+  <a href="#measured-results" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Measured results
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#conformance-tests" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Conformance tests
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#performance-checks" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Performance checks
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#script-dialects" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Script dialects
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#configuration" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Configuration
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#known-boundaries" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Known boundaries
+      
+    </span>
+  </a>
+  
+</li>
+      
+    </ul>
+  
+</nav>
+                  </div>
+                </div>
+              </div>
+            
+          
+          
+            <div class="md-content" data-md-component="content">
+              
+              <article class="md-content__inner md-typeset">
+                
+                  
+
+
+  
+  
+
+
+<!--
+  language-compatibility.md
+
+  This file is part of cjsh, CJ's Shell
+
+  MIT License
+
+  Copyright (c) 2027 Caden Finley
+
+  Permission is hereby granted, free of charge, to any person obtaining a copy
+  of this software and associated documentation files (the "Software"), to deal
+  in the Software without restriction, including without limitation the rights
+  to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+  copies of the Software, and to permit persons to whom the Software is
+  furnished to do so, subject to the following conditions:
+
+  The above copyright notice and this permission notice shall be included in all
+  copies or substantial portions of the Software.
+
+  THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+  IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+  FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+  AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+  LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+  OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+  SOFTWARE.
+--><h1 id="language-compatibility-inventory">Language Compatibility Inventory</h1>
+<p>Release builds include cjsh, POSIX, Bash, and Zsh by default. The Debug and coverage presets also include Dash.
+Set <code>CJSH_DIALECTS=all</code> when you configure a release build to include Dash.
+Use <code>CJSH_DIALECTS</code> to select a different subset.
+Run <code>cjsh --help</code> to see the available dialects. The shell rejects a name that the build omits.</p>
+<table>
+<thead>
+<tr>
+<th>Dialect</th>
+<th>Run a script</th>
+<th>When to use it</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><a href="../compatibility/cjsh/">Native (cjsh)</a></td>
+<td><code>cjsh script.sh</code></td>
+<td>Use cjsh extensions such as arrays and <code>[[ … ]]</code>.</td>
+</tr>
+<tr>
+<td><a href="../compatibility/posix/">POSIX</a></td>
+<td><code>cjsh --posix script.sh</code></td>
+<td>Check portable <code>sh</code> scripts with native extensions such as <code>[[ … ]]</code> disabled.</td>
+</tr>
+<tr>
+<td><a href="../compatibility/bash/">Bash (experimental)</a></td>
+<td><code>cjsh --dialect bash script.sh</code></td>
+<td>Test scripts that use GNU Bash 5.3 features.</td>
+</tr>
+<tr>
+<td><a href="../compatibility/dash/">Dash (experimental)</a></td>
+<td><code>cjsh --dialect dash script.sh</code></td>
+<td>Run scripts that use Dash 0.5.12 behavior, including inherited local values.</td>
+</tr>
+<tr>
+<td><a href="../compatibility/zsh/">Zsh (experimental)</a></td>
+<td><code>cjsh --dialect zsh script.zsh</code></td>
+<td>Run scripts with Zsh word splitting, array indexes, and glob qualifiers.</td>
+</tr>
+</tbody>
+</table>
+<p>Each dialect page documents its supported features, error rules, variable scope, and limits. cjsh does not claim POSIX certification or full compatibility with another shell.
+See <a href="#known-boundaries">known boundaries</a> before you migrate a script.</p>
+<h2 id="measured-results">Measured results</h2>
+<p>The README badges use the results below. Each percentage excludes skipped cases.
+The Bash comparison checks standard output and exit status for each script in five contexts.
+It runs each script as a command, a file, standard input, an argument to <code>eval</code>, and a sourced file.
+The full test also checks diagnostics and file contents.</p>
+<p><a href="https://github.com/cjshell/cjsh/tree/2ed7c197e0611c3f0ee4f883f0a9d19349e1517d">cjsh 2ed7c197</a> · macOS 26.7.3 · Apple M1 (Virtual)</p>
+<p>bash 5.3.20, fish 4.9.3, zsh 5.9 (arm64-apple-darwin25.0)</p>
+<table>
+<thead>
+<tr>
+<th>Dialect</th>
+<th>Suite</th>
+<th style="text-align: right;">Passed / run</th>
+<th style="text-align: right;">Skipped</th>
+<th style="text-align: right;">Rate</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>POSIX</td>
+<td>yash</td>
+<td style="text-align: right;">11,054 / 11,071</td>
+<td style="text-align: right;">14</td>
+<td style="text-align: right;">99.8%</td>
+</tr>
+<tr>
+<td>Bash</td>
+<td>Oils</td>
+<td style="text-align: right;">2,323 / 2,469</td>
+<td style="text-align: right;">0</td>
+<td style="text-align: right;">94.1%</td>
+</tr>
+<tr>
+<td>Native</td>
+<td>Oils</td>
+<td style="text-align: right;">2,284 / 2,469</td>
+<td style="text-align: right;">0</td>
+<td style="text-align: right;">92.5%</td>
+</tr>
+<tr>
+<td>Bash</td>
+<td>Bash 5.3</td>
+<td style="text-align: right;">1,020 / 1,020</td>
+<td style="text-align: right;">0</td>
+<td style="text-align: right;">100.0%</td>
+</tr>
+</tbody>
+</table>
+<h3 id="median-elapsed-time-in-milliseconds">Median elapsed time in milliseconds</h3>
+<table>
+<thead>
+<tr>
+<th>Task</th>
+<th style="text-align: right;">cjsh</th>
+<th style="text-align: right;">Bash</th>
+<th style="text-align: right;">Zsh</th>
+<th style="text-align: right;">fish</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Start a noninteractive shell and exit</td>
+<td style="text-align: right;">5.79</td>
+<td style="text-align: right;">9.59</td>
+<td style="text-align: right;">6.33</td>
+<td style="text-align: right;">10.04</td>
+</tr>
+<tr>
+<td>Sum the integers from 1 to 1000</td>
+<td style="text-align: right;">5.87</td>
+<td style="text-align: right;">14.97</td>
+<td style="text-align: right;">9.86</td>
+<td style="text-align: right;">51.97</td>
+</tr>
+<tr>
+<td>Remove a directory and suffix from 500 paths</td>
+<td style="text-align: right;">6.73</td>
+<td style="text-align: right;">14.74</td>
+<td style="text-align: right;">9.47</td>
+<td style="text-align: right;">14.63</td>
+</tr>
+<tr>
+<td>Capture command output 50 times</td>
+<td style="text-align: right;">4.98</td>
+<td style="text-align: right;">37.34</td>
+<td style="text-align: right;">31.54</td>
+<td style="text-align: right;">13.78</td>
+</tr>
+<tr>
+<td>Run a three-stage pipeline</td>
+<td style="text-align: right;">6.74</td>
+<td style="text-align: right;">10.45</td>
+<td style="text-align: right;">8.14</td>
+<td style="text-align: right;">10.24</td>
+</tr>
+<tr>
+<td>Launch basename 10 times</td>
+<td style="text-align: right;">23.14</td>
+<td style="text-align: right;">31.61</td>
+<td style="text-align: right;">29.83</td>
+<td style="text-align: right;">27.59</td>
+</tr>
+<tr>
+<td>High-iteration loop with stdout output</td>
+<td style="text-align: right;">11.20</td>
+<td style="text-align: right;">31.22</td>
+<td style="text-align: right;">26.09</td>
+<td style="text-align: right;">29.84</td>
+</tr>
+<tr>
+<td>Loop with conditional filtering</td>
+<td style="text-align: right;">11.05</td>
+<td style="text-align: right;">39.98</td>
+<td style="text-align: right;">35.68</td>
+<td style="text-align: right;">201.67</td>
+</tr>
+<tr>
+<td>Generate primes up to 1000 using incremental divisibility checks</td>
+<td style="text-align: right;">11.51</td>
+<td style="text-align: right;">45.87</td>
+<td style="text-align: right;">53.44</td>
+<td style="text-align: right;">288.18</td>
+</tr>
+<tr>
+<td>Nested conditionals with arithmetic checks</td>
+<td style="text-align: right;">6.27</td>
+<td style="text-align: right;">24.76</td>
+<td style="text-align: right;">20.84</td>
+<td style="text-align: right;">205.44</td>
+</tr>
+<tr>
+<td>Define and repeatedly invoke a function</td>
+<td style="text-align: right;">11.38</td>
+<td style="text-align: right;">18.80</td>
+<td style="text-align: right;">14.62</td>
+<td style="text-align: right;">91.42</td>
+</tr>
+<tr>
+<td>Traverse directories using subshells or directory stack</td>
+<td style="text-align: right;">19.50</td>
+<td style="text-align: right;">23.92</td>
+<td style="text-align: right;">19.68</td>
+<td style="text-align: right;">27.94</td>
+</tr>
+<tr>
+<td><strong>Speedup</strong></td>
+<td style="text-align: right;">1.00×</td>
+<td style="text-align: right;">2.45×</td>
+<td style="text-align: right;">1.99×</td>
+<td style="text-align: right;">4.54×</td>
+</tr>
+</tbody>
+</table>
+<p><a href="../../metrics/samples.csv">Download all timing samples</a></p>
+<p>A speedup of 2× means the other shell took twice as long as native cjsh on average across these tasks.
+A value below 1× favors the other shell.
+For each task, divide the other shell's median time by the cjsh median.
+Take the geometric mean of those ratios. Each task has equal weight.</p>
+<p>The runner checks output before timing. It discards five warmups and measures 50 runs per shell and task.
+It rotates the shell order and runs one process at a time.
+Each time includes noninteractive startup. These measurements do not predict how quickly the first interactive prompt appears.
+Fish uses its own syntax for the same tasks. The comparison excludes <code>vampire_numbers</code> because fish lacks that workload.</p>
+<p>To reproduce the report on macOS, use the commit above.
+Follow the <a href="https://github.com/cjshell/cjsh/blob/master/tests/README.md#readme-measurements">test guide</a>.</p>
+<h3 id="compare-a-dialect-with-its-reference-shell">Compare a dialect with its reference shell</h3>
+<p>To compare the cjsh Dash dialect with Dash, install <code>dash</code> on <code>PATH</code>.
+Run these commands from the repository root on an idle machine.</p>
+<div class="language-sh highlight"><pre><span></span><code><span id="__span-0-1"><a id="__codelineno-0-1" name="__codelineno-0-1" href="#__codelineno-0-1"></a>cmake<span class="w"> </span>--preset<span class="w"> </span>release<span class="w"> </span>-DCJSH_DIALECTS<span class="o">=</span>all
+</span><span id="__span-0-2"><a id="__codelineno-0-2" name="__codelineno-0-2" href="#__codelineno-0-2"></a>cmake<span class="w"> </span>--build<span class="w"> </span>--preset<span class="w"> </span>release<span class="w"> </span>--target<span class="w"> </span>cjsh
+</span><span id="__span-0-3"><a id="__codelineno-0-3" name="__codelineno-0-3" href="#__codelineno-0-3"></a>python3<span class="w"> </span>tests/time_test_binaries.py<span class="w"> </span>--shell<span class="w"> </span>dash<span class="w"> </span>--warmup<span class="w"> </span><span class="m">5</span><span class="w"> </span>--runs<span class="w"> </span><span class="m">50</span>
+</span></code></pre></div>
+<p>The runner includes every compiled cjsh dialect.
+For each shared task, compare the <code>Median</code> values for <code>./cjsh --dialect dash</code> and <code>dash</code> in milliseconds.
+The <code>Ratio</code> column uses native cjsh as its baseline.
+Use <code>--shell bash</code> or <code>--shell zsh</code> for the corresponding comparison.</p>
+<h2 id="conformance-tests">Conformance tests</h2>
+<p>The table below records an earlier comparison with reference shells.
+The <a href="https://github.com/cjshell/cjsh/blob/a3d85dd7e19c9de068c95537d83c8b7d7a07d772/tests/conformance/oils-spec/run_spec.py">test runner</a> applies the same expectations to cjsh and Bash in each comparison.</p>
+<table>
+<thead>
+<tr>
+<th>Dialect</th>
+<th style="text-align: right;">cjsh on Oils</th>
+<th style="text-align: right;">Reference shell on Oils</th>
+<th style="text-align: right;">cjsh on yash POSIX tests</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Native</td>
+<td style="text-align: right;">2,284 / 2,469 (92.5%)</td>
+<td style="text-align: right;">Bash · 2,302 / 2,469 (93.2%)</td>
+<td style="text-align: right;">10,446 / 11,071 (94.4%)</td>
+</tr>
+<tr>
+<td>POSIX</td>
+<td style="text-align: right;">1,484 / 2,469 (60.1%)</td>
+<td style="text-align: right;">No comparison</td>
+<td style="text-align: right;">11,054 / 11,071 (99.8%)</td>
+</tr>
+<tr>
+<td>Bash (experimental)</td>
+<td style="text-align: right;">2,323 / 2,469 (94.1%)</td>
+<td style="text-align: right;">Bash · 2,305 / 2,469 (93.4%)</td>
+<td style="text-align: right;">No yash suite</td>
+</tr>
+</tbody>
+</table>
+<p>Oils includes extensions beyond POSIX. These percentages describe the test cases that passed. They do not measure how much of a language cjsh implements.
+The runner accepts the default result or an annotated result for the reference shell, with <a href="https://github.com/cjshell/cjsh/blob/master/tests/README.md#conformance-corpus-and-crash-matrix-tests">documented exceptions</a>.
+Bash mode and native mode expect different results for three cases. Bash passes those three cases under the Bash mode rules.</p>
+<p>The Oils comparison used cjsh at <a href="https://github.com/cjshell/cjsh/commit/a3d85dd7e19c9de068c95537d83c8b7d7a07d772"><code>a3d85dd7</code></a> and Bash 5.3.20 on macOS.
+The <a href="https://github.com/cjshell/cjsh/actions/runs/51997529346/job/160769856912">macOS test run for PR #105</a> supplies the yash results. Each yash rate excludes 14 skipped cases.</p>
+<p>The release tests require native, POSIX, and Bash modes to keep passing the cases on their <a href="https://github.com/cjshell/cjsh/tree/master/tests/conformance/baseline">pass lists</a>.
+The Oils report separates default results, reference annotations, and project exceptions.
+The check also fails if a listed case changes from one accepted rule to another.
+If a listed case fails, the test runner repeats its file once in isolation.
+The suite fails if the same case fails again. A new pass can extend the list.
+The <a href="https://github.com/cjshell/cjsh/blob/master/tests/README.md#conformance-corpus-and-crash-matrix-tests">test guide</a> explains how to reproduce the checks.</p>
+<h2 id="performance-checks">Performance checks</h2>
+<p>The <a href="https://github.com/cjshell/cjsh/blob/master/tests/core/test_completion_latency.py">completion tests</a> measure how long the editor takes to respond to input.</p>
+<ul>
+<li><strong>Completion menu.</strong> The test blocks the manual page reader. The menu must appear within 250 ms of a Tab press.</li>
+<li><strong>Typing.</strong> The test measures the time from each keystroke to the last screen update after a warmup.
+  For 50,000 entries, the limit is 1.2 times the median for an empty directory plus 0.5 ms.</li>
+</ul>
+<p>These limits help detect regressions. Sanitizer builds skip the timing checks. Actual times depend on your system.</p>
+<p>In native mode, <code>text=$(&lt;file)</code> reads a file without a subshell or an external <code>cat</code> process.
+Like <code>text=$(cat file)</code>, it removes trailing newlines. Use the latter form for portable scripts.</p>
+<p>To measure startup on your machine, <a href="../../how-to/install/#build-from-source">build cjsh from source</a>.
+Run this command from the repository root.</p>
+<div class="language-sh highlight"><pre><span></span><code><span id="__span-1-1"><a id="__codelineno-1-1" name="__codelineno-1-1" href="#__codelineno-1-1"></a>python3<span class="w"> </span>tests/time_startup_binaries.py<span class="w"> </span>--external<span class="w"> </span>--warmup<span class="w"> </span><span class="m">5</span><span class="w"> </span>--runs<span class="w"> </span><span class="m">30</span>
+</span></code></pre></div>
+<p>The script measures the time from process start to the first prompt and verifies that the shell accepts a command.
+It reports the average, standard deviation, and range for each cjsh binary it finds on <code>PATH</code> or in <code>build/release</code>.</p>
+<h2 id="script-dialects">Script dialects</h2>
+<p>The <a href="https://github.com/cjshell/cjsh/blob/master/tests/core/test_shell_dialect.py">script tests</a> check results from Zsh 5.9.
+The shared script cases cover command strings, files, standard input, <code>eval</code> operands, and sourced files.</p>
+<p>The invocation name <code>sh</code> selects <code>posix</code>. The names <code>bash</code>, <code>dash</code>, and <code>zsh</code> select their corresponding dialects when the build includes them.
+An explicit <code>--dialect NAME</code> or <code>--posix</code> overrides the invocation name. The last selector wins.
+Use <code>cjshopt dialect --list</code> to print each compiled dialect name on a separate line.
+The list starts with the default dialect. Use <code>cjshopt dialect help</code> to see aliases such as <code>sh</code>.
+Use <code>cjshopt dialect status</code> to print the active dialect name.
+Use <code>cjshopt dialect NAME</code> to change the session dialect for subsequent commands. The switch preserves explicit options and reads no startup files.
+Subshells and command substitutions inherit the mode. Their changes stay local.</p>
+<p>All dialects initialize <code>PWD</code> and <code>IFS</code> even when the user ID has no account entry. Dash preserves an inherited <code>SHLVL</code> and leaves an absent one unset.
+In POSIX mode, cjsh also sets <code>POSIXLY_CORRECT</code> to <code>1</code>.</p>
+<p>Read the dedicated reference for each dialect:</p>
+<ul>
+<li><a href="../compatibility/cjsh/">Native (cjsh)</a> — feature support table, syntax, builtins, error rules, <code>ERR</code> trap, and dynamic <code>local</code> scope.</li>
+<li><a href="../compatibility/posix/">POSIX</a> — disabled extensions, POSIX.1-2024 rules, pre-parse aliases, and strict error handling.</li>
+<li><a href="../compatibility/bash/">Bash</a> — GNU Bash 5.3 differences, <code>shopt</code> options, dynamic variables, and prompt tools.</li>
+<li><a href="../compatibility/dash/">Dash</a> — inherited local values, options, syntax, and the tested version.</li>
+<li><a href="../compatibility/zsh/">Zsh</a> — tested plugins, Zsh aliases, ZLE and completion, parameter flags, glob qualifiers, and <code>emulate</code>.</li>
+</ul>
+<h3 id="scoped-and-sticky-dialects">Scoped and sticky dialects</h3>
+<p>Ordinary functions use the dialect active when you call them.
+Use <code>cjshopt dialect NAME --sticky</code> to switch the session and keep that dialect for new definitions.
+For example, load several Bash tools with their usual initialization commands.</p>
+<div class="language-sh highlight"><pre><span></span><code><span id="__span-2-1"><a id="__codelineno-2-1" name="__codelineno-2-1" href="#__codelineno-2-1"></a>cjshopt<span class="w"> </span>dialect<span class="w"> </span>bash<span class="w"> </span>--sticky
+</span><span id="__span-2-2"><a id="__codelineno-2-2" name="__codelineno-2-2" href="#__codelineno-2-2"></a><span class="nb">eval</span><span class="w"> </span><span class="s2">"</span><span class="k">$(</span>starship<span class="w"> </span>init<span class="w"> </span>bash<span class="k">)</span><span class="s2">"</span>
+</span><span id="__span-2-3"><a id="__codelineno-2-3" name="__codelineno-2-3" href="#__codelineno-2-3"></a><span class="nb">eval</span><span class="w"> </span><span class="s2">"</span><span class="k">$(</span>zoxide<span class="w"> </span>init<span class="w"> </span>bash<span class="k">)</span><span class="s2">"</span>
+</span><span id="__span-2-4"><a id="__codelineno-2-4" name="__codelineno-2-4" href="#__codelineno-2-4"></a>cjshopt<span class="w"> </span>dialect<span class="w"> </span>cjsh
+</span></code></pre></div>
+<p>The last command returns the session to native mode. Starship and zoxide keep Bash for later calls.
+A switch without <code>--sticky</code> stops tagging new definitions, even if you select the same dialect again.
+The session keeps its explicit options. The definitions share the script options in effect at the end of the sticky selection.</p>
+<p>To restore the caller's dialect and script options automatically, use this block in place of the previous example.
+You can start in any session dialect.</p>
+<div class="language-sh highlight"><pre><span></span><code><span id="__span-3-1"><a id="__codelineno-3-1" name="__codelineno-3-1" href="#__codelineno-3-1"></a>cjshopt<span class="w"> </span>dialect<span class="w"> </span>bash<span class="w"> </span><span class="o">{</span>
+</span><span id="__span-3-2"><a id="__codelineno-3-2" name="__codelineno-3-2" href="#__codelineno-3-2"></a><span class="w">    </span><span class="nb">eval</span><span class="w"> </span><span class="s2">"</span><span class="k">$(</span>starship<span class="w"> </span>init<span class="w"> </span>bash<span class="k">)</span><span class="s2">"</span>
+</span><span id="__span-3-3"><a id="__codelineno-3-3" name="__codelineno-3-3" href="#__codelineno-3-3"></a><span class="w">    </span><span class="nb">eval</span><span class="w"> </span><span class="s2">"</span><span class="k">$(</span>zoxide<span class="w"> </span>init<span class="w"> </span>bash<span class="k">)</span><span class="s2">"</span>
+</span><span id="__span-3-4"><a id="__codelineno-3-4" name="__codelineno-3-4" href="#__codelineno-3-4"></a><span class="o">}</span>
+</span></code></pre></div>
+<p>Start the block with the literal words <code>cjshopt dialect</code>.
+Write a literal dialect name so the parser can use its grammar for the body.
+Place redirections after the closing brace. A leading assignment or redirection prevents the parser from recognizing the block.
+For a temporary assignment, use <code>tag=temporary cjshopt dialect eval posix 'echo "$tag"'</code>.
+The block runs in the current shell. Its variables and definitions remain available.
+The block returns the status of the last command, or zero for an empty block.
+Each nested block restores the enclosing dialect and sticky selection, including on <code>return</code>, <code>break</code>, or <code>continue</code>.</p>
+<p>You can also limit a dialect to one command, string, or file.
+Use <code>cjshopt dialect functions</code> to see which functions keep their own dialect.</p>
+<div class="language-sh highlight"><pre><span></span><code><span id="__span-4-1"><a id="__codelineno-4-1" name="__codelineno-4-1" href="#__codelineno-4-1"></a>cjshopt<span class="w"> </span>dialect<span class="w"> </span><span class="nb">eval</span><span class="w"> </span>bash<span class="w"> </span><span class="s2">"</span><span class="k">$(</span>starship<span class="w"> </span>init<span class="w"> </span>bash<span class="k">)</span><span class="s2">"</span>
+</span><span id="__span-4-2"><a id="__codelineno-4-2" name="__codelineno-4-2" href="#__codelineno-4-2"></a>cjshopt<span class="w"> </span>dialect<span class="w"> </span><span class="nb">source</span><span class="w"> </span>posix<span class="w"> </span>./helpers.sh
+</span><span id="__span-4-3"><a id="__codelineno-4-3" name="__codelineno-4-3" href="#__codelineno-4-3"></a>cjshopt<span class="w"> </span>dialect<span class="w"> </span>run<span class="w"> </span>zsh<span class="w"> </span>--<span class="w"> </span>print<span class="w"> </span>-l<span class="w"> </span>one<span class="w"> </span>two
+</span><span id="__span-4-4"><a id="__codelineno-4-4" name="__codelineno-4-4" href="#__codelineno-4-4"></a>cjshopt<span class="w"> </span>dialect<span class="w"> </span>functions
+</span></code></pre></div>
+<p>In native <code>cjsh</code> mode, <code>eval --dialect NAME</code> and <code>source --dialect NAME</code> provide shorthand forms.</p>
+<div class="language-sh highlight"><pre><span></span><code><span id="__span-5-1"><a id="__codelineno-5-1" name="__codelineno-5-1" href="#__codelineno-5-1"></a><span class="nb">eval</span><span class="w"> </span>--dialect<span class="w"> </span>bash<span class="w"> </span><span class="s2">"</span><span class="k">$(</span>starship<span class="w"> </span>init<span class="w"> </span>bash<span class="k">)</span><span class="s2">"</span>
+</span><span id="__span-5-2"><a id="__codelineno-5-2" name="__codelineno-5-2" href="#__codelineno-5-2"></a><span class="nb">source</span><span class="w"> </span>--dialect<span class="w"> </span>posix<span class="w"> </span>./helpers.sh
+</span></code></pre></div>
+<p>Only native mode uses <code>--dialect</code> to change the dialect of <code>eval</code> or <code>source</code>.
+In Zsh mode, <code>eval</code> skips one leading <code>--</code>. It evaluates other operands that start with <code>-</code>, including aliases and <code>--help</code>.</p>
+<p>Functions, traps, <code>bind -x</code> commands, <code>complete</code> specifications, and string hooks keep the dialect of their scope or sticky switch.
+Prompt variables (<code>PS0</code>, <code>PS1</code>, <code>PS2</code>, <code>RPROMPT</code>, <code>RPS1</code>, <code>PROMPT</code>, <code>PROMPT2</code>, and <code>PROMPT_COMMAND</code>) assigned there also keep that sticky dialect.
+The last assignment sets the dialect for the whole prompt variable, even when it changes only one array element.
+When the outer session invokes one later, cjsh enters its sticky dialect and restores the outer session on return.</p>
+<ul>
+<li>A successful block, scoped <code>eval</code>, or scoped <code>source</code> saves explicit script options such as <code>shopt -s extglob</code> for its functions and callbacks.
+  A nonzero status discards those option changes. The caller keeps its own script options in both cases.</li>
+<li>A fresh Zsh block that switches to Bash uses the Bash default for <code>extglob</code>.
+  A sticky Zsh selection keeps the session's Bash <code>extglob</code> setting separately from Zsh <code>extendedglob</code>.</li>
+<li>Session interactive options (<code>vi</code>, <code>emacs</code>, <code>monitor</code>, <code>history</code>, <code>hashall</code>, <code>noexec</code>, and <code>ignoreeof</code>) stay shared across dialects.</li>
+<li>Inside a sticky <code>bash</code> function called from native <code>cjsh</code>, <code>PIPESTATUS</code> exposes the last pipeline statuses as an indexed array, and <code>RANDOM</code>, <code>COMP_WORDBREAKS</code>, and <code>BASH_VERSINFO</code> follow Bash rules.</li>
+<li>After a scope enters or leaves POSIX mode, cjsh restores the caller's <code>POSIXLY_CORRECT</code> on return.</li>
+<li>In <code>zsh</code>, a script can use <code>PIPESTATUS</code> as an ordinary variable. A scoped call that uses it for pipeline results restores the caller's variable.</li>
+<li>When cjsh restores either variable, it preserves array keys, name references, numeric attributes, export settings, and readonly declarations.</li>
+<li>Unstamped native hooks such as <code>chpwd</code> run in the session dialect even when a sticky <code>posix</code>, <code>dash</code>, or <code>bash</code> function calls <code>cd</code>.</li>
+<li>A sticky Zsh function calls <code>chpwd</code> after a successful <code>cd</code> in any session. Use <code>cd -q</code> to skip it.</li>
+<li>Assign a prompt variable outside a scope with sticky mode off (for example, <code>PS1='\S \p \g'</code>) to clear its dialect tag.</li>
+</ul>
+<h2 id="configuration">Configuration</h2>
+<p>Use <code>shopt</code> for Bash options. Use <code>cjshopt</code> to configure the editor and select a dialect.</p>
+<div class="language-bash highlight"><pre><span></span><code><span id="__span-6-1"><a id="__codelineno-6-1" name="__codelineno-6-1" href="#__codelineno-6-1"></a><span class="nb">shopt</span><span class="w"> </span>-s<span class="w"> </span>extglob
+</span><span id="__span-6-2"><a id="__codelineno-6-2" name="__codelineno-6-2" href="#__codelineno-6-2"></a><span class="nb">shopt</span><span class="w"> </span>-u<span class="w"> </span>extglob
+</span><span id="__span-6-3"><a id="__codelineno-6-3" name="__codelineno-6-3" href="#__codelineno-6-3"></a><span class="nb">shopt</span><span class="w"> </span>-p<span class="w"> </span>extglob
+</span><span id="__span-6-4"><a id="__codelineno-6-4" name="__codelineno-6-4" href="#__codelineno-6-4"></a>cjshopt<span class="w"> </span>dialect<span class="w"> </span>posix
+</span><span id="__span-6-5"><a id="__codelineno-6-5" name="__codelineno-6-5" href="#__codelineno-6-5"></a>cjshopt<span class="w"> </span>dialect<span class="w"> </span>status
+</span><span id="__span-6-6"><a id="__codelineno-6-6" name="__codelineno-6-6" href="#__codelineno-6-6"></a>cjshopt<span class="w"> </span>dialect<span class="w"> </span>cjsh
+</span></code></pre></div>
+<p>Add the desired command to <code>~/.cjshrc</code> to apply it to future interactive sessions.</p>
+<h2 id="known-boundaries">Known boundaries</h2>
+<ul>
+<li><a href="../../how-to/scripting/#strict-posix-mode"><code>--posix</code></a> targets POSIX.1-2024, with explicit extension restrictions and dedicated mode tests. It is not a standards certification.</li>
+<li>Scoped dialects share one variable table and one set of global hooks (<code>PS1</code>, <code>DEBUG</code> trap).
+  Two tools that overwrite the same hook still conflict unless composed.
+  Passing an array directly between a 0-based (<code>cjsh</code> or <code>bash</code>) function and a 1-based (<code>zsh</code>) function shifts element indexes by one.</li>
+<li>Exported functions (<code>declare -fx</code>) keep standard environment serialization and run in the child shell's dialect.</li>
+<li>See <a href="../compatibility/cjsh/#known-boundaries">Native (cjsh)</a>, <a href="../compatibility/posix/#known-boundaries">POSIX</a>, <a href="../compatibility/bash/#known-boundaries">Bash</a>, and <a href="../compatibility/zsh/#known-boundaries">Zsh</a> for dialect-specific limits.</li>
+</ul>
+<p>For maximally portable scripts, continue to target POSIX <code>sh</code> syntax and test with <code>cjsh --posix</code>.</p>
+
+
+
+
+
+
+
+
+
+
+
+
+                
+              </article>
+            </div>
+          
+          
+<script>var target=document.getElementById(location.hash.slice(1));target&&target.name&&(target.checked=target.name.startsWith("__tabbed_"))</script>
+        </div>
+        
+      </main>
+      
+        <footer class="md-footer">
+  
+    
+      
+      <nav class="md-footer__inner md-grid" aria-label="Footer">
+        
+          
+          <a href="../cjshopt/" class="md-footer__link md-footer__link--prev" aria-label="Previous: cjshopt">
+            <div class="md-footer__button md-icon">
+              
+              <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M20 11v2H8l5.5 5.5-1.42 1.42L4.16 12l7.92-7.92L13.5 5.5 8 11z"></path></svg>
+            </div>
+            <div class="md-footer__title">
+              <span class="md-footer__direction">
+                Previous
+              </span>
+              <div class="md-ellipsis">
+                cjshopt
+              </div>
+            </div>
+          </a>
+        
+        
+          
+          <a href="../compatibility/cjsh/" class="md-footer__link md-footer__link--next" aria-label="Next: Native (cjsh)">
+            <div class="md-footer__title">
+              <span class="md-footer__direction">
+                Next
+              </span>
+              <div class="md-ellipsis">
+                Native (cjsh)
+              </div>
+            </div>
+            <div class="md-footer__button md-icon">
+              
+              <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M4 11v2h12l-5.5 5.5 1.42 1.42L19.84 12l-7.92-7.92L10.5 5.5 16 11z"></path></svg>
+            </div>
+          </a>
+        
+      </nav>
+    
+  
+  <div class="md-footer-meta md-typeset">
+    <div class="md-footer-meta__inner md-grid">
+      <div class="md-copyright">
+  
+    <div class="md-copyright__highlight">
+      © 2027 Caden Finley. Licensed under MIT License.
+    </div>
+  
+  
+</div>
+      
+        
+<div class="md-social">
+  
+    
+    
+    
+    
+      
+      
+    
+    <a href="https://github.com/cjshell/cjsh" target="_blank" rel="noopener" title="github.com" class="md-social__link">
+      <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512"><!--! Font Awesome Free 7.1.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2025 Fonticons, Inc.--><path d="M173.9 397.4c0 2-2.3 3.6-5.2 3.6-3.3.3-5.6-1.3-5.6-3.6 0-2 2.3-3.6 5.2-3.6 3-.3 5.6 1.3 5.6 3.6m-31.1-4.5c-.7 2 1.3 4.3 4.3 4.9 2.6 1 5.6 0 6.2-2s-1.3-4.3-4.3-5.2c-2.6-.7-5.5.3-6.2 2.3m44.2-1.7c-2.9.7-4.9 2.6-4.6 4.9.3 2 2.9 3.3 5.9 2.6 2.9-.7 4.9-2.6 4.6-4.6-.3-1.9-3-3.2-5.9-2.9M252.8 8C114.1 8 8 113.3 8 252c0 110.9 69.8 205.8 169.5 239.2 12.8 2.3 17.3-5.6 17.3-12.1 0-6.2-.3-40.4-.3-61.4 0 0-70 15-84.7-29.8 0 0-11.4-29.1-27.8-36.6 0 0-22.9-15.7 1.6-15.4 0 0 24.9 2 38.6 25.8 21.9 38.6 58.6 27.5 72.9 20.9 2.3-16 8.8-27.1 16-33.7-55.9-6.2-112.3-14.3-112.3-110.5 0-27.5 7.6-41.3 23.6-58.9-2.6-6.5-11.1-33.3 2.6-67.9 20.9-6.5 69 27 69 27 20-5.6 41.5-8.5 62.8-8.5s42.8 2.9 62.8 8.5c0 0 48.1-33.6 69-27 13.7 34.7 5.2 61.4 2.6 67.9 16 17.7 25.8 31.5 25.8 58.9 0 96.5-58.9 104.2-114.8 110.5 9.2 7.9 17 22.9 17 46.4 0 33.7-.3 75.4-.3 83.6 0 6.5 4.6 14.4 17.3 12.1C436.2 457.8 504 362.9 504 252 504 113.3 391.5 8 252.8 8M105.2 352.9c-1.3 1-1 3.3.7 5.2 1.6 1.6 3.9 2.3 5.2 1 1.3-1 1-3.3-.7-5.2-1.6-1.6-3.9-2.3-5.2-1m-10.8-8.1c-.7 1.3.3 2.9 2.3 3.9 1.6 1 3.6.7 4.3-.7.7-1.3-.3-2.9-2.3-3.9-2-.6-3.6-.3-4.3.7m32.4 35.6c-1.6 1.3-1 4.3 1.3 6.2 2.3 2.3 5.2 2.6 6.5 1 1.3-1.3.7-4.3-1.3-6.2-2.2-2.3-5.2-2.6-6.5-1m-11.4-14.7c-1.6 1-1.6 3.6 0 5.9s4.3 3.3 5.6 2.3c1.6-1.3 1.6-3.9 0-6.2-1.4-2.3-4-3.3-5.6-2"></path></svg>
+    </a>
+  
+    
+    
+    
+    
+      
+      
+    
+    <a href="https://cadenfinley.com" target="_blank" rel="noopener" title="cadenfinley.com" class="md-social__link">
+      <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512"><!--! Font Awesome Free 7.1.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2025 Fonticons, Inc.--><path d="M351.9 280H161c2.9 64.5 17.2 123.9 37.5 167.4 11.4 24.5 23.7 41.8 35.1 52.4 11.2 10.5 18.9 12.2 22.9 12.2s11.7-1.7 22.9-12.2c11.4-10.6 23.7-28 35.1-52.4 20.3-43.5 34.6-102.9 37.5-167.4zm-191-48h190.9c-2.8-64.5-17.1-123.9-37.4-167.4-11.4-24.4-23.7-41.8-35.1-52.4C268.1 1.7 260.4 0 256.4 0s-11.7 1.7-22.9 12.2c-11.4 10.6-23.7 28-35.1 52.4-20.3 43.5-34.6 102.9-37.5 167.4m-48 0c3.5-85.6 25.6-165.1 57.9-217.3C78.7 47.3 10.9 131.2 1.5 232zM1.5 280c9.4 100.8 77.2 184.7 169.3 217.3-32.3-52.2-54.4-131.7-57.9-217.3zm398.4 0c-3.5 85.6-25.6 165.1-57.9 217.3 92.1-32.7 159.9-116.5 169.3-217.3zm111.4-48C501.9 131.2 434.1 47.3 342 14.7c32.3 52.2 54.4 131.7 57.9 217.3z"></path></svg>
+    </a>
+  
+    
+    
+    
+    
+    <a href="mailto:caden@cadenfinley.com" target="_blank" rel="noopener" title="Email Caden Finley" class="md-social__link">
+      <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512"><!--! Font Awesome Free 7.1.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2025 Fonticons, Inc.--><path d="M48 64C21.5 64 0 85.5 0 112c0 15.1 7.1 29.3 19.2 38.4l208 156a48 48 0 0 0 57.6 0l208-156c12.1-9.1 19.2-23.3 19.2-38.4 0-26.5-21.5-48-48-48zM0 196v188c0 35.3 28.7 64 64 64h384c35.3 0 64-28.7 64-64V196L313.6 344.8c-34.1 25.6-81.1 25.6-115.2 0z"></path></svg>
+    </a>
+  
+</div>
+      
+    </div>
+  </div>
+</footer>
+      
+    </div>
+    <div class="md-dialog" data-md-component="dialog">
+      <div class="md-dialog__inner md-typeset"></div>
+    </div>
+    
+    
+    
+      
+      
+      <script id="__config" type="application/json">{"annotate": null, "base": "../..", "features": ["navigation.footer", "search.highlight", "content.code.copy", "toc.follow"], "search": "../../assets/javascripts/workers/search.a7633da7.min.js", "tags": null, "translations": {"clipboard.copied": "Copied to clipboard", "clipboard.copy": "Copy to clipboard", "search.result.more.one": "1 more on this page", "search.result.more.other": "# more on this page", "search.result.none": "No matching documents", "search.result.one": "1 matching document", "search.result.other": "# matching documents", "search.result.placeholder": "Type to start searching", "search.result.term.missing": "Missing", "select.version": "Select version"}, "version": null}</script>
+    
+    
+      <script src="../../assets/javascripts/bundle.a5f9d56c.min.js"></script>
+      
+        <script src="../../assets/site.js"></script>
+      
+    
+  
+<script id="init-glightbox">const lightbox = GLightbox({"touchNavigation": true, "loop": false, "zoomable": true, "draggable": true, "openEffect": "zoom", "closeEffect": "zoom", "slideEffect": "slide"});
+document$.subscribe(()=>{ lightbox.reload(); });
+</script></body></html>

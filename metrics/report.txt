@@ -1,0 +1,30 @@
+[cjsh 2ed7c197](https://github.com/cjshell/cjsh/tree/2ed7c197e0611c3f0ee4f883f0a9d19349e1517d) · macOS 26.7.3 · Apple M1 (Virtual)
+
+bash 5.3.20, fish 4.9.3, zsh 5.9 (arm64-apple-darwin25.0)
+
+| Dialect | Suite | Passed / run | Skipped | Rate |
+| --- | --- | ---: | ---: | ---: |
+| POSIX | yash | 11,054 / 11,071 | 14 | 99.8% |
+| Bash | Oils | 2,323 / 2,469 | 0 | 94.1% |
+| Native | Oils | 2,284 / 2,469 | 0 | 92.5% |
+| Bash | Bash 5.3 | 1,020 / 1,020 | 0 | 100.0% |
+
+### Median elapsed time in milliseconds
+
+| Task | cjsh | Bash | Zsh | fish |
+| --- | ---: | ---: | ---: | ---: |
+| Start a noninteractive shell and exit | 5.79 | 9.59 | 6.33 | 10.04 |
+| Sum the integers from 1 to 1000 | 5.87 | 14.97 | 9.86 | 51.97 |
+| Remove a directory and suffix from 500 paths | 6.73 | 14.74 | 9.47 | 14.63 |
+| Capture command output 50 times | 4.98 | 37.34 | 31.54 | 13.78 |
+| Run a three-stage pipeline | 6.74 | 10.45 | 8.14 | 10.24 |
+| Launch basename 10 times | 23.14 | 31.61 | 29.83 | 27.59 |
+| High-iteration loop with stdout output | 11.20 | 31.22 | 26.09 | 29.84 |
+| Loop with conditional filtering | 11.05 | 39.98 | 35.68 | 201.67 |
+| Generate primes up to 1000 using incremental divisibility checks | 11.51 | 45.87 | 53.44 | 288.18 |
+| Nested conditionals with arithmetic checks | 6.27 | 24.76 | 20.84 | 205.44 |
+| Define and repeatedly invoke a function | 11.38 | 18.80 | 14.62 | 91.42 |
+| Traverse directories using subshells or directory stack | 19.50 | 23.92 | 19.68 | 27.94 |
+| **Speedup** | 1.00× | 2.45× | 1.99× | 4.54× |
+
+[Download all timing samples](../metrics/samples.csv)

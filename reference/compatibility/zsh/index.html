@@ -1,0 +1,1231 @@
+<!DOCTYPE html><html lang="en" class="no-js"><head>
+    
+      <meta charset="utf-8">
+      <meta name="viewport" content="width=device-width,initial-scale=1">
+      
+        <meta name="description" content="A POSIX-first shell with built-in completions, syntax highlighting, and multiline editing.">
+      
+      
+        <meta name="author" content="Caden Finley">
+      
+      
+        <link rel="canonical" href="https://cjshell.github.io/cjsh/reference/compatibility/zsh/">
+      
+      
+        <link rel="prev" href="../dash/">
+      
+      
+        <link rel="next" href="../../../changelog/">
+      
+      
+        
+      
+      
+      <link rel="icon" href="../../../assets/prompt.svg">
+      <meta name="generator" content="mkdocs-1.6.1, mkdocs-material-9.8.3">
+    
+    
+      
+        <title>Zsh - CJ's Shell Documentation</title>
+      
+    
+    
+      <link rel="stylesheet" href="../../../assets/stylesheets/main.57a0d79d.min.css">
+      
+        
+        <link rel="stylesheet" href="../../../assets/stylesheets/palette.fb2fffe2.min.css">
+      
+      
+
+
+    
+    
+      
+    
+    
+      
+    
+    
+      <link rel="stylesheet" href="../../../assets/site.css">
+    
+    <script>__md_scope=new URL("../../..",location),__md_hash=e=>[...e].reduce((e,_)=>(e<<5)-e+_.charCodeAt(0),0),__md_get=(e,_=localStorage,t=__md_scope)=>JSON.parse(_.getItem(t.pathname+"."+e)),__md_set=(e,_,t=localStorage,a=__md_scope)=>{try{t.setItem(a.pathname+"."+e,JSON.stringify(_))}catch(e){}}</script>
+    
+      
+
+    
+    
+  <meta name="theme-color" content="#101218">
+  <link rel="preload" href="../../../assets/fonts/geist-pixel.woff2" as="font" type="font/woff2" crossorigin="">
+
+  <link href="../../../assets/stylesheets/glightbox.min.css" rel="stylesheet"><script src="../../../assets/javascripts/glightbox.min.js"></script><style id="glightbox-style">
+            html.glightbox-open { overflow: initial; height: 100%; }
+            .gslide-title { margin-top: 0px; user-select: text; }
+            .gslide-desc { color: #666; user-select: text; }
+            .gslide-image img { background: white; }
+            .gscrollbar-fixer { padding-right: 15px; }
+            .gdesc-inner { font-size: 0.75rem; }
+            body[data-md-color-scheme="slate"] .gdesc-inner { background: var(--md-default-bg-color); }
+            body[data-md-color-scheme="slate"] .gslide-title { color: var(--md-default-fg-color); }
+            body[data-md-color-scheme="slate"] .gslide-desc { color: var(--md-default-fg-color); }
+        </style></head>
+  
+  
+    
+    
+      
+    
+    
+    
+    
+    <body dir="ltr" data-md-color-scheme="slate" data-md-color-primary="indigo" data-md-color-accent="indigo">
+  
+    
+    <input class="md-toggle" data-md-toggle="drawer" type="checkbox" id="__drawer" autocomplete="off">
+    <input class="md-toggle" data-md-toggle="search" type="checkbox" id="__search" autocomplete="off">
+    <label class="md-overlay" for="__drawer"></label>
+    <div data-md-component="skip">
+      
+        
+        <a href="#zsh-compatibility" class="md-skip">
+          Skip to content
+        </a>
+      
+    </div>
+    <div data-md-component="announce">
+      
+    </div>
+    
+    
+      <header class="md-header" data-md-component="header">
+  <nav class="md-header__inner md-grid" aria-label="Site">
+    <button class="md-header__button md-icon" data-toggle="__drawer" aria-label="Open navigation">
+      <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16"><path d="M1 2.75A.75.75 0 0 1 1.75 2h12.5a.75.75 0 0 1 0 1.5H1.75A.75.75 0 0 1 1 2.75m0 5A.75.75 0 0 1 1.75 7h12.5a.75.75 0 0 1 0 1.5H1.75A.75.75 0 0 1 1 7.75M1.75 12h12.5a.75.75 0 0 1 0 1.5H1.75a.75.75 0 0 1 0-1.5"></path></svg>
+    </button>
+    <a class="wordmark" href="../../.." aria-label="cjsh home" data-md-component="logo">
+      <svg viewBox="0 0 77 28" fill="currentColor" aria-hidden="true">
+        <path d="M0 6h15v5H5v6h10v5H0zM23 0h5v4h-5zm-5 6h10v22H16v-5h7V11h-5zM32 6h16v4H37v2h11v10H32v-4h11v-2H32zM52 0h5v6h10v16h-5V11h-5v11h-5z"></path>
+        <path fill="var(--signal)" d="M71 6h6v16h-6z"></path>
+      </svg>
+    </a>
+    <a class="release" href="../../../changelog/#221-2026-12-28" aria-label="Release notes for v2.2.1">v2.2.1</a>
+    <ul class="menu">
+      
+        <li><a href="../../../playground/#3d">Playground</a></li>
+      
+        <li><a href="../../../how-to/quick-start/">Quick start</a></li>
+      
+        <li><a href="../../../how-to/install/">Install</a></li>
+      
+    </ul>
+    <button class="md-header__button md-icon" data-toggle="__search" aria-label="Search documentation">
+      <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16"><path d="M10.68 11.74a6 6 0 0 1-7.922-8.982 6 6 0 0 1 8.982 7.922l3.04 3.04a.749.749 0 0 1-.326 1.275.75.75 0 0 1-.734-.215ZM11.5 7a4.499 4.499 0 1 0-8.997 0A4.499 4.499 0 0 0 11.5 7"></path></svg>
+    </button>
+    <div class="md-search" data-md-component="search" role="dialog">
+  <label class="md-search__overlay" for="__search"></label>
+  <div class="md-search__inner" role="search">
+    <form class="md-search__form" name="search">
+      <input type="text" class="md-search__input" name="query" aria-label="Search" placeholder="Search" autocapitalize="off" autocorrect="off" autocomplete="off" spellcheck="false" data-md-component="search-query" required="">
+      <label class="md-search__icon md-icon" for="__search">
+        
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16"><path d="M10.68 11.74a6 6 0 0 1-7.922-8.982 6 6 0 0 1 8.982 7.922l3.04 3.04a.749.749 0 0 1-.326 1.275.75.75 0 0 1-.734-.215ZM11.5 7a4.499 4.499 0 1 0-8.997 0A4.499 4.499 0 0 0 11.5 7"></path></svg>
+        
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M20 11v2H8l5.5 5.5-1.42 1.42L4.16 12l7.92-7.92L13.5 5.5 8 11z"></path></svg>
+      </label>
+      <nav class="md-search__options" aria-label="Search">
+        
+        <button type="reset" class="md-search__icon md-icon" title="Clear" aria-label="Clear" tabindex="-1">
+          
+          <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M19 6.41 17.59 5 12 10.59 6.41 5 5 6.41 10.59 12 5 17.59 6.41 19 12 13.41 17.59 19 19 17.59 13.41 12z"></path></svg>
+        </button>
+      </nav>
+      
+    </form>
+    <div class="md-search__output">
+      <div class="md-search__scrollwrap" tabindex="0" data-md-scrollfix="">
+        <div class="md-search-result" data-md-component="search-result">
+          <div class="md-search-result__meta">
+            Initializing search
+          </div>
+          <ol class="md-search-result__list" role="presentation"></ol>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+    
+    <a href="https://github.com/cjshell/cjsh" class="repository md-icon" data-md-component="source">
+      <span role="img" aria-label="cjsh on GitHub"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16"><path d="M8 0c4.42 0 8 3.58 8 8a8.01 8.01 0 0 1-5.45 7.59c-.4.08-.55-.17-.55-.38 0-.27.01-1.13.01-2.2 0-.75-.25-1.23-.54-1.48 1.78-.2 3.65-.88 3.65-3.95 0-.88-.31-1.59-.82-2.15.08-.2.36-1.02-.08-2.12 0 0-.67-.22-2.2.82-.64-.18-1.32-.27-2-.27s-1.36.09-2 .27c-1.53-1.03-2.2-.82-2.2-.82-.44 1.1-.16 1.92-.08 2.12-.51.56-.82 1.28-.82 2.15 0 3.06 1.86 3.75 3.64 3.95-.23.2-.44.55-.51 1.07-.46.21-1.61.55-2.33-.66-.15-.24-.6-.83-1.23-.82-.67.01-.27.38.01.53.34.19.73.9.82 1.13.16.45.68 1.31 2.69.94 0 .67.01 1.3.01 1.49 0 .21-.15.45-.55.38A7.995 7.995 0 0 1 0 8c0-4.42 3.58-8 8-8"></path></svg></span>
+      <div class="repository-stars"></div>
+    </a>
+    <form class="md-header__option" data-md-component="palette">
+  
+    
+    
+    
+    <input class="md-option" data-md-color-media="" data-md-color-scheme="slate" data-md-color-primary="indigo" data-md-color-accent="indigo" aria-label="Switch to light mode" type="radio" name="__palette" id="__palette_0">
+    
+      <label class="md-header__button md-icon" title="Switch to light mode" for="__palette_1" hidden="">
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16"><path d="M8 12a4 4 0 1 1 0-8 4 4 0 0 1 0 8m0-1.5a2.5 2.5 0 1 0 0-5 2.5 2.5 0 0 0 0 5m5.657-8.157a.75.75 0 0 1 0 1.061l-1.061 1.06a.749.749 0 0 1-1.275-.326.75.75 0 0 1 .215-.734l1.06-1.06a.75.75 0 0 1 1.06 0Zm-9.193 9.193a.75.75 0 0 1 0 1.06l-1.06 1.061a.75.75 0 1 1-1.061-1.06l1.06-1.061a.75.75 0 0 1 1.061 0M8 0a.75.75 0 0 1 .75.75v1.5a.75.75 0 0 1-1.5 0V.75A.75.75 0 0 1 8 0M3 8a.75.75 0 0 1-.75.75H.75a.75.75 0 0 1 0-1.5h1.5A.75.75 0 0 1 3 8m13 0a.75.75 0 0 1-.75.75h-1.5a.75.75 0 0 1 0-1.5h1.5A.75.75 0 0 1 16 8m-8 5a.75.75 0 0 1 .75.75v1.5a.75.75 0 0 1-1.5 0v-1.5A.75.75 0 0 1 8 13m3.536-1.464a.75.75 0 0 1 1.06 0l1.061 1.06a.75.75 0 0 1-1.06 1.061l-1.061-1.06a.75.75 0 0 1 0-1.061M2.343 2.343a.75.75 0 0 1 1.061 0l1.06 1.061a.75.75 0 0 1-.018 1.042.75.75 0 0 1-1.042.018l-1.06-1.06a.75.75 0 0 1 0-1.06Z"></path></svg>
+      </label>
+    
+  
+    
+    
+    
+    <input class="md-option" data-md-color-media="" data-md-color-scheme="default" data-md-color-primary="indigo" data-md-color-accent="indigo" aria-label="Switch to dark mode" type="radio" name="__palette" id="__palette_1">
+    
+      <label class="md-header__button md-icon" title="Switch to dark mode" for="__palette_0" hidden="">
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16"><path d="M9.598 1.591a.75.75 0 0 1 .785-.175 7.001 7.001 0 1 1-8.967 8.967.75.75 0 0 1 .961-.96 5.5 5.5 0 0 0 7.046-7.046.75.75 0 0 1 .175-.786m1.616 1.945a7 7 0 0 1-7.678 7.678 5.499 5.499 0 1 0 7.678-7.678"></path></svg>
+      </label>
+    
+  
+</form>
+    <script>var palette=__md_get("__palette");if(palette&&palette.color){if("(prefers-color-scheme)"===palette.color.media){var media=matchMedia("(prefers-color-scheme: light)"),input=document.querySelector(media.matches?"[data-md-color-media='(prefers-color-scheme: light)']":"[data-md-color-media='(prefers-color-scheme: dark)']");palette.color.media=input.getAttribute("data-md-color-media"),palette.color.scheme=input.getAttribute("data-md-color-scheme"),palette.color.primary=input.getAttribute("data-md-color-primary"),palette.color.accent=input.getAttribute("data-md-color-accent")}for(var[key,value]of Object.entries(palette.color))document.body.setAttribute("data-md-color-"+key,value)}</script>
+  </nav>
+</header>
+<button class="back-to-top md-icon" type="button" aria-label="Back to top" title="Back to top" hidden="">
+  <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16"><path d="M3.47 7.78a.75.75 0 0 1 0-1.06l4.25-4.25a.75.75 0 0 1 1.06 0l4.25 4.25a.75.75 0 0 1-.018 1.042.75.75 0 0 1-1.042.018L9 4.81v7.44a.75.75 0 0 1-1.5 0V4.81L4.53 7.78a.75.75 0 0 1-1.06 0"></path></svg>
+</button>
+    
+    <div class="md-container" data-md-component="container">
+      
+      
+        
+          
+        
+      
+      <main class="md-main" data-md-component="main">
+        <div class="md-main__inner md-grid">
+          
+            
+              
+              <div class="md-sidebar md-sidebar--primary" data-md-component="sidebar" data-md-type="navigation">
+                <div class="md-sidebar__scrollwrap">
+                  <div class="md-sidebar__inner">
+                    <nav class="md-nav md-nav--primary manual" aria-label="Documentation" data-md-level="0">
+  <button class="md-nav__title" data-toggle="__drawer" aria-label="Documentation — Close navigation">
+    Documentation
+    <span class="md-icon"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16"><path d="M3.72 3.72a.75.75 0 0 1 1.06 0L8 6.94l3.22-3.22a.749.749 0 0 1 1.275.326.75.75 0 0 1-.215.734L9.06 8l3.22 3.22a.749.749 0 0 1-.326 1.275.75.75 0 0 1-.734-.215L8 9.06l-3.22 3.22a.75.75 0 0 1-1.042-.018.75.75 0 0 1-.018-1.042L6.94 8 3.72 4.78a.75.75 0 0 1 0-1.06"></path></svg></span>
+  </button>
+  
+    <h2>Get started</h2>
+    <ul>
+      
+        
+          <li>
+            <a href="../../..">
+              Overview
+              
+            </a>
+          </li>
+        
+      
+        
+          <li>
+            <a href="../../../playground/">
+              Playground
+              
+            </a>
+          </li>
+        
+      
+        
+          <li>
+            <a href="../../../how-to/install/">
+              Installation
+              
+            </a>
+          </li>
+        
+      
+        
+          <li>
+            <a href="../../../how-to/quick-start/">
+              Quick start
+              
+            </a>
+          </li>
+        
+      
+        
+          <li>
+            <a href="../../../how-to/using-cjsh/">
+              Using cjsh
+              
+            </a>
+          </li>
+        
+      
+      
+    </ul>
+  
+    <h2>Guides</h2>
+    <ul>
+      
+        
+          <li>
+            <a href="../../../how-to/editing/">
+              Line editing
+              
+            </a>
+          </li>
+        
+      
+        
+          <li>
+            <a href="../../../how-to/configuring/">
+              Configuration
+              
+            </a>
+          </li>
+        
+      
+        
+          <li>
+            <a href="../../../how-to/cookbook/">
+              Cookbook
+              
+            </a>
+          </li>
+        
+      
+        
+          <li>
+            <a href="../../../how-to/migration/">
+              Migration
+              
+            </a>
+          </li>
+        
+      
+        
+          <li>
+            <a href="../../../how-to/scripting/">
+              Scripting
+              
+            </a>
+          </li>
+        
+      
+      
+    </ul>
+  
+    <h2>Reference</h2>
+    <ul>
+      
+        
+          <li>
+            <a href="../../builtins/">
+              Builtins
+              
+            </a>
+          </li>
+        
+      
+        
+          <li>
+            <a href="../../cjshopt/">
+              cjshopt
+              
+            </a>
+          </li>
+        
+      
+        
+          
+          <li>
+            <a href="../../language-compatibility/">
+              Compatibility
+            </a>
+            
+              <ul class="manual-sub">
+                
+                  <li>
+                    <a href="../cjsh/">
+                      Native (cjsh)
+                    </a>
+                  </li>
+                
+                  <li>
+                    <a href="../posix/">
+                      POSIX
+                    </a>
+                  </li>
+                
+                  <li>
+                    <a href="../bash/">
+                      Bash
+                    </a>
+                  </li>
+                
+                  <li>
+                    <a href="../dash/">
+                      Dash
+                    </a>
+                  </li>
+                
+                  <li>
+                    <a href="./" aria-current="page">
+                      Zsh
+                    </a>
+                  </li>
+                
+              </ul>
+            
+          </li>
+        
+      
+      
+        <li><a href="../../../how-to/using-cjsh/#keyboard-cheat-sheet">Keyboard shortcuts</a></li>
+      
+    </ul>
+  
+    <h2>Resources</h2>
+    <ul>
+      
+        
+          <li>
+            <a href="https://github.com/cjshell/cjsh/releases">
+              Releases
+              
+                <span class="md-icon"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16"><path d="M4.53 4.75A.75.75 0 0 1 5.28 4h6.01a.75.75 0 0 1 .75.75v6.01a.75.75 0 0 1-1.5 0v-4.2l-5.26 5.261a.749.749 0 0 1-1.275-.326.75.75 0 0 1 .215-.734L9.48 5.5h-4.2a.75.75 0 0 1-.75-.75"></path></svg></span>
+              
+            </a>
+          </li>
+        
+      
+        
+          <li>
+            <a href="../../../changelog/">
+              Changelog
+              
+            </a>
+          </li>
+        
+      
+        
+          <li>
+            <a href="https://github.com/cjshell/cjsh/issues">
+              Report an issue
+              
+                <span class="md-icon"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16"><path d="M4.53 4.75A.75.75 0 0 1 5.28 4h6.01a.75.75 0 0 1 .75.75v6.01a.75.75 0 0 1-1.5 0v-4.2l-5.26 5.261a.749.749 0 0 1-1.275-.326.75.75 0 0 1 .215-.734L9.48 5.5h-4.2a.75.75 0 0 1-.75-.75"></path></svg></span>
+              
+            </a>
+          </li>
+        
+      
+      
+    </ul>
+  
+</nav>
+                  </div>
+                </div>
+              </div>
+            
+            
+              
+              <div class="md-sidebar md-sidebar--secondary" data-md-component="sidebar" data-md-type="toc">
+                <div class="md-sidebar__scrollwrap">
+                  <div class="md-sidebar__inner">
+                    
+
+  
+
+<nav class="md-nav md-nav--secondary" aria-label="On this page">
+  
+  
+  
+    
+  
+  
+    <label class="md-nav__title" for="__toc">
+      <span class="md-nav__icon md-icon"></span>
+      On this page
+    </label>
+    <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix="">
+      
+        <li class="md-nav__item">
+  <a href="#tested-plugins" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Tested plugins
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#aliases" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Aliases
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#scripts-and-interactive-commands" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Scripts and interactive commands
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#options-and-emulation" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Options and emulation
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#known-boundaries" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Known boundaries
+      
+    </span>
+  </a>
+  
+</li>
+      
+    </ul>
+  
+</nav>
+                  </div>
+                </div>
+              </div>
+            
+          
+          
+            <div class="md-content" data-md-component="content">
+              
+              <article class="md-content__inner md-typeset">
+                
+                  
+
+
+  
+  
+
+
+<!--
+  zsh.md
+
+  This file is part of cjsh, CJ's Shell
+
+  MIT License
+
+  Copyright (c) 2027 Caden Finley
+
+  Permission is hereby granted, free of charge, to any person obtaining a copy
+  of this software and associated documentation files (the "Software"), to deal
+  in the Software without restriction, including without limitation the rights
+  to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+  copies of the Software, and to permit persons to whom the Software is
+  furnished to do so, subject to the following conditions:
+
+  The above copyright notice and this permission notice shall be included in all
+  copies or substantial portions of the Software.
+
+  THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+  IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+  FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+  AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+  LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+  OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+  SOFTWARE.
+--><h1 id="zsh-compatibility">Zsh compatibility</h1>
+<p>Use <code>cjsh --dialect zsh</code> (or the invocation name <code>zsh</code>) for the subset of Zsh 5.9 that this reference describes.
+cjsh runs scripts and interactive commands with its own interpreter.
+It uses its own startup files and does not read <code>.zshrc</code> automatically.
+Only live comparisons require a separate Zsh installation.</p>
+<p>By default, <code>ZSH_VERSION</code> reports <code>5.9</code> for compatibility.
+That value does not guarantee support for every Zsh option, module, or plugin.
+<code>zmodload</code> selects features that cjsh implements internally. It cannot load external module libraries.
+See the <a href="../../language-compatibility/">compatibility overview</a> for dialect selection and scoped blocks.
+Compare with <a href="../cjsh/">Native (cjsh)</a>, <a href="../posix/">POSIX</a>, and <a href="../bash/">Bash</a>.</p>
+<h2 id="tested-plugins">Tested plugins</h2>
+<p>The <a href="https://github.com/cjshell/cjsh/blob/master/tests/zsh/test_zsh_plugins.py">plugin tests</a> run the Zsh initialization script from each installed tool.</p>
+<table>
+<thead>
+<tr>
+<th>Tool</th>
+<th>Tested behavior</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Atuin</td>
+<td>Record commands and search history with Ctrl+R or the Up key.</td>
+</tr>
+<tr>
+<td>Starship</td>
+<td>Render a prompt and preserve the previous command's exit status.</td>
+</tr>
+<tr>
+<td>zoxide</td>
+<td>Change directories with <code>zi</code> and complete directory names with <code>z</code>.</td>
+</tr>
+<tr>
+<td>fzf</td>
+<td>Select files, search history, and change directories with editor widgets.</td>
+</tr>
+<tr>
+<td>Oh My Posh</td>
+<td>Render a prompt and preserve the previous command's exit status.</td>
+</tr>
+<tr>
+<td>direnv</td>
+<td>Restore environment variables before a prompt and after a directory change.</td>
+</tr>
+</tbody>
+</table>
+<p>Plugins share prompt variables and key bindings.
+For example, load fzf before Atuin to use Ctrl+R for Atuin and Ctrl+T for fzf.
+Starship enables <code>PROMPT_SUBST</code>. Oh My Posh disables it.
+To use both, save the Starship prompt before you initialize Oh My Posh.
+Let Oh My Posh set <code>PROMPT</code>.
+In a <code>precmd</code> hook, expand the saved prompt in a subshell with <code>PROMPT_SUBST</code> enabled.
+Assign the result to <code>RPROMPT</code>.</p>
+<h2 id="aliases">Aliases</h2>
+<p>In Zsh mode, the shell checks the original spelling of a word before it expands parameters.
+A quoted word can match an alias whose name includes the same quotes.
+Use <code>setopt POSIX_ALIASES</code> to limit expansion to plain words and exclude reserved words.</p>
+<p>Zsh mode supports these alias forms:</p>
+<ul>
+<li><code>alias -g G='| grep'</code> defines a global alias. The shell can expand <code>G</code> after a command name. Global aliases can also replace operators.</li>
+<li><code>alias -s txt=less</code> lets you use <code>notes.txt</code> as a command. The shell inserts <code>less</code> before the file name.</li>
+<li><code>alias -r</code> lists regular aliases. <code>alias -L</code> prints reusable definitions. Use <code>+g</code> or <code>+s</code> to list only names.</li>
+<li><code>alias -m 'prefix*'</code> lists matching names. The shell checks each pattern in order. Use <code>unalias -m 'prefix*'</code> to remove matches.</li>
+<li><code>unalias -a</code> clears regular and global aliases. Use <code>unalias -as</code> to clear suffix aliases.</li>
+<li>Zsh rejects <code>name () { ... }</code> if an alias supplies the name. Use <code>setopt ALIAS_FUNC_DEF</code> to permit this form.
+  The <code>function</code> keyword prevents regular aliases from replacing the names. Global aliases still apply.</li>
+</ul>
+<h2 id="scripts-and-interactive-commands">Scripts and interactive commands</h2>
+<p>A script can assign to <code>PIPESTATUS</code>. Use <code>pipestatus</code> to read pipeline results.
+<code>SHELLOPTS</code> and <code>BASHOPTS</code> are ordinary variables in Zsh mode.
+In Zsh mode, <code>eval</code> skips one leading <code>--</code> and evaluates other operands that start with <code>-</code>, including aliases and <code>--help</code>.</p>
+<ul>
+<li>In a noninteractive shell, <code>set -u</code> ends the script with status 1 when a variable expansion needs an unset value.</li>
+<li>A standalone assignment to a readonly variable ends a noninteractive script with status 1.</li>
+<li>A failed readonly assignment before an external command prevents that command from starting. The shell returns status 1.</li>
+<li><code>print -r -- text</code> writes literal text. Use <code>-n</code> to omit the final newline.</li>
+<li>Use <code>IFS=: read -rA parts</code> to read colon-separated fields into an array.</li>
+<li>A brace list such as <code>{left,right}</code> repeats the result of a command substitution in the same word. It runs the command only once.</li>
+<li><code>whence</code> resolves command names. Use <code>-v</code> for descriptions or <code>-p</code> to search only <code>PATH</code>.</li>
+<li>Arithmetic accepts decimal and scientific notation. A leading zero keeps the decimal base. Two integer operands use integer arithmetic.</li>
+<li>Use <code>integer n=7</code> or <code>float price=1.25</code> to specify the numeric type.</li>
+<li>Use <code>typeset -F 2 amount=1.234</code> to display <code>1.23</code>. Arithmetic still uses <code>1.234</code>. The default is ten decimal places.</li>
+<li>The final command of a foreground script pipeline runs in the current shell when job control is off. For example, <code>echo result | read x</code> sets <code>x</code>.</li>
+<li>Zsh expands command arguments before it connects the pipeline.
+  In <code>print pipe | cat &lt;(cat) -</code>, the inner <code>cat</code> reads the caller's input.
+  The outer <code>cat</code> then reads the pipe through <code>-</code>.
+  Redirections expand after the shell connects the pipe.</li>
+<li>Zsh checks the source of a descriptor copy, even when the two numbers match.
+  After <code>exec 3&gt;&amp;-</code>, the command <code>true 3&gt;&amp;3</code> fails.</li>
+<li>With <code>MULTIOS</code>, a command cannot use one descriptor for both input and output.
+  Close that descriptor before you change its direction.
+  For example, <code>true 3&lt;input 3&lt;&amp;- 3&gt;output</code> closes descriptor 3 before it opens the output file.</li>
+<li>With job control off, a background job keeps file or pipe input.
+  Zsh replaces terminal input with <code>/dev/null</code> before it applies redirections.
+  In a background list with <code>&amp;&amp;</code> or <code>||</code>, this rule applies to the final pipeline.</li>
+<li>Use <code>zmodload zsh/parameter</code> to inspect shell state.
+  Reading a special parameter also loads that feature.
+  For example, <code>${+functions[compdef]}</code> tests whether the function exists.
+  Assign a function body to <code>functions[name]</code> or remove it with <code>unset 'functions[name]'</code>.</li>
+<li>Use <code>options[extendedglob]=on</code> to enable an option.
+  Read or update aliases and command paths through <code>aliases</code>, <code>galiases</code>, <code>saliases</code>, and <code>commands</code>.
+  A local declaration can hide a special parameter inside a function.</li>
+<li>Use a job number to read <code>jobstates</code>, <code>jobtexts</code>, and <code>jobdirs</code>.
+  Use an event number to read <code>history</code>.
+  The <code>historywords</code> array holds words from earlier commands.</li>
+<li>Use <code>print -s</code> to add the arguments as one history event.
+  Use <code>print -S</code> to split a command into history words.
+  Use <code>print -z</code> to supply the initial text for the next prompt.
+  Use <code>read -z name</code> to remove the most recent saved line and assign its fields.
+  Use <code>getln name</code> or <code>read -rz name</code> to keep backslashes.
+  An empty stack gives status 1. Array reads assign the fields and return 1 unless they reach a delimiter.
+  Use <code>print -N</code> to separate and terminate output records with a null byte.</li>
+<li>Use <code>history</code> or <code>fc -l</code> to list events.
+  For example, <code>fc -rl 1</code> lists the events in reverse order.
+  Add <code>-n</code> to omit numbers or <code>-m pattern</code> to select events.
+  Use <code>fc -s old=new 4</code> to run event 4 with the replacement.
+  Use <code>fc -e - 2 4</code> to run events 2 through 4 without an editor.
+  Use <code>-D</code> to display durations or <code>-t format</code> to select a time format.
+  Use <code>-i</code>, <code>-f</code>, <code>-E</code> or <code>-d</code> to select a standard time format.</li>
+<li>Use <code>fc -p</code> to start a separate history list. Use <code>fc -P</code> to restore the previous list.
+  In a function, <code>fc -pa</code> restores the list when the function returns.
+  The Up key recalls entries from the active list, including commands from <code>print -s</code> and <code>print -S</code>.
+  Commands in a temporary list stay separate from the primary history file.
+  Use <code>fc -R file</code> to read events from a file.
+  In interactive shells, use <code>fc -W file</code> to write events or <code>fc -A file</code> to append them.
+  Add <code>-I</code> to write only new events from this session.
+  <code>HISTSIZE</code> limits the number of events in memory.</li>
+<li>Set <code>HISTFILE</code> and a positive <code>SAVEHIST</code> to save an interactive Zsh history file.
+  By default, <code>APPEND_HISTORY</code> preserves entries from other sessions within the <code>SAVEHIST</code> limit.
+  Use <code>unsetopt APPEND_HISTORY</code> to replace the file with the active list.
+  Use <code>INC_APPEND_HISTORY</code> to append each command before execution.
+  Use <code>INC_APPEND_HISTORY_TIME</code> to save its duration after execution in the primary list.
+  Use <code>EXTENDED_HISTORY</code> to include timestamps and durations in the file.</li>
+<li>Use <code>zmodload zsh/zleparameter</code> to inspect <code>keymaps</code> and <code>widgets</code>.
+  For example, <code>${widgets[accept-line]}</code> reports <code>builtin</code>.</li>
+<li>Use <code>zle -N widget function</code> to register a function as a widget.
+  Use <code>zle -C widget builtin function</code> to register a completion widget.
+  Use <code>zle -A widget alias</code> to copy a widget or <code>zle -D widget</code> to remove one.
+  List user widgets with <code>zle -l</code>. Add <code>-a</code> to include built-in widgets.</li>
+<li>Load <code>compinit</code> with <code>autoload -Uz compinit</code>. Run <code>compinit -D</code> to enable completion functions.
+  Register a function with <code>compdef function command</code>. Use <code>compdef -d command</code> to remove the registration.
+  The function can read <code>words</code>, <code>CURRENT</code>, <code>PREFIX</code>, <code>SUFFIX</code>, and <code>compstate</code> during completion.
+  Use <code>compadd -- word ...</code> to supply matches. Add <code>-S</code> to select the suffix or <code>-Q</code> to suppress quoting.
+  Use <code>compadd -a</code> for array values. Use <code>compadd -k</code> for keys.
+  Use <code>compadd -F patterns</code> to exclude words that match a pattern in the array.
+  Use <code>compadd -O result</code> to collect matching words without inserting them.
+  Use <code>compadd -A result</code> to collect the quoted matches.
+  Use <code>compadd -D labels</code> to keep the labels for matching words.
+  These three array operations return 1 because they add no matches to the editor.</li>
+<li>Use <code>compdef -n</code> to preserve an existing registration.
+  Use <code>compdef -p</code> for patterns that run before the command function.
+  Use <code>compdef -P</code> for fallback patterns. A command function normally skips them.
+  Set <code>_compskip=all</code> in a pattern function to stop further completion functions.
+  Use <code>compdef -N</code> to resume command registration.
+  Use <code>compdef -k function complete-word key</code> to bind a completion function to a key.</li>
+<li>Set <code>COMPLETE_IN_WORD</code> to match both the prefix and the suffix at the cursor.
+  Set <code>MENU_COMPLETE</code> to select a match on the first Tab.
+  Use <code>AUTO_MENU</code> to cycle through matches after an ambiguous completion.</li>
+<li>Use <code>bindkey -M emacs '^R' search</code> to bind Ctrl+R to the <code>search</code> widget.
+  Use <code>bindkey -M emacs</code> to list the bindings or <code>bindkey -M emacs -r '^R'</code> to remove one.
+  Use <code>bindkey -p '^X'</code> to list longer sequences that start with Ctrl+X.
+  Use <code>bindkey -rp '^X'</code> to remove those sequences and keep the exact Ctrl+X binding.
+  Use <code>bindkey -m</code> to add Meta bindings to unbound keys and keys that insert themselves.
+  Use <code>bindkey -lL</code> or <code>zle -lL</code> to print reusable commands for keymaps or widgets.
+  The <code>main</code> keymap selects <code>emacs</code> after <code>bindkey -e</code> and <code>viins</code> after <code>bindkey -v</code>.
+  The <code>vicmd</code> keymap holds Vi command bindings.
+  Use <code>zle -f vichange</code> in a Vi command widget to record its keys and numeric argument.
+  The <code>vi-repeat-change</code> widget replays the keys with their current bindings.</li>
+<li>The Zsh editor inserts only the characters you type for quotes, parentheses, brackets and braces.</li>
+<li>A Zsh widget can edit <code>BUFFER</code> and the text on either side of the cursor.
+  Assign <code>LBUFFER</code> to move the cursor to the end of the replacement text.
+  Assign <code>RBUFFER</code> to keep the cursor in place.
+  The <code>CURSOR</code> parameter counts characters from zero.
+  Read <code>WIDGET</code>, <code>WIDGETFUNC</code>, <code>KEYS</code>, <code>KEYMAP</code>, and <code>LASTWIDGET</code> to identify the event.</li>
+<li>Use <code>MARK</code> and <code>REGION_ACTIVE</code> to select text.
+  The <code>kill-region</code> widget moves that text to <code>CUTBUFFER</code>. The <code>yank</code> widget inserts it at the cursor.
+  Read <code>YANK_START</code> and <code>YANK_END</code> when <code>YANK_ACTIVE</code> is nonzero.
+  Use <code>zle -f kill</code> in a wrapper to combine successive cuts.
+  Use <code>zle -f yank</code> or <code>zle -f yankbefore</code> to mark the text that the widget inserted.</li>
+<li>Set <code>NUMERIC</code> to supply a repeat count to the next widget.
+  Use <code>zle widget -n count</code> to override it for one call. Use <code>-N</code> to omit the count.
+  The <code>-K keymap</code> option selects a temporary keymap. The <code>-f nolast</code> option preserves <code>LASTWIDGET</code>.</li>
+<li>Use <code>zle -U text</code> to queue input. The editor reads the most recent sequence first.
+  Read <code>KEYS_QUEUED_COUNT</code> to count the remaining bytes. The count excludes terminal input.
+  Read <code>PENDING</code> to count unread terminal bytes.</li>
+<li>Set <code>PREDISPLAY</code> and <code>POSTDISPLAY</code> to show text around the buffer without editing it.
+  Read <code>BUFFERLINES</code> to get the input height at the last redraw.</li>
+<li>Use <code>zle accept-line</code> to submit the line after the widget returns.
+  Use <code>zle push-line</code> to save the current line for the next prompt or <code>zle get-line</code> to retrieve it now.
+  Use <code>zle up-line</code> to move the cursor to the previous row.</li>
+<li>Use <code>zle -F fd handler</code> to call a function when a file descriptor has input.
+  Add <code>-w</code> to call a widget that can edit the line.
+  Use <code>zle -FL</code> to list handlers or <code>zle -F fd</code> to remove a handler.</li>
+<li>Use <code>zle recursive-edit</code> to read more input in the same buffer.
+  The editor preserves keys that you type while a widget or file descriptor handler runs.
+  <code>ZLE_RECURSIVE</code> gives the number of nested edits.
+  Use <code>zle accept-line</code> to return to the calling widget.
+  Use <code>zle send-break</code> to cancel the current edit.</li>
+<li>Use <code>zle -I</code> to invalidate the display and <code>zle -R</code> or <code>zle redisplay</code> to refresh it.
+  Use <code>zle -M text</code> to display a message.
+  Use <code>zle reset-prompt</code> to expand the prompts again.
+  The <code>zle_bracketed_paste</code> array contains the terminal sequences that enable and disable bracketed paste.</li>
+<li>Register <code>zle-line-init</code> or <code>zle-line-finish</code> to run a widget at the start or end of editing.
+  Register <code>zle-keymap-select</code> to receive the previous keymap name when the keymap changes.
+  Use <code>zle -K keymap</code> to change the active keymap.</li>
+<li>Load <code>zsh/mathfunc</code> with <code>zmodload</code> to call math functions in arithmetic expressions.
+  Use <code>int</code> to truncate a value or <code>rint</code> to round it to the nearest integer.
+  Each nested call counts toward the CJsShell limit of 128 arithmetic levels.
+  For example, <code>(( ms = int(rint(EPOCHREALTIME * 1000)) ))</code> reads milliseconds when both modules are active.</li>
+<li>Use <code>zmodload -F zsh/mathfunc f:sqrt f:floor</code> to select individual functions.
+  Use <code>zmodload -lF zsh/mathfunc</code> to see which functions the shell enabled.</li>
+<li>Zsh <code>print</code> treats an argument that starts with a minus sign and a digit as text.
+  Use <code>-</code> or <code>--</code> to end the options.</li>
+<li>Use <code>zmodload zsh/datetime</code> to enable <code>EPOCHSECONDS</code>, <code>EPOCHREALTIME</code>, <code>epochtime</code>, and <code>strftime</code>.</li>
+<li>The array <code>epochtime</code> contains whole seconds and the nanoseconds in the current second.
+  Use <code>now=("${epochtime[@]}")</code> to read both parts at the same time.</li>
+<li>Use <code>strftime '%Y-%m-%d' 0</code> to format a time in the local time zone.
+  Use <code>strftime -r '%Y-%m-%d' 2025-01-01</code> to convert text to seconds.</li>
+<li>Use <code>zmodload -F zsh/datetime p:EPOCHSECONDS</code> to load only the integer clock.
+  Use <code>zmodload -lF zsh/datetime</code> to list the available features and their states.</li>
+<li>If a parameter already exists, <code>zmodload</code> keeps it, loads the other features, and returns status 2.
+  A function can use a local variable to hide a clock parameter.</li>
+<li>Test a module with <code>zmodload -e zsh/datetime</code>. Unload it with <code>zmodload -u zsh/datetime</code>.</li>
+</ul>
+<p>Use <code>&amp;|</code> or <code>&amp;!</code> to start a background pipeline and disown it immediately.
+The parameter <code>$!</code> gives the last process ID. Before the first background job, it gives zero.
+The <code>jobs</code> builtin omits disowned jobs. The <code>wait</code> builtin returns 127 for a disowned process ID.
+Zsh mode can also read a copy of a completed job's status inside a subshell or command substitution.
+Use <code>disown</code> to detach the current job or <code>disown %1</code> to detach job 1.
+The shell warns you if the job remains suspended.
+Use <code>setopt AUTO_CONTINUE</code> to resume a suspended job when you disown it.
+Use <code>%name</code> to select a job by command prefix. Use <code>%?text</code> to match part of a command.
+Zsh uses the lowest available job number. An enclosing command can reserve a number until it returns.
+Use <code>jobs -d</code> for working directories, <code>jobs -l</code> for process IDs or <code>jobs -p</code> for process group IDs.
+A suspended job stays current when you start a background job.
+Use <code>fg</code> to resume the current job with terminal access.
+Use <code>bg</code> to resume it in the background.
+You can give <code>fg</code> or <code>bg</code> several job names. The shell processes them in order.
+The command <code>fg %1 %2</code> waits for each job and returns the status of the last one.
+If the shell cannot find a specified job, it stops at that operand and returns 127.
+Without job control, <code>fg</code> and <code>bg</code> return 1.
+The command <code>wait %1</code> resumes a suspended job 1 in the background and returns its exit status.
+Use <code>unsetopt NOTIFY</code> to defer notices until the next prompt or a call to <code>jobs</code>.
+The shell checks for suspended and running jobs before you exit with job control active.
+Use <code>unsetopt CHECK_RUNNING_JOBS</code> to check only suspended jobs.
+Use <code>unsetopt CHECK_JOBS</code> to disable both checks.
+The shell sends <code>SIGHUP</code> to running jobs when it exits. Use <code>unsetopt HUP</code> to prevent this signal.
+The command <code>jobs -s</code> lists suspended jobs. The command <code>jobs -r</code> lists running jobs.
+Use <code>jobs -Z title</code> to change the process title. The command preserves <code>$0</code> and the positional parameters.
+The integer parameters <code>LINES</code> and <code>COLUMNS</code> report the terminal size.
+You can assign a positive value to override either dimension.
+Assign zero or a negative value to restore that dimension from the terminal.
+Without a terminal, these parameters keep the values that you assign.</p>
+<p>A child exit does not interrupt a redirection that waits for the other end of a FIFO.
+For a list with <code>&amp;&amp;</code> or <code>||</code>, only the last pipeline can run in the background.
+If the shell skips that pipeline, it keeps the previous value of <code>$!</code>.</p>
+<p>By default, a scalar such as <code>s="one two"</code> gives one argument in <code>print -r -- $s</code>.
+Unquoted parameter values do not generate filenames unless you enable <code>GLOB_SUBST</code>.
+When a filename pattern starts with <code>%?</code>, Zsh treats the first question mark as a literal. Later wildcards still match filenames.
+By default, an unmatched pattern or an invalid parameter modifier ends the script with status 1.
+Use <code>setopt NULL_GLOB</code> to remove unmatched patterns. Use <code>unsetopt NOMATCH</code> to keep them as literal arguments.</p>
+<ul>
+<li>Use <code>PROMPT</code> or <code>PS1</code> for the primary prompt and <code>PROMPT2</code> or <code>PS2</code> for continuation lines.
+  Use <code>RPROMPT</code> or <code>RPS1</code> for the right prompt.
+  A local prompt name changes the shared text until the function returns.</li>
+<li>Use <code>print -P</code> to expand prompt text. The <code>PROMPT_PERCENT</code> option enables percent escapes.
+  The <code>PROMPT_SUBST</code> option expands parameters, commands, and arithmetic before percent escapes.
+  The <code>PROMPT_BANG</code> option expands <code>!</code> to the history number. Use <code>!!</code> for a literal exclamation mark.</li>
+<li>Use <code>%~</code> for the current directory, <code>%n</code> for the user, and <code>%m</code> for the host.
+  Use <code>%#</code> for the privilege marker. Use <code>%?</code> for the last status.
+  For example, <code>%(?.ok.error)</code> prints <code>ok</code> after success and <code>error</code> after failure.</li>
+<li>Use <code>%F{red}</code> and <code>%f</code> for text color. Use <code>%K{blue}</code> and <code>%k</code> for background color.
+  Use <code>%B</code> and <code>%b</code> for bold text. Enclose nonprinting sequences in <code>%{</code> and <code>%}</code>.</li>
+<li>Use <code>${(%)text}</code> for percent escapes alone. Use <code>${(%%)text}</code> to apply the prompt options.</li>
+<li>Prefix a command with <code>-</code> to add a leading dash to the name that an external program receives.
+  After this prefix, <code>command</code> and <code>exec</code> treat an option such as <code>-v</code> as the name of a program.
+  Set <code>ARGV0</code> in the command environment to supply the entire name.
+  The shell removes <code>ARGV0</code> from the program environment.</li>
+<li>Use <code>source file</code> to search the current directory first and then <code>PATH</code>.
+  Use <code>. file</code> to search only <code>PATH</code>. Both commands accept <code>--</code> before the filename.
+  Arguments after the filename replace the positional parameters until the file returns.
+  Without arguments, changes to the positional parameters persist.</li>
+<li>Use <code>setopt PATH_DIRS</code> or <code>setopt -Q</code> to search <code>PATH</code> for names such as <code>subdir/name</code>.
+  The shell tries the specified path first.
+  For external commands, a leading <code>/</code>, <code>./</code>, or <code>../</code> prevents the search.
+  For <code>source</code> and <code>.</code>, only a leading <code>../</code> prevents this search.</li>
+<li>If neither command can read the file, it returns 127.
+  With <code>POSIX_BUILTINS</code>, this error ends a noninteractive script with status 1.</li>
+<li>Use <code>repeat 3 print hello</code> to run a command three times. Zsh evaluates the arithmetic count once.</li>
+<li>Use <code>for x (a b) print "$x"</code> to iterate over a parenthesized list.</li>
+<li>Use <code>for x y (a b c d) print "$x:$y"</code> to assign each pair of values. The last group gets empty values for missing items.</li>
+<li>Use <code>foreach x (a b)</code> with a list of commands and <code>end</code>.</li>
+<li><code>SHORT_LOOPS</code> enables short bodies for loops and conditions such as <code>if [[ -n $x ]] print "$x"</code>
+  or <code>for ((i = 0; i &lt; 3; i++)) print $i</code>.
+  <code>SHORT_REPEAT</code> permits a short <code>repeat</code> body when <code>SHORT_LOOPS</code> is off.</li>
+<li>Use <code>case $x { a) print 1 ;; b) print 2 ;; }</code> to write a case without <code>in</code> and <code>esac</code>.</li>
+<li>In <code>case</code>, end a clause with <code>;|</code> to test the patterns of the next clauses after the clause runs.</li>
+<li>Use <code>f() print "$1"</code> to define a function with a single command.</li>
+<li><code>typeset -f name</code> and <code>declare -f name</code> return status 1 silently for a missing function.</li>
+<li>Use <code>noglob</code> before a command to suppress filename expansion for that command.</li>
+<li>Use <code>() { print -r -- "$1"; } text</code> to call an anonymous function with one argument.
+  Zsh mode also accepts <code>function { ... }</code> and <code>function () { ... }</code>.</li>
+<li>Use <code>function first second { print -r -- "$0"; }</code> to give two functions the same body.
+  You can also write <code>first second () { print -r -- "$0"; }</code>. Each function retains its own name.
+  You can quote names or supply them with an array expansion. Redirections on the body apply to all the names.</li>
+<li>Use <code>local -a</code> to declare a local array. Use <code>typeset -ga</code> to declare a global array from a function.</li>
+<li>Use <code>{ ... } always { ... }</code> to run cleanup after a group, including after <code>return</code> or <code>break</code>.
+  The first group sets the status. In the cleanup group, assign zero to <code>TRY_BLOCK_ERROR</code> to handle an expansion error.
+  An error inside <code>eval</code> or a sourced file ends there, so the next command of the first group runs and <code>TRY_BLOCK_ERROR</code> stays zero.
+  In Zsh mode, <code>TRY_BLOCK_ERROR</code> and <code>TRY_BLOCK_INTERRUPT</code> default to <code>-1</code> outside cleanup, including in scoped scripts.
+  Each cleanup group temporarily sets its own flags. An explicit <code>unset</code> removes the selected flag.
+  A command can return status 130 without interrupting the shell. In that case, <code>TRY_BLOCK_INTERRUPT</code> stays zero during cleanup.</li>
+<li>A successful <code>cd</code> calls the <code>chpwd</code> function if it exists. Use <code>cd -q</code> to skip directory hooks.</li>
+<li>Use <code>autoload -Uz name</code> to load a function from <code>fpath</code> on its first call.
+  The <code>-U</code> option suppresses aliases while the shell reads the file.
+  Use <code>autoload +X name</code> to load the definition without calling it.
+  Use <code>functions name</code> to display the definition or <code>unfunction name</code> to remove it.</li>
+<li>Use <code>autoload -Uz add-zsh-hook</code> to load the bundled hook helper.
+  The default <code>fpath</code> includes <code>/usr/share/cjsh/functions</code> for built-in functions.
+  Prepend a directory to <code>fpath</code> to search it first.
+  Use <code>add-zsh-hook chpwd update</code> to register <code>update</code>.
+  Use <code>add-zsh-hook -d chpwd update</code> to remove it.
+  The <code>-D</code> option removes all matching names. The <code>-L</code> option lists the arrays.</li>
+<li>Zsh mode calls each named hook before it reads the corresponding array.
+  It then calls each function in the array with the original status and arguments.
+  Each event has a separate array.<ul>
+<li><code>precmd_functions</code> runs before each primary prompt.</li>
+<li><code>preexec_functions</code> receives the command line, a short form, and the full command.</li>
+<li><code>chpwd_functions</code> runs after a directory change.</li>
+<li><code>zshaddhistory_functions</code> receives the line with a final newline.
+  Return 1 to omit the entry or 2 to keep it only in the session.</li>
+<li><code>zshexit_functions</code> runs after the exit trap.
+  A child shell calls <code>zshexit</code> and the array functions only when the child or its exit trap executes <code>exit</code>.
+  A child that completes normally still runs its own <code>EXIT</code> trap.</li>
+</ul>
+</li>
+<li>Array indexes start at one. Use <code>$a[1]</code> for the first element, <code>$a[-1]</code> for the last, and <code>$#a</code> for the element count.</li>
+<li>Use <code>$a[2,4]</code> to select elements two through four. For a scalar, an index selects a character.</li>
+<li><code>${+name}</code> gives 1 for a set parameter, including an empty value. It gives 0 for an unset parameter.</li>
+<li>Test an array element with <code>${+a[2]}</code>. Test a function with <code>${+functions[compdef]}</code>.</li>
+<li><code>${a[(i)pat]}</code> finds the first matching index. <code>${a[(I)pat]}</code> finds the last. Add <code>e</code> for a literal search, as in <code>[(Ie)text]</code>.</li>
+<li>With one-based indexes, a failed forward search gives the array length plus one. A failed reverse search gives zero.</li>
+<li>Use <code>${a[(r)pat]}</code> for the first matching value or <code>${a[(R)pat]}</code> for the last.</li>
+<li><code>"${(@)a:#pat}"</code> removes matching elements and keeps each remaining element as a separate argument.</li>
+<li>Use <code>${(q)v}</code> for backslash quoting, <code>${(q-)v}</code> for minimal quoting, <code>${(qq)v}</code> for single quotes, or <code>${(qqq)v}</code> for double quotes.</li>
+<li>Use <code>${(V)v}</code> to display nonprinting characters.
+  For example, <code>print -r -- "${(V)key}"</code> shows a carriage return as <code>^M</code> and a tab as <code>\t</code>.
+  Set <code>PRINT_EIGHT_BIT</code> to keep bytes with the high bit set.</li>
+<li>Use <code>${(b)v}</code> to quote pattern characters. Use <code>${(qqqq)v}</code> for ANSI C quoting.
+  With <code>MULTIBYTE</code>, <code>(q)</code> and <code>(qqqq)</code> keep printable multibyte characters intact.
+  Without it, the shell quotes each byte separately.</li>
+<li>Use <code>${(q+)v}</code> to quote nonprinting characters with escapes such as <code>\C-M</code> for a carriage return.
+  This flag respects <code>PRINT_EIGHT_BIT</code>. It uses single quotes for text that contains shell metacharacters.</li>
+<li><code>"${(@M)a:#pat}"</code> keeps only matching elements.</li>
+<li>Use <code>${(on)a}</code> to sort by number or <code>${(oi)a}</code> to ignore case. Use <code>${(Oa)a}</code> to reverse the index order.</li>
+<li><code>${(z)line}</code> separates shell tokens and keeps quotes. <code>${(Z+n+)line}</code> treats newlines as spaces.
+  Use <code>${(Q)word}</code> to remove one level of quoting. These flags do not evaluate commands in the text.</li>
+<li>Use <code>${(pj:\n:)a}</code> to join elements with newlines. Use <code>${(ps:\n:)text}</code> to split at newlines.</li>
+<li>Use <code>$text[(w)2]</code> for the second word. Use <code>$text[(s: :w)2]</code> to separate words with spaces.</li>
+<li>Use <code>"${(@)files%.txt}"</code> to remove a suffix from each element.
+  Use <code>"${(j:,:)${(@)files%.txt}}"</code> to join the results with commas.</li>
+<li><code>${(f)v}</code> splits a value at newlines. <code>"${(@f)v}"</code> keeps empty lines. <code>${(kv)map[@]}</code> gives each key followed by its value.</li>
+<li>Use <code>a[2,4]=(x y)</code> to replace three elements with two. Use <code>a[2,4]=()</code> to remove the three elements.</li>
+<li>Use <code>text[2,4]=x</code> to replace three characters with one.</li>
+<li>Use <code>"${(@)a}"</code> to keep separate arguments. Use <code>"${(j:,:)a}"</code> to join the elements with commas.</li>
+<li>Use <code>${#text##*.}</code> to count the characters after prefix removal. Use <code>${#items:#pat}</code> to count the remaining array elements.</li>
+<li>Use <code>${(w)#text}</code> to count words. Use <code>${(W)#text}</code> to count empty fields as well.
+  The <code>s</code> flag sets a separator. For example, <code>${(s.:.W)#text}</code> counts fields that a colon separates.</li>
+<li>Use <code>${(M)text##pat}</code> to return the matched prefix. Add <code>S</code> to search inside the value.
+  For example, <code>${(MS)text##[[:graph:]]*}</code> skips leading spaces and returns the rest of the line.</li>
+<li>Use <code>R</code> for the remaining text, <code>B</code> for the first position, <code>E</code> for the position after the match, and <code>N</code> for its length.</li>
+<li>Use <code>${(I:2:)text/old/new}</code> to replace the second occurrence. Add <code>S</code> to select the shortest match.</li>
+<li>Use <code>${^a}.txt</code> to append <code>.txt</code> to each array element. <code>${^a}-${^b}</code> gives each pair of elements.
+  Use <code>setopt RC_EXPAND_PARAM</code> to enable this behavior by default. Use <code>${^^a}</code> to disable it for one expansion.</li>
+<li>Use <code>${~pattern}</code> to treat the expanded value as a pattern. Use <code>${~~pattern}</code> to keep pattern characters literal.</li>
+<li>Use <code>${=text}</code> to split a scalar on <code>IFS</code> for one expansion.
+  Use <code>${=text-one two}</code> to split the default value too. Use <code>${==text}</code> to suppress shell word splitting.</li>
+<li>Use <code>${(s.:.)text}</code> to split on colons. Use <code>${(s::)text}</code> to split into characters.</li>
+<li>Use <code>${(P)name}</code> to expand the parameter that <code>name</code> identifies.
+  Use <code>"${(@P)name}"</code> to keep its array elements separate.
+  Use <code>${(P)+name}</code> to test whether it exists or <code>${(P)#name}</code> to read its length.
+  In <code>${(P)names[2]}</code>, Zsh reads the second name first.
+  In <code>${${(P)name}[2]}</code>, Zsh reads the second element from the array that <code>name</code> identifies.</li>
+<li>Apply successive subscripts to select part of an element.
+  For example, <code>${items[2][1]}</code> gives the first character of the second element.
+  Use <code>"${@[2,-1]}"</code> to keep each argument after the first as a separate word.
+  Use <code>"${*[2,-1]}"</code> to join those arguments.
+  <code>$10</code> reads the tenth argument. Use <code>${10[2]}</code> for its second character.</li>
+<li>Use <code>${items:1:-1}</code> to omit the first and last elements.
+  A negative length sets the end relative to the end of the value.
+  Zsh reports an error if that end precedes the start.
+  Use <code>"${items[@]:1:2:u}"</code> to convert the two selected elements to uppercase.</li>
+<li>Use <code>set -s</code> to sort new arguments in ascending order. Use <code>set +s</code> for descending order.</li>
+<li>Use <code>set -A name</code> to replace an array. Use <code>set +A name</code> to keep trailing elements when you supply fewer values.</li>
+<li>Use <code>set +</code> to list parameter names and clear positional parameters.
+  <code>typeset</code> lists attributes and values. <code>typeset +</code> omits values.</li>
+<li>Use <code>argv</code> to read or assign positional parameters.
+  <code>ARGC</code> gives the number of parameters. <code>status</code> gives the last exit status.
+  <code>1=red</code> replaces the first argument. <code>2+=(x y)</code> inserts two arguments after the second one.
+  <code>0=name</code> changes the invocation name. A function restores the caller's name when <code>FUNCTION_ARGZERO</code> is active.</li>
+<li>The shell expands command arguments before prefix assignments.
+  In <code>1=red print -r -- "$1"</code>, <code>print</code> receives the previous first argument.
+  A prefix assignment to a numbered argument persists after a builtin or function runs.
+  An external command leaves the caller's arguments unchanged.
+  <code>command -v</code> and <code>command -V</code> run in the shell. With <code>POSIX_BUILTINS</code>, <code>command</code> can also select a builtin.
+  If <code>command</code> has no program name, it ignores its prefix assignments. With a redirection, it applies them to the shell.
+  If the option list contains an invalid flag, Zsh treats the first option word as the program name.
+  A bare <code>builtin</code> keeps prefix assignments. If the builtin does not exist, Zsh skips the assignments and redirections.</li>
+<li>Use <code>funcstack</code> for the call stack, with the current function first.
+  <code>functrace</code> shows the caller and line for each frame. <code>funcfiletrace</code> gives the corresponding file and line.
+  <code>funcsourcetrace</code> shows where each function starts.
+  <code>zsh_eval_context</code> lists evaluation contexts from the outermost to the innermost. <code>ZSH_EVAL_CONTEXT</code> joins them with colons.</li>
+<li>With <code>set -x</code>, Zsh traces a declaration and its assignments on one line.
+  For <code>typeset x=3</code>, the trace shows <code>x=3</code>. For <code>typeset "x=3"</code>, it shows <code>'x=3'</code>.
+  Zsh traces a simple command after its redirections succeed. The trace goes to the caller's standard error.
+  Inside a function, the trace follows the function's standard error.</li>
+<li>Use <code>${(t)name}</code> to read the parameter type and attributes. For example, a local indexed array gives <code>array-local</code>.</li>
+<li>A scalar assignment replaces an array. An arithmetic assignment creates an integer if the parameter has no previous scalar value.</li>
+<li>Zsh expands all operands before it applies a declaration. It then applies them in order.
+  For <code>x=old; typeset x=(a b) y=$x</code>, the array contains <code>a</code> and <code>b</code>. The value of <code>y</code> is <code>old</code>.</li>
+<li>If you replace an exported scalar with <code>x=(a b)</code>, the new array loses the export attribute.
+  Use <code>typeset -a x=(a b)</code> to keep that attribute. External commands receive no array value.</li>
+<li>A local declaration can hide a read-only parameter until the function returns.
+  Use <code>typeset -g</code> to change a visible parameter in an enclosing scope.</li>
+<li>Use <code>typeset -T joined items</code> to tie a scalar to an indexed array.
+  Assigning <code>joined=a:b</code> sets <code>items=(a b)</code>. Assigning <code>items=(x y)</code> sets <code>joined=x:y</code>.
+  Supply a third argument to change the separator. Unset either name to remove the tie.
+  A caller in another dialect can update the pair. A local declaration can hide either name without changing the other scope.
+  When a Zsh command prefix names only one side, a builtin or function restores that side and removes its partner.
+  An external command leaves both names intact.</li>
+<li>Use <code>path</code> to read and change the directories in <code>PATH</code>. Use <code>cdpath</code> for <code>CDPATH</code> and <code>fpath</code> for <code>FPATH</code>.</li>
+<li>Use <code>${(U)text}</code>, <code>${(L)text}</code>, and <code>${(C)text}</code> to change case.</li>
+<li>Use <code>${(u)a}</code> to omit duplicate elements in one expansion. Use <code>typeset -U a</code> to keep the array unique after assignments.</li>
+<li>Use <code>typeset -u</code> or <code>typeset -l</code> to change the case of a scalar on expansion and export.
+  <code>typeset -p</code> shows the stored spelling. Remove the attribute to read that spelling again.</li>
+<li>Use <code>typeset -L5 name</code> to align a value to the left. Use <code>-R5</code> to align it to the right.
+  Use <code>-Z5</code> to pad a value that starts with a digit with zeros. These flags affect expansion. Exports omit the padding.
+  If you omit the width, the first nonempty assignment sets it.</li>
+<li>Use <code>typeset -i16 n=31</code> to display <code>16#1F</code>. The base can range from 2 to 36.
+  Arithmetic uses the numeric value. <code>typeset -p</code> shows the decimal value and the base.</li>
+<li>A Zsh local variable hides an exported variable of the same name. Use <code>local -x</code> to export the local value.
+  With <code>GLOBAL_EXPORT</code>, <code>typeset -x</code> uses the nearest variable or creates a global one.
+  Use <code>typeset -g</code> to select this scope explicitly.</li>
+<li>Use <code>export</code> or <code>readonly</code> with scalar or array declarations. Use <code>typeset +g</code> to cancel the global scope option.</li>
+<li>Use <code>local -h path</code> to declare an ordinary local variable without the special link to <code>PATH</code>.
+  The variable stays ordinary if you clear the attribute with <code>typeset +h path</code>.</li>
+<li>Use <code>typeset -t name</code> to tag a parameter. The type string includes <code>tag</code> until you clear it with <code>typeset +t name</code>.</li>
+<li>Use <code>typeset -f name</code> to print a function definition. Use <code>typeset +f name</code> to print only its name.
+  Use <code>typeset -ft name</code> to trace calls to the function. Use <code>typeset -f +t name</code> to stop the trace.</li>
+<li>Use <code>typeset -H name</code> to omit a value from <code>typeset -p</code> output.
+  The <code>set</code> and <code>typeset</code> listings omit that value too. <code>typeset name</code> still prints it.
+  Use <code>typeset +H name</code> to show the value again. This attribute does not restrict access to the value.</li>
+<li>Use <code>${(o)a}</code> for ascending order or <code>${(O)a}</code> for descending order.</li>
+<li>Use <code>typeset -E 3 amount=12.345</code> to display <code>1.23e+01</code> in scientific notation.</li>
+<li>Read <code>$pipestatus</code> for the exit status of each pipeline command.</li>
+<li>With <code>NO_CLOBBER</code>, use <code>&gt;|</code> to replace a file or <code>&gt;&gt;|</code> to append to a new file.</li>
+<li><code>APPEND_CREATE</code> lets <code>&gt;&gt;</code> create a file with <code>NO_CLOBBER</code>. <code>CLOBBER_EMPTY</code> lets <code>&gt;</code> replace an empty regular file.</li>
+<li>After a successful <code>[[ text =~ pattern ]]</code> test, <code>$MATCH</code> contains the match and <code>$match</code> contains the captures.</li>
+<li>Use <code>**/*.txt</code> to search the current directory and its subdirectories. This pattern does not follow directory symlinks.</li>
+<li>Use <code>&lt;-&gt;</code> to match one or more digits. Use <code>&lt;4-9&gt;</code> to match a number from 4 through 9.</li>
+<li>With <code>EXTENDED_GLOB</code>, <code>a#</code> matches zero or more copies of <code>a</code>. Use <code>a##</code> for one or more copies.</li>
+<li>With <code>EXTENDED_GLOB</code>, use <code>^pat</code> to exclude a pattern or <code>left~right</code> to remove matches for <code>right</code>.
+  Use <code>*~a~b</code> to exclude both <code>a</code> and <code>b</code>. The first tilde in <code>a~~b</code> is literal.
+  In filename generation, a top-level exclusion tests the entire path.</li>
+<li>Use <code>(#i)</code> to ignore case in literal letters. Use <code>(#l)</code> to match lowercase letters in either case. Use <code>(#I)</code> to restore case sensitivity.</li>
+<li>Use <code>(#s)</code> and <code>(#e)</code> to match the start and end of a value.</li>
+<li>Use <code>(#b)</code> and <code>(#B)</code> with <code>EXTENDED_GLOB</code> to start and stop capture of parenthesized patterns.
+  Read <code>match</code>, <code>mbegin</code>, and <code>mend</code> for each capture and its character positions.
+  Use <code>(#m)</code> to record the whole match in <code>MATCH</code>, <code>MBEGIN</code>, and <code>MEND</code>.
+  The replacement in <code>${name//pattern/text}</code> can read these parameters. Zsh mode expands it again for each match.</li>
+<li>Zsh mode expands the pattern before the replacement. The first unescaped slash ends the pattern, even in a nested expansion.
+  Use <code>\/</code> for a slash in the pattern. For example, <code>${text/${pattern:-a\/b}/new}</code> replaces <code>a/b</code> when <code>pattern</code> is empty or unset.</li>
+<li>Zsh mode reads the replacement in <code>"${name/pattern/text}"</code> and the default in <code>"${name:-text}"</code> as double-quoted text.
+  A single quote, <code>$'...'</code>, and a tilde there are ordinary characters.</li>
+<li>In a double-quoted expansion, a double quote inside single quotes still opens or closes quotes, as in Zsh.
+  Use <code>"${text//\"/new}"</code> to replace double quotes. Zsh mode rejects <code>"${text//'"'/new}"</code>.</li>
+<li>The output of a command substitution is plain text in a pattern. Use <code>setopt GLOB_SUBST</code> or <code>${~$(command)}</code> to read it as a pattern.</li>
+<li>Use <code>setopt KSH_ZERO_SUBSCRIPT</code> to make subscript zero select the first element in a one-based array.
+  <code>KSH_ARRAYS</code> starts array indices at zero and makes an unsubscripted array reference select one element.
+  Both options keep <code>$1</code> as the first positional parameter.</li>
+<li>Use <code>a[(r)pattern]=value</code> to replace the first matching element.
+  Use <code>(R)</code> to search from the end.
+  <code>unset 'argv[2]'</code> keeps the argument in place and clears its value.
+  <code>unset 'text[2]'</code> removes the second character from a scalar.</li>
+<li>Use <code>setopt KSH_GLOB</code> to enable extended pattern groups such as <code>@(one|two)</code>.</li>
+<li>Use <code>print -u3 -- text</code> to write to file descriptor 3.</li>
+<li>With <code>MULTIOS</code>, <code>print hello &gt;a &gt;b</code> writes to both files. <code>cat &lt;a &lt;b</code> reads them in order.
+  A pipeline supplies the first input or output. A filename pattern can select more than one destination.
+  Use <code>unsetopt MULTIOS</code> to keep only the last redirection for each descriptor.
+  A copy that <code>exec</code> starts can continue after you close the descriptor. A plain <code>wait</code> does not wait for this copy.</li>
+<li>A command with only one input redirection uses <code>READNULLCMD</code>, which defaults to <code>more</code>.
+  Other commands with only redirections use <code>NULLCMD</code>, which defaults to <code>cat</code>.
+  <code>SH_NULLCMD</code> applies the redirections without a command. <code>CSH_NULLCMD</code> rejects them.</li>
+<li>Use <code>print -l -- "$@"</code> to print one argument per line.</li>
+<li>Apply <code>:h</code>, <code>:t</code>, <code>:r</code>, <code>:e</code>, <code>:l</code>, and <code>:u</code> to parameters. For example, <code>${path:t:r}</code> removes the directory and final extension.</li>
+<li>You can omit braces in a modifier chain such as <code>$file:t:r</code>. Use braces for component counts.
+  <code>${path:h2}</code> selects the first two components. <code>${path:t2}</code> selects the last two.</li>
+<li><code>${path:a}</code> gives an absolute path. <code>:A</code> also resolves symbolic links. <code>:P</code> resolves links before it processes <code>..</code>.</li>
+<li><code>${name:c}</code> searches for an executable. <code>:q</code> quotes special characters and <code>:Q</code> removes quotes without executing the text.</li>
+<li>Use <code>:w</code> to apply a modifier to each word. Use <code>:W</code> with a separator, as in <code>${paths:W/:/t}</code>.</li>
+<li>Use <code>:f</code> to repeat a modifier until the value stops changing. Use <code>:F:2:r</code> to remove two extensions.</li>
+<li>Use <code>${name::=word}</code> to assign a value even when the parameter already has one.</li>
+<li>Use <code>${:-word}</code> as the operand of a nested expansion, as in <code>${${:-/a/b}:t}</code>.</li>
+<li>Use <code>${text:s/old/new/}</code> to replace the first occurrence of <code>old</code> with <code>new</code>.</li>
+<li>Use <code>*(.)</code> for regular files, <code>*(/)</code> for directories, <code>*(@)</code> for symbolic links, and <code>*(*)</code> for executable files.</li>
+<li>Use <code>x</code> for owner execute permission, <code>D</code> to include hidden files, and <code>N</code> to accept an empty match.</li>
+<li>Apply a qualifier to a name or a pattern. For example, <code>src(/N)</code> selects <code>src</code> only if it is a directory.</li>
+</ul>
+<h2 id="options-and-emulation">Options and emulation</h2>
+<p><code>setopt</code> and <code>unsetopt</code> ignore case and underscores in option names. The prefix <code>NO</code> reverses the option.
+Use <code>[[ -o NAME ]]</code> to test an option.
+Use <code>-o NAME</code> or <code>+o NAME</code> with <code>setopt</code> to enable or disable individual options.
+You can combine short options. In Zsh emulation, <code>setopt -Fy</code> disables filename expansion and enables shell word splitting.
+<code>emulate</code> interprets short options with the caller's current emulation.
+Use <code>setopt vi</code> or <code>setopt emacs</code> to select the editing mode. Each option disables the other.
+Use <code>[[ -o interactive ]]</code> to test the invocation mode. Use <code>[[ -o zle ]]</code> to detect the line editor.
+<code>INTERACTIVE_COMMENTS</code> lets a comment start at a word boundary in interactive input.
+<code>SH_GLOB</code> disables bare pattern groups such as <code>(red|blue)</code>.
+With <code>POSIX_BUILTINS</code>, <code>command</code> can run builtins. Assignments before special builtins persist.</p>
+<p>Use <code>emulate</code> to print the current emulation name. Emulation changes Zsh options within the Zsh dialect.</p>
+<ul>
+<li><code>emulate sh</code> enables shell word splitting and zero-based array indexes. <code>emulate zsh</code> restores Zsh language defaults.</li>
+<li><code>emulate -R zsh</code> also resets options such as <code>PROMPT_SUBST</code> and <code>INTERACTIVE_COMMENTS</code>.</li>
+<li><code>emulate -L zsh</code> enables <code>LOCAL_OPTIONS</code>, <code>LOCAL_PATTERNS</code>, and <code>LOCAL_TRAPS</code> for a function.</li>
+<li><code>emulate sh -c 'code'</code> restores the caller's options after the code runs. Functions that the code defines retain the emulation.</li>
+</ul>
+<p>Scoped Zsh scripts keep their own emulation and option changes. A local trap restores the caller's trap and its dialect when the function returns.</p>
+<p>If <code>LOCAL_OPTIONS</code> is active when a function returns, Zsh restores the options from function entry.
+If <code>LOCAL_TRAPS</code> is active at the first change to a signal, the function restores that trap on return.
+An <code>EXIT</code> trap that a function sets runs when the function returns or executes <code>exit</code>. The trap of the caller runs later.</p>
+<p>Define a function named <code>TRAP</code> and a condition to handle that condition, such as <code>TRAPUSR1</code>, <code>TRAPEXIT</code>, <code>TRAPZERR</code>, or <code>TRAPDEBUG</code>.</p>
+<ul>
+<li>The function gets the signal number in <code>$1</code>. The number is 0 for <code>EXIT</code>, 32 for <code>ZERR</code>, and 33 for <code>DEBUG</code>.</li>
+<li><code>return</code> with a nonzero status stops the current evaluation with that status. Otherwise the shell continues and keeps its previous status.</li>
+<li>An empty function ignores the signal.</li>
+<li>A condition has one trap. <code>trap</code> replaces a trap function, and a trap function replaces a <code>trap</code> action.</li>
+<li><code>unfunction TRAPUSR1</code> removes the trap. <code>trap - USR1</code> removes the function.</li>
+<li>A subshell keeps the trap functions for signals. It resets the actions that <code>trap</code> set.</li>
+<li><code>TRAPEXIT</code>, <code>TRAPZERR</code>, and <code>TRAPDEBUG</code> do not run inside another trap.</li>
+</ul>
+<p>Other dialects treat these names as ordinary functions.</p>
+<p>Options for scripts include <code>ALIASES</code>, <code>ALL_EXPORT</code>, <code>AUTO_CD</code>, <code>ERR_EXIT</code>, <code>FUNCTION_ARGZERO</code>, <code>KSH_ARRAYS</code>, <code>KSH_ZERO_SUBSCRIPT</code>, <code>PIPE_FAIL</code>, <code>SH_WORD_SPLIT</code>, <code>UNSET</code>, <code>VERBOSE</code>, and <code>XTRACE</code>.
+For filename generation, use <code>BAD_PATTERN</code>, <code>CASE_GLOB</code>, <code>EXTENDED_GLOB</code>, <code>GLOB</code>, <code>GLOB_DOTS</code>, <code>GLOB_SUBST</code>, <code>KSH_GLOB</code>, <code>NOMATCH</code>, or <code>NULL_GLOB</code>.</p>
+<h2 id="known-boundaries">Known boundaries</h2>
+<ul>
+<li>Zsh mode provides built-in modules. It does not load external module libraries.</li>
+<li>Passing an array directly between a 0-based (<code>cjsh</code> or <code>bash</code>) function and a 1-based (<code>zsh</code>) function shifts element indexes by one.</li>
+<li><code>ZSH_VERSION</code> defaults to <code>5.9</code> for compatibility and does not guarantee support for every Zsh option, module, or plugin.</li>
+</ul>
+
+
+
+
+
+
+
+
+
+
+
+
+                
+              </article>
+            </div>
+          
+          
+<script>var target=document.getElementById(location.hash.slice(1));target&&target.name&&(target.checked=target.name.startsWith("__tabbed_"))</script>
+        </div>
+        
+      </main>
+      
+        <footer class="md-footer">
+  
+    
+      
+      <nav class="md-footer__inner md-grid" aria-label="Footer">
+        
+          
+          <a href="../dash/" class="md-footer__link md-footer__link--prev" aria-label="Previous: Dash">
+            <div class="md-footer__button md-icon">
+              
+              <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M20 11v2H8l5.5 5.5-1.42 1.42L4.16 12l7.92-7.92L13.5 5.5 8 11z"></path></svg>
+            </div>
+            <div class="md-footer__title">
+              <span class="md-footer__direction">
+                Previous
+              </span>
+              <div class="md-ellipsis">
+                Dash
+              </div>
+            </div>
+          </a>
+        
+        
+          
+          <a href="../../../changelog/" class="md-footer__link md-footer__link--next" aria-label="Next: Changelog">
+            <div class="md-footer__title">
+              <span class="md-footer__direction">
+                Next
+              </span>
+              <div class="md-ellipsis">
+                Changelog
+              </div>
+            </div>
+            <div class="md-footer__button md-icon">
+              
+              <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M4 11v2h12l-5.5 5.5 1.42 1.42L19.84 12l-7.92-7.92L10.5 5.5 16 11z"></path></svg>
+            </div>
+          </a>
+        
+      </nav>
+    
+  
+  <div class="md-footer-meta md-typeset">
+    <div class="md-footer-meta__inner md-grid">
+      <div class="md-copyright">
+  
+    <div class="md-copyright__highlight">
+      © 2027 Caden Finley. Licensed under MIT License.
+    </div>
+  
+  
+</div>
+      
+        
+<div class="md-social">
+  
+    
+    
+    
+    
+      
+      
+    
+    <a href="https://github.com/cjshell/cjsh" target="_blank" rel="noopener" title="github.com" class="md-social__link">
+      <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512"><!--! Font Awesome Free 7.1.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2025 Fonticons, Inc.--><path d="M173.9 397.4c0 2-2.3 3.6-5.2 3.6-3.3.3-5.6-1.3-5.6-3.6 0-2 2.3-3.6 5.2-3.6 3-.3 5.6 1.3 5.6 3.6m-31.1-4.5c-.7 2 1.3 4.3 4.3 4.9 2.6 1 5.6 0 6.2-2s-1.3-4.3-4.3-5.2c-2.6-.7-5.5.3-6.2 2.3m44.2-1.7c-2.9.7-4.9 2.6-4.6 4.9.3 2 2.9 3.3 5.9 2.6 2.9-.7 4.9-2.6 4.6-4.6-.3-1.9-3-3.2-5.9-2.9M252.8 8C114.1 8 8 113.3 8 252c0 110.9 69.8 205.8 169.5 239.2 12.8 2.3 17.3-5.6 17.3-12.1 0-6.2-.3-40.4-.3-61.4 0 0-70 15-84.7-29.8 0 0-11.4-29.1-27.8-36.6 0 0-22.9-15.7 1.6-15.4 0 0 24.9 2 38.6 25.8 21.9 38.6 58.6 27.5 72.9 20.9 2.3-16 8.8-27.1 16-33.7-55.9-6.2-112.3-14.3-112.3-110.5 0-27.5 7.6-41.3 23.6-58.9-2.6-6.5-11.1-33.3 2.6-67.9 20.9-6.5 69 27 69 27 20-5.6 41.5-8.5 62.8-8.5s42.8 2.9 62.8 8.5c0 0 48.1-33.6 69-27 13.7 34.7 5.2 61.4 2.6 67.9 16 17.7 25.8 31.5 25.8 58.9 0 96.5-58.9 104.2-114.8 110.5 9.2 7.9 17 22.9 17 46.4 0 33.7-.3 75.4-.3 83.6 0 6.5 4.6 14.4 17.3 12.1C436.2 457.8 504 362.9 504 252 504 113.3 391.5 8 252.8 8M105.2 352.9c-1.3 1-1 3.3.7 5.2 1.6 1.6 3.9 2.3 5.2 1 1.3-1 1-3.3-.7-5.2-1.6-1.6-3.9-2.3-5.2-1m-10.8-8.1c-.7 1.3.3 2.9 2.3 3.9 1.6 1 3.6.7 4.3-.7.7-1.3-.3-2.9-2.3-3.9-2-.6-3.6-.3-4.3.7m32.4 35.6c-1.6 1.3-1 4.3 1.3 6.2 2.3 2.3 5.2 2.6 6.5 1 1.3-1.3.7-4.3-1.3-6.2-2.2-2.3-5.2-2.6-6.5-1m-11.4-14.7c-1.6 1-1.6 3.6 0 5.9s4.3 3.3 5.6 2.3c1.6-1.3 1.6-3.9 0-6.2-1.4-2.3-4-3.3-5.6-2"></path></svg>
+    </a>
+  
+    
+    
+    
+    
+      
+      
+    
+    <a href="https://cadenfinley.com" target="_blank" rel="noopener" title="cadenfinley.com" class="md-social__link">
+      <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512"><!--! Font Awesome Free 7.1.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2025 Fonticons, Inc.--><path d="M351.9 280H161c2.9 64.5 17.2 123.9 37.5 167.4 11.4 24.5 23.7 41.8 35.1 52.4 11.2 10.5 18.9 12.2 22.9 12.2s11.7-1.7 22.9-12.2c11.4-10.6 23.7-28 35.1-52.4 20.3-43.5 34.6-102.9 37.5-167.4zm-191-48h190.9c-2.8-64.5-17.1-123.9-37.4-167.4-11.4-24.4-23.7-41.8-35.1-52.4C268.1 1.7 260.4 0 256.4 0s-11.7 1.7-22.9 12.2c-11.4 10.6-23.7 28-35.1 52.4-20.3 43.5-34.6 102.9-37.5 167.4m-48 0c3.5-85.6 25.6-165.1 57.9-217.3C78.7 47.3 10.9 131.2 1.5 232zM1.5 280c9.4 100.8 77.2 184.7 169.3 217.3-32.3-52.2-54.4-131.7-57.9-217.3zm398.4 0c-3.5 85.6-25.6 165.1-57.9 217.3 92.1-32.7 159.9-116.5 169.3-217.3zm111.4-48C501.9 131.2 434.1 47.3 342 14.7c32.3 52.2 54.4 131.7 57.9 217.3z"></path></svg>
+    </a>
+  
+    
+    
+    
+    
+    <a href="mailto:caden@cadenfinley.com" target="_blank" rel="noopener" title="Email Caden Finley" class="md-social__link">
+      <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512"><!--! Font Awesome Free 7.1.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2025 Fonticons, Inc.--><path d="M48 64C21.5 64 0 85.5 0 112c0 15.1 7.1 29.3 19.2 38.4l208 156a48 48 0 0 0 57.6 0l208-156c12.1-9.1 19.2-23.3 19.2-38.4 0-26.5-21.5-48-48-48zM0 196v188c0 35.3 28.7 64 64 64h384c35.3 0 64-28.7 64-64V196L313.6 344.8c-34.1 25.6-81.1 25.6-115.2 0z"></path></svg>
+    </a>
+  
+</div>
+      
+    </div>
+  </div>
+</footer>
+      
+    </div>
+    <div class="md-dialog" data-md-component="dialog">
+      <div class="md-dialog__inner md-typeset"></div>
+    </div>
+    
+    
+    
+      
+      
+      <script id="__config" type="application/json">{"annotate": null, "base": "../../..", "features": ["navigation.footer", "search.highlight", "content.code.copy", "toc.follow"], "search": "../../../assets/javascripts/workers/search.a7633da7.min.js", "tags": null, "translations": {"clipboard.copied": "Copied to clipboard", "clipboard.copy": "Copy to clipboard", "search.result.more.one": "1 more on this page", "search.result.more.other": "# more on this page", "search.result.none": "No matching documents", "search.result.one": "1 matching document", "search.result.other": "# matching documents", "search.result.placeholder": "Type to start searching", "search.result.term.missing": "Missing", "select.version": "Select version"}, "version": null}</script>
+    
+    
+      <script src="../../../assets/javascripts/bundle.a5f9d56c.min.js"></script>
+      
+        <script src="../../../assets/site.js"></script>
+      
+    
+  
+<script id="init-glightbox">const lightbox = GLightbox({"touchNavigation": true, "loop": false, "zoomable": true, "draggable": true, "openEffect": "zoom", "closeEffect": "zoom", "slideEffect": "slide"});
+document$.subscribe(()=>{ lightbox.reload(); });
+</script></body></html>
