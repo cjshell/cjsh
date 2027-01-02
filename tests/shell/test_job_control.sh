@@ -1405,6 +1405,10 @@ check_saved_status "wait -n reports each new process before it repeats a status"
     'next() { wait -n "$@"; printf "%s " "$?"; }
      (exit 7) & a=$!; (sleep 0.2; exit 8) & b=$!; next "$a" "$b"; next "$a" "$b"; next "$a" "$b"' \
     "7 8 7" "7 8 127"
+check_saved_status "wait -n reports each process that ended before it repeats a status" \
+    'next() { wait -n "$@"; printf "%s " "$?"; }
+     (exit 7) & a=$!; (exit 8) & b=$!; ended "$a"; ended "$b"
+     next "$a" "$b"; next "$a" "$b"; next "$a" "$b"' "7 8 7" "7 8 127"
 check_saved_status "wait keeps the status of the last job that ended before" \
     '(exit 7) & pid=$!; ended "$pid"; wait; again; again; again' "7 7 7" "7 127 127"
 check_saved_status "wait forgets the status of a running job" \
