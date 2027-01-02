@@ -79,7 +79,7 @@ jobs:
             seeded: 'false'
           - target: pattern_fuzzer
             max_len: '64'
-            seeded: 'false'
+            seeded: 'true'
     env:
       ASAN_OPTIONS: detect_leaks=1:halt_on_error=1
       UBSAN_OPTIONS: halt_on_error=1:print_stacktrace=1

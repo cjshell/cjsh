@@ -575,8 +575,10 @@ build/ci-linux-clang-debug/tests/parser_fuzzer build/fuzz-corpus \
   -rss_limit_mb=2048 -artifact_prefix=build/fuzz-artifacts/
 ```
 
-Run `validation_fuzzer` with its own copy of the seed corpus. Start
-`exec_fuzzer` and `pattern_fuzzer` with separate empty corpus directories.
+Run `validation_fuzzer` and `pattern_fuzzer` with their own copies of the seed
+corpus. libFuzzer runs each seed before it makes new inputs. Start `exec_fuzzer`
+with a separate empty corpus directory, because it reads operations and not text.
+Keep each seed for `pattern_fuzzer` at 64 bytes or fewer.
 Set `-max_len=32` for execution and `-max_len=64` for pattern matching.
 
 The drivers are compiled as objects in ordinary test builds so it remains covered

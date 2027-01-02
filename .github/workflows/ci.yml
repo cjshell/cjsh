@@ -282,11 +282,11 @@ jobs:
         run: |
           set -euo pipefail
           mkdir -p build/fuzz-artifacts build/fuzz-logs
-          for corpus in parser validation; do
+          for corpus in parser validation pattern; do
             mkdir -p "build/fuzz-corpus-$corpus"
             cp tests/fuzz/corpus/* "build/fuzz-corpus-$corpus/"
           done
-          mkdir -p build/fuzz-corpus-exec build/fuzz-corpus-pattern
+          mkdir -p build/fuzz-corpus-exec
           fuzz() {
             local name=$1 max_len=$2
             "build/ci-linux-clang-debug/tests/${name}_fuzzer" "build/fuzz-corpus-$name" \
