@@ -167,7 +167,7 @@ date where available and the tag date otherwise, in the tag's local time zone.
 - In Zsh mode, an error that `eval` or `source` handles in a try list no longer sets `TRY_BLOCK_ERROR` or stops the commands after the `always` block.
 - Match nested extended glob groups such as `*+(*+(*(*)))` without a large increase of the time for each level of groups.
 - Reject `!` after `|` and a newline at the prompt, as in `a |` and then `! {`. The shell asked for more input, although more input cannot correct the error.
-- A native `precmd`, `preexec`, or `idle` hook that stops with an error no longer changes `$?`. (#428)
+- A native `precmd`, `preexec`, or `idle` hook that stops with an error no longer changes `$?`.
 
 ### Security
 
