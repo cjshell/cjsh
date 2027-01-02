@@ -259,6 +259,8 @@ run_both_modes "a word with the form of an element does not split in a key and v
 # Bash reads the array from before the assignment for +=, so it stores only q and loses "a b".
 run_both_modes "+= in an associative array list adds to the value from the same list" \
     'declare -A m; m=([a b]="a b" [a b]+=q); declare -p m' 'declare -A m=(["a b"]="a bq" )'
+run_both_modes "+= in a new associative array adds to the value from the same list" \
+    'declare -A m=([x]=1 [x]+=2); echo "${m[x]}"' '12'
 run_both_modes "readonly NAME+=VALUE uses the integer attribute" \
     'declare -i n=7; readonly n+=5; declare -p n
      declare -ai a=(7 8); readonly a+=5; declare -p a;  declare -i l=7; f() { local -i l=3; readonly l+=5*1; echo $l; }; f; echo $l

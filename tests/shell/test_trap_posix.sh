@@ -495,6 +495,47 @@ else
     fail_test "DEBUG trap: Zsh mode produced '$OUT'"
 fi
 
+# A function starts without the ERR trap of its caller, but it runs a trap that it sets. The expected
+# output comes from Bash 5.3.20.
+while IFS='~' read -r script want; do
+    for dialect in cjsh bash; do
+        OUT=$("$CJSH_PATH" --no-config --dialect "$dialect" -c "$script" 2>/dev/null | tr '\n' ',')
+        if [ "$OUT" = "$want" ]; then
+            pass_test "ERR trap in a function: $script ($dialect)"
+        else
+            fail_test "ERR trap in a function: $script ($dialect, got '$OUT', expected '$want')"
+        fi
+    done
+done <<'EOF'
+f() { trap "echo ERR" ERR; false; echo after; }; f~ERR,after,
+f() { trap "echo ERR" ERR; false; echo after; }; f; g() { false; :; }; g; false~ERR,after,ERR,
+set -E; f() { trap "echo ERR" ERR; false; echo after; }; f~ERR,after,
+trap "echo OUT" ERR; f() { false; echo after; }; f~after,
+f() { trap "echo ERR" ERR; }; f; false~ERR,
+f() { trap "echo ERR" ERR; g; echo f; }; g() { false; echo g; }; f~g,f,
+f() { g; false; echo f; }; g() { trap "echo ERR" ERR; false; echo g; }; f; h() { false; echo h; }; h; false~ERR,g,ERR,f,h,ERR,
+f() { g; h; echo f; }; h() { false; echo h; }; g() { trap "echo ERR" ERR; }; f~h,f,
+f() { trap "echo ERR" ERR; (false; echo sub); x=$(false; echo sub); echo $x; }; f~sub,sub,
+f() { trap "echo ERR" ERR; eval false; echo after; }; f~ERR,ERR,after,
+trap "echo OUT" ERR; f() { trap "echo IN" ERR; false; }; f; false~IN,IN,IN,
+trap "echo OUT" ERR; f() { trap - ERR; false; echo after; }; f; false; trap -p ERR~after,OUT,trap -- 'echo OUT' ERR,
+trap "echo OUT" ERR; f() { trap "" ERR; false; }; f; false; trap -p ERR~trap -- '' ERR,
+trap "echo OUT" ERR; f() { trap | grep -c OUT; }; f || :~0,
+trap "echo OUT" ERR; f() { set -E; false; echo after; }; f; false~after,OUT,
+trap "echo OUT" ERR; set -E; f() { set +E; false; echo f; }; f; false~OUT,f,OUT,
+trap "echo OUT" ERR; f() { trap "false; echo ret" RETURN; }; f; false~ret,OUT,
+trap "echo OUT" ERR; f() { trap "echo IN" ERR; }; f & wait; false~OUT,
+trap "false; echo x" EXIT; trap "echo OUT" ERR; f() { exit 3; }; f~x,
+trap "false; echo x" EXIT; f() { trap "echo IN" ERR; exit 3; }; f~IN,x,
+f() { trap "echo ERR" ERR; return 3; }; f; echo "n $?"~n 3,
+f() { trap "echo ERR" ERR; return 3; }; f; f; echo "n $?"~ERR,n 3,
+f() { trap "echo ERR" ERR; false; }; f; f; false~ERR,ERR,ERR,ERR,
+f() { trap "echo ERR" ERR; g; }; g() { trap "echo G" ERR; false; }; f; false~G,G,G,
+eval 'trap "echo ERR" ERR; false'; false~ERR,ERR,
+set -e; f() { trap "echo ERR" ERR; false; echo after; }; f; echo no~ERR,
+f() { if [ $1 = 0 ]; then false; echo base; else trap "echo ERR$1" ERR; f $(($1-1)); false; fi; }; f 2~base,ERR1,ERR1,ERR1,
+EOF
+
 # exit with too many operands ends the shell for -c. A script file and standard input continue at
 # the next line. The expected output comes from Bash 5.3.20. The rows with a DEBUG, ERR, or USR1 trap
 # come from Bash 5.2.21, with the status 2 of Bash 5.3.20 in place of 1. A DEBUG trap that stays set
