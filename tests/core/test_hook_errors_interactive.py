@@ -136,6 +136,29 @@ def check_zsh_next_command(binary: str, home: str) -> None:
             session.close()
 
 
+def check_zsh_hook_array(binary: str, home: str) -> None:
+    # An error in one function of an event skips the later functions, but not the command.
+    for event in (b"precmd", b"preexec", b"zshaddhistory"):
+        for first in (b"function", b"array"):
+            session = start_session(binary, home, "--dialect", "zsh")
+            try:
+                session.run_command(b"b() { : ${nope?bad}; }")
+                session.run_command(b"g() { for i in 1; do echo LATER; done; echo LATER; }")
+                if first == b"function":
+                    setup = event + b"() { b; }; " + event + b"_functions=(g)"
+                else:
+                    setup = event + b"_functions=(b g)"
+                session.run_command(setup)
+                start = session.run_command(b'for i in 1; do echo "LOOP:$i"; done')
+                output = normalize_terminal_output(bytes(session.output[start:]))
+                if PARAMETER_ERROR not in output or b"\nLOOP:1\n" not in output:
+                    raise AssertionError(f"{setup!r} changed the command: {output!r}")
+                if b"LATER" in output:
+                    raise AssertionError(f"{setup!r} ran a function after an error: {output!r}")
+            finally:
+                session.close()
+
+
 def check_chpwd_status(binary: str, home: str) -> None:
     # The hook runs inside cd, so its error stays the status of cd.
     session = start_session(binary, home)
@@ -177,6 +200,7 @@ def main() -> int:
         check_idle_status(binary, home)
         check_native_next_command(binary, home)
         check_zsh_next_command(binary, home)
+        check_zsh_hook_array(binary, home)
         check_chpwd_status(binary, home)
         check_exit(binary, home)
     print("Interactive hook error test passed")

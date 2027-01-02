@@ -142,6 +142,10 @@ int Shell::execute_dialect_hooks(const std::string& event,
     const auto array = event + suffix;
     if (variables.is_indexed_array(array)) {
         for (const auto& entry : variables.get_array_entries(array)) {
+            // As in Zsh, an error in one callback also skips the callbacks after it.
+            if (interpreter->line_stopped()) {
+                break;
+            }
             invoke(entry.second);
         }
     }

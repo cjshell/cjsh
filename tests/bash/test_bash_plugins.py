@@ -110,6 +110,14 @@ PROMPT_COMMAND=('printf "first=%s;" "$?"' '' 'printf "second=%s;" "$?"')
             session.run_command(b'echo "$?" >> result; unset PROMPT_COMMAND')
             if (home / "result").read_text() != "1\n2\n0\n":
                 raise AssertionError("The loop after the prompt error did not run successfully")
+            # A failed entry does not stop the loop in the next entry.
+            start = len(session.output)
+            session.run_command(
+                b"PROMPT_COMMAND=(': ${nope?bad}' 'for i in 1; do echo ENTRY-$((i + 1)); done')"
+            )
+            if b"ENTRY-2" not in session.output[start:]:
+                raise AssertionError("The PROMPT_COMMAND entry after the error did not run")
+            session.run_command(b"unset PROMPT_COMMAND")
             checks += 1
         if "zoxide" in tools:
             run(b"cd 'dir with spaces'", marker)
