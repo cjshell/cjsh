@@ -58,6 +58,7 @@ constexpr DialectProfile cjsh_profile(DialectProfile profile) {
     policy.startup.home_from_passwd = true;
     policy.startup.interactive_huponexit = true;
     policy.variables.export_shadowed_globals = true;
+    policy.variables.list_append_reads_old_map = true;
     policy.variables.reports_bad_subscripts = true;
     profile.enable({DialectFeature::ExtensionBuiltins});
     profile.grammar.reject_in_loop_variable = true;

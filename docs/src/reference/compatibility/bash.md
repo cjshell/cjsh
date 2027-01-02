@@ -119,6 +119,8 @@ Native and `bash` modes keep a written value in some cases where GNU Bash 5.3 lo
 - If `NAME` already has a value, `NAME=1 declare -ai NAME=1+1` outside a function stores `2` and sets the integer attribute. Bash stores the text `1+1`.
 - If `REF` is a name reference to `NAME`, `REF=2 declare -a REF=3` stores `3` in `NAME`. Bash does not change `NAME`.
 - In `map=([key]=a [key]+=b)` for an associative array, `+=` adds to the value from the same list. The result is `ab`. Bash does not read the value from the same list.
+  If the list has no earlier value for the key, `+=` adds to the value that `map` had before, as in Bash.
+  A second `+=` for the same key adds to the result of the first, as in `map=([key]+=a [key]+=b)`. Bash loses the first addition.
 
 After two processes end, `wait -n PID1 PID2` reports each process before it repeats a status. Bash can repeat a status before it reports the other process.
 

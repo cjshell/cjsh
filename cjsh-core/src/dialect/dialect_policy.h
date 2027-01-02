@@ -139,6 +139,8 @@ struct DialectPolicy {
         // Restore attributes with temporary prefixes. Use normal variable writes for persistent
         // ones.
         bool scope_prefix_attributes = false;
+        // In map=([key]+=value), += reads the value that the map had before the assignment.
+        bool list_append_reads_old_map = false;
         bool namerefs = false;
         bool one_based_arrays = false;
         bool pipestatus_array = false;
