@@ -55,7 +55,19 @@ void TemporaryEnvAssignmentScope::runs_builtin(const std::vector<std::string>& c
                                   *name == "typeset" || *name == "local");
     declares_ = declaration ||
                 (name != command.end() && std::find(command.begin(), name, "builtin") != name);
-    if (declaration && shell_ != nullptr && shell_->get_interpreter() != nullptr) {
+    // declare -p prints the prefix variable, not the reference behind it.
+    const bool prints =
+        declaration && *name != "export" && *name != "readonly" &&
+        std::any_of(name + 1,
+                    std::find_if(name + 1, command.end(),
+                                 [](const std::string& word) {
+                                     return word.size() < 2 || word == "--" ||
+                                            (word.front() != '-' && word.front() != '+');
+                                 }),
+                    [](const std::string& word) {
+                        return word.front() == '-' && word.find('p') != std::string::npos;
+                    });
+    if (declaration && !prints && shell_ != nullptr && shell_->get_interpreter() != nullptr) {
         // A declaration gives a reference its first target, also behind a prefix.
         auto& variables = shell_->get_interpreter()->get_variable_manager();
         for (Backup& backup : backups_) {

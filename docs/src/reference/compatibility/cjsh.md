@@ -440,6 +440,7 @@ A declaration without `-n` or `+n` changes the target of a nameref, including it
 variable. For example, after `declare -n REF=NAME`, `declare -gix REF` makes the global `NAME` an exported integer.
 If local namerefs lead back to each other, as in `local -n a=b b=a`, cjsh prints a warning. `a` then selects the global variable `a`, as in Bash.
 If the namerefs are global, an array assignment replaces the nameref, and a scalar assignment fails.
+A new `local -n a` has no target, also if an outer `a` has a value. `declare -n a+=text` appends to the target of `a`.
 `declare -g` uses only the readonly attribute of the global. `declare -gr` does not make a local variable of the same name readonly.
 A prefix assignment such as `NAME=value function` is also local to the function.
 `declare -g` changes the global behind it, and the function keeps the prefix value.

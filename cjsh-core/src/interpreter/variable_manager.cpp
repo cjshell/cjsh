@@ -707,7 +707,8 @@ bool VariableManager::assign_variable(const std::string& target, const std::stri
             }
             const size_t frame = local_variable_stack.empty() ? local_variable_stack.size()
                                                               : find_local_frame(target);
-            return set_nameref_in_frame(target, value, frame);
+            return set_nameref_in_frame(
+                target, apply_case(value, attributes_for_frame(target, frame)), frame);
         }
     }
     bool circular = false;
@@ -744,7 +745,9 @@ bool VariableManager::assign_global_variable(const std::string& target, const st
         if (append && config::dialect_policy().variables.typeset_attributes) {
             return false;
         }
-        return set_nameref(target, value, true);
+        return set_nameref(
+            target, apply_case(value, attributes_for_frame(target, local_variable_stack.size())),
+            true);
     }
     bool circular = false;
     std::string resolved_target = resolve_global_reference(target, &circular);

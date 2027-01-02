@@ -86,6 +86,9 @@ date where available and the tag date otherwise, in the tag's local time zone.
 - Give `RANDOM`, `SECONDS`, `LINENO` and other computed variables a plain value behind a command prefix, as in `SECONDS=5 f`. `A=5 declare -x` no longer lists its own prefix variable.
 - Use the global variable when local name references point to each other, as Bash does. For example, `local -n a=b b=a; a=(1 2)` stores the array in the global `a`.
   Before, an array was lost with status 0, and a scalar caused an error. An array also takes the place of a global reference in a cycle.
+- Correct the targets and attributes of name reference declarations, as in Bash. `local -n a` no longer uses the value of an outer `a` as its target, and `declare -n r+=x` appends to the target.
+  `declare -n` removes the attributes `-i`, `-l`, `-u` and `-c`. `declare -ni r=V` and an empty target fail.
+- In native and POSIX modes, `V=8 :` in a function with a local `V` changes only that local. Before, it also made an exported global variable.
 - Store an array that a script assigns to a name reference without a target, as in `declare -n REF; REF=(1 2)`. The array replaces the reference, as in Bash.
   `REF[1]=2` now reports an error, and `mapfile REF` and `read -a REF` no longer crash for a local reference. `declare -n ARRAY` fails and keeps the array.
 - `mapfile -O N NAME` in a nested function stores the lines in the local `NAME` of the caller. Before, the lines were lost.
