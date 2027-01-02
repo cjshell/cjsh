@@ -32,6 +32,7 @@
 #include <cstdio>
 #include <memory>
 #include <string>
+#include <string_view>
 #include <utility>
 #include <vector>
 
@@ -335,6 +336,47 @@ int run_test(test_support::Counts& counts) {
         !counts.check(!matcher.matches_pattern("foo", "@(foo"))) {
         (void)std::fprintf(stderr, "unclosed extglob was not treated as literal text\n");
         return 1;
+    }
+    const struct {
+        const char* text;
+        const char* pattern;
+        bool expected;
+    } nested_groups[] = {
+        // The pattern of issue 419.
+        {"C|||||k@((|(YYY(Y+#((YYY(Y+#(", "*+(***+(**(**))||||)", true},
+        {"aabb", "+(a|*(b))", true},
+        {"abcbbd", "*(a|+(b?(c)))d", true},
+        {"abcbbc", "*(a|+(b?(c)))d", false},
+        {"a", "!(!(a))", true},
+        {"b", "!(!(a))", false},
+        {"bab", "+(!(a)b)", true},
+        {"ab", "+(!(a)b)", false},
+    };
+    for (const auto& entry : nested_groups) {
+        if (!counts.check(matcher.matches_pattern(entry.text, entry.pattern) == entry.expected)) {
+            (void)std::fprintf(stderr, "nested group mismatch: pattern=%s\n", entry.pattern);
+            return 1;
+        }
+    }
+    // Each level of nested groups adds work. It must not multiply the work.
+    const std::string repeated_a(12, 'a');
+    for (const std::string open : {"+(*", "!(*", "*(?*", "@(*"}) {
+        const auto nested = [&open](size_t depth) {
+            std::string pattern = "*";
+            for (size_t level = 0; level < depth; ++level) {
+                pattern += open;
+            }
+            return pattern + "x" + std::string(depth, ')');
+        };
+        const double ratio =
+            test_support::paired_growth(nested(2), nested(6), [&](std::string_view pattern) {
+                (void)matcher.matches_pattern(repeated_a, std::string(pattern));
+            });
+        if (!counts.check(ratio < 16)) {
+            (void)std::fprintf(stderr, "6 levels of %s take %.1f times as long as 2 (limit 16)\n",
+                               open.c_str(), ratio);
+            return 1;
+        }
     }
     for (const auto& pattern : {"+(a|b)", "*(a)", "!(a)", "@(a|+(b))", "?(!(a))"}) {
         for (bool longest : {false, true}) {

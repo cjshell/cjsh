@@ -38,10 +38,12 @@
 #include <cstdlib>
 #include <cwchar>
 #include <cwctype>
+#include <functional>
 #include <iterator>
 #include <optional>
 #include <string>
 #include <string_view>
+#include <unordered_map>
 #include <utility>
 #include <vector>
 
@@ -658,18 +660,51 @@ bool matches_simple_sequence(const std::vector<PatternNode>& sequence, const std
     return node_index == sequence.size();
 }
 
+// The endpoints of the groups that one match already evaluated. Without them, each level of
+// nested groups multiplies the work, because many paths reach the same group at the same offset.
+class EndpointMemo {
+   public:
+    // KEY is the address of a group or of its alternatives in the compiled pattern.
+    template <typename Compute>
+    std::vector<size_t> get(const void* key, size_t text_index, const Compute& compute) {
+        const auto found = endpoints_.find({key, text_index});
+        if (found != endpoints_.end()) {
+            return found->second;
+        }
+        auto result = compute();
+        // Bound the memory for long text. A result that is not stored is computed again.
+        constexpr size_t kMaxStored = size_t{1} << 23U;
+        if (stored_ + result.size() < kMaxStored) {
+            stored_ += result.size() + 1;
+            endpoints_.emplace(Key{key, text_index}, result);
+        }
+        return result;
+    }
+
+   private:
+    using Key = std::pair<const void*, size_t>;
+    struct KeyHash {
+        size_t operator()(const Key& key) const {
+            return std::hash<const void*>{}(key.first) * 31U + key.second;
+        }
+    };
+    std::unordered_map<Key, std::vector<size_t>, KeyHash> endpoints_;
+    size_t stored_ = 0;
+};
+
 std::vector<size_t> match_sequence(const std::vector<PatternNode>& sequence, size_t node_index,
-                                   const std::string& text, size_t text_index);
+                                   const std::string& text, size_t text_index, EndpointMemo& memo);
 
 std::vector<size_t> match_alternatives(const std::vector<std::vector<PatternNode>>& alternatives,
-                                       const std::string& text, size_t text_index) {
+                                       const std::string& text, size_t text_index,
+                                       EndpointMemo& memo) {
     if (alternatives.size() == 1) {
-        return match_sequence(alternatives.front(), 0, text, text_index);
+        return match_sequence(alternatives.front(), 0, text, text_index, memo);
     }
     std::vector<size_t> endpoints;
     std::vector<bool> seen(text.size() + 1, false);
     for (const auto& alternative : alternatives) {
-        for (size_t endpoint : match_sequence(alternative, 0, text, text_index)) {
+        for (size_t endpoint : match_sequence(alternative, 0, text, text_index, memo)) {
             if (!seen[endpoint]) {
                 seen[endpoint] = true;
                 endpoints.push_back(endpoint);
@@ -680,18 +715,29 @@ std::vector<size_t> match_alternatives(const std::vector<std::vector<PatternNode
 }
 
 std::vector<size_t> repeat_group(const PatternNode& node, const std::string& text,
-                                 const std::vector<size_t>& initial) {
+                                 const std::vector<size_t>& initial, EndpointMemo& memo) {
     std::vector<size_t> endpoints = initial;
     std::vector<bool> seen(text.size() + 1, false);
     for (size_t endpoint : endpoints) {
         seen[endpoint] = true;
     }
+    // Alternatives without groups are cheap to match again, so the memo does not store them.
+    const bool nested =
+        std::any_of(node.alternatives.begin(), node.alternatives.end(), [](const auto& sequence) {
+            return std::any_of(sequence.begin(), sequence.end(), [](const PatternNode& item) {
+                return item.kind == PatternNodeKind::ExtendedGroup;
+            });
+        });
     // Visit each reachable offset once, including for overlapping or empty alternatives.
     // This worklist grows while matching, so iterators would be invalidated.
     // NOLINTNEXTLINE(modernize-loop-convert)
     for (size_t cursor = 0; cursor < endpoints.size(); ++cursor) {
         size_t begin = endpoints[cursor];
-        for (size_t endpoint : match_alternatives(node.alternatives, text, begin)) {
+        const auto compute = [&] {
+            return match_alternatives(node.alternatives, text, begin, memo);
+        };
+        const auto next = nested ? memo.get(&node.alternatives, begin, compute) : compute();
+        for (size_t endpoint : next) {
             if (!seen[endpoint]) {
                 seen[endpoint] = true;
                 endpoints.push_back(endpoint);
@@ -732,17 +778,18 @@ std::vector<size_t> match_number(std::string_view bounds, std::string_view text,
     return result;
 }
 
-std::vector<size_t> match_group(const PatternNode& node, const std::string& text,
-                                size_t text_index) {
+std::vector<size_t> match_group_once(const PatternNode& node, const std::string& text,
+                                     size_t text_index, EndpointMemo& memo) {
     if (node.value == 's' || node.value == 'e') {
         return text_index == (node.value == 's' ? 0 : text.size()) ? std::vector<size_t>{text_index}
                                                                    : std::vector<size_t>{};
     }
     if (node.value == '~') {
-        auto accepted = match_sequence(node.alternatives.front(), 0, text, text_index);
+        auto accepted = match_sequence(node.alternatives.front(), 0, text, text_index, memo);
         std::vector<bool> skip(text.size() + 1, false);
         for (size_t i = 1; i < node.alternatives.size(); ++i) {
-            for (const auto offset : match_sequence(node.alternatives[i], 0, text, text_index)) {
+            for (const auto offset :
+                 match_sequence(node.alternatives[i], 0, text, text_index, memo)) {
                 skip[offset] = true;
             }
         }
@@ -754,7 +801,7 @@ std::vector<size_t> match_group(const PatternNode& node, const std::string& text
     if (node.value == '<') {
         return match_number(node.bracket, text, text_index);
     }
-    std::vector<size_t> direct = match_alternatives(node.alternatives, text, text_index);
+    std::vector<size_t> direct = match_alternatives(node.alternatives, text, text_index, memo);
     if (node.value == '@') {
         return direct;
     }
@@ -763,10 +810,10 @@ std::vector<size_t> match_group(const PatternNode& node, const std::string& text
         return direct;
     }
     if (node.value == '*') {
-        return repeat_group(node, text, {text_index});
+        return repeat_group(node, text, {text_index}, memo);
     }
     if (node.value == '+') {
-        return repeat_group(node, text, direct);
+        return repeat_group(node, text, direct, memo);
     }
     if (node.value == '!') {
         std::vector<bool> excluded(text.size() + 1, false);
@@ -787,8 +834,14 @@ std::vector<size_t> match_group(const PatternNode& node, const std::string& text
     return {};
 }
 
+std::vector<size_t> match_group(const PatternNode& node, const std::string& text, size_t text_index,
+                                EndpointMemo& memo) {
+    return memo.get(&node, text_index,
+                    [&] { return match_group_once(node, text, text_index, memo); });
+}
+
 std::vector<size_t> match_sequence(const std::vector<PatternNode>& sequence, size_t node_index,
-                                   const std::string& text, size_t text_index) {
+                                   const std::string& text, size_t text_index, EndpointMemo& memo) {
     // All paths reaching the same offset at a node have the same remaining work.
     // Advance a unique frontier instead of recursively exploring every star split.
     // Memory is bounded by input length; recursion is only needed for nested groups.
@@ -807,14 +860,14 @@ std::vector<size_t> match_sequence(const std::vector<PatternNode>& sequence, siz
             continue;
         }
         if (node.kind == PatternNodeKind::ExtendedGroup && positions.size() == 1) {
-            positions = match_group(node, text, positions.front());
+            positions = match_group(node, text, positions.front(), memo);
             continue;
         }
         next.clear();
         if (node.kind == PatternNodeKind::ExtendedGroup) {
             seen.assign(text.size() + 1, false);
             for (size_t pos : positions) {
-                for (size_t endpoint : match_group(node, text, pos)) {
+                for (size_t endpoint : match_group(node, text, pos, memo)) {
                     if (!seen[endpoint]) {
                         seen[endpoint] = true;
                         next.push_back(endpoint);
@@ -837,38 +890,38 @@ std::vector<size_t> match_sequence(const std::vector<PatternNode>& sequence, siz
 }
 
 bool reaches(const std::vector<PatternNode>& nodes, size_t first, const std::string& text,
-             size_t begin, size_t end) {
+             size_t begin, size_t end, EndpointMemo& memo) {
     if (first == nodes.size()) {
         return begin == end;
     }
-    const auto positions = match_sequence(nodes, first, text, begin);
+    const auto positions = match_sequence(nodes, first, text, begin, memo);
     return std::find(positions.begin(), positions.end(), end) != positions.end();
 }
 
 // Trace only successful patterns that request captures. Prefer the longest match for
 // each node that still lets the rest of the sequence reach the required endpoint.
 void capture_sequence(const std::vector<PatternNode>& nodes, const std::string& text, size_t pos,
-                      size_t end, PatternMatcher::Captures& captures) {
+                      size_t end, PatternMatcher::Captures& captures, EndpointMemo& memo) {
     for (size_t i = 0; i < nodes.size(); ++i) {
         const auto& node = nodes[i];
         if (node.kind == PatternNodeKind::AnyString) {
             size_t last = pos;
             for (size_t next = pos; next < end; next = character_end(text, next)) {
-                if (reaches(nodes, i + 1, text, next, end)) {
+                if (reaches(nodes, i + 1, text, next, end, memo)) {
                     last = next;
                 }
             }
-            pos = reaches(nodes, i + 1, text, end, end) ? end : last;
+            pos = reaches(nodes, i + 1, text, end, end, memo) ? end : last;
             continue;
         }
         if (node.kind != PatternNodeKind::ExtendedGroup) {
             pos = match_character(node, text, pos);
             continue;
         }
-        auto positions = match_group(node, text, pos);
+        auto positions = match_group(node, text, pos, memo);
         std::sort(positions.rbegin(), positions.rend());
         const auto last = std::find_if(positions.begin(), positions.end(), [&](size_t next) {
-            return next <= end && reaches(nodes, i + 1, text, next, end);
+            return next <= end && reaches(nodes, i + 1, text, next, end, memo);
         });
         if (last == positions.end()) {
             return;
@@ -880,7 +933,7 @@ void capture_sequence(const std::vector<PatternNode>& nodes, const std::string& 
             // Zsh keeps the captures from the last iteration of a repeated group.
             for (const auto begin : positions) {
                 if (begin < *last) {
-                    const auto ends = match_alternatives(node.alternatives, text, begin);
+                    const auto ends = match_alternatives(node.alternatives, text, begin, memo);
                     if (std::find(ends.begin(), ends.end(), *last) != ends.end()) {
                         pos = begin;
                         break;
@@ -889,8 +942,8 @@ void capture_sequence(const std::vector<PatternNode>& nodes, const std::string& 
             }
         }
         for (const auto& alternative : node.alternatives) {
-            if (reaches(alternative, 0, text, pos, *last)) {
-                capture_sequence(alternative, text, pos, *last, captures);
+            if (reaches(alternative, 0, text, pos, *last, memo)) {
+                capture_sequence(alternative, text, pos, *last, captures, memo);
                 break;
             }
         }
@@ -1055,10 +1108,11 @@ PatternMatcher::Captures PatternMatcher::match_captures(const std::string& text,
     Captures captures;
     captures.whole = compiled.capture_whole;
     captures.groups.assign(compiled.captures, {std::string::npos, std::string::npos});
+    EndpointMemo memo;
     for (const auto& alternative : compiled.alternatives) {
-        const auto ends = match_sequence(alternative.nodes, 0, text, begin);
+        const auto ends = match_sequence(alternative.nodes, 0, text, begin, memo);
         if (compiled.captures != 0 && std::find(ends.begin(), ends.end(), end) != ends.end()) {
-            capture_sequence(alternative.nodes, text, begin, end, captures);
+            capture_sequence(alternative.nodes, text, begin, end, captures, memo);
             break;
         }
     }
@@ -1095,6 +1149,7 @@ bool PatternMatcher::can_match_substitution(const std::string& pattern) {
 bool PatternMatcher::matches_pattern(const std::string& text, const std::string& pattern,
                                      bool top_level_alternatives, Captures* captures) const {
     const auto& compiled = compiled_pattern_for(pattern, top_level_alternatives);
+    EndpointMemo memo;
     for (const auto& alternative : compiled.alternatives) {
         if (!alternative.has_extended_group && !compiled.capture_whole) {
             switch (alternative.simple_kind) {
@@ -1136,7 +1191,7 @@ bool PatternMatcher::matches_pattern(const std::string& text, const std::string&
                     continue;
             }
         }
-        auto endpoints = match_sequence(alternative.nodes, 0, text, 0);
+        auto endpoints = match_sequence(alternative.nodes, 0, text, 0, memo);
         if (std::find(endpoints.begin(), endpoints.end(), text.size()) != endpoints.end()) {
             if (captures) {
                 *captures = match_captures(text, 0, text.size(), pattern);
@@ -1158,9 +1213,10 @@ std::optional<std::vector<size_t>> PatternMatcher::match_end_positions(const std
         }
         // Anchors refer to the original value, including inside repetitions and exclusions.
         std::vector<size_t> ends(text.size() + 1, std::string::npos);
+        EndpointMemo memo;
         for (size_t start = 0;; start = character_end(text, start)) {
             for (const auto& alternative : compiled.alternatives) {
-                for (size_t end : match_sequence(alternative.nodes, 0, text, start)) {
+                for (size_t end : match_sequence(alternative.nodes, 0, text, start, memo)) {
                     if (ends[start] == std::string::npos ||
                         (longest ? end > ends[start] : end < ends[start])) {
                         ends[start] = end;
