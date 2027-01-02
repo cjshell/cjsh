@@ -673,11 +673,12 @@ class EndpointMemo {
     std::vector<size_t> get(const void* key, size_t begin, const Compute& compute) {
         {
             auto& group = groups_[key];
-            if (!group.records.empty() && group.records[begin] != 0) {
+            if (begin < group.records.size() && group.records[begin] != 0) {
                 return load(group.records[begin], begin);
             }
-            if (group.visited.empty()) {
-                group.visited.resize(text_size_ + 1, false);
+            // Grow only to the offset in use. Many matches stop near the start of a long text.
+            if (group.visited.size() <= begin) {
+                group.visited.resize(begin + 1, false);
             }
             if (!group.visited[begin]) {
                 group.visited[begin] = true;
@@ -686,8 +687,8 @@ class EndpointMemo {
         }
         auto result = compute();
         auto& records = groups_[key].records;
-        if (records.empty()) {
-            records.resize(text_size_ + 1, 0);
+        if (records.size() <= begin) {
+            records.resize(begin + 1, 0);
         }
         records[begin] = store(result, begin);
         return result;
@@ -857,6 +858,9 @@ std::vector<size_t> match_group_once(const PatternNode& node, const std::string&
     if (node.value == '<') {
         return match_number(node.bracket, text, text_index);
     }
+    if (node.value == '*') {
+        return repeat_group(node, text, {text_index}, memo);
+    }
     std::vector<size_t> direct = match_alternatives(node.alternatives, text, text_index, memo);
     if (node.value == '@') {
         return direct;
@@ -864,9 +868,6 @@ std::vector<size_t> match_group_once(const PatternNode& node, const std::string&
     if (node.value == '?') {
         append_unique(direct, text_index);
         return direct;
-    }
-    if (node.value == '*') {
-        return repeat_group(node, text, {text_index}, memo);
     }
     if (node.value == '+') {
         return repeat_group(node, text, direct, memo);

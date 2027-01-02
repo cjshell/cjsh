@@ -407,6 +407,17 @@ int run_test(test_support::Counts& counts) {
             return 1;
         }
     }
+    // A match that stops at the start of a long text must not prepare storage for all of it.
+    const std::string million_a(1000000, 'a');
+    const double storage = test_support::paired_growth(
+        "+(|b|c|d)", "+(|@(b)|@(c)|@(d))", [&](std::string_view pattern) {
+            (void)matcher.matches_pattern(million_a, std::string(pattern));
+        });
+    if (!counts.check(storage < 16)) {
+        (void)std::fprintf(stderr, "inner groups take %.1f times as long on long text (limit 16)\n",
+                           storage);
+        return 1;
+    }
     for (const auto& pattern : {"+(a|b)", "*(a)", "!(a)", "@(a|+(b))", "?(!(a))"}) {
         for (bool longest : {false, true}) {
             if (!counts.check(!matcher.match_end_positions("aab", pattern, longest))) {
