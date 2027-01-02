@@ -25,7 +25,7 @@
 # SOFTWARE.
 
 name: Compiler cache
-description: Install ccache on a Linux or macOS runner, restore the job cache, and reset cache counters. The cache action saves updated entries when the job ends.
+description: Install ccache on a Linux or macOS runner, restore the job cache, and reset cache counters. Outside the merge queue, the cache action saves updated entries when the job ends.
 inputs:
   key:
     description: The name of the job and build configuration. Jobs with different compilers or flags need different keys.
@@ -75,7 +75,18 @@ runs:
         echo "$RUNNER_TEMP/$name" >> "$GITHUB_PATH"
         printf 'CCACHE_DIR=%s\nCCACHE_MAXSIZE=500M\n' "$RUNNER_TEMP/ccache" >> "$GITHUB_ENV"
 
+    # No later run can restore a cache that a merge queue run saves.
+    # The store-ccache action and compiler-cache.yml move the entries of that run to master.
+    - name: Restore the compiler cache in the merge queue
+      if: github.event_name == 'merge_group'
+      uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: ${{ runner.temp }}/ccache
+        key: ccache-${{ inputs.key }}-${{ github.sha }}
+        restore-keys: ccache-${{ inputs.key }}-
+
     - name: Restore the compiler cache
+      if: github.event_name != 'merge_group'
       uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
       with:
         path: ${{ runner.temp }}/ccache
