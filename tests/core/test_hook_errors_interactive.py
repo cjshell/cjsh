@@ -30,6 +30,8 @@
 
 from __future__ import annotations
 
+import os
+import subprocess
 import sys
 import tempfile
 
@@ -96,6 +98,109 @@ def check_idle_status(binary: str, home: str) -> None:
         session.close()
 
 
+def check_next_command(session: IdleHookSession, error: bytes) -> None:
+    expect(session, b'for i in 1 2; do echo "LOOP:$i"; done', error, b"\nLOOP:1\nLOOP:2\n")
+    expect(session, b'echo "STATUS:$?"', b"\nSTATUS:0\n")
+
+
+def check_native_next_command(binary: str, home: str) -> None:
+    for event in (b"precmd", b"preexec"):
+        for hook, definition, error in FAILING_HOOKS:
+            session = start_session(binary, home)
+            try:
+                session.run_command(definition)
+                session.run_command(b"hook add " + event + b" " + hook)
+                check_next_command(session, error)
+                expect(session, b"case x in x) echo CASE-RAN;; esac", error, b"\nCASE-RAN\n")
+                if event == b"precmd":
+                    # The prompt command runs after the failed hook.
+                    session.run_command(b"PROMPT_COMMAND='for i in 1; do echo PROMPT:$i; done'")
+                    expect(session, b"true", error, b"\nPROMPT:1\n")
+            finally:
+                session.close()
+
+
+def check_zsh_next_command(binary: str, home: str) -> None:
+    for event in (b"preexec", b"zshaddhistory"):
+        session = start_session(binary, home, "--dialect", "zsh")
+        try:
+            session.run_command(b"r() { r; }")
+            session.run_command(event + b"() { unfunction " + event + b"; r; }")
+            check_next_command(session, NESTING_ERROR)
+            session.run_command(event + b"() { r; }")
+            check_next_command(session, NESTING_ERROR)
+            expect(session, b"case x in x) echo CASE-RAN;; esac", NESTING_ERROR, b"\nCASE-RAN\n")
+            if event == b"zshaddhistory":
+                # The preexec hook runs after the failed zshaddhistory hook.
+                session.run_command(b"preexec() { for i in 1; do echo PREEXEC:$i; done; }")
+                expect(session, b"true", NESTING_ERROR, b"\nPREEXEC:1\n")
+        finally:
+            session.close()
+
+
+def check_zsh_hook_array(binary: str, home: str) -> None:
+    # An error in one function of an event skips the later functions, but not the command.
+    for event in (b"precmd", b"preexec", b"zshaddhistory"):
+        for first in (b"function", b"array"):
+            session = start_session(binary, home, "--dialect", "zsh")
+            try:
+                session.run_command(b"b() { : ${nope?bad}; }")
+                session.run_command(b"g() { for i in 1; do echo LATER; done; echo LATER; }")
+                if first == b"function":
+                    setup = event + b"() { b; }; " + event + b"_functions=(g)"
+                else:
+                    setup = event + b"_functions=(b g)"
+                session.run_command(setup)
+                start = session.run_command(b'for i in 1; do echo "LOOP:$i"; done')
+                output = normalize_terminal_output(bytes(session.output[start:]))
+                if PARAMETER_ERROR not in output or b"\nLOOP:1\n" not in output:
+                    raise AssertionError(f"{setup!r} changed the command: {output!r}")
+                if b"LATER" in output:
+                    raise AssertionError(f"{setup!r} ran a function after an error: {output!r}")
+            finally:
+                session.close()
+
+
+def check_zsh_earlier_error(binary: str, home: str) -> None:
+    # An error from before an event does not skip the functions of the event.
+    both = b"\nHOOK:1\nHOOK:2\n"
+    for error in (b": ${nope?bad}", b"f", b"echo $((1 / 0))"):
+        session = start_session(binary, home, "--dialect", "zsh")
+        try:
+            session.run_command(b"f() { : ${nope?bad}; }; g() { echo HOOK:1; }; h() { echo HOOK:2; }")
+            session.run_command(b"precmd_functions=(g h)")
+            expect(session, error, both)
+        finally:
+            session.close()
+    for failed, event in ((b"precmd", b"zshaddhistory"), (b"precmd", b"preexec"),
+                          (b"zshaddhistory", b"preexec")):
+        session = start_session(binary, home, "--dialect", "zsh")
+        try:
+            session.run_command(b"g() { echo HOOK:1; }; h() { echo HOOK:2; }")
+            session.run_command(failed + b"() { : ${nope?bad}; }")
+            session.run_command(event + b"_functions=(g h)")
+            expect(session, b"true", PARAMETER_ERROR, both)
+        finally:
+            session.close()
+
+
+def check_zsh_exit_hooks(binary: str, home: str) -> None:
+    setup = "g() { echo HOOK:1; }; h() { echo HOOK:2; }; b() { : ${nope?bad}; }; "
+    for script, expected in (
+        ("zshexit_functions=(g h); : ${nope?bad}", "HOOK:1\nHOOK:2\n"),
+        ("zshexit_functions=(g h); set -u; echo $nope", "HOOK:1\nHOOK:2\n"),
+        ("zshexit_functions=(g h); trap ': ${nope?bad}' EXIT; exit 3", "HOOK:1\nHOOK:2\n"),
+        ("zshexit_functions=(g b h); exit 3", "HOOK:1\n"),
+    ):
+        result = subprocess.run(
+            [binary, "--no-config", "--dialect", "zsh", "-c", setup + script],
+            env={"HOME": home, "PATH": os.defpath}, stdin=subprocess.DEVNULL,
+            capture_output=True, text=True, timeout=20, check=False,
+        )
+        if result.stdout != expected:
+            raise AssertionError(f"{script!r} printed {result.stdout!r}, expected {expected!r}")
+
+
 def check_chpwd_status(binary: str, home: str) -> None:
     # The hook runs inside cd, so its error stays the status of cd.
     session = start_session(binary, home)
@@ -135,6 +240,11 @@ def main() -> int:
         check_status(binary, home, b"precmd")
         check_status(binary, home, b"preexec")
         check_idle_status(binary, home)
+        check_native_next_command(binary, home)
+        check_zsh_next_command(binary, home)
+        check_zsh_hook_array(binary, home)
+        check_zsh_earlier_error(binary, home)
+        check_zsh_exit_hooks(binary, home)
         check_chpwd_status(binary, home)
         check_exit(binary, home)
     print("Interactive hook error test passed")
