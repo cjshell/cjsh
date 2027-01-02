@@ -28,6 +28,8 @@
 
 """Check CI jobs and triggers."""
 
+import hashlib
+import os
 from pathlib import Path
 import re
 import subprocess
@@ -207,6 +209,54 @@ class WorkflowTests(unittest.TestCase):
                 name = line.rsplit("/", 1)[1]
                 self.assertNotIn(name, names)
                 names.add(name)
+
+    def test_playground_downloads(self):
+        source = ROOT / ".github/scripts/playground"
+        dockerfile = (source / "Dockerfile").read_text()
+        # These small servers do not always answer, so a single ADD request is not sufficient.
+        self.assertNotRegex(dockerfile, r"ADD [^\n]*\\\n +https://(www\.)?(busybox\.net|seabios\.org)")
+        calls = re.findall(r"RUN sh /download\.sh [0-9a-f]{64} (\S+)((?: \\\n +https://\S+)+)",
+                           dockerfile)
+        self.assertEqual([name for name, _ in calls],
+                         ["busybox-1.38.0.tar.bz2", "seabios-1.16.2.tar.gz"])
+        for name, urls in calls:
+            self.assertGreaterEqual(len(set(re.findall(r"https://([^/]+)/", urls))), 3, name)
+
+        def download(answers):
+            """Give one answer for each request: None fails, and text is the content."""
+            with tempfile.TemporaryDirectory() as directory:
+                root = Path(directory)
+                for number, answer in enumerate(answers, 1):
+                    if answer is not None:
+                        (root / f"answer{number}").write_text(answer)
+                (root / "wget").write_text(
+                    "#!/bin/sh\n"
+                    'for last; do :; done; echo "$last" >>"$ROOT/log"\n'
+                    'while [ "$1" != -O ]; do shift; done\n'
+                    'cat "$ROOT/answer$(grep -c . "$ROOT/log")" >"$2" 2>/dev/null\n'
+                )
+                (root / "sleep").write_text("#!/bin/sh\n")
+                # macOS has no timeout command. The image has one.
+                (root / "timeout").write_text('#!/bin/sh\nshift\nexec "$@"\n')
+                for name in ("wget", "sleep", "timeout"):
+                    (root / name).chmod(0o755)
+                result = subprocess.run(
+                    ["sh", str(source / "download.sh"), hashlib.sha256(b"good").hexdigest(),
+                     str(root / "file"), "first", "second"],
+                    env={"PATH": f"{root}:{os.environ['PATH']}", "ROOT": directory},
+                    capture_output=True, text=True, timeout=60, check=False,
+                )
+                saved = (root / "file").read_text() if (root / "file").exists() else None
+                return result.returncode, saved, (root / "log").read_text().split()
+
+        self.assertEqual(download(["good"]), (0, "good", ["first"]))
+        self.assertEqual(download([None, "good"]), (0, "good", ["first", "second"]))
+        self.assertEqual(download(["changed", "good"]), (0, "good", ["first", "second"]))
+        self.assertEqual(download([None, None, "good"]), (0, "good", ["first", "second", "first"]))
+        status, saved, log = download(["changed"] * 6)
+        self.assertNotEqual(status, 0)
+        self.assertIsNone(saved)
+        self.assertEqual(log, ["first", "second"] * 3)
 
     def test_playground_runtime_manifest(self):
         script = ROOT / ".github/scripts/playground/runtime-manifest.sh"
