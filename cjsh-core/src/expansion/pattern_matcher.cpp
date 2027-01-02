@@ -718,6 +718,10 @@ class EndpointMemo {
     // A record has the number of endpoints, and then the endpoints. If one bit for each
     // offset from BEGIN needs fewer words, the record has these bits instead.
     size_t store(const std::vector<size_t>& endpoints, size_t begin) {
+        // No record starts at 0. Allocate here, so a match without groups allocates nothing.
+        if (words_.empty()) {
+            words_.push_back(0);
+        }
         const size_t record = words_.size();
         words_.push_back(endpoints.size());
         if (endpoints.size() <= bit_words(begin)) {
@@ -764,7 +768,7 @@ class EndpointMemo {
 
     size_t text_size_;
     std::unordered_map<PageKey, Page, PageHash> pages_;
-    std::vector<std::uint64_t> words_ = {0};  // no record starts at 0
+    std::vector<std::uint64_t> words_;
 };
 
 std::vector<size_t> match_sequence(const std::vector<PatternNode>& sequence, size_t node_index,
