@@ -54,6 +54,17 @@ void TemporaryEnvAssignmentScope::runs_builtin(const std::vector<std::string>& c
                                   *name == "typeset" || *name == "local");
     declares_ = declaration ||
                 (name != command.end() && std::find(command.begin(), name, "builtin") != name);
+    if (declaration && shell_ != nullptr && shell_->get_interpreter() != nullptr) {
+        // A declaration gives a reference its first target, also behind a prefix.
+        auto& variables = shell_->get_interpreter()->get_variable_manager();
+        for (Backup& backup : backups_) {
+            if (variables.show_empty_namerefs(backup.name, backup.hiding)) {
+                backup.owns_attributes = false;
+                backup.has_reference =
+                    depth_ != 0 && variables.has_binding_in_frame(backup.name, depth_ - 1);
+            }
+        }
+    }
     can_end_early_ =
         restores_exports_ && (declaration || (name != command.end() && *name == "set"));
 }

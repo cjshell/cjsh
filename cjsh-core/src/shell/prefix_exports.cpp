@@ -190,6 +190,11 @@ void TemporaryEnvAssignmentScope::take_last_value(Backup& backup) const {
 
 void TemporaryEnvAssignmentScope::keep_after_restore(Backup& backup) const {
     auto& variables = shell_->get_interpreter()->get_variable_manager();
+    if (variables.is_empty_nameref(backup.name) &&
+        !(backup.kept_value &&
+          variables.is_valid_nameref_target(backup.name, *backup.kept_value))) {
+        return;  // The command changed only the prefix variable.
+    }
     variables.add_attributes(backup.name, backup.kept_attributes);
     if (backup.keeps_last_value && backup.unexported) {
         // declare +x ran after declare -x.

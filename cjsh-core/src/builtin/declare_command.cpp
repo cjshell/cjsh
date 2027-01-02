@@ -1196,6 +1196,17 @@ int declare_command(const std::vector<std::string>& args, Shell* shell,
                 normalized_target.append(1, '[').append(index).append(1, ']');
             }
             hidden_global->show();
+            // The prefix hid a reference without a target, so check the value now.
+            if (operand.has_assignment && !has_array &&
+                opts.nameref_action == AttributeAction::NoChange &&
+                variable_manager.is_empty_nameref(base_name, true) &&
+                !variable_manager.accepts_first_target(
+                    normalized_target, operand.value, true,
+                    opts.integer_action == AttributeAction::Set ||
+                        (append && operand.value.empty()))) {
+                fail("invalid assignment target: " + normalized_target);
+                continue;
+            }
         }
         std::optional<VariableManager::GlobalReadonly> global_readonly;
         if (force_global_scope && !changes_hidden) {

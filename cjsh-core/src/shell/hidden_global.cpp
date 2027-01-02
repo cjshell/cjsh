@@ -76,6 +76,9 @@ TemporaryEnvAssignmentScope::HiddenGlobal::HiddenGlobal(const std::string& name)
     if (!hiding.empty() && hiding.back().is_global()) {
         global.indexed = std::move(hiding.back().indexed);
         global.associative = std::move(hiding.back().associative);
+        if (hiding.back().empty_nameref) {
+            global.nameref.emplace();
+        }
         if (backup_->owns_attributes) {
             global.attributes = hiding.back().attributes;
             global.display = hiding.back().display;
