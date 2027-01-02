@@ -174,6 +174,7 @@ date where available and the tag date otherwise, in the tag's local time zone.
 - Reject `!` after `|` and a newline at the prompt, as in `a |` and then `! {`. The shell asked for more input, although more input cannot correct the error.
 - A native `precmd`, `preexec`, or `idle` hook that stops with an error no longer changes `$?`.
 - A `for`, `case`, or other compound command runs after a `preexec`, `zshaddhistory`, or `precmd` hook stops with an error. Loops in the `EXIT` trap of a script also run after an expansion error ends the script. In Zsh mode, a hook function that stops with an error now skips all later functions of the same event.
+- In native and Bash modes, a usage error such as `shift 1 2` in a trap action gives the status of Bash 5.3 in a subshell of an `EXIT` trap.
 
 ### Security
 

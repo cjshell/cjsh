@@ -180,7 +180,7 @@ The `shift`, `return`, and `exit` builtins accept `--` before an optional numeri
 In native and `bash` modes, `exit`, `return`, `shift`, `break`, and `continue` with more than one operand are errors and stop the commands that run.
 With `-c`, the shell then exits with status 1. A command substitution also ends with status 1.
 A script file, standard input, and an interactive shell continue at the next line with status 2. A subshell in such input ends with status 2. A pipeline stage or background job that is only one builtin ends with status 1.
-If this error ends a subshell that an `EXIT` trap started, the subshell ends with the exit status of the shell. An error in the `EXIT` trap of that subshell keeps the status of the subshell.
+If this error ends a subshell that an `EXIT` trap started, the subshell ends with the exit status of the shell. If the action of another trap, such as `ERR` or `USR1`, started after the `EXIT` trap started, the subshell ends with the value that `$?` had when the last such action started. An error in the `EXIT` trap of that subshell keeps the status of the subshell.
 If the action of another trap makes this error while the `EXIT` trap runs, only that action ends. In Bash, the `EXIT` trap also ends.
 A startup file ends there, and the shell then runs its command, script, or prompt.
 Bash 5.3 continues after `exit` with an invalid status, such as `exit abc`. cjsh exits with status 2, as Bash 5.2 does.
