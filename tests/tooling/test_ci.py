@@ -236,7 +236,9 @@ class WorkflowTests(unittest.TestCase):
                     'cat "$ROOT/answer$(grep -c . "$ROOT/log")" >"$2" 2>/dev/null\n'
                 )
                 (root / "sleep").write_text("#!/bin/sh\n")
-                for name in ("wget", "sleep"):
+                # macOS has no timeout command. The image has one.
+                (root / "timeout").write_text('#!/bin/sh\nshift\nexec "$@"\n')
+                for name in ("wget", "sleep", "timeout"):
                     (root / name).chmod(0o755)
                 result = subprocess.run(
                     ["sh", str(source / "download.sh"), hashlib.sha256(b"good").hexdigest(),
